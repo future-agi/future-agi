@@ -12,6 +12,7 @@ import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
 const mockStartScan = vi.fn();
+const mockUploadSecretFile = vi.fn();
 const installWindow = vi.hoisted(() => ({
   status: "idle",
   error: null,
@@ -47,6 +48,14 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+}));
+
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useUploadSecretFile: () => ({
+    mutate: mockUploadSecretFile,
+    isPending: false,
+    error: null,
+  }),
 }));
 
 const checkState = vi.hoisted(() => ({
@@ -127,6 +136,7 @@ beforeEach(() => {
   checkState.run.mockReset();
   mockConnect.mockReset();
   mockStartScan.mockReset();
+  mockUploadSecretFile.mockReset();
   mockProjects.current = [];
   scanState.data = null;
   installWindow.status = "idle";
@@ -699,5 +709,91 @@ describe("GitHubConnectFlow", () => {
       target: { value: "sk-new-valid-key" },
     });
     expect(screen.queryByTestId("env-error-OPENAI_API_KEY")).toBeNull();
+  });
+
+  it("uploads a credential file, passes it to preflight, and submits files on connect", () => {
+    const ref = {
+      manager: "platform-vault",
+      key: "harness-google-adc-abc",
+      version: "1",
+      purpose: "target_provider",
+    };
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "vertex-agent",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["GEMINI_API_KEY"],
+          requiredEnvNames: ["GEMINI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: false,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            kind: "file",
+            required: true,
+            status: "missing",
+          },
+        ],
+      },
+    };
+    mockUploadSecretFile.mockImplementation((_arg, { onSuccess }) =>
+      onSuccess({
+        name: "service-account.json",
+        size: 128,
+        environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        secret_ref: ref,
+      }),
+    );
+
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-vertex",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "vertex-agent",
+      named: JSON.stringify([SCANNED, "scan-vertex", "", "agent.py", false]),
+    });
+
+    expect(screen.getByTestId("credential-file-error")).toHaveTextContent(
+      "Missing required credential file",
+    );
+
+    const file = new File(['{"type":"service_account"}'], "service-account.json", {
+      type: "application/json",
+    });
+    fireEvent.change(screen.getByTestId("credential-file-input"), {
+      target: { files: [file] },
+    });
+
+    expect(screen.queryByTestId("credential-file-error")).toBeNull();
+    expect(screen.getByTestId("credential-file-row")).toHaveTextContent(
+      "service-account.json",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Run preflight/ }));
+    expect(checkState.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        secretFiles: [
+          {
+            name: "service-account.json",
+            size: 128,
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            secret_ref: ref,
+          },
+        ],
+      }),
+    );
+
+    expect(connectBody().files).toEqual([ref]);
   });
 });

@@ -48,7 +48,12 @@ export const hasConnectDraft = (source) => readConnectDraft(source) !== null;
 export const selectionKey = (...parts) => JSON.stringify(parts);
 
 export const credentialsOf = (held, key) =>
-  held?.key === key ? held : { key, values: {}, extra: [] };
+  held?.key === key
+    ? { secretFiles: [], ...held }
+    : { key, values: {}, extra: [], secretFiles: [] };
+
+export const credentialFileRefs = (secretFiles = []) =>
+  (secretFiles || []).map((file) => file?.secret_ref).filter(Boolean);
 
 export const shownEnvValues = (credentials, envNames) => {
   const shown = new Set([...envNames, ...credentials.extra]);
@@ -73,6 +78,17 @@ export const preflightMissingNames = (result) =>
         item?.required &&
         item.status === "missing" &&
         item.kind !== "file" &&
+        item.environment_name,
+    )
+    .map((item) => item.environment_name);
+
+export const preflightMissingFileNames = (result) =>
+  (result?.credentials?.requirements || [])
+    .filter(
+      (item) =>
+        item?.required &&
+        item.status === "missing" &&
+        item.kind === "file" &&
         item.environment_name,
     )
     .map((item) => item.environment_name);

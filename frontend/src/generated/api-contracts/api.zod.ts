@@ -58582,6 +58582,12 @@ export const simulateAgentsConnectCreateBodyEntryRegExp = new RegExp(
 );
 export const simulateAgentsConnectCreateBodyEnvValuesMaxOne = 65536;
 
+export const simulateAgentsConnectCreateBodyFilesItemKeyMax = 255;
+
+export const simulateAgentsConnectCreateBodyFilesItemVersionMax = 255;
+
+export const simulateAgentsConnectCreateBodyFilesMax = 10;
+
 export const SimulateAgentsConnectCreateBody = zod.object({
   production_project_id: zod.string().uuid().optional(),
   production_project_name: zod
@@ -58638,6 +58644,29 @@ export const SimulateAgentsConnectCreateBody = zod.object({
       zod.string().min(1).max(simulateAgentsConnectCreateBodyEnvValuesMaxOne),
     )
     .optional(),
+  files: zod
+    .array(
+      zod.object({
+        manager: zod.enum(["platform-vault", "platform-config"]),
+        key: zod
+          .string()
+          .min(1)
+          .max(simulateAgentsConnectCreateBodyFilesItemKeyMax),
+        version: zod
+          .string()
+          .min(1)
+          .max(simulateAgentsConnectCreateBodyFilesItemVersionMax)
+          .optional(),
+        purpose: zod.enum([
+          "target_provider",
+          "simulator_provider",
+          "source_checkout",
+        ]),
+      }),
+    )
+    .max(simulateAgentsConnectCreateBodyFilesMax)
+    .optional()
+    .describe("Credential files staged through secret-files/, by their refs."),
 });
 
 export const SimulateAgentsConnectCreateResponse = zod.object({

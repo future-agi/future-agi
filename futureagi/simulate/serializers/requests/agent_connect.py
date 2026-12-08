@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from simulate.serializers.harness_job import (
     BLANK_OR_SUBFOLDER_PATTERN,
+    SecretReferenceSerializer,
     check_credential_values,
 )
 from simulate.serializers.requests.production_project import (
@@ -101,6 +102,12 @@ class AgentConnectRequestSerializer(
     env_values = serializers.DictField(
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
+    )
+    files = serializers.ListField(
+        child=SecretReferenceSerializer(),
+        required=False,
+        max_length=10,
+        help_text="Credential files staged through secret-files/, by their refs.",
     )
 
     def validate_name(self, value):

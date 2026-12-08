@@ -1,19 +1,36 @@
 import { describe, it, expect, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import CodeEnvValues from "../forms/CodeEnvValues";
 
-const renderEnv = (props = {}) =>
-  render(
-    <CodeEnvValues
-      names={["LOG_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]}
-      requiredNames={["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]}
-      values={{}}
-      onValues={vi.fn()}
-      extra={[]}
-      onExtra={vi.fn()}
-      {...props}
-    />,
+const mockUploadSecretFile = vi.fn();
+
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useUploadSecretFile: () => ({
+    mutate: mockUploadSecretFile,
+    isPending: false,
+    error: null,
+  }),
+}));
+
+const renderEnv = (props = {}) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <CodeEnvValues
+        names={["LOG_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]}
+        requiredNames={["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]}
+        values={{}}
+        onValues={vi.fn()}
+        extra={[]}
+        onExtra={vi.fn()}
+        {...props}
+      />
+    </QueryClientProvider>,
   );
+};
 
 describe("CodeEnvValues", () => {
   it("marks required env values with * instead of a lock icon and sorts required rows first", () => {
@@ -186,5 +203,84 @@ describe("CodeEnvValues", () => {
     expect(
       await screen.findByText("Choose a plain text .env file."),
     ).toBeInTheDocument();
+  });
+
+  it("renders credential file upload without egress and flags missing credential file until uploaded", () => {
+    mockUploadSecretFile.mockReset();
+    const onSecretFiles = vi.fn();
+    const { rerender } = renderEnv({
+      secretFiles: [],
+      onSecretFiles,
+      credentialFileMissing: true,
+    });
+
+    expect(
+      screen.getByRole("button", { name: /Upload credential file/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Additional egress domains/)).toBeNull();
+    expect(screen.getByTestId("credential-file-error")).toHaveTextContent(
+      "Missing required credential file",
+    );
+
+    const jsonFile = new File(['{"type":"service_account"}'], "vertex.json", {
+      type: "application/json",
+    });
+    mockUploadSecretFile.mockImplementation((_arg, { onSuccess }) =>
+      onSuccess({
+        name: "vertex.json",
+        size: 26,
+        environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        secret_ref: {
+          manager: "platform-vault",
+          key: "harness-google-adc-1",
+          version: "1",
+          purpose: "target_provider",
+        },
+      }),
+    );
+    fireEvent.change(screen.getByTestId("credential-file-input"), {
+      target: { files: [jsonFile] },
+    });
+
+    expect(mockUploadSecretFile).toHaveBeenCalledTimes(1);
+    expect(onSecretFiles).toHaveBeenCalledTimes(1);
+    const nextFiles = onSecretFiles.mock.calls[0][0]([]);
+    expect(nextFiles).toEqual([
+      {
+        name: "vertex.json",
+        size: 26,
+        environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        secret_ref: {
+          manager: "platform-vault",
+          key: "harness-google-adc-1",
+          version: "1",
+          purpose: "target_provider",
+        },
+      },
+    ]);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    rerender(
+      <QueryClientProvider client={client}>
+        <CodeEnvValues
+          names={["LOG_LEVEL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]}
+          requiredNames={["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]}
+          values={{}}
+          onValues={vi.fn()}
+          extra={[]}
+          onExtra={vi.fn()}
+          secretFiles={nextFiles}
+          onSecretFiles={onSecretFiles}
+          credentialFileMissing={false}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByTestId("credential-file-error")).toBeNull();
+    expect(screen.getByTestId("credential-file-row")).toHaveTextContent(
+      "vertex.json",
+    );
   });
 });

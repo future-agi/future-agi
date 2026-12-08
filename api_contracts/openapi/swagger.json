@@ -192082,6 +192082,14 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "files": {
+                    "description": "Credential files staged through secret-files/, by their refs.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SecretReference"
+                    },
+                    "maxItems": 10
                 }
             }
         },

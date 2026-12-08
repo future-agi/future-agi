@@ -304,6 +304,9 @@ export function AgentDetails({
   onValue,
   extra,
   onExtra,
+  secretFiles = [],
+  onSecretFiles,
+  credentialFileMissing = false,
 }) {
   const onValues = (next) => {
     Object.entries(next).forEach(([envName, value]) => {
@@ -331,6 +334,9 @@ export function AgentDetails({
         onValues={onValues}
         extra={extra}
         onExtra={onExtra}
+        secretFiles={secretFiles}
+        onSecretFiles={onSecretFiles}
+        credentialFileMissing={credentialFileMissing}
       />
     </Stack>
   );
@@ -346,4 +352,7 @@ AgentDetails.propTypes = {
   onValue: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,
   onExtra: PropTypes.func.isRequired,
+  secretFiles: PropTypes.array,
+  onSecretFiles: PropTypes.func,
+  credentialFileMissing: PropTypes.bool,
 };

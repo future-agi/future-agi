@@ -45,6 +45,7 @@ export default function CodeEnvValues({
   onEgress,
   secretFiles,
   onSecretFiles,
+  credentialFileMissing = false,
 }) {
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState("");
@@ -473,16 +474,15 @@ export default function CodeEnvValues({
         </Button>
       </Stack>
 
-      {onEgress && onSecretFiles && (
+      {(onEgress || onSecretFiles) && (
         <Box sx={{ mt: 1.5 }}>
           <DrawerEnvValues
             bare
-            envText=""
-            onEnvText={() => {}}
             egress={egress}
             onEgress={onEgress}
             secretFiles={secretFiles}
             onSecretFiles={onSecretFiles}
+            credentialFileMissing={credentialFileMissing}
           />
         </Box>
       )}
@@ -503,4 +503,5 @@ CodeEnvValues.propTypes = {
   onEgress: PropTypes.func,
   secretFiles: PropTypes.array,
   onSecretFiles: PropTypes.func,
+  credentialFileMissing: PropTypes.bool,
 };

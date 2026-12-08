@@ -6,6 +6,7 @@ import { codeSelectionError } from "src/api/simulate-environments/preflightPaylo
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import {
+  preflightMissingFileNames,
   preflightMissingNames,
   preflightRejectedNames,
   preflightRequiredNames,
@@ -92,6 +93,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
   const [preflightRequired, setPreflightRequired] = useState([]);
   const [preflightFeedback, setPreflightFeedback] = useState({
     missing: [],
+    missingFiles: [],
     rejected: [],
   });
   const build = usePanelBuild();
@@ -106,6 +108,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
     }
     setPreflightFeedback({
       missing: preflightMissingNames(build.result),
+      missingFiles: preflightMissingFileNames(build.result),
       rejected: preflightRejectedNames(build.result),
     });
   }, [build.result]);
@@ -128,7 +131,11 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         onComplete={(next) => {
           build.resetPreflight();
           setPreflightRequired([]);
-          setPreflightFeedback({ missing: [], rejected: [] });
+          setPreflightFeedback({
+              missing: [],
+              missingFiles: [],
+              rejected: [],
+            });
           setPicked(next);
           setForm(formFor(next));
         }}
@@ -151,6 +158,14 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
       ...preflightMissingNames(build.result),
     ]),
   ];
+  const missingFileNames = [
+    ...new Set([
+      ...preflightFeedback.missingFiles,
+      ...preflightMissingFileNames(build.result),
+    ]),
+  ];
+  const credentialFileMissing =
+    missingFileNames.length > 0 && !(form.secretFiles?.length > 0);
   const rejectedNames = [
     ...new Set([
       ...preflightFeedback.rejected,
@@ -206,7 +221,11 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         <TextLink
           onClick={() => {
             setPreflightRequired([]);
-            setPreflightFeedback({ missing: [], rejected: [] });
+            setPreflightFeedback({
+              missing: [],
+              missingFiles: [],
+              rejected: [],
+            });
             setPicked(null);
             setForm(null);
           }}
@@ -249,6 +268,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
           onEgress={set("egress")}
           secretFiles={form.secretFiles}
           onSecretFiles={set("secretFiles")}
+          credentialFileMissing={credentialFileMissing}
         />
       )}
       <ToggleRow

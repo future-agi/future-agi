@@ -20,8 +20,10 @@ import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
 import { TextLink } from "./connectBits";
 import {
   clearConnectDraft,
+  credentialFileRefs,
   credentialsOf,
   draftHasProgress,
+  preflightMissingFileNames,
   preflightMissingNames,
   preflightRejectedNames,
   preflightRequiredNames,
@@ -92,6 +94,7 @@ export default function UploadConnectFlow({
   const [preflightFeedback, setPreflightFeedback] = useState({
     key: "",
     missing: [],
+    missingFiles: [],
     rejected: [],
   });
   const [scanFailed, setScanFailed] = useState(null);
@@ -214,6 +217,7 @@ export default function UploadConnectFlow({
     setPreflightFeedback({
       key: selection,
       missing: preflightMissingNames(check.result),
+      missingFiles: preflightMissingFileNames(check.result),
       rejected: preflightRejectedNames(check.result),
     });
   }, [check.result, selection]);
@@ -232,6 +236,14 @@ export default function UploadConnectFlow({
       ...preflightMissingNames(check.result),
     ]),
   ];
+  const missingFileNames = [
+    ...new Set([
+      ...(preflightFeedback.key === selection
+        ? preflightFeedback.missingFiles
+        : []),
+      ...preflightMissingFileNames(check.result),
+    ]),
+  ];
   const rejectedEnvNames = [
     ...new Set([
       ...(preflightFeedback.key === selection
@@ -242,11 +254,14 @@ export default function UploadConnectFlow({
   ];
   const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
   const credentials = credentialsOf(held, selection);
+  const credentialFileMissing =
+    missingFileNames.length > 0 && credentials.secretFiles.length === 0;
   const checkedInputs = JSON.stringify([
     selection,
     name,
     credentials.values,
     credentials.extra,
+    credentials.secretFiles,
   ]);
   const resetCheck = check.reset;
   useEffect(() => {
@@ -266,6 +281,9 @@ export default function UploadConnectFlow({
     archive_artifact_id: folder?.sourceId,
     displayName: name.trim(),
     envValues: shownEnvValues(credentials, allEnvNames),
+    ...(credentials.secretFiles.length
+      ? { secretFiles: credentials.secretFiles }
+      : {}),
   });
 
   const toDetails = () => {
@@ -295,12 +313,14 @@ export default function UploadConnectFlow({
     if (connecting.current) return;
     connecting.current = true;
     setProjectConflict(null);
+    const files = credentialFileRefs(credentials.secretFiles);
     connect.mutate(
       {
         ...source,
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, allEnvNames),
+        ...(files.length ? { files } : {}),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
@@ -471,6 +491,16 @@ export default function UploadConnectFlow({
           onExtra={(extra) =>
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
           }
+          secretFiles={credentials.secretFiles}
+          onSecretFiles={(next) =>
+            setHeld((prev) => {
+              const current = credentialsOf(prev, selection);
+              const nextFiles =
+                typeof next === "function" ? next(current.secretFiles) : next;
+              return { ...current, secretFiles: nextFiles };
+            })
+          }
+          credentialFileMissing={credentialFileMissing}
         />
         <ConnectTracingProjectLine
           agentName={name}
