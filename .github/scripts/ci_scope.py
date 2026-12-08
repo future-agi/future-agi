@@ -505,7 +505,7 @@ def carry_source(previous, base, head, digest, metrics):
     if any(receipt.get(key) != value for key, value in expected.items()):
         return None
     # A run that skipped the Metrics legs cannot excuse a run that needs them.
-    # Today a pull request runs both or neither; #7543 lets it skip Metrics.
+    # A pull request with no Metrics input skips them (METRICS_INPUTS).
     if metrics and receipt.get("metrics") is not True:
         return None
     parents = git("show", "-s", "--format=%P", head).decode().split()

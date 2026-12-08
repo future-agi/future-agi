@@ -509,7 +509,7 @@ def log(scope, timings, receipts, context, *, api=gh_api, ancestor=is_ancestor, 
 
 # --- Replay on past pull request runs --------------------------------------
 
-ROLLUP_PREFIX = "chore/devflow-train-"
+ROLLUP_PREFIX = ci_scope.ROLLUP_PREFIX
 # A run with shards takes 15 minutes or more; a draft's or a backend-free
 # run's ends in under 10 (the heavy jobs skip).
 SHARD_RUN_SECONDS = 600
