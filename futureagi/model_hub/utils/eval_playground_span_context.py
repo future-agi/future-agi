@@ -3,8 +3,15 @@
 import json
 
 
-def build_span_context(span) -> dict:
+def build_span_context(span, *, consumer: str | None = None) -> dict:
     """Build a span_context dict from an ObservationSpan row.
+
+    A span whose full input or output could not be read (a compacted
+    trajectory side that is lost, corrupt or under the kill switch) keeps
+    its ``content_unavailable`` list in the result, so the preview it holds
+    is never mistaken for content. With ``consumer`` (an eval, an LLM) such
+    a span is refused instead: ``TrajectoryContentUnavailable`` names the
+    consumer. Inline and fully hydrated spans are unchanged.
 
     For voice spans (observation_type == 'conversation' or Vapi-style
     span_attributes present), promotes the most useful nested fields
@@ -21,6 +28,16 @@ def build_span_context(span) -> dict:
     instead of the deeply-nested real locations
     (`{{span.span_attributes.provider_transcript}}` etc.).
     """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+        require_full_content,
+        unavailable_sides,
+    )
+
+    if consumer is not None:
+        require_full_content(span, consumer=consumer)
+    unavailable = unavailable_sides(span)
+
     base = {
         "id": span.id,
         "trace_id": str(span.trace_id) if getattr(span, "trace_id", None) else None,
@@ -44,6 +61,8 @@ def build_span_context(span) -> dict:
         "metadata": span.metadata or {},
         "tags": span.tags or [],
     }
+    if unavailable:
+        base[CONTENT_UNAVAILABLE_KEY] = unavailable
 
     sa = span.span_attributes or {}
     is_voice = (

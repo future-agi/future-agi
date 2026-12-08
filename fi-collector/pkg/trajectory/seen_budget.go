@@ -232,6 +232,7 @@ func (s *SeenStore) writeShared(ctx context.Context, capBytes int64, epoch strin
 			c := cs[i]
 			fs[j] = budgetField{key: seenKey(c.item.ProjectID, epoch, c.item.ScopeID, gens[i], s.genLen(c.item.ScopeID)), field: c.item.ItemHash, value: winners[i], expiry: seenExpireAt(gens[i], s.genLen(c.item.ScopeID))}
 		}
+		s.redisOps.Add(1)
 		if err := s.writeChunk(ctx, capBytes, fs); err != nil {
 			s.redisErr.Add(1)
 			s.logRateLimited("write", slog.LevelWarn, "trajectory_seen_redis_error", "op", "reserve_and_commit", "err", err)

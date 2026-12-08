@@ -54,6 +54,10 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -315,6 +319,11 @@ def resolve_shared_issue_trace(request, token, trace_id):
         detail = _in_link_workspace(
             link, _resolve_shared_issue_trace, request, link, trace_id
         )
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The trace exists; its content cannot be read right now. The global
+        # handler answers 503 (Retry-After when retrying can help), as for
+        # _resolve_resource, never the 404 "not found".
+        raise
     except Exception:
         logger.exception(
             "shared_issue_trace_failed", link_id=str(link.id), trace_id=trace_id
@@ -367,6 +376,9 @@ class SharedIssueSidebarView(APIView):
 
         try:
             data = _in_link_workspace(link, _build)
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A 503 from the global handler, as for the issue's trace.
+            raise
         except Exception:
             logger.exception("shared_issue_sidebar_failed", link_id=str(link.id))
             data = None
@@ -546,6 +558,11 @@ def _resolve_resource(link):
         # Extend for other resource types as needed
         return None
 
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The resource exists; its trace content cannot be read right now.
+        # The global handler answers 503 (with Retry-After when retrying can
+        # help), never the 404 "no longer exists".
+        raise
     except Exception:
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
         return None
@@ -779,7 +796,7 @@ def _shared_trace_header(trace_id, project_id, roots):
         }
     root = roots[0]["observation_span"] if roots else {}
     start_time = root.get("start_time")
-    return {
+    header = {
         "id": trace_id,
         "name": root.get("name"),
         "project_id": project_id,
@@ -789,6 +806,11 @@ def _shared_trace_header(trace_id, project_id, roots):
         "tags": root.get("tags") or [],
         "created_at": str(start_time) if start_time else None,
     }
+    # The header copies the root's input/output: a side that is only the
+    # stored preview stays marked here as it is on the root span.
+    if root_unavailable := root.get("content_unavailable"):
+        header["content_unavailable"] = list(root_unavailable)
+    return header
 
 
 def _get_shared_dashboard(resource_id, organization, workspace):

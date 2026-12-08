@@ -159,6 +159,13 @@ type Config struct {
 	// SeenRedisMaxMB optionally caps shared seen-store reservations in MiB.
 	// Zero uses only the fraction of Redis maxmemory, which must be configured.
 	SeenRedisMaxMB int `yaml:"seen_redis_max_mb"`
+	// GateCluster names the ClickHouse cluster on whose every replica the
+	// gate requires the spans pointer columns exactly (GateConfig.Cluster).
+	// Set it to the backend's FI_TRAJECTORY_READ_PROBE_CLUSTER, so the gate
+	// opens only where every reader would hydrate pointer rows. Empty (the
+	// default) checks the writer's endpoint only. FI_TRAJECTORY_GATE_CLUSTER
+	// replaces it. It only adds checks, so it is not an enable setting.
+	GateCluster string `yaml:"gate_cluster"`
 	// SeenRedisStopPercent stops the seen store's own shared writes while
 	// Redis used_memory (the whole instance) is above this percent of
 	// maxmemory; new items are then not shared across pods (entries shared
@@ -207,6 +214,7 @@ func (c Config) Normalize() Config {
 	if c.SeenRedis == "" {
 		c.SeenRedis = SeenRedisOn
 	}
+	c.GateCluster = strings.TrimSpace(c.GateCluster)
 	projects := make(map[string]struct{}, len(c.CanaryProjectList)+len(c.CanaryProjects))
 	for p := range c.CanaryProjects {
 		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
@@ -448,6 +456,9 @@ func ConfigFromEnv(base Config, getenv func(string) string) (Config, error) {
 			return cfg, fmt.Errorf("FI_TRAJECTORY_SEEN_REDIS_MAX_MB must be a non-negative integer")
 		}
 		cfg.SeenRedisMaxMB = n
+	}
+	if v := strings.TrimSpace(getenv("FI_TRAJECTORY_GATE_CLUSTER")); v != "" {
+		cfg.GateCluster = v
 	}
 	if v := strings.TrimSpace(getenv("FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT")); v != "" {
 		n, err := strconv.Atoi(v)

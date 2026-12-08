@@ -3,9 +3,17 @@
 Called AFTER candidate timing and the unchanged independent trace ID oracle.
 No application builder, hydration/merge helper, candidate root keys, native
 engine, transport, cache or settings override is imported here.
+
+A deduplicated (payload_encoding='items_v1') root stores a short preview in
+input/output and four promoted-content sentinels in attributes_extra; its
+content lives in trajectory_items. The reference rebuilds that content
+itself (gaps + items in slot order, checksum-verified) and compares the
+logical row. Content it cannot rebuild, and requested attributes it cannot
+read exactly on a compacted span, make the page UNVERIFIED, never a match.
 """
 from datetime import datetime, timezone
 from decimal import Decimal
+import hashlib
 import json
 import math
 from uuid import UUID
@@ -99,6 +107,39 @@ FROM traces FINAL
 PREWHERE project_id=%(ref_project_id)s AND id IN %(ref_ids)s
 WHERE is_deleted=0
 """
+# The 040 trajectory pointer columns. Named only after this probe proves they
+# all exist, so a database without the trajectory store reads as before.
+TRAJECTORY_COLUMNS = ('payload_encoding', 'payload_envelope', 'input_item_hashes',
+                      'output_item_hashes', 'tool_def_hashes', 'item_scope_id')
+TRAJECTORY_COLUMNS_SQL = ("""
+SELECT """ + ' AND '.join(f"hasColumnInTable(currentDatabase(), 'spans', '{column}')"
+                          for column in TRAJECTORY_COLUMNS) + """ AS trajectory_columns
+FROM spans
+PREWHERE project_id=%(ref_project_id)s AND trace_id IN %(ref_ids)s
+LIMIT 1
+""")
+SENTINEL_INPUT_KEY, SENTINEL_INPUT_JSON = '__fi_promoted_input_key', '__fi_promoted_input_json'
+SENTINEL_OUTPUT_KEY, SENTINEL_OUTPUT_JSON = '__fi_promoted_output_key', '__fi_promoted_output_json'
+SENTINEL_KEYS = (SENTINEL_INPUT_KEY, SENTINEL_INPUT_JSON, SENTINEL_OUTPUT_KEY, SENTINEL_OUTPUT_JSON)
+COMPACTED_SQL = f"""
+SELECT toString(project_id) AS project_id, trace_id, id, observation_type, service_name,
+    toStartOfHour(start_time) AS start_hour, _version, payload_envelope,
+    input_item_hashes, output_item_hashes, tool_def_hashes, item_scope_id,
+    JSONExtractString(attributes_extra, '{SENTINEL_INPUT_KEY}') AS promoted_input_key,
+    JSONExtractString(attributes_extra, '{SENTINEL_OUTPUT_KEY}') AS promoted_output_key
+FROM spans FINAL
+PREWHERE project_id=%(ref_project_id)s AND trace_id IN %(ref_ids)s
+  AND {COORDINATE_PREDICATE}
+WHERE is_deleted=0 AND payload_encoding='items_v1'
+"""
+ITEMS_SQL = """
+SELECT scope_id, item_hash, argMax(content, persisted_at) AS content
+FROM trajectory_items
+PREWHERE project_id=%(ref_project_id)s AND scope_id IN %(ref_item_scopes)s
+  AND (scope_id, item_hash) IN %(ref_item_pairs)s
+GROUP BY scope_id, item_hash
+"""
+PROJECT_SCOPE, PROJECT_HASH_PREFIX = '__project__', 'p:'
 
 
 def duplicate_version_sql():
@@ -149,6 +190,149 @@ def discover_coordinates(reader, params):
             or {key[4] for key in coordinates} != set(params['ref_ids'])):
         raise replay.ReplayError('FULLROW_COORDINATE_DISCOVERY_INCOMPLETE_OR_DUPLICATE')
     return tuple(coordinates)
+
+
+def _utc_hour(value):
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    if not isinstance(value, datetime):
+        raise replay.ReplayError('FULLROW_COMPACTED_KEY_INVALID')
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _span_key(trace, span, kind, service, hour, version):
+    return (str(trace), str(span), str(kind), str(service), _utc_hour(hour), str(version))
+
+
+def _hash(value):
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode('ascii', errors='ignore')
+    return str(value).rstrip('\x00')
+
+
+def _side_refs(shape, hashes, tools, scope):
+    """(scope, hash) of every slot of one envelope side, in slot order."""
+    gaps, slots = (shape.get('g'), shape.get('r')) if isinstance(shape, dict) else (None, None)
+    if (not isinstance(gaps, list) or not isinstance(slots, str) or len(gaps) != len(slots) + 1
+            or not all(isinstance(g, str) for g in gaps)):
+        raise replay.ReplayError('FULLROW_COMPACTED_CONTENT_UNAVAILABLE')
+    hashes, tools = [_hash(h) for h in hashes or ()], [_hash(h) for h in tools or ()]
+    if slots.count('m') != len(hashes) or slots.count('t') != len(tools):
+        raise replay.ReplayError('FULLROW_COMPACTED_CONTENT_UNAVAILABLE')
+    refs, messages, definitions = [], iter(hashes), iter(tools)
+    for slot in slots:
+        if slot == 'm':
+            ref = next(messages)
+        elif slot == 't':
+            ref = next(definitions)
+        elif slot == 's' and isinstance(shape.get('sh'), str) and shape['sh']:
+            ref = shape['sh']
+        else:
+            raise replay.ReplayError('FULLROW_COMPACTED_CONTENT_UNAVAILABLE')
+        refs.append((PROJECT_SCOPE, ref[len(PROJECT_HASH_PREFIX):])
+                    if ref.startswith(PROJECT_HASH_PREFIX) else (scope, ref))
+    return refs
+
+
+def _compacted_sides(row):
+    """{column: (shape, slot refs)} for each side the envelope compacted."""
+    try:
+        envelope = json.loads(row['payload_envelope'])
+    except (TypeError, ValueError):
+        envelope = None
+    if not isinstance(envelope, dict) or envelope.get('v') != 2:
+        raise replay.ReplayError('FULLROW_COMPACTED_CONTENT_UNAVAILABLE')
+    scope = str(row.get('item_scope_id') or '')
+    sides = {}
+    for side, column, hashes, tools in (
+            ('in', 'input', row.get('input_item_hashes'), row.get('tool_def_hashes')),
+            ('out', 'output', row.get('output_item_hashes'), None)):
+        shape = envelope.get(side)
+        if shape is not None:
+            sides[column] = (shape, _side_refs(shape, hashes, tools, scope))
+    return sides
+
+
+def _rebuild(shape, refs, items):
+    parts = [shape['g'][0]]
+    for ref, gap in zip(refs, shape['g'][1:]):
+        if ref not in items:
+            raise replay.ReplayError('FULLROW_COMPACTED_CONTENT_UNAVAILABLE')
+        parts += [items[ref], gap]
+    text = ''.join(parts)
+    if hashlib.sha256(text.encode('utf-8')).digest()[:16].hex() != shape.get('x'):
+        raise replay.ReplayError('FULLROW_COMPACTED_CONTENT_UNAVAILABLE')
+    return text
+
+
+def _restore_promoted(attributes_extra, content):
+    """The root's attributes_extra as an inline row holds it: the four
+    sentinels removed and each promoted attribute set from its full side."""
+    try:
+        attributes = json.loads(attributes_extra) if isinstance(attributes_extra, str) else attributes_extra
+    except ValueError:
+        return attributes_extra
+    if not isinstance(attributes, dict) or not any(k in attributes for k in SENTINEL_KEYS):
+        return attributes_extra
+    attributes = dict(attributes)
+    for key_name, json_name, column in ((SENTINEL_INPUT_KEY, SENTINEL_INPUT_JSON, 'input'),
+                                        (SENTINEL_OUTPUT_KEY, SENTINEL_OUTPUT_JSON, 'output')):
+        key, as_json = attributes.pop(key_name, None), attributes.pop(json_name, False) is True
+        if isinstance(key, str) and key and key not in attributes:
+            text = content[column]
+            if as_json:
+                try:
+                    text = json.loads(text)
+                except (TypeError, ValueError):
+                    pass
+            attributes[key] = text
+    return json.dumps(attributes, ensure_ascii=False, separators=(',', ':'))
+
+
+def logical_roots(read, params, roots, keys):
+    """Replace each items_v1 root's preview with its rebuilt content, in place.
+
+    Returns how many roots were rebuilt, or None when the database has no
+    trajectory columns (every row is inline). Raises ReplayError (UNVERIFIED)
+    when content cannot be rebuilt or a requested attribute cannot be read
+    exactly on a compacted span of the page's traces."""
+    probe = read(TRAJECTORY_COLUMNS_SQL)
+    if not probe or not probe[0].get('trajectory_columns'):
+        return None
+    compacted = read(COMPACTED_SQL)
+    promoted = {row.get(name) for row in compacted
+                for name in ('promoted_input_key', 'promoted_output_key')} - {None, ''}
+    if set(keys) & (promoted | set(SENTINEL_KEYS)):
+        # The attribute read takes attributes_extra as stored; on a compacted
+        # span a promoted key is absent there and a sentinel is not content.
+        raise replay.ReplayError('FULLROW_COMPACTED_ATTRIBUTE_UNVERIFIED')
+    by_key = {_span_key(r['trace_id'], r['id'], r['observation_type'], r['service_name'],
+                        r['start_hour'], r['_version']): r for r in compacted}
+    plans = []
+    for root in roots:
+        row = by_key.get(_span_key(root['trace_id'], root['root_span_id'],
+                                   root['_root_observation_type'], root['_root_service_name'],
+                                   root['_root_start_hour'], root['_root_version']))
+        if row is not None:
+            plans.append((root, _compacted_sides(row)))
+    pairs = tuple(dict.fromkeys(ref for _, sides in plans for _, refs in sides.values() for ref in refs))
+    items = {}
+    if pairs:
+        params['ref_item_scopes'] = tuple(sorted({scope for scope, _ in pairs}))
+        # A one-pair tuple renders as a single tuple, not a set of tuples.
+        params['ref_item_pairs'] = pairs if len(pairs) > 1 else pairs * 2
+        for item in read(ITEMS_SQL):
+            ref = (str(item['scope_id']), _hash(item['item_hash']))
+            if ref not in pairs or ref in items or item.get('content') is None:
+                raise replay.ReplayError('FULLROW_COMPACTED_ITEMS_INVALID')
+            items[ref] = str(item['content'])
+    for root, sides in plans:
+        content = {column: root[column] for column in ('input', 'output')}
+        for column, (shape, refs) in sides.items():
+            content[column] = _rebuild(shape, refs, items)
+        root.update(content)
+        root['attributes_extra'] = _restore_promoted(root['attributes_extra'], content)
+    return len(plans)
 
 
 def normalized(value):
@@ -262,6 +446,9 @@ def verify_trace_page(reader, case, scope, payload, expected_ids, *, id_order_st
             if str(row['project_id']) != project or trace not in expected_ids or trace in tag_map:
                 raise replay.ReplayError('FULLROW_TAG_SCOPE_OR_DUPLICATE')
             tag_map[trace] = row['tags'] or '[]'
+        rebuilt = logical_roots(read, params, roots, keys)
+        evidence.update(trajectory_columns_present=rebuilt is not None,
+                        compacted_roots_rebuilt=rebuilt or 0)
         for row in roots:
             row['trace_tags'] = tag_map.get(row['trace_id'], '[]')
             if set(row) != set(ROOT_FIELDS):

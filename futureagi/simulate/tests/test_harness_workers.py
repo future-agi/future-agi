@@ -4512,6 +4512,102 @@ def test_each_worker_s_model_and_tokens_on_a_sealed_call_come_from_the_framework
     assert sum(one.get("tokens") or 0 for one in timeline["workers"]) == 900 + 345
 
 
+def test_a_tool_call_whose_input_could_not_be_read_keeps_the_marker_and_names_the_side():
+    """A compacted span whose input only its stored preview could be read of: the record keeps a fixed marker, never
+    the preview, and the tool call names the side, so comparing trials never reads the marker as the call's input."""
+    from dataclasses import replace
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_INLINE,
+        CONTENT_MISSING,
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    preview = "refund order A1 for 50, only the stored preview"
+    exported = [
+        _exported(
+            "r1", None, "agent", "Refund worker", {"graph.node.id": "Refund worker"}
+        ),
+        replace(
+            _exported("r2", "r1", "tool", "issue_refund", {}),
+            input=preview,
+            output='{"refund": "RF-7"}',
+            content_state=(CONTENT_MISSING, CONTENT_INLINE),
+        ),
+        replace(
+            _exported("r3", "r1", "tool", "send_reply", {}), input='{"text": "done"}'
+        ),
+    ]
+
+    events = worker_timeline(
+        [harness_workers._span_dict(one) for one in exported], DECLARED, run_key=RUN
+    )["events"]
+
+    calls = {one["tool"]: one for one in events if one["type"] == "tool_call"}
+    assert calls["issue_refund"]["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert calls["issue_refund"]["content_unavailable"] == ["input"]
+    assert calls["issue_refund"]["output"] == {"refund": "RF-7"}
+    assert calls["send_reply"]["input"] == {"text": "done"}
+    assert "content_unavailable" not in calls["send_reply"]
+    assert preview not in json.dumps(events, default=str)
+
+
+def test_a_sealed_row_matched_by_span_id_fills_in_the_sides_the_span_could_not_read():
+    """A sealed row recorded the call's input and output in full: where it names a span whose sides could only be
+    read as their stored previews, the call shows the row's input and output, and no side is flagged unreadable."""
+    from dataclasses import replace
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_MISSING,
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    preview = "refund order A1 for 50, only the stored preview"
+    exported = [
+        _exported(
+            "r1", None, "agent", "Refund worker", {"graph.node.id": "Refund worker"}
+        ),
+        replace(
+            _exported("r2", "r1", "tool", "issue_refund", {}),
+            input=preview,
+            output=preview,
+            content_state=(CONTENT_MISSING, CONTENT_MISSING),
+        ),
+    ]
+
+    def spans():
+        return [harness_workers._span_dict(one) for one in exported]
+
+    row = {
+        "name": "issue_refund",
+        "arguments": {"order": "A1", "amount": 50},
+        "result": {"refund": "RF-7"},
+        "ok": True,
+        "at": 1_763_000_000.0,
+        "worker_id": "refund",
+        "span_id": "r2",
+    }
+
+    timeline = worker_timeline(spans(), DECLARED, run_key=RUN, traced_calls=[row])
+
+    (call,) = [one for one in timeline["events"] if one["type"] == "tool_call"]
+    assert call["span_id"] == "r2"
+    assert call["row"] == 0
+    assert call["input"] == {"order": "A1", "amount": 50}
+    assert call["output"] == {"refund": "RF-7"}
+    assert "content_unavailable" not in call
+
+    # A row that kept no input leaves the input flagged; its output still fills in.
+    kept_no_input = {**row, "arguments": None}
+    timeline = worker_timeline(
+        spans(), DECLARED, run_key=RUN, traced_calls=[kept_no_input]
+    )
+    (call,) = [one for one in timeline["events"] if one["type"] == "tool_call"]
+    assert call["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert call["content_unavailable"] == ["input"]
+    assert call["output"] == {"refund": "RF-7"}
+
+
 def test_a_worker_is_matched_by_its_id_before_any_name_and_an_ambiguous_name_is_undeclared():
     declared = [
         {"id": "billing", "name": "Support"},

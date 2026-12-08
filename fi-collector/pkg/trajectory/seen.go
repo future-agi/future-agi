@@ -350,12 +350,16 @@ type SeenOptions struct {
 // subset refused because Redis used_memory was above the instance stop
 // (SeenOptions.RedisStopFraction): while it grows, dedup is in pass-through.
 type SeenStats struct {
-	RedisErrors       uint64
-	BudgetSkips       uint64
-	InstanceMemStops  uint64
-	MemProbeErrors    uint64
-	EpochUnavailable  uint64
-	InvalidCommitters uint64
+	// RedisOps counts the store's Redis round trips that can fail open
+	// (epoch reads, per-scope lookups, commits, forgets, contract writes):
+	// the denominator of RedisErrors.
+	RedisOps          uint64 `json:"redis_ops"`
+	RedisErrors       uint64 `json:"redis_errors"`
+	BudgetSkips       uint64 `json:"budget_skips"`
+	InstanceMemStops  uint64 `json:"instance_mem_stops"`
+	MemProbeErrors    uint64 `json:"mem_probe_errors"`
+	EpochUnavailable  uint64 `json:"epoch_unavailable"`
+	InvalidCommitters uint64 `json:"invalid_committers"`
 }
 
 type lruEntry struct {
@@ -427,6 +431,7 @@ type SeenStore struct {
 	logMu   sync.Mutex
 	lastLog map[string]time.Time
 
+	redisOps    atomic.Uint64
 	redisErr    atomic.Uint64
 	budgetSkips atomic.Uint64
 	memStops    atomic.Uint64
@@ -695,6 +700,7 @@ func (s *SeenStore) epochState(ctx context.Context) (epoch string, ok bool) {
 	}
 	client := s.probeClient(rctx)
 	defer client.Close()
+	s.redisOps.Add(1)
 	pipe := client.Pipeline()
 	// Only an entirely new epoch AND accounting namespace may bootstrap
 	// empty reservations. Losing accounting alone must never mint headroom.
@@ -857,6 +863,7 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 		}
 	}
 	_, pipeErr := pipe.Exec(rctx)
+	s.redisOps.Add(uint64(len(order)))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -933,6 +940,28 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 				s.mergeLocked(items[i].Key(), newestGen, newestVal, epoch, true)
 			}
 		}
+	}
+	return res
+}
+
+// CheckWithinRequest classifies items without a seen store: the first
+// occurrence of each item is New and a repeat within items is a Duplicate.
+// CommitItems carries committer.
+func CheckWithinRequest(items []Item, committer string) SeenCheck {
+	c := strings.TrimSpace(committer)
+	if c == "" || strings.Contains(c, "|") {
+		c = SeenAnyCommitter
+	}
+	res := SeenCheck{Decisions: make([]SeenDecision, len(items)), committer: c}
+	seen := make(map[ItemKey]struct{}, len(items))
+	for i, it := range items {
+		k := it.Key()
+		if _, dup := seen[k]; dup {
+			res.Decisions[i] = SeenDecision{Item: it, Class: SeenDuplicate}
+			continue
+		}
+		seen[k] = struct{}{}
+		res.Decisions[i] = SeenDecision{Item: it, Class: SeenNew, Write: true}
 	}
 	return res
 }
@@ -1177,6 +1206,7 @@ func (s *SeenStore) RedisErrors() uint64 { return s.redisErr.Load() }
 // Stats returns cumulative counters for health reporting. Run logs them.
 func (s *SeenStore) Stats() SeenStats {
 	return SeenStats{
+		RedisOps:          s.redisOps.Load(),
 		RedisErrors:       s.redisErr.Load(),
 		BudgetSkips:       s.budgetSkips.Load(),
 		InstanceMemStops:  s.memStops.Load(),
@@ -1308,6 +1338,7 @@ func (s *SeenStore) Forget(ctx context.Context, items []Item) {
 			pipe.HDel(rctx, seenKey(sk.projectID, epoch, sk.scopeID, g-back, s.genLen(sk.scopeID)), groups[sk]...)
 		}
 	}
+	s.redisOps.Add(1)
 	if _, err := pipe.Exec(rctx); err != nil {
 		s.redisErr.Add(1)
 		s.logRateLimited("forget", slog.LevelWarn, "trajectory_seen_redis_error", "op", "forget", "err", err.Error())
@@ -1484,6 +1515,7 @@ func (s *SeenStore) run(ctx context.Context, interval time.Duration) {
 	}
 	_ = s.StartupCheck(ctx)
 	write := func() {
+		s.redisOps.Add(1)
 		if err := s.WriteContract(ctx); err != nil && ctx.Err() == nil {
 			s.redisErr.Add(1)
 			s.logRateLimited("contract", slog.LevelWarn, "trajectory_seen_redis_error", "op", "contract", "err", err.Error())

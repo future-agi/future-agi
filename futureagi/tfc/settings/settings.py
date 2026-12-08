@@ -2030,10 +2030,20 @@ CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger
 #   unset / ""  auto: READY once all six 040 spans columns and the table exist;
 #   true        same probe; refused (logged, NOT_READY) while columns are absent;
 #               READY (uncached) when no probe can run at all;
-#   false       NOT_READY only while trajectory_items is known to be empty; once
-#               items exist it is ignored (logged), so previews are never served.
-# When system.columns/system.tables cannot be read, a second-chance probe
-# (hasColumnInTable on spans) decides without latching.
+#   false       NOT_READY only while trajectory_items is known to be empty
+#               (re-probed every second); once items exist it is ignored
+#               (logged). It is not a rollback switch: it never turns a
+#               store with items back into flag-off reads.
+# Whatever the flag, pointer columns that are not exactly 040 (missing,
+# declared otherwise, or lagging on a replica) while trajectory_items holds
+# rows (or may hold them: a count that cannot be read) make reads answer 503
+# (trajectory_schema_partial_with_items, answered again for 1 s with no new
+# probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
+# lift that 503; fix the schema. On a complete schema, the kill switch stops
+# reading items. When system.columns/system.tables cannot be read, a
+# second-chance probe (hasColumnInTable on spans) decides without latching;
+# there any pointer column means trajectory_items exists, so a partial set
+# answers the same 503.
 FI_TRAJECTORY_STORE_READ_ENABLED = {
     "1": True,
     "true": True,
@@ -2050,11 +2060,39 @@ FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
     "FI_TRAJECTORY_HYDRATION_KILL", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 # Optional: the cluster whose every replica must have the 040 columns before
-# the read state latches READY (probed with clusterAllReplicas).
+# the read state latches READY (probed with clusterAllReplicas). The collector
+# gate key is set by manage.py trajectory_store_gate --open, which refuses
+# unless the 040 schema is complete (on every replica of --cluster, default
+# this setting, when one is set), the read flag is not false, the kill switch is off, enough
+# collectors wrote the reuse contract key recently and no legacy seen-store
+# key exists.
 FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
     "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
 ).strip()
 
+# Hourly trajectory store canary report (trajectory_canary_report; schedule
+# trajectory-canary-report). Empty (the default) turns the scheduled report
+# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
+#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
+#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
+#       collectors' admin listener; each host resolves to every pod (a
+#       headless Service), whose /healthz trajectory section is read.
+#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
+#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
+#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
+#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
+#       fewer alerts. Empty or 0: not checked.
+FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
+FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
+).strip()
+FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
+    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
+).strip()
+_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
+FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
+    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
+)
 # Cluster the trajectory reference audit (manage.py trajectory_audit) reads
 # every replica through. Empty means discover it from system.clusters (the
 # single-shard cluster whose replica count matches system.replicas); the audit
