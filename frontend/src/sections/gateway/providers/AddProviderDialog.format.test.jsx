@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 import AddProviderDialog from "./AddProviderDialog";
+import { DEEPGRAM_API_FORMAT } from "./utils";
 
 const { updateMutate, fetchMutate } = vi.hoisted(() => ({
   updateMutate: vi.fn(),
@@ -71,6 +72,7 @@ describe("provider format transitions", () => {
     ["Google (Gemini)", "google", "google"],
     ["Azure OpenAI", "azure", "azure"],
     ["OpenAI", "openai", "openai"],
+    ["Deepgram", "deepgram", DEEPGRAM_API_FORMAT],
   ])(
     "selects, discovers and saves the native adapter for %s",
     async (label, name, format) => {
@@ -128,6 +130,50 @@ describe("provider format transitions", () => {
       );
     },
   );
+
+  it("prefills Deepgram's host-root base URL and omits the OpenAI path prefix", async () => {
+    renderDialog();
+    await pickProvider("Deepgram");
+
+    expect(screen.getByLabelText(/^Base URL/)).toHaveValue(
+      "https://api.deepgram.com",
+    );
+    expect(screen.queryByLabelText("API Path Prefix")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-provider-key" },
+    });
+    await waitFor(() =>
+      expect(fetchMutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          baseUrl: "https://api.deepgram.com",
+          apiFormat: DEEPGRAM_API_FORMAT,
+        }),
+        expect.any(Object),
+      ),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Select All" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add Provider" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+    expect(updateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "deepgram",
+        config: {
+          base_url: "https://api.deepgram.com",
+          api_format: DEEPGRAM_API_FORMAT,
+          api_key: "synthetic-provider-key",
+          models: ["synthetic-model"],
+        },
+      }),
+      expect.any(Object),
+    );
+  });
 
   it("retains a supported format on Custom and permits explicit selection", async () => {
     renderDialog();
