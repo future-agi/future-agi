@@ -335,6 +335,56 @@ func TestParseMetadataHeaderDropsServerOwnedVideoKeys(t *testing.T) {
 	}
 }
 
+// The keys that decide which team a request is charged to and what it costs
+// belong to the server: the RBAC plugin's rbac_ family, the access-group alias
+// a request resolved, and the usage the server measures. Neighbouring names
+// stay caller dimensions.
+func TestIsBlockedMetadataKeySpendFamilies(t *testing.T) {
+	blocked := []string{
+		"rbac_team", "rbac_role", "RBAC_TEAM", "Rbac_Role",
+		"model_alias", "MODEL_ALIAS",
+		"audio_seconds", "input_characters", "Audio_Seconds",
+	}
+	for _, k := range blocked {
+		if !isBlockedMetadataKey(k) {
+			t.Errorf("%q is writable by callers but the server owns it", k)
+		}
+	}
+
+	allowed := []string{"rbac", "team", "role", "model", "model_version", "model_aliases", "audio_language", "input_source"}
+	for _, k := range allowed {
+		if isBlockedMetadataKey(k) {
+			t.Errorf("%q is a caller dimension and must not be reserved", k)
+		}
+	}
+}
+
+// A caller cannot set those keys through either metadata channel, and the
+// business dimension sent beside them is still stored as the caller's.
+func TestCallerMetadataDropsServerOwnedSpendKeys(t *testing.T) {
+	const raw = `{"rbac_team":"finance","rbac_role":"admin","model_alias":"discount-gpt-4o","audio_seconds":"0.1","input_characters":"1","workflow":"billing"}`
+	for _, source := range []string{"header", "body"} {
+		t.Run(source, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			var body json.RawMessage
+			if source == "header" {
+				r.Header.Set("x-agentcc-metadata", raw)
+			} else {
+				body = json.RawMessage(raw)
+			}
+			rc := &models.RequestContext{Metadata: map[string]string{}}
+			applyCallerMetadata(rc, r, body)
+
+			if len(rc.Metadata) != 1 || rc.Metadata["workflow"] != "billing" {
+				t.Errorf("Metadata = %v, want only workflow=billing", rc.Metadata)
+			}
+			if len(rc.CustomMetadataKeys) != 1 || rc.CustomMetadataKeys[0] != "workflow" {
+				t.Errorf("CustomMetadataKeys = %v, want [workflow]", rc.CustomMetadataKeys)
+			}
+		})
+	}
+}
+
 // The Anthropic and Gemini endpoints never unmarshal the body into a canonical
 // struct on their native pass-through path, so extras are read from the raw
 // bytes against each dialect's own field set.
