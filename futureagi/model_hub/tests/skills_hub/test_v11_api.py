@@ -965,11 +965,21 @@ def test_push_contract_documents_head_conflict_and_dry_run():
     unprocessable = operation["responses"]["422"]["schema"]["$ref"].removeprefix(
         "#/definitions/"
     )
-    detail = document["definitions"][unprocessable]["properties"]["detail"]
+    detail_ref = document["definitions"][unprocessable]["properties"]["detail"]
+    assert detail_ref == {"$ref": "#/definitions/SkillsHubUnprocessableDetail"}
+    assert "detail" in document["definitions"][unprocessable]["required"]
+    detail = document["definitions"]["SkillsHubUnprocessableDetail"]
     assert detail["x-anyOf"] == [
         {"$ref": "#/definitions/SkillsHubChecksResult"},
         {"type": "object", "additionalProperties": False, "maxProperties": 0},
     ]
+    # The Swagger 2 outer shape is closed and lists exactly the ChecksResult
+    # fields, none required, so both a full result and {} fit it.
+    assert detail["type"] == "object"
+    assert detail["additionalProperties"] is False
+    checks_result = document["definitions"]["SkillsHubChecksResult"]["properties"]
+    assert set(detail["properties"]) == set(checks_result)
+    assert not detail.get("required")
 
 
 def test_domain_error_contract_accepts_structured_conflict_detail():

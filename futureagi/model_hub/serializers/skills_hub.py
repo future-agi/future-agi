@@ -1181,21 +1181,34 @@ class SkillsChecksError(SkillsError):
     detail = ChecksResult()  # type: ignore[assignment]
 
 
-class UnprocessableDetail(s.JSONField):
+class UnprocessableDetail(HubSerializer):
     """Check diagnostics, or an empty object for a refusal without diagnostics.
 
     A push can be refused with checks_failed/warnings_unacknowledged (a full
-    ChecksResult) or with context_quarantined (an empty detail object).
+    ChecksResult) or with an empty detail object (context_quarantined, or a
+    storage pre-check refusal that carries no diagnostics).
+
+    Swagger 2 has no anyOf. The outer object lists the ChecksResult fields, all
+    optional and closed, so it accepts both bodies (as SkillsHubConflictDetail
+    does); x-anyOf keeps the exact alternatives for the generated clients.
+    Runtime validation does not use the optional fields: a non-empty detail must
+    be a complete ChecksResult.
     """
 
     class Meta:
+        ref_name = "SkillsHubUnprocessableDetail"
         swagger_schema_fields = {
-            "type": "object",
+            "additionalProperties": False,
             "x-anyOf": [
                 {"$ref": "#/definitions/SkillsHubChecksResult"},
                 {"type": "object", "additionalProperties": False, "maxProperties": 0},
             ],
         }
+
+    items = Check(many=True, required=False)
+    summary = CheckSummary(required=False)
+    tokens = Tokens(required=False)
+    frontmatter = s.JSONField(required=False, allow_null=True)
 
     def to_internal_value(self, data):
         if not isinstance(data, dict):

@@ -209,6 +209,22 @@ def assert_live_push_contract(response):
     return response.json()
 
 
+def assert_live_unprocessable_outer_shape(response):
+    """The Swagger 2 outer 422 detail object, x-anyOf aside, also fits the body.
+
+    json_schema() validates only the x-anyOf alternatives when they are present,
+    so the closed optional properties are checked here on their own.
+    """
+    definitions = live_push_contract()["definitions"]
+    outer = {
+        key: value
+        for key, value in definitions["SkillsHubUnprocessableDetail"].items()
+        if key != "x-anyOf"
+    }
+    validator = Draft7Validator(json_schema({**outer, "definitions": definitions}))
+    validator.validate(json.loads(response.content)["detail"])
+
+
 def test_push_dry_run_conflict_and_refusal_bodies_match_the_live_contract(
     client, make_skill_files
 ):
@@ -253,6 +269,7 @@ def test_push_dry_run_conflict_and_refusal_bodies_match_the_live_contract(
     checks_failed = post({"files": [], "dry_run": True})
     assert checks_failed.status_code == 422
     assert_live_push_contract(checks_failed)
+    assert_live_unprocessable_outer_shape(checks_failed)
     version = HubSkillVersion.objects.select_related("skill").get(
         pk=labelled["version"]["id"]
     )
@@ -269,6 +286,7 @@ def test_push_dry_run_conflict_and_refusal_bodies_match_the_live_contract(
         assert refused.status_code == 422, refused.data
         assert refused.data["code"] == "context_quarantined"
         assert_live_push_contract(refused)
+        assert_live_unprocessable_outer_shape(refused)
     quarantined_dry = assert_live_push_contract(
         post({"files": make_skill_files(body="A replacement."), "dry_run": True})
     )
@@ -318,6 +336,37 @@ def test_push_outcome_runtime_validation_checks_the_actual_result(
     ):
         with pytest.raises(ValidationError):
             check({"status": True, "result": invalid})
+
+
+def test_unprocessable_runtime_validation_takes_a_full_result_or_empty_only(client):
+    """The declared 422 serializer still checks the actual detail.
+
+    Its optional outer fields only document the Swagger 2 shape: a partial
+    check result, an unknown field or a non-object detail is still rejected.
+    """
+    from model_hub.serializers import skills_hub as s
+
+    failed = client.post(
+        BASE + "publish/", {"files": [], "dry_run": True}, format="json"
+    )
+    assert failed.status_code == 422 and failed.data["code"] == "checks_failed"
+    body = failed.json()
+    full = body["detail"]
+
+    def valid(detail):
+        return s.SkillsUnprocessableError(data={**body, "detail": detail}).is_valid()
+
+    assert valid(full)
+    assert valid({})
+    for invalid in (
+        {"items": []},
+        {k: v for k, v in full.items() if k != "summary"},
+        {**full, "undocumented": True},
+        [],
+        "Checks failed.",
+        None,
+    ):
+        assert not valid(invalid), invalid
 
 
 def test_generated_error_union_validates_structured_details_without_broad_fallback():
