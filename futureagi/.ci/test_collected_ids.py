@@ -3127,10 +3127,11 @@ class ImpactRecorderTest(unittest.TestCase):
 
     def test_a_hook_error_never_raises_and_is_reported_once(self):
         recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        recorder.active = True
+        recorder.disable = None
         recorder._started(None, 0)
         recorder._audit("open", ())
         self.assertEqual(recorder.faults, 2)
-        recorder.active = True
         recorder.tool = recorder.TOOL_IDS[0]
         stderr = io.StringIO()
         with (
