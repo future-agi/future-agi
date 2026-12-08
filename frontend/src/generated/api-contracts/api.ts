@@ -710,6 +710,11 @@ import type {
   HarnessCapabilityRecheckResponseApi,
   HarnessCapabilitySelectionApi,
   HarnessCapabilitySelectionReportApi,
+  HarnessCatalogueAddLinkRequestApi,
+  HarnessCatalogueAddLinkResponseApi,
+  HarnessCatalogueInterestRequestApi,
+  HarnessCatalogueInterestResponseApi,
+  HarnessCatalogueListResponseApi,
   HarnessCertifiedPairingPageApi,
   HarnessChooseSplitApi,
   HarnessCompareRunsApi,
@@ -762,6 +767,11 @@ import type {
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
+  HarnessImageWorldInspectRequestApi,
+  HarnessImageWorldListResponseApi,
+  HarnessImageWorldPublishRequestApi,
+  HarnessImageWorldResponseApi,
+  HarnessImageWorldReviewRequestApi,
   HarnessIngressRequestApi,
   HarnessIngressResponseApi,
   HarnessJobActionApi,
@@ -1536,6 +1546,7 @@ import type {
   SimulateApiHarnessJobsScenariosParams,
   SimulateApiHarnessJobsSecretFileUploadBody,
   SimulateApiHarnessJobsSourceUploadBody,
+  SimulateApiHarnessReleasesCatalogueParams,
   SimulateApiLivekitWebhookCreateBody,
   SimulateApiPersonasFieldOptions200,
   SimulateApiPersonasFieldOptionsParams,
@@ -77429,6 +77440,11 @@ export type sdkApiV1NewEvalCreateResponse402 = {
   status: 402;
 };
 
+export type sdkApiV1NewEvalCreateResponse409 = {
+  data: SDKErrorResponseApi;
+  status: 409;
+};
+
 export type sdkApiV1NewEvalCreateResponse429 = {
   data: SDKEvaluationDenialResponseApi;
   status: 429;
@@ -77439,9 +77455,14 @@ export type sdkApiV1NewEvalCreateResponse500 = {
   status: 500;
 };
 
+export type sdkApiV1NewEvalCreateResponse503 = {
+  data: SDKErrorResponseApi;
+  status: 503;
+};
+
 export type sdkApiV1NewEvalCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 429 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 409 | 429 | 500 | 503>;
 };
 
 export type sdkApiV1NewEvalCreateResponseSuccess =
@@ -77451,8 +77472,10 @@ export type sdkApiV1NewEvalCreateResponseSuccess =
 export type sdkApiV1NewEvalCreateResponseError = (
   | sdkApiV1NewEvalCreateResponse400
   | sdkApiV1NewEvalCreateResponse402
+  | sdkApiV1NewEvalCreateResponse409
   | sdkApiV1NewEvalCreateResponse429
   | sdkApiV1NewEvalCreateResponse500
+  | sdkApiV1NewEvalCreateResponse503
   | sdkApiV1NewEvalCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -91292,6 +91315,427 @@ export const simulateApiHarnessHostedAgentsCreate = async (
   );
 };
 
+export type simulateApiHarnessImageWorldsListResponse200 = {
+  data: HarnessImageWorldListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsListResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsListResponseSuccess =
+  simulateApiHarnessImageWorldsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsListResponseError = (
+  | simulateApiHarnessImageWorldsListResponse503
+  | simulateApiHarnessImageWorldsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsListResponse =
+  | simulateApiHarnessImageWorldsListResponseSuccess
+  | simulateApiHarnessImageWorldsListResponseError;
+
+export const getSimulateApiHarnessImageWorldsListUrl = () => {
+  return `/simulate/api/harness-image-worlds/`;
+};
+
+export const simulateApiHarnessImageWorldsList = async (
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsListResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsListResponse>(
+    getSimulateApiHarnessImageWorldsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse201 = {
+  data: HarnessImageWorldResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 409 | 422 | 502 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponseSuccess =
+  simulateApiHarnessImageWorldsInspectResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsInspectResponseError = (
+  | simulateApiHarnessImageWorldsInspectResponse400
+  | simulateApiHarnessImageWorldsInspectResponse403
+  | simulateApiHarnessImageWorldsInspectResponse409
+  | simulateApiHarnessImageWorldsInspectResponse422
+  | simulateApiHarnessImageWorldsInspectResponse502
+  | simulateApiHarnessImageWorldsInspectResponse503
+  | simulateApiHarnessImageWorldsInspectResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse =
+  | simulateApiHarnessImageWorldsInspectResponseSuccess
+  | simulateApiHarnessImageWorldsInspectResponseError;
+
+export const getSimulateApiHarnessImageWorldsInspectUrl = () => {
+  return `/simulate/api/harness-image-worlds/inspect/`;
+};
+
+export const simulateApiHarnessImageWorldsInspect = async (
+  harnessImageWorldInspectRequestApi: HarnessImageWorldInspectRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsInspectResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsInspectResponse>(
+    getSimulateApiHarnessImageWorldsInspectUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldInspectRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsReadResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsReadResponseSuccess =
+  simulateApiHarnessImageWorldsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsReadResponseError = (
+  | simulateApiHarnessImageWorldsReadResponse404
+  | simulateApiHarnessImageWorldsReadResponse503
+  | simulateApiHarnessImageWorldsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse =
+  | simulateApiHarnessImageWorldsReadResponseSuccess
+  | simulateApiHarnessImageWorldsReadResponseError;
+
+export const getSimulateApiHarnessImageWorldsReadUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/`;
+};
+
+export const simulateApiHarnessImageWorldsRead = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsReadResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsReadResponse>(
+    getSimulateApiHarnessImageWorldsReadUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsProveResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsProveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 422 | 502 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsProveResponseSuccess =
+  simulateApiHarnessImageWorldsProveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsProveResponseError = (
+  | simulateApiHarnessImageWorldsProveResponse403
+  | simulateApiHarnessImageWorldsProveResponse404
+  | simulateApiHarnessImageWorldsProveResponse409
+  | simulateApiHarnessImageWorldsProveResponse422
+  | simulateApiHarnessImageWorldsProveResponse502
+  | simulateApiHarnessImageWorldsProveResponse503
+  | simulateApiHarnessImageWorldsProveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse =
+  | simulateApiHarnessImageWorldsProveResponseSuccess
+  | simulateApiHarnessImageWorldsProveResponseError;
+
+export const getSimulateApiHarnessImageWorldsProveUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/prove/`;
+};
+
+export const simulateApiHarnessImageWorldsProve = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsProveResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsProveResponse>(
+    getSimulateApiHarnessImageWorldsProveUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse201 = {
+  data: HarnessImageWorldResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 403 | 404 | 409 | 422 | 502 | 503
+  >;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponseSuccess =
+  simulateApiHarnessImageWorldsPublishResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsPublishResponseError = (
+  | simulateApiHarnessImageWorldsPublishResponse400
+  | simulateApiHarnessImageWorldsPublishResponse403
+  | simulateApiHarnessImageWorldsPublishResponse404
+  | simulateApiHarnessImageWorldsPublishResponse409
+  | simulateApiHarnessImageWorldsPublishResponse422
+  | simulateApiHarnessImageWorldsPublishResponse502
+  | simulateApiHarnessImageWorldsPublishResponse503
+  | simulateApiHarnessImageWorldsPublishResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse =
+  | simulateApiHarnessImageWorldsPublishResponseSuccess
+  | simulateApiHarnessImageWorldsPublishResponseError;
+
+export const getSimulateApiHarnessImageWorldsPublishUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/publish/`;
+};
+
+export const simulateApiHarnessImageWorldsPublish = async (
+  id: string,
+  harnessImageWorldPublishRequestApi: HarnessImageWorldPublishRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsPublishResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsPublishResponse>(
+    getSimulateApiHarnessImageWorldsPublishUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldPublishRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponseSuccess =
+  simulateApiHarnessImageWorldsReviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsReviewResponseError = (
+  | simulateApiHarnessImageWorldsReviewResponse400
+  | simulateApiHarnessImageWorldsReviewResponse403
+  | simulateApiHarnessImageWorldsReviewResponse404
+  | simulateApiHarnessImageWorldsReviewResponse409
+  | simulateApiHarnessImageWorldsReviewResponse503
+  | simulateApiHarnessImageWorldsReviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse =
+  | simulateApiHarnessImageWorldsReviewResponseSuccess
+  | simulateApiHarnessImageWorldsReviewResponseError;
+
+export const getSimulateApiHarnessImageWorldsReviewUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/review/`;
+};
+
+export const simulateApiHarnessImageWorldsReview = async (
+  id: string,
+  harnessImageWorldReviewRequestApi: HarnessImageWorldReviewRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsReviewResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsReviewResponse>(
+    getSimulateApiHarnessImageWorldsReviewUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldReviewRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessJobsListResponse200 = {
   data: HarnessJobReadApi[];
   status: 200;
@@ -92398,6 +92842,217 @@ export const simulateApiHarnessReleasesList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse200 = {
+  data: HarnessCatalogueListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponseSuccess =
+  simulateApiHarnessReleasesCatalogueResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCatalogueResponseError = (
+  | simulateApiHarnessReleasesCatalogueResponse400
+  | simulateApiHarnessReleasesCatalogueResponse404
+  | simulateApiHarnessReleasesCatalogueResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse =
+  | simulateApiHarnessReleasesCatalogueResponseSuccess
+  | simulateApiHarnessReleasesCatalogueResponseError;
+
+export const getSimulateApiHarnessReleasesCatalogueUrl = (
+  params?: SimulateApiHarnessReleasesCatalogueParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-releases/catalogue/?${stringifiedParams}`
+    : `/simulate/api/harness-releases/catalogue/`;
+};
+
+/**
+ * List the unified environment catalogue with 7 facets, search, and sort.
+ */
+export const simulateApiHarnessReleasesCatalogue = async (
+  params?: SimulateApiHarnessReleasesCatalogueParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCatalogueResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCatalogueResponse>(
+    getSimulateApiHarnessReleasesCatalogueUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse200 = {
+  data: HarnessCatalogueInterestResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponseSuccess =
+  simulateApiHarnessReleasesCatalogueInterestResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCatalogueInterestResponseError = (
+  | simulateApiHarnessReleasesCatalogueInterestResponse400
+  | simulateApiHarnessReleasesCatalogueInterestResponse403
+  | simulateApiHarnessReleasesCatalogueInterestResponse404
+  | simulateApiHarnessReleasesCatalogueInterestResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse =
+  | simulateApiHarnessReleasesCatalogueInterestResponseSuccess
+  | simulateApiHarnessReleasesCatalogueInterestResponseError;
+
+export const getSimulateApiHarnessReleasesCatalogueInterestUrl = () => {
+  return `/simulate/api/harness-releases/catalogue/interest/`;
+};
+
+/**
+ * Record demand for a catalogue environment.
+ */
+export const simulateApiHarnessReleasesCatalogueInterest = async (
+  harnessCatalogueInterestRequestApi: HarnessCatalogueInterestRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCatalogueInterestResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCatalogueInterestResponse>(
+    getSimulateApiHarnessReleasesCatalogueInterestUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessCatalogueInterestRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse200 = {
+  data: HarnessCatalogueAddLinkResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse201 = {
+  data: HarnessCatalogueAddLinkResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 404>;
+  };
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseSuccess =
+  (
+    | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse200
+    | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse201
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseError = (
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse400
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse403
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse404
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseSuccess
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseError;
+
+export const getSimulateApiHarnessReleasesCatalogueOpenEnvironmentsUrl = () => {
+  return `/simulate/api/harness-releases/catalogue/open-environments/`;
+};
+
+/**
+ * Add an OpenReward or GitHub environment link to this workspace's catalogue.
+ */
+export const simulateApiHarnessReleasesCatalogueOpenEnvironments = async (
+  harnessCatalogueAddLinkRequestApi: HarnessCatalogueAddLinkRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse>(
+    getSimulateApiHarnessReleasesCatalogueOpenEnvironmentsUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessCatalogueAddLinkRequestApi),
     },
   );
 };
@@ -119014,8 +119669,11 @@ export const getTracerTraceAgentGraphUrl = (
 };
 
 /**
- * ``path_edges`` remains an empty compatibility field until telemetry
-records authoritative chronological execution transitions.
+ * ``edges`` are parent-to-child topology transitions. ``path_edges`` link
+adjacent children of one parent, ordered by start time, when the first
+ended at or before the next started. They are marked ``observed_start_order``:
+observed sibling order, not recorded causality, and they carry no usage
+metrics.
  * @summary Return one cached exact Agent Graph.
  */
 export const tracerTraceAgentGraph = async (
@@ -119078,8 +119736,11 @@ export const getTracerTraceAgentGraphCreateUrl = () => {
 };
 
 /**
- * ``path_edges`` remains an empty compatibility field until telemetry
-records authoritative chronological execution transitions.
+ * ``edges`` are parent-to-child topology transitions. ``path_edges`` link
+adjacent children of one parent, ordered by start time, when the first
+ended at or before the next started. They are marked ``observed_start_order``:
+observed sibling order, not recorded causality, and they carry no usage
+metrics.
  * @summary Return one cached exact Agent Graph.
  */
 export const tracerTraceAgentGraphCreate = async (
