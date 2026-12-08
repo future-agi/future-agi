@@ -163,6 +163,37 @@ type RequestContext struct {
 	// Per-org model fallback chains: model → ordered fallback models.
 	OrgModelFallbacks map[string][]string
 
+	// FallbackModel is the fallback model chosen while the provider was
+	// resolved, before the pre-plugins ran. The pre-plugins check Model, so
+	// Engine.Process applies each plugin's model check to this model as well,
+	// right after that plugin's own request check. A model fallback taken
+	// after a failed provider call sets it too. Spend is charged to it when
+	// set. A field, not Metadata, because a caller can write Metadata.
+	FallbackModel string
+
+	// FallbackCandidates are the fallback models, in chain order, that
+	// Engine.Process may put in FallbackModel's place when a plugin refuses
+	// it. Only a handler that resolves the provider again for the model it
+	// finds there sets them.
+	FallbackCandidates []string
+
+	// FallbackRefusal is the error a request fails with when no fallback model
+	// is admitted: the error the requested model failed to resolve with. The
+	// refusal itself names the fallback model, which the caller did not ask for.
+	FallbackRefusal error
+
+	// FallbackUnbound is set by Engine.Process when a plugin refused the
+	// fallback model chosen before the pre-plugins ran, or the provider
+	// resolved for it, and another candidate took its place. The provider
+	// resolved for that fallback is then not called directly; the handler
+	// resolves and checks a provider again for each fallback it tries.
+	FallbackUnbound bool
+
+	// RefusedFallbackProvider is the provider resolved for that fallback when
+	// a plugin refused the provider itself. The handler does not call it for
+	// any fallback model in the same request.
+	RefusedFallbackProvider string
+
 	// CustomMetadataKeys lists the Metadata keys that came from the caller's
 	// x-agentcc-metadata header. Metadata also holds ~120 internal keys written
 	// by plugins, so this is the only reliable way to tell caller-supplied
@@ -180,6 +211,11 @@ type RequestContext struct {
 	// CallerExtrasDropped counts fields left out — non-scalars and
 	// credential-shaped key names.
 	CallerExtrasDropped int
+
+	// logSecrets are the provider credentials this request may be served
+	// with, removed from any error text the gateway records for it. Written
+	// through AddLogSecrets, read through LoggedError and RedactForLog.
+	logSecrets []string
 }
 
 type RequestFlags struct {
@@ -259,6 +295,11 @@ func (rc *RequestContext) Release() {
 	rc.DecisionResponse = nil
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
+	rc.FallbackModel = ""
+	rc.FallbackCandidates = nil
+	rc.FallbackRefusal = nil
+	rc.FallbackUnbound = false
+	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.RequestHeaders = nil
 	rc.TranslationDrops = nil
@@ -266,6 +307,9 @@ func (rc *RequestContext) Release() {
 	rc.CustomMetadataKeys = rc.CustomMetadataKeys[:0]
 	rc.CallerExtras = nil
 	rc.CallerExtrasDropped = 0
+	// Clear before truncating, so a pooled context holds no credential.
+	clear(rc.logSecrets)
+	rc.logSecrets = rc.logSecrets[:0]
 
 	// Reuse maps by clearing them (keeps allocated memory).
 	for k := range rc.Metadata {
@@ -338,6 +382,52 @@ func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Lock()
 	rc.Metadata[key] = value
 	rc.mu.Unlock()
+}
+
+// AddLogSecrets records provider credentials this request may be served with,
+// so that LoggedError and RedactForLog remove them from what is recorded.
+// Values too short to match safely, and repeats, are skipped. Handlers call it
+// when they resolve the org's provider config, before the pipeline runs.
+func (rc *RequestContext) AddLogSecrets(secrets ...string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	for _, secret := range secrets {
+		if len(secret) < minSecretLen {
+			continue
+		}
+		known := false
+		for _, s := range rc.logSecrets {
+			if s == secret {
+				known = true
+				break
+			}
+		}
+		if !known {
+			rc.logSecrets = append(rc.logSecrets, secret)
+		}
+	}
+}
+
+// LoggedError is models.LoggedError for this request: its endpoint type
+// decides the form, and the credentials recorded with AddLogSecrets are
+// removed along with anything shaped like a provider key.
+func (rc *RequestContext) LoggedError(err error) string {
+	return LoggedError(rc.EndpointType, err, rc.secretsForLog()...)
+}
+
+// RedactForLog is RedactSecrets with this request's provider credentials, for
+// error text the gateway records that is not an error value.
+func (rc *RequestContext) RedactForLog(message string) string {
+	return RedactSecrets(message, rc.secretsForLog()...)
+}
+
+func (rc *RequestContext) secretsForLog() []string {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.logSecrets) == 0 {
+		return nil
+	}
+	return append([]string(nil), rc.logSecrets...)
 }
 
 // Context key types for storing request-scoped values.

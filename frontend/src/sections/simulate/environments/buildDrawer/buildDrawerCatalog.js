@@ -212,9 +212,9 @@ const ALL_CATALOG_ITEMS = [
   hosted(
     "vapi",
     "Vapi",
-    ["voice", "chat"],
+    ["voice"],
     { logo: "vapi" },
-    "Add your Vapi API key, then pick the assistant · Voice and chat",
+    "Add your Vapi API key, then pick the assistant · Voice",
     "voice phone assistant",
     { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
   ),

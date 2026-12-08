@@ -1415,6 +1415,11 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     contents: "read",
     packages: "read",
   });
+  // The merge-queue runner pool check reads each queued pull request's head repository.
+  assert.deepEqual(workflow.jobs["queue-pool"].permissions, {
+    contents: "read",
+    "pull-requests": "read",
+  });
   assert.deepEqual(
     Object.keys(workflow.jobs)
       .filter((id) => workflow.jobs[id].permissions)
@@ -1424,6 +1429,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "changes",
       "e2e",
       "error-feed",
+      "queue-pool",
       "report",
       "skills",
       "skills-journeys",
