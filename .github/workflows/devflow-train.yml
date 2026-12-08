@@ -89,6 +89,7 @@ jobs:
       issues: read # open base-red issues pause the train
       actions: read # failed job logs of a red rollup
       checks: read
+      statuses: read # required checks come from each head's statusCheckRollup contexts
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -123,6 +124,7 @@ jobs:
       issues: write # the breaker's base-red issues
       actions: write # re-run a red rollup's failed jobs; dispatch the next run and approvals
       checks: read
+      statuses: read # required checks come from each head's statusCheckRollup contexts
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -167,6 +169,7 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
+      statuses: read # required checks come from each head's statusCheckRollup contexts
     steps:
       - name: Fail without the approver App
         env:
