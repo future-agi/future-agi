@@ -372,7 +372,10 @@ class OTelContextMiddleware:
             # Response body; a sensitive path's error can echo its request.
             is_error = response.status_code >= 400
             should_capture = (
-                (self.capture_response_body or (is_error and self.capture_response_on_error))
+                (
+                    self.capture_response_body
+                    or (is_error and self.capture_response_on_error)
+                )
                 and not is_sensitive_body_path(request.path)
                 and not is_skill_content_search(request)
             )
