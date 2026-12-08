@@ -9,6 +9,7 @@ that records each call.
 """
 
 import base64
+import inspect
 import json
 import os
 import pathlib
@@ -1035,7 +1036,7 @@ class Solo(unittest.TestCase):
     def test_execute_turns_on_auto_merge_with_a_merge_commit_and_marks_the_head(self):
         out = train.plan(data([pr_node(1, title='Revert "feat: x"')]), REQUIRED, cfg())
         app = FakeGitHub({})
-        train.execute(out, train.Live("o/r", app, FakeGitHub({}), cfg()), {})
+        train.execute(out, train.Live("o/r", app, FakeGitHub(backend_runs(1)), cfg()), {})
         auto = [c for c in app.calls if c[0] == "GRAPHQL" and c[1] == "enablePullRequestAutoMerge"]
         self.assertEqual(auto, [("GRAPHQL", "enablePullRequestAutoMerge", {"id": "PR_1", "head": sha(1)})])
         comment = next(c[2]["body"] for c in app.calls if c[1] == "repos/o/r/issues/1/comments")
@@ -1065,11 +1066,113 @@ class Solo(unittest.TestCase):
             def open_rollup(self, members, parent=None):
                 opened.append([m["number"] for m in members])
 
-        train.execute(out, Recorder("o/r", app, FakeGitHub({}), cfg()), {})
+        train.execute(out, Recorder("o/r", app, FakeGitHub(backend_runs(1, 2)), cfg()), {})
         done = {s["pr"]: s["done"] for s in out["solo"]}
         self.assertEqual(done[1], "enqueued")
         self.assertIn("failed", done[2])
         self.assertEqual(opened, [[3]])
+
+    # The solo gate: a pull request that goes alone meets no rollup, so its
+    # head needs a green Backend CI run with the Metrics legs first.
+    def solo_writes(self, node, actions):
+        out = train.plan(data([node]), REQUIRED, cfg())
+        self.assertEqual([s["pr"] for s in out["solo"]], [node["number"]])
+        app = FakeGitHub({})
+        train.execute(out, train.Live("o/r", app, actions, cfg()), {})
+        auto = [c for c in app.calls if c[0] == "GRAPHQL"]
+        labels = [c[2] for c in app.calls if c[1] == f"repos/o/r/issues/{node['number']}/labels"]
+        comments = [c[2]["body"] for c in app.calls if c[1] == f"repos/o/r/issues/{node['number']}/comments"]
+        return out["solo"][0]["done"], auto, labels, comments
+
+    def test_a_solo_without_the_metrics_legs_gets_ci_full_and_stays_out_of_the_queue(self):
+        node = pr_node(1, title='Revert "feat: x"')
+        done, auto, labels, comments = self.solo_writes(node, FakeGitHub(backend_runs(1, metrics=None)))
+        self.assertEqual(auto, [], "no auto-merge and no enqueue on the light run")
+        self.assertEqual(labels, [{"labels": ["ci:full"]}])
+        self.assertEqual(len(comments), 1)
+        self.assertIn("ran without the Metrics legs", comments[0])
+        self.assertNotIn("devflow-train:solo", comments[0], "not marked: it goes once the full run passes")
+        self.assertIn("ci:full added", done)
+        # The next tick, the label on and the run never re-run (the label
+        # workflow gave up): no second label or comment, not in the queue,
+        # and the train re-runs it once itself.
+        node = pr_node(1, title='Revert "feat: x"', labels=("ci:full",))
+        actions = FakeGitHub(backend_runs(1, metrics=None))
+        done, auto, labels, comments = self.solo_writes(node, actions)
+        self.assertEqual((auto, labels, comments), ([], [], []))
+        self.assertIn(("POST", "repos/o/r/actions/runs/1/rerun", None), actions.calls)
+        self.assertIn("re-ran it with ci:full on", done)
+        # Already re-run and still without them: a person decides, no loop.
+        actions = FakeGitHub(backend_runs(1, metrics=None, attempt=2))
+        done, auto, labels, comments = self.solo_writes(node, actions)
+        self.assertEqual((auto, labels, comments), ([], [], []))
+        self.assertFalse([c for c in actions.calls if c[0] == "POST"])
+        self.assertIn("ci:full is on", done)
+        # The head moved after the tick read it: re-running the old head's run
+        # would cancel the new head's run in the same concurrency group.
+        routes = backend_runs(1, metrics=None)
+        routes[("GET", "repos/o/r/pulls/1")] = (200, {"head": {"sha": sha(9)}})
+        actions = FakeGitHub(routes)
+        done, auto, labels, _ = self.solo_writes(node, actions)
+        self.assertEqual((auto, labels), ([], []))
+        self.assertFalse([c for c in actions.calls if c[0] == "POST"])
+        self.assertIn("the head moved", done)
+        # The label workflow re-ran it first: the train's re-run is refused.
+        routes = backend_runs(1, metrics=None)
+        routes[("POST", "repos/o/r/actions/runs/1/rerun")] = (403, {"message": "already running"})
+        done, auto, _, _ = self.solo_writes(node, FakeGitHub(routes))
+        self.assertEqual(auto, [])
+        self.assertIn("re-run refused", done)
+        # The full run passed: it goes, auto-merge at this head.
+        done, auto, labels, comments = self.solo_writes(node, FakeGitHub(backend_runs(1)))
+        self.assertEqual(auto, [("GRAPHQL", "enablePullRequestAutoMerge", {"id": "PR_1", "head": sha(1)})])
+        self.assertEqual(labels, [])
+        self.assertEqual(done, "auto-merge on")
+
+    def test_a_solo_waits_unless_the_newest_run_passed_with_its_metrics_legs(self):
+        for name, routes in (
+            ("a Metrics leg failed", backend_runs(1, metrics="failure")),
+            ("the run failed", backend_runs(1, run="failure")),
+            ("no Backend CI run", backend_runs()),
+        ):
+            with self.subTest(name):
+                node = pr_node(1, title='Revert "feat: x"', labels=("ci:full",))
+                done, auto, _, _ = self.solo_writes(node, FakeGitHub(routes))
+                self.assertEqual(auto, [])
+                self.assertIn("waits for a full Backend CI run", done)
+
+        class Unreadable(FakeGitHub):
+            def call(self, method, path, body=None, ok=(200, 201, 204)):
+                raise RuntimeError("GET runs: 502")
+
+        done, auto, labels, comments = self.solo_writes(
+            pr_node(1, title='Revert "feat: x"'), Unreadable({})
+        )
+        self.assertEqual((auto, labels, comments), ([], [], []), "unread is not full: no label either")
+        self.assertIn("were not read", done)
+
+    def test_a_fork_goes_alone_without_a_full_run(self):
+        actions = FakeGitHub({})
+        done, auto, labels, _ = self.solo_writes(pr_node(1, isCrossRepository=True), actions)
+        self.assertEqual(auto, [("GRAPHQL", "enablePullRequestAutoMerge", {"id": "PR_1", "head": sha(1)})])
+        self.assertEqual((labels, actions.calls), ([], []))
+        self.assertEqual(done, "auto-merge on")
+
+    def test_the_newest_start_of_a_run_decides(self):
+        light = {"id": 7, "status": "completed", "conclusion": "success", "created_at": "2026-12-08T11:00:00Z"}
+        # Run 6 is older but was re-run with the full suite after run 7.
+        full = {"id": 6, "status": "completed", "conclusion": "success",
+                "created_at": "2026-12-08T10:00:00Z", "run_started_at": "2026-12-08T12:00:00Z"}
+        jobs = {6: [{"name": "metrics shard 1", "conclusion": "success"}],
+                7: [{"name": "pytest shard 1", "conclusion": "success"}]}
+        self.assertEqual(train.metrics_gap([light, full], lambda r: jobs[r["id"]]), (None, None))
+        why, rerun = train.metrics_gap([light, {**full, "run_started_at": None}], lambda r: jobs[r["id"]])
+        self.assertIn("ran without the Metrics legs", why)
+        self.assertEqual(rerun, 7)
+        # Only "metrics shard N" counts, never a job that merely names Metrics.
+        self.assertIn("ran without the Metrics legs", train.metrics_gap(
+            [light], lambda r: [{"name": "backend / metrics shard 1", "conclusion": "success"},
+                                {"name": "metrics shard", "conclusion": "success"}])[0])
 
 
 class MinBatch(unittest.TestCase):
@@ -2646,8 +2749,6 @@ class FakeGitHub:
         self.calls.append(("FORGET", sha, None))
 
 
-
-
 class QueueWipe(unittest.TestCase):
     """TH-13800 (7 and 8 Dec 2026): pausing the queue ruleset empties the
     queue with no removal event. A rollup the train had enqueued is enqueued
@@ -3096,6 +3197,26 @@ class LiveStatus(unittest.TestCase):
             self.assertEqual(train.run_cmd(train.parse_args(["tick"])), 0)
 
 
+def backend_runs(*prs, repo="o/r", metrics="success", run="success", attempt=1):
+    """Routes for Live.solo's full-run read: one Backend CI run on each pull
+    request's head (run id = pull request number). `metrics`: the conclusion
+    of its Metrics leg, or None for a run without the Metrics legs."""
+    runs = [
+        {"id": n, "head_sha": sha(n), "status": "completed", "conclusion": run,
+         "run_attempt": attempt, "created_at": "2026-12-08T10:00:00Z"}
+        for n in prs
+    ]
+    routes = {("GET", f"repos/{repo}/actions/workflows/backend-ci.yml/runs"): (200, {"workflow_runs": runs})}
+    for n in prs:
+        jobs = [{"name": "pytest shard 1", "conclusion": "success"}]
+        if metrics:
+            jobs.append({"name": "metrics shard 1", "conclusion": metrics})
+        routes[("GET", f"repos/{repo}/actions/runs/{n}/attempts/{attempt}/jobs")] = (200, {"jobs": jobs})
+        routes[("POST", f"repos/{repo}/actions/runs/{n}/rerun")] = (201, {})
+        routes[("GET", f"repos/{repo}/pulls/{n}")] = (200, {"head": {"sha": sha(n)}})
+    return routes
+
+
 class Liveness(unittest.TestCase):
     def test_the_loop_runs_to_its_deadline_busy_or_idle(self):
         keep = train.keep_looping
@@ -3431,7 +3552,7 @@ class LiveWrites(unittest.TestCase):
         result = train.plan(data(nodes), REQUIRED, cfg(max_rollups=1))
         self.assertEqual(result["batches"], [[1, 2, 3]])
         app = self.refusing()
-        live = train.Live(self.REPO, app, FakeGitHub({}), cfg())
+        live = train.Live(self.REPO, app, FakeGitHub(backend_runs(2, repo=self.REPO)), cfg())
         train.execute(result, live, {})  # no error: the loop goes on
         body = next(c[2] for c in app.calls if c[:2] == ("POST", f"repos/{self.REPO}/pulls"))
         self.assertEqual([m["pr"] for m in train.parse_manifest(body["body"])["members"]], [1, 3])
@@ -3455,7 +3576,7 @@ class LiveWrites(unittest.TestCase):
     def test_every_member_refused_fails_the_tick_and_deletes_the_branch(self):
         for status in train.REFUSED_MERGE:
             app = self.refusing(refused=(1, 2), status=status)
-            live = train.Live(self.REPO, app, FakeGitHub({}), cfg())
+            live = train.Live(self.REPO, app, FakeGitHub(backend_runs(1, 2, repo=self.REPO)), cfg())
             # The loop counts a RuntimeError as a failed tick (MAX_FAILED_TICKS).
             with self.assertRaisesRegex(RuntimeError, r"refused the train's merge of every member \[1, 2\]"):
                 live.open_rollup(self.members(1, 2))
@@ -5301,13 +5422,20 @@ class ReviewFixes(unittest.TestCase):
         self.assertIsNone(latest([{**review, "editor": {"login": "bob"}}], "author-a"))
         self.assertIsNotNone(latest([{**review, "editor": {"login": "reviewer"}}], "author-a"))
 
-    # B12: the light-mode (deferred) path is gone; nothing reads a label to admit
+    # B12: the light-mode (deferred) path is gone; nothing reads a label to
+    # admit. Live.solo writes ci:full (and member_view reads it only for
+    # that), never exclusion or the batches.
     def test_the_deferred_path_and_the_admission_label_are_gone(self):
         for name in ("DEFERRED_CHECKS", "FULL_LABEL", "ADMIT_LABEL", "wants_full_run", "member_tier"):
             self.assertFalse(hasattr(train, name), name)
         self.assertFalse(hasattr(train.Live, "full_run"))
         self.assertNotIn("Deferred", pathlib.Path(train.__file__).read_text())
-        self.assertNotIn("ci:full", pathlib.Path(train.__file__).read_text())
+        for admits in (train.exclusion, train.plan, train.plan_batches, train.needs_checks):
+            self.assertNotIn("CI_FULL_LABEL", inspect.getsource(admits), admits.__name__)
+            self.assertNotIn("ci:full", inspect.getsource(admits), admits.__name__)
+        node = pr_node(1, labels=(train.CI_FULL_LABEL,))
+        self.assertEqual(train.plan(data([node, pr_node(2)]), REQUIRED, cfg())["batches"],
+                         train.plan(data([pr_node(1), pr_node(2)]), REQUIRED, cfg())["batches"])
 
     # Item 17: the branch ruleset that makes rollup auto-approval safe
     def test_the_train_branch_ruleset_lets_only_the_train_app_write(self):
