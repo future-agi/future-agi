@@ -1,0 +1,34 @@
+{
+  "agent": {
+    "connector": "auto"
+  },
+  "metadata": {
+    "available_evals": [
+      {
+        "charges_judge_tokens": false,
+        "credits_per_run": 1,
+        "description": "task_completion check",
+        "modality": "any",
+        "name": "task_completion",
+        "required_keys": [],
+        "source": "platform",
+        "tags": []
+      },
+      {
+        "charges_judge_tokens": false,
+        "credits_per_run": 1,
+        "description": "tone check",
+        "modality": "voice",
+        "name": "tone",
+        "required_keys": [],
+        "source": "platform",
+        "tags": []
+      }
+    ],
+    "generic_harness_v1": true
+  },
+  "source": {
+    "archive_artifact_id": "4f6d2b1e-8a3c-4e5f-9b7a-1c2d3e4f5a6b",
+    "kind": "archive"
+  }
+}

@@ -415,10 +415,20 @@ func startMockAnthropicNative(t *testing.T) *httptest.Server {
 	}))
 }
 
+// routingFixtureConfig is the base config for routing-only fixtures. They
+// state that request authentication is off instead of inheriting it from
+// config.DefaultConfig, so a change to that default cannot change what they
+// exercise. Authentication tests below turn it on and install their own keys.
+func routingFixtureConfig() *config.Config {
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = false
+	return cfg
+}
+
 func createTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mockURL,
 		APIFormat: "openai",
@@ -440,7 +450,7 @@ func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Admin.Token = "admin-secret"
 	cfg.Auth.Enabled = false
 	cfg.Providers["openai"] = config.ProviderConfig{
@@ -471,7 +481,7 @@ func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {
 func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -503,7 +513,7 @@ func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "org-user",
@@ -549,7 +559,7 @@ func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeline.Plugin) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mockURL,
 		APIFormat: "openai",
@@ -570,7 +580,7 @@ func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeli
 func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeline.Plugin) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -598,7 +608,7 @@ func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugi
 func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -628,7 +638,7 @@ func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -662,7 +672,7 @@ func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "byok-user",
@@ -690,7 +700,7 @@ func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{
@@ -755,7 +765,7 @@ func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 func createByokA2ATestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "byok-user",
@@ -1861,7 +1871,7 @@ func TestAnthropicStreamReturnsWhenAllProviderChannelsClose(t *testing.T) {
 	}))
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -2067,7 +2077,7 @@ func TestUnknownModel(t *testing.T) {
 	defer mock.Close()
 
 	// Create config with explicit model map (no default provider).
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mock.URL,
 		APIFormat: "openai",
@@ -2305,7 +2315,7 @@ func TestChatCompletion_TimeoutMetadataHeader(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mock.URL,
 		APIFormat: "openai",
@@ -2391,7 +2401,7 @@ func TestChatCompletionSendsTargetModelOverrideUpstream(t *testing.T) {
 			}))
 			defer mock.Close()
 
-			cfg := config.DefaultConfig()
+			cfg := routingFixtureConfig()
 			providerModels := []string{upstreamModel}
 			if tc.listAlias {
 				providerModels = append(providerModels, alias)
@@ -2467,7 +2477,7 @@ func TestChatCompletionFallbackChainIsKeyedByTheRequestedAlias(t *testing.T) {
 			}))
 			defer fallback.Close()
 
-			cfg := config.DefaultConfig()
+			cfg := routingFixtureConfig()
 			cfg.Providers["primary"] = config.ProviderConfig{BaseURL: primary.URL, APIFormat: "openai", Models: []string{upstreamModel}}
 			cfg.Providers["spare"] = config.ProviderConfig{BaseURL: fallback.URL, APIFormat: "openai", Models: []string{fallbackModel}}
 
@@ -2522,7 +2532,7 @@ func TestChatCompletionSingleTargetAliasWithNoHealthyProviderRefuses(t *testing.
 	}))
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["only"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "openai", Models: []string{upstreamModel}}
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
 		alias: {{Provider: "only", ModelOverride: upstreamModel}},
