@@ -257,6 +257,7 @@ def _write_seal_result(
     *,
     benchmark_import: HarnessBenchmarkImport,
     tamper_env_file: bool = False,
+    scenario_origins: dict[str, str] | None = None,
 ) -> Path:
     spec = get_benchmark_spec(
         benchmark_import.benchmark_id,
@@ -349,6 +350,8 @@ def _write_seal_result(
     personas: list[dict[str, Any]] = []
     scenarios_manifest: list[dict[str, Any]] = []
     suite_files: dict[str, bytes] = {}
+    if scenario_origins is None:
+        scenario_origins = dict.fromkeys(selected_tasks, "base")
     for task_id in selected_tasks:
         slug = safe_task_slug(task_id)
         folder = f"scenarios/{slug}"
@@ -393,11 +396,12 @@ def _write_seal_result(
                 "name": task_id,
                 "path": folder,
                 "folder": folder,
-                "origin": "base",
                 "use_case": spec.domain,
                 "split": split_name,
             }
         )
+        if task_id in scenario_origins:
+            scenarios_manifest[-1]["origin"] = scenario_origins[task_id]
     suite_files["provision.json"] = canonical_json_bytes({"personas": personas})
     suite_files["proofs.json"] = canonical_json_bytes(
         {
@@ -457,6 +461,7 @@ def _import_and_lock_via_e2b(
     repeats: int | None = None,
     supersedes_environment_id: str | None = None,
     name: str | None = None,
+    scenario_origins: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "benchmark_id": benchmark_id,
@@ -504,7 +509,11 @@ def _import_and_lock_via_e2b(
     assert lock_data["status"] == BenchmarkImportStatus.LOCKING
     lock_job = HostedHarnessJob.no_workspace_objects.get(id=lock_data["lock_job_id"])
     imp.refresh_from_db()
-    out_seal = _write_seal_result(tmp_path / f"seal-{import_id}", benchmark_import=imp)
+    out_seal = _write_seal_result(
+        tmp_path / f"seal-{import_id}",
+        benchmark_import=imp,
+        scenario_origins=scenario_origins,
+    )
     complete_benchmark_job(lock_job, out_seal)
 
     fetched = auth_client.get(f"{IMPORTS_URL}{import_id}/")
@@ -651,6 +660,36 @@ class TestBenchmarkCatalogAndOrgScopedPrivateRepos:
 
 
 class TestE2BThinControlPlaneBenchmarkFlow:
+    def test_locked_suite_origins_in_environment_detail_and_gallery(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-retail",
+            selected_task_ids=["retail-1", "retail-2"],
+            scenario_origins={"retail-2": "custom"},
+        )
+
+        detail = auth_client.get(f"{ENVIRONMENTS_URL}{locked['environment_id']}/")
+        assert detail.status_code == 200, detail.content
+        scenarios = detail.json()["composition"]["suite"]["scenarios"]
+        assert {entry["key"]: entry["origin"] for entry in scenarios} == {
+            "retail-1": "base",
+            "retail-2": "custom",
+        }
+
+        gallery = auth_client.get(RELEASES_URL)
+        assert gallery.status_code == 200, gallery.content
+        suite = next(
+            suite
+            for release in gallery.json()["results"]
+            for suite in release["suites"]
+            if suite["id"] == locked["locked_suite_release_id"]
+        )
+        assert suite["scenario_count"] == 2
+        assert suite["origins"] == {"base": 1, "specialized": 0, "custom": 1}
+
     def test_full_e2b_parity_fix_seal_and_selector_exclusion(
         self, auth_client, dispatch_spy, release_archives, tmp_path
     ):
