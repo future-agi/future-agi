@@ -301,6 +301,9 @@ scalar end-user ID is replaced with `<UNSCANNABLE>` instead, or with
 `<UNSCANNABLE:digest>` when the project has a signing key. Both HTTP and
 gRPC return an OTLP `partial_success.error_message`. The warning adds zero to
 `rejected_spans`: the masked spans were accepted and should not be retried.
+Under a project key, a structured end-user ID whose key or leaf hits a limit
+is dropped instead (see Scope); that drop is counted only in
+`dropped_identities_total` and does not trigger the partial-success notice.
 The collector logs at most one work-limit warning per minute, without content.
 
 Load [the redaction alert rules](config/pii-alerts.rules.yaml) in the scraping
@@ -334,10 +337,9 @@ unavailable settings. Both rules also detect a positive first sample.
   becomes `user-<PHONE_NUMBER>`, while `order_4155550100x` is kept.
   An attribute set keeps no end-user ID when a structured ID would need a map
   of more than 4,096 keys rebuilt, when a project key is configured and a
-  structured ID is refused as a whole or has a key or leaf replaced by the
-  content marker, or when repeated
-  `user.id.type` values disagree; the drop is counted in
-  `dropped_identities_total`.
+  structured ID is refused as a whole or has a key or leaf replaced by
+  `[REDACTED: could not be scanned]`, or when repeated `user.id.type` values
+  disagree; the drop is counted in `dropped_identities_total`.
 - Content attributes on resources and spans, including `user.metadata`, as
   well as span status messages and event attribute values. For flattened
   `user.metadata.*` entries, both the key suffix and the value are scrubbed.
