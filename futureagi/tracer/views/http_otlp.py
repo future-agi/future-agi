@@ -14,6 +14,7 @@ from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
+from tracer.utils.otlp_file_evidence import sanitize_otlp_json
 from tracer.utils.parsers import ProtobufParser
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
@@ -76,7 +77,7 @@ class OTLPTraceHTTPView(APIView):
             workspace = getattr(request, "workspace", None)
             workspace_id = str(workspace.id) if workspace else None
 
-            request_json = json.dumps(request.data)
+            request_json = json.dumps(sanitize_otlp_json(request.data))
             payload_key = payload_storage.store(request_json, ttl=PAYLOAD_DEFAULT_TTL)
 
             logger.info(

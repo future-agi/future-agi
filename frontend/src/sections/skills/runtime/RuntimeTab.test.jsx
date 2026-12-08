@@ -163,7 +163,7 @@ describe('RuntimeTab', () => {
     };
     const results = { file: success(files), version: success(RUNTIME) };
     hooks.runtime.mockImplementation((_id, options) => (options.groupBy === 'file' ? results.file : results.version));
-    renderRuntime(<RuntimeTab skill={SKILL} versions={[{ id: V3, number: 3 }, { id: V4, number: 4 }]} productionVersion={3} viewingVersion={4} />);
+    renderRuntime(<RuntimeTab skill={SKILL} versions={[{ id: V3, number: 3 }]} productionVersion={3} viewingVersion={4} viewingVersionId={V4} />);
     expect(hooks.runtime).toHaveBeenCalledWith(SKILL.id, expect.objectContaining({ groupBy: 'file', versionIds: [V4], window: '7d', projectIds: [] }));
     const table = screen.getByRole('table', { name: 'Files read' });
     expect(within(table).getByText('references/api.md')).toBeInTheDocument();
@@ -171,7 +171,18 @@ describe('RuntimeTab', () => {
     expect(screen.getByText('2 reads of files outside the published version')).toBeInTheDocument();
   });
 
+  it('shows unmanaged-only evidence even without a managed load', () => {
+    const empty = { ...RUNTIME, rows: [], diagnosis: { state: 'awaiting_loads' } };
+    hooks.runtime.mockImplementation((_id, options) => success(options.groupBy === 'file'
+      ? { rows: [], summary: { filesRead: { unmanagedReads: 5 } } }
+      : empty));
+    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
+    expect(screen.getByText('5 reads of files outside the published version')).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Loaded by' })).not.toBeInTheDocument();
+  });
+
   it('shows no Files read section without a version to read', () => {
+    hooks.runtime.mockClear();
     show();
     expect(hooks.runtime.mock.calls.every(([, options]) => options.groupBy !== 'file')).toBe(true);
     expect(screen.queryByRole('table', { name: 'Files read' })).not.toBeInTheDocument();

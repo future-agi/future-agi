@@ -1,162 +1,123 @@
-"""Per-file read evidence maps to published names only on an exact match.
+"""Published file ordinal mapping, workspace isolation and bounds."""
 
-The ordinal is the index into the version's paths in Unicode code-point order
-(the manifest_digest order), never the database collation. A pair names a
-file only when the stored version has that hash at that ordinal.
-"""
-
-import json
+from collections import defaultdict
+from types import SimpleNamespace
 
 import pytest
 
+from model_hub.services.skills_hub import runtime_api
 from model_hub.services.skills_hub.errors import SkillsHubError
-from model_hub.services.skills_hub.packages import file_sha256
 from model_hub.services.skills_hub.runtime_files import (
     LoadFiles,
     map_load_files,
     version_file_index,
 )
 from tracer.models.project import Project
-from tracer.services.clickhouse.query_builders.filters import resolve_skill_file_keys
+from tracer.services.clickhouse.query_builders.filters import (
+    resolve_skill_file_keys,
+    skill_file_cohort_labels,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
 
 VERSION = "11111111-1111-4111-8111-111111111111"
-HASH = {name: name[0] * 64 for name in ("aa", "bb", "cc")}
-INDEX = {
-    VERSION: (
-        ("B.md", HASH["aa"]),
-        ("SKILL.md", HASH["bb"]),
-        ("a.md", HASH["cc"]),
+INDEX = {VERSION: ("B.md", "SKILL.md", "a.md")}
+# Case and a non-BMP character distinguish this from locale and UTF-16 order.
+PATHS = ["B.md", "SKILL.md", "a.md", "references/api.md", "z/～.md", "z/\U0001f600.md"]
+
+
+def load(ordinals, version=VERSION, **counts):
+    return {"skill_version_id": version, "files_read_ordinals": ordinals, **counts}
+
+
+def test_ordinals_map_in_first_read_order_and_repeat_reads_count_once():
+    assert map_load_files(load([2, 0, 2, 5]), INDEX) == LoadFiles(
+        ordinals=(2, 0), unmatched=1
     )
-}
-# Code-point order differs from common database collations ("B" before "a")
-# and from UTF-16 order (U+FF5E before U+1F600).
-EXTRA = {
-    "B.md": "Upper-case first in code-point order.\n",
-    "a.md": "Lower-case after every upper-case letter.\n",
-    "references/api.md": "Reference notes.\n",
-    "z/～.md": "A BMP character above the surrogate range.\n",
-    "z/\U0001f600.md": "A character outside the BMP.\n",
-}
-CODE_POINT_ORDER = [
-    "B.md",
-    "SKILL.md",
-    "a.md",
-    "references/api.md",
-    "z/～.md",
-    "z/\U0001f600.md",
-]
-
-
-def load(ordinals, hashes, version=VERSION, **counts):
-    return {
-        "skill_version_id": version,
-        "files_read_ordinals": ordinals,
-        "files_read_sha256": hashes,
-        **counts,
-    }
-
-
-def test_exact_pairs_map_in_first_read_order_and_dedup_on_ordinal():
-    row = load([2, 0, 2], [HASH["cc"], HASH["aa"], HASH["cc"]])
-    assert map_load_files(row, INDEX) == LoadFiles(ordinals=(2, 0))
-
-
-@pytest.mark.parametrize(
-    "ordinal,sha256",
-    [
-        (0, HASH["bb"]),  # the hash of another file
-        (0, HASH["aa"][:-1] + "b"),  # one hex character away
-        (0, HASH["aa"].upper()),
-        (3, HASH["aa"]),  # out of range
-        (-1, HASH["cc"]),  # Python would index from the end
-        (True, HASH["bb"]),
-        (0, ""),
-    ],
-)
-def test_mismatched_entries_are_counted_never_mapped(ordinal, sha256):
-    result = map_load_files(load([1, ordinal], [HASH["bb"], sha256]), INDEX)
-    assert result == LoadFiles(ordinals=(1,), unmatched=1)
 
 
 @pytest.mark.parametrize(
     "row",
     [
-        load([0], [HASH["aa"]], version="22222222-2222-4222-8222-222222222222"),
-        load([0, 1], [HASH["aa"]]),
-        load([0] * 65, [HASH["aa"]] * 65),
+        load([0], version="unknown"),
+        load([0] * 33),
+        load([True]),
+        load([-1]),
+        load(["path"]),
     ],
 )
-def test_unknown_versions_and_malformed_arrays_map_nothing(row):
-    result = map_load_files(row, INDEX)
-    assert result.ordinals == () and result.malformed
+def test_missing_version_or_malformed_batch_maps_nothing(row):
+    assert map_load_files(row, INDEX) == LoadFiles(malformed=True)
 
 
 @pytest.mark.parametrize(
     "value,expected",
-    [
-        (3, 3),
-        (3.0, 3),
-        (None, 0),
-        (-1, 0),
-        (1.5, 0),
-        (float("inf"), 0),
-        (float("nan"), 0),
-        (True, 0),
-        ("2", 2),
-        ("x", 0),
-        (2**31, 0),
-    ],
+    [(3.0, 3), (1.5, 0), (float("inf"), 0), (True, 0), ("2", 0), (-1, 0), (2**31, 0)],
 )
-def test_counts_are_finite_whole_and_non_negative(value, expected):
-    row = load([], [], files_read_unmanaged=value, files_read_dropped=value)
-    result = map_load_files(row, INDEX)
-    assert (result.unmanaged, result.dropped) == (expected, expected)
-    assert result.ordinals == () and not result.malformed
+def test_counts_are_bounded_whole_numbers(value, expected):
+    assert map_load_files(load([], files_read_unmanaged=value), INDEX) == LoadFiles(
+        unmanaged=expected
+    )
 
 
-def test_no_evidence_is_not_evidence():
-    assert not map_load_files(load([], []), INDEX).has_evidence
-    assert not map_load_files({"skill_version_id": VERSION}, INDEX).has_evidence
-    assert map_load_files(load([], [], files_read_unmanaged=1), INDEX).has_evidence
-
-
-def test_mapping_keeps_no_emitter_value():
-    secret = "f" * 64
-    result = map_load_files(load([0, 9], [secret, secret]), INDEX)
-    assert secret not in repr(result) and result.unmatched == 2
+def test_batch_limit_is_not_a_logical_load_limit(monkeypatch):
+    first = {
+        **load(list(range(32))),
+        "project_id": "project",
+        "trace_id": "trace",
+        "span_id": "a",
+        "start_time": 1,
+        "evidence": "agent_read",
+        "root_file": False,
+    }
+    second = {
+        **first,
+        "span_id": "b",
+        "root_file": True,
+        "files_read_ordinals": [31, 32],
+        "start_time": 2,
+    }
+    facts = SimpleNamespace(
+        loads=[second, first],
+        versions={VERSION: object()},
+        unmanaged_only_reads=0,
+        unmanaged_only_dropped=0,
+    )
+    paths = tuple(f"{i:02d}.md" for i in range(33))
+    monkeypatch.setattr(runtime_api, "version_file_index", lambda _: {VERSION: paths})
+    groups = defaultdict(list)
+    _, summary, times = runtime_api.file_groups(facts, groups)
+    assert times[VERSION, 0]["project"] == (1, 1)
+    assert times[VERSION, 31]["project"] == (1, 2)
+    assert times[VERSION, 32]["project"] == (2, 2)
+    assert summary["loads_with_evidence"] == 1
+    assert len(groups) == 33
+    for (row,) in groups.values():
+        assert row["span_id"] == "a" and row["root_file"]
 
 
 @pytest.fixture
 def version(hub_skill, publish_skill, make_skill_files):
     files = make_skill_files(
         hub_skill.name,
-        extra=[{"path": path, "content": content} for path, content in EXTRA.items()],
+        extra=[
+            {"path": p, "content": "Notes.\n"}
+            for p in reversed(PATHS)
+            if p != "SKILL.md"
+        ],
     )
     return publish_skill(hub_skill, files=files).version
 
 
 @pytest.mark.django_db
-def test_index_order_is_code_point_order_with_published_hashes(version):
-    index = version_file_index([version])
-    paths = [path for path, _ in index[str(version.pk)]]
-    assert paths == CODE_POINT_ORDER
-    # The same canonical order manifest_digest sorts by.
-    assert paths == sorted(paths)
-    hashes = dict(index[str(version.pk)])
-    for path, content in EXTRA.items():
-        assert hashes[path] == file_sha256(content)
-
-
-@pytest.mark.django_db
-def test_index_is_bounded_before_and_while_reading(version):
-    with pytest.raises(SkillsHubError) as error:
+def test_index_is_complete_and_in_code_point_order(version):
+    assert version_file_index([version]) == {str(version.pk): tuple(PATHS)}
+    with pytest.raises(SkillsHubError, match="Choose a version"):
         version_file_index([version], limit=version.file_count - 1)
-    assert error.value.code == "runtime_read_too_large"
-    assert error.value.status == 503
-    assert version_file_index([]) == {}
+    version.file_count += 1
+    with pytest.raises(SkillsHubError, match="Published files are unavailable"):
+        version_file_index([version])
 
 
 @pytest.fixture
@@ -174,7 +135,7 @@ def make_project(organization):
 
 
 @pytest.mark.django_db
-def test_file_keys_resolve_only_inside_the_skill_workspace(
+def test_keys_require_a_published_file_in_the_project_workspace(
     version, workspace, hub_other_workspace, make_project
 ):
     own = make_project("Own", workspace)
@@ -182,47 +143,33 @@ def test_file_keys_resolve_only_inside_the_skill_workspace(
     orphan = make_project("No workspace", workspace)
     Project.no_workspace_objects.filter(pk=orphan.pk).update(workspace=None)
     projects = [str(own.pk), str(foreign.pk), str(orphan.pk)]
-    files = dict(version_file_index([version])[str(version.pk)])
-    values = [f"{version.pk}:0", f"{version.pk}:2", f"{version.pk}:99"]
-    keys = resolve_skill_file_keys(values, projects)
-    assert keys == [
-        f"{own.pk}:{version.pk}:0:{files['B.md']}",
-        f"{own.pk}:{version.pk}:2:{files['a.md']}",
+    values = [f"{version.pk}:0", f"{version.pk}:2", f"{version.pk}:99", f"{VERSION}:0"]
+    identity = (str(own.pk), str(version.skill_id), str(version.pk), version.digest)
+    assert resolve_skill_file_keys(values, projects) == [
+        (*identity, "0"),
+        (*identity, "2"),
     ]
-    assert resolve_skill_file_keys(values, [str(foreign.pk), str(orphan.pk)]) == []
-    # No path is ever part of a key.
-    assert not any(path in json.dumps(keys) for path in EXTRA)
+    assert resolve_skill_file_keys(values, projects[1:]) == []
+    labels = skill_file_cohort_labels(projects, set(values))
+    assert labels == {
+        f"{version.pk}:{i}": f"{version.skill.name} v{version.number} / {PATHS[i]}"
+        for i in (0, 2)
+    }
+    assert skill_file_cohort_labels(projects[1:], set(values)) == {}
+    version.skill.deleted = True
+    version.skill.save(update_fields=["deleted"])
+    assert resolve_skill_file_keys(values, projects) == []
 
 
 @pytest.mark.django_db
-def test_file_keys_ignore_foreign_deleted_and_unknown_versions(
-    version,
-    workspace,
-    hub_other_workspace,
-    make_project,
-    actor_for_workspace,
-    publish_skill,
+@pytest.mark.parametrize("inconsistent", ["project", "skill"])
+def test_file_key_requires_consistent_organization(
+    version, workspace, make_project, hub_other_organization, inconsistent
 ):
-    from model_hub.services.skills_hub.versions import create_skill
-
-    own = make_project("Own", workspace)
-    other = create_skill(
-        organization=workspace.organization,
-        workspace=hub_other_workspace,
-        actor=actor_for_workspace(hub_other_workspace),
-        name="other-desk",
-        description="Use when a support request needs a clear and verifiable next step.",
-        tags=[],
-    )
-    foreign_version = publish_skill(
-        other, actor=actor_for_workspace(hub_other_workspace)
-    ).version
-    projects = [str(own.pk)]
-    assert resolve_skill_file_keys([f"{foreign_version.pk}:0"], projects) == []
-    assert resolve_skill_file_keys(["not-a-value", "references/api.md"], projects) == []
-    version.skill.deleted = True
-    version.skill.save(update_fields=["deleted"])
-    assert resolve_skill_file_keys([f"{version.pk}:0"], projects) == []
+    project = make_project("Own", workspace)
+    obj = project if inconsistent == "project" else version.skill
+    type(obj)._base_manager.filter(pk=obj.pk).update(organization=hub_other_organization)
+    assert resolve_skill_file_keys([f"{version.pk}:0"], [str(project.pk)]) == []
 
 
 @pytest.mark.django_db
@@ -234,9 +181,6 @@ def test_file_key_resolution_is_bounded(
 
     own = make_project("Own", workspace)
     values = [f"{version.pk}:0", f"{version.pk}:1"]
-    assert len(resolve_skill_file_keys(values, [str(own.pk)])) == 2
-    bound = version.file_count - 1 if limit == "SKILL_FILE_INDEX_LIMIT" else 1
-    monkeypatch.setattr(filters, limit, bound)
-    with pytest.raises(UnsupportedFilterShapeError) as error:
+    monkeypatch.setattr(filters, limit, 1)
+    with pytest.raises(UnsupportedFilterShapeError, match="Choose fewer skill files"):
         resolve_skill_file_keys(values, [str(own.pk)])
-    assert str(error.value) == "Choose fewer skill files to filter on."

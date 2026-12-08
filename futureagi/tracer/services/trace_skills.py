@@ -101,10 +101,7 @@ def _skill_rows(rows, catalog, project_id):
         key = (
             row["skill_id"],
             row["skill_version_id"],
-            row["service_name"],
-            row["agent_name"],
-            row["requested_label"],
-            row["requested_version"],
+            row["trace_id"],
             row["evidence"],
             digest,
         )
@@ -121,11 +118,12 @@ def _skill_rows(rows, catalog, project_id):
                 "agent_key": [str(project_id), row["service_name"], row["agent_name"]],
                 "evidence": row["evidence"],
                 "digest_status": digest,
-                "loads": 0,
+                "loads": 1,
+                "root_file": False,
                 "span_ids": [],
             },
         )
-        item["loads"] += 1
+        item["root_file"] |= bool(row.get("root_file"))
         item["span_ids"].append(row["span_id"])
     return list(groups.values())
 

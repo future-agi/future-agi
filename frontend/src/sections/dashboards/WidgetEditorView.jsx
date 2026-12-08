@@ -840,6 +840,7 @@ export const SKILL_BREAKDOWN_OPTIONS = Object.freeze([
   Object.freeze({ id: "skill", name: OBSERVE_SKILL_COPY.widget.skill }),
   Object.freeze({ id: "skill_version", name: OBSERVE_SKILL_COPY.widget.skillVersion }),
   Object.freeze({ id: "skill_agent", name: OBSERVE_SKILL_COPY.widget.skillAgent }),
+  Object.freeze({ id: "skill_file", name: OBSERVE_SKILL_COPY.widget.skillFile }),
 ]).map((option) =>
   Object.freeze({
     ...option,

@@ -39,6 +39,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
 
 # Sentinel for keys we never want to elevate into typed maps even if their
 # scalar type fits — they're nested objects or arrays of LLM content, better
@@ -438,7 +443,7 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
     """Convert a single PG row dict into a CHSpanRow.
 
     Raises AdapterError on any field-level conversion failure. The orchestrator
-    catches this, writes the original row to spans_v2_dead_letter, and moves on.
+    catches this, writes the sanitized row to spans_v2_dead_letter, and moves on.
     Never returns a partially-populated row.
     """
     # ── Required identity ────────────────────────────────────────────────────
@@ -466,11 +471,9 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
             span_attributes = json.loads(span_attributes)
         except json.JSONDecodeError as e:
             raise AdapterError(f"span_attributes is not valid JSON: {e}") from e
-    if not isinstance(span_attributes, dict):
-        # Malformed — keep the raw payload in overflow, leave typed maps empty.
-        span_attributes = {"__non_dict_payload__": span_attributes}
-
-    s_map, n_map, b_map, overflow = split_attributes(span_attributes)
+    s_map, n_map, b_map, overflow = split_attributes(
+        stored_file_attributes(span_attributes)
+    )
 
     # PG has additional JSONField columns that aren't part of span_attributes
     # but ARE semantically span attributes the eval runner and dashboards read:
@@ -490,6 +493,8 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
                 v = json.loads(v)
             except json.JSONDecodeError:
                 continue
+        if col == "eval_attributes":
+            v = stored_file_attributes(v)
         if v in ({}, []):  # treat empty containers as "not set"
             continue
         overflow[col] = v
@@ -513,14 +518,7 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
     # `semconv_source` (a flag like "traceai" / "openllmetry") into it would
     # silently mis-group every backfilled row. semconv_source has its own
     # column on the CH table.
-    resource_attrs = pg_row.get("resource_attributes") or {}
-    if isinstance(resource_attrs, str):
-        try:
-            resource_attrs = json.loads(resource_attrs)
-        except json.JSONDecodeError:
-            resource_attrs = {}
-    if not isinstance(resource_attrs, dict):
-        resource_attrs = {}
+    resource_attrs = nonspan_attributes(pg_row.get("resource_attributes"))
     service_name = _as_str(resource_attrs.get("service.name"), "")
 
     # ── Build the row ────────────────────────────────────────────────────────
@@ -564,7 +562,7 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
         input_gcs_url=None,
         output_gcs_url=None,
         tags=_to_json_text(pg_row.get("tags") or []),
-        span_events=_to_json_text(pg_row.get("span_events") or []),
+        span_events=_to_json_text(stored_events(pg_row.get("span_events"))),
         eval_status=_as_str(pg_row.get("eval_status"), ""),
         semconv_source=_as_str(pg_row.get("semconv_source"), ""),
         created_at=_ensure_dt_utc(pg_row.get("created_at") or start_time),

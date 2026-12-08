@@ -1314,6 +1314,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return default
 
         # Build span_attributes from the raw JSON string or decomposed maps
+        from tracer.utils.skill_files_read import (
+            nonspan_attributes,
+            stored_events,
+            stored_file_attributes,
+        )
 
         span_attrs_raw = row.get("span_attributes") or "{}"
         try:
@@ -1376,10 +1381,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "status_message": row.get("status_message"),
             "tags": _parse_json(row.get("tags"), default=[]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": PROVIDER_LOGOS.get(provider.lower()) if provider else None,
-            "span_attributes": span_attrs,
+            "span_attributes": stored_file_attributes(span_attrs, ch_numbers=True),
             "custom_eval_config": (
                 str(row["custom_eval_config_id"])
                 if row.get("custom_eval_config_id")
@@ -1405,7 +1410,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 .replace("+00:00", "Z"),
                 service_name=row["service_name"],
                 _version=row["_version"],
-                resource_attributes=_parse_json(row.get("resource_attrs"), default={}),
+                resource_attributes=nonspan_attributes(row.get("resource_attrs")),
                 span_attributes=merge_span_attributes(
                     row.get("attrs_string"),
                     row.get("attrs_number"),

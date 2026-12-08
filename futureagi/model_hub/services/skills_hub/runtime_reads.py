@@ -12,7 +12,10 @@ from django.db.models import Q
 from model_hub.models.skills_hub import HubSkillVersion
 from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
 from model_hub.services.skills_hub.errors import SkillsHubError
-from model_hub.services.skills_hub.runtime_files import version_file_index
+from model_hub.services.skills_hub.runtime_files import (
+    MAX_INDEX_FILES,
+    version_file_index,
+)
 from model_hub.services.skills_hub.runtime_usage import read_runtime_statement
 from tracer.models.project import Project
 from tracer.services.clickhouse.read_budget import ReadDeadline
@@ -289,9 +292,16 @@ def _file_value_key(value, versions):
 def file_filter_values(*, project, resource, query, identity, after):
     """Published file names of one skill's versions loaded in one project.
 
-    ClickHouse returns only the loaded version ids; names come from the stored
-    versions. Each value is "<version id>:<ordinal>", never a path.
+    ClickHouse returns observed version/ordinal pairs; names come from the
+    stored versions. Each value is "<version id>:<ordinal>", never a path.
     """
+    if (
+        resource is None
+        or not project.workspace_id
+        or project.workspace_id != resource.workspace_id
+        or project.organization_id != resource.organization_id
+    ):
+        return {"values": [], "next_cursor": None, "truncated": False}
     catalogue = HubSkillVersion.objects.filter(skill=resource).order_by("id")
     versions = {str(row.pk): row for row in catalogue[: CATALOG_LIMIT + 1]}
     if len(versions) > CATALOG_LIMIT:
@@ -306,39 +316,36 @@ def file_filter_values(*, project, resource, query, identity, after):
     )
     rows = read_runtime_statement(
         session,
-        builder.build_filter_values(
-            field="skill.version_id",
+        builder.build_observed_files(
             verified_identities=[
                 (str(resource.pk), key, row.digest) for key, row in versions.items()
             ],
-            search="",
-            limit=FILE_PICKER_VERSION_LIMIT,
+            limit=MAX_INDEX_FILES,
         ),
-        max_rows=FILE_PICKER_VERSION_LIMIT + 1,
+        max_rows=MAX_INDEX_FILES + 1,
     )
-    if len(rows) > FILE_PICKER_VERSION_LIMIT:
+    observed = {str(row["value"]) for row in rows}
+    if len(rows) > MAX_INDEX_FILES or len(observed) > FILE_PICKER_VERSION_LIMIT:
         raise SkillsHubError(
             "runtime_read_too_large",
             "Choose a version to narrow this read.",
             status=503,
         )
-    loaded = []
-    for row in rows:
-        version = versions.get(str(row["value"]))
-        if version is None:
-            raise SkillsHubError(
-                "runtime_scope_mismatch", "Runtime read scope mismatch.", status=503
-            )
-        loaded.append(version)
+    if not observed <= versions.keys():
+        raise SkillsHubError(
+            "runtime_scope_mismatch", "Runtime read scope mismatch.", status=503
+        )
+    loaded = [versions[key] for key in observed]
     index = version_file_index(loaded)
+    pairs = {(str(row["value"]), row["ordinal"]) for row in rows}
     search = query["q"].casefold()
     # Newest version first, then ordinal (code-point path) order.
     entries = sorted(
         (
             ((-version.number, ordinal), version, ordinal, path)
             for version in loaded
-            for ordinal, (path, _) in enumerate(index[str(version.pk)])
-            if search in path.casefold()
+            for ordinal, path in enumerate(index[str(version.pk)])
+            if (str(version.pk), ordinal) in pairs and search in path.casefold()
         ),
         key=itemgetter(0),
     )

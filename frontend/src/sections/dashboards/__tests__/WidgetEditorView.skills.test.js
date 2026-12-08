@@ -12,7 +12,7 @@ describe("skill breakdowns in the widget editor (SKILL-TRACES §6.6)", () => {
 
   it("adds Skill, Skill version and Skill agent to the breakdown picker while the flag is on", () => {
     const options = withSkillBreakdownOptions(catalog, { pickerMode: "breakdown", enabled: true });
-    expect(options.map((option) => option.id)).toEqual(["model", "skill", "skill_version", "skill_agent"]);
+    expect(options.map((option) => option.id)).toEqual(["model", "skill", "skill_version", "skill_agent", "skill_file"]);
     expect(SKILL_BREAKDOWN_OPTIONS.every((option) => option.type === "system" && option.source === "traces")).toBe(true);
   });
 

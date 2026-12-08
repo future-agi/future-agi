@@ -69,7 +69,7 @@ export function AboutRuntimeData() {
  * the strip and the table; the move card owns its own window. There is no
  * Version filter: `viewingVersion` (the header's "Viewing vN") marks a row.
  */
-export default function RuntimeTab({ skill, versions = [], productionVersion, viewingVersion, onRollback, onCheckTracing }) {
+export default function RuntimeTab({ skill, versions = [], productionVersion, viewingVersion, viewingVersionId, onRollback, onCheckTracing }) {
   const controlId = useId();
   const [params] = useSearchParams();
   const [windowValue, setWindowValue] = useState(DEFAULT_WINDOW);
@@ -90,7 +90,6 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
   const noProject = !query.isError && !projectIds.length && data?.diagnosis?.state === 'no_tracing_project';
   // Files read are shown for the viewed version, else the production version.
   const filesVersion = viewingVersion ?? productionVersion;
-  const filesVersionId = versions.find((version) => version.number === filesVersion)?.id;
 
   return (
     <Stack spacing={2.5} aria-label={RUNTIME_TAB} data-tab="runtime">
@@ -131,16 +130,16 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
                 viewingVersion={viewingVersion}
                 onOpenAgent={(row) => setAgent(agentPanelInput(row.agent))}
               />
-              {filesVersionId && (
-                <FilesReadTable
-                  skillId={skill.id}
-                  versionId={String(filesVersionId)}
-                  version={filesVersion}
-                  window={windowValue}
-                  projectIds={projectIds}
-                />
-              )}
             </>
+          )}
+          {!noProject && viewingVersionId && (
+            <FilesReadTable
+              skillId={skill.id}
+              versionId={viewingVersionId}
+              version={filesVersion}
+              window={windowValue}
+              projectIds={projectIds}
+            />
           )}
 
           <RuntimeNotes coverage={data.coverage} truncated={data.truncated} incomplete={incomplete} noEvals={noEvals} />
@@ -158,6 +157,7 @@ RuntimeTab.propTypes = {
   versions: PropTypes.array,
   productionVersion: PropTypes.number,
   viewingVersion: PropTypes.number,
+  viewingVersionId: PropTypes.string,
   onRollback: PropTypes.func,
   onCheckTracing: PropTypes.func,
 };

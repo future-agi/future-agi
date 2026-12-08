@@ -60,6 +60,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     restore_promoted_attributes,
     restore_promoted_in_attributes_extra,
 )
+from tracer.utils.skill_files_read import stored_file_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -4466,7 +4467,7 @@ def merge_span_attributes(
     if isinstance(extra, dict):
         out.update(extra)
     restore_promoted_attributes(out, span_input=span_input, span_output=span_output)
-    return out
+    return stored_file_attributes(out, ch_numbers=True)
 
 
 def _ch_span_attributes(span: CHSpan) -> dict[str, Any]:

@@ -26,6 +26,7 @@ from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_files import (
     map_load_files,
+    read_count,
     version_file_index,
 )
 from model_hub.services.skills_hub.runtime_reads import (
@@ -59,6 +60,7 @@ from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
     SkillRuntimeQueryBuilder,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.utils.skill_files_read import valid_ordinals
 
 FACT_LIMIT = 20000
 # Per-file read entries one group_by=file read may map (loads x entries).
@@ -99,6 +101,22 @@ def utc_row(row):
 
 def trace_key(row):
     return str(row["project_id"]), row["trace_id"]
+
+
+def load_key(row):
+    return trace_key(row), str(row["skill_version_id"]), row.get("evidence", "")
+
+
+def distinct_loads(rows):
+    """One vote per logical load. The first read supplies cached and metadata."""
+    groups = {}
+    for row in sorted(rows, key=lambda r: (r["start_time"], r["span_id"])):
+        key = load_key(row)
+        if key not in groups:
+            groups[key] = dict(row)
+        if row.get("root_file"):
+            groups[key]["root_file"] = True
+    return groups
 
 
 def agent_key(row):
@@ -229,6 +247,7 @@ class RuntimeFacts:
         self.configs = {}
         self.spans_by_trace = defaultdict(list)
         self.metrics_cache = {}
+        self.unmanaged_only_reads = self.unmanaged_only_dropped = 0
 
     def read(self, start, end):
         self.start, self.end = start, end
@@ -262,7 +281,7 @@ class RuntimeFacts:
             "agent": agent,
         }
         if not self.query.get("_context_comparison"):
-            # Per-file evidence is read only for the file breakdown.
+            # Only the file breakdown needs the batches returned to the API.
             files_read = self.query.get("group_by") == "file"
             self.loads = read_runtime_statement(
                 self.session,
@@ -325,6 +344,19 @@ class RuntimeFacts:
                 ),
                 max_rows=FACT_LIMIT,
             )
+        if self.query.get("group_by") == "file":
+            batches = self.loads
+            self.loads = []
+            for row in batches:
+                unmanaged = read_count(row.get("files_read_unmanaged"))
+                ordinals = row.get("files_read_ordinals")
+                if unmanaged and (not ordinals or not valid_ordinals(ordinals)):
+                    self.unmanaged_only_reads += unmanaged
+                    self.unmanaged_only_dropped += read_count(
+                        row.get("files_read_dropped")
+                    )
+                else:
+                    self.loads.append(row)
         self.loads = [utc_row(row) for row in self.loads]
         self.failed = [utc_row(row) for row in self.failed]
         self.mismatches = [utc_row(row) for row in self.mismatches]
@@ -441,6 +473,8 @@ class RuntimeFacts:
         any_errors = stamped = 0
         load_rows = [row for row in loads if row.get("is_load", True)]
         load_ids = {(trace_key(row), row["span_id"]) for row in load_rows}
+        if not self.query.get("_context_comparison"):
+            load_rows = list(distinct_loads(load_rows).values())
         for member in members:
             spans = traces[member]
             root = sorted(
@@ -862,6 +896,11 @@ class RuntimeFacts:
         self, loads, *, version_id=None, skill_id=None, agent=None, context_id=None
     ):
         metrics = self.metrics(loads)
+        logical = (
+            loads
+            if self.query.get("_context_comparison")
+            else distinct_loads(loads).values()
+        )
         version = self.versions.get(version_id)
         skill = version.skill if version else self.skills.get(skill_id)
         return {
@@ -875,13 +914,13 @@ class RuntimeFacts:
             else [],
             "requested_labels": dict(
                 Counter(
-                    row["requested_label"] for row in loads if row["requested_label"]
+                    row["requested_label"] for row in logical if row["requested_label"]
                 )
             ),
             "requested_versions": dict(
                 Counter(
                     str(row["requested_version"])
-                    for row in loads
+                    for row in logical
                     if row["requested_version"]
                 )
             ),
@@ -928,21 +967,41 @@ def file_groups(facts, groups):
     )
     summary = {
         "loads_with_evidence": 0,
-        "unmanaged_reads": 0,
-        "dropped_reads": 0,
+        "unmanaged_reads": facts.unmanaged_only_reads,
+        "dropped_reads": facts.unmanaged_only_dropped,
         "unmatched_entries": 0,
         "malformed_loads": 0,
     }
+    logical = distinct_loads(facts.loads)
+    file_times = {}
+    seen_files = defaultdict(set)
+    with_evidence, malformed = set(), set()
     for load in facts.loads:
+        key = load_key(load)
         evidence = map_load_files(load, index)
-        for ordinal in evidence.ordinals:
-            groups[(str(load["skill_version_id"]), ordinal)].append(load)
-        summary["loads_with_evidence"] += int(evidence.has_evidence)
         summary["unmanaged_reads"] += evidence.unmanaged
         summary["dropped_reads"] += evidence.dropped
-        summary["unmatched_entries"] += evidence.unmatched
-        summary["malformed_loads"] += int(evidence.malformed)
-    return index, summary
+        seen = seen_files[key]
+        for ordinal in evidence.ordinals:
+            file_key = key[1], ordinal
+            when = load["start_time"]
+            project_times = file_times.setdefault(file_key, {})
+            project = str(load["project_id"])
+            first, last = project_times.get(project, (when, when))
+            project_times[project] = min(first, when), max(last, when)
+            if ordinal not in seen:
+                groups[file_key].append(logical[key])
+        if evidence.has_evidence:
+            with_evidence.add(key)
+        if evidence.malformed:
+            malformed.add(key)
+        else:
+            reported = set(load.get("files_read_ordinals", ()))
+            summary["unmatched_entries"] += len(reported - seen - set(evidence.ordinals))
+            seen.update(reported)
+    summary["loads_with_evidence"] = len(with_evidence)
+    summary["malformed_loads"] = len(malformed)
+    return index, summary, file_times
 
 
 def page_rows(rows, *, principal, query, projection, pin=None):
@@ -983,10 +1042,10 @@ def usage(*, principal, workspace, query):
         ]
     groups = defaultdict(list)
     group_by = query["group_by"]
-    file_index, files_read = {}, None
+    file_index, file_times, files_read = {}, {}, None
     if group_by == "file":
         # One group per published file read; a load can be in several.
-        file_index, files_read = file_groups(facts, groups)
+        file_index, files_read, file_times = file_groups(facts, groups)
     loads_by_key = [] if group_by == "file" else facts.loads
     for load in loads_by_key:
         key = (
@@ -1041,7 +1100,14 @@ def usage(*, principal, workspace, query):
         )
         if group_by == "file":
             # The name comes from the stored version, never from telemetry.
-            row["file"] = {"ordinal": key[1], "path": file_index[key[0]][key[1]][0]}
+            row["file"] = {"ordinal": key[1], "path": file_index[key[0]][key[1]]}
+            times = file_times[key]
+            row["first_seen"] = min(first for first, _ in times.values())
+            row["last_seen"] = max(last for _, last in times.values())
+            for project_row in row["projects"]:
+                project_row["first_seen"], project_row["last_seen"] = times[
+                    project_row["project_id"]
+                ]
         if group_by == "version":
             agents = defaultdict(list)
             for load in loads:
@@ -1111,7 +1177,7 @@ def usage(*, principal, workspace, query):
                         "window_ends_at": windows["ends_at"],
                     }
             row["runtime"] = {
-                "loads": len(loads),
+                "loads": row["loads"],
                 "loaded_7d": row["traces"]
                 if capable and facts.end - facts.start == timedelta(days=7)
                 else None,
@@ -1172,7 +1238,7 @@ def usage(*, principal, workspace, query):
         has_projects=bool(facts.projects),
         readable_projects=len(facts.projects),
         consumers=consumers,
-        loads=len(facts.loads),
+        loads=summary["loads"],
         # No fetch in this window is not the same as never fetched.
         fetched_ever=not consumers and facts.fetched_ever(),
     )
@@ -1192,7 +1258,7 @@ def usage(*, principal, workspace, query):
             "links": {},
         },
         "mismatch": {
-            "loads": len(facts.mismatches),
+            "loads": len({load_key(row) for row in facts.mismatches}),
             "traces": len({trace_key(row) for row in facts.mismatches}),
             "links": {},
         }

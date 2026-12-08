@@ -35,6 +35,14 @@ from tracer.utils.otel import (
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.skill_files_read import (
+    DROPPED_COUNT_KEY,
+    MAX_ENTRIES,
+    ORDINAL_KEY,
+    UNMANAGED_COUNT_KEY,
+    reserved,
+    sanitize_skill_files_read,
+)
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 
 logger = structlog.get_logger(__name__)
@@ -50,7 +58,7 @@ OTLP_STATUS_MAP = {
 
 
 def _convert_attributes(
-    attributes: list[dict[str, Any]], *, int_values: bool = False
+    attributes: list[dict[str, Any]], *, int_values: bool = False, span: bool = False
 ) -> dict[str, Any]:
     """Convert a list of OTLP key-value pairs to a Python dictionary.
 
@@ -62,7 +70,7 @@ def _convert_attributes(
     return {
         item["key"]: _attribute_value(item["value"], int_values)
         for item in attributes
-        if "key" in item and "value" in item and item["value"]
+        if "key" in item and item.get("value") and (span or not reserved(item["key"]))
     }
 
 
@@ -83,6 +91,16 @@ def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
     return raw
 
 
+def _file_read_int(value):
+    if (
+        isinstance(value, dict)
+        and len(value) == 1
+        and next(iter(value)) in _INT_VALUE_FIELDS
+    ):
+        return _attribute_value(value, int_values=True)
+    return None
+
+
 def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
     """Convert span attributes, keeping an int ``session.id`` of 0 as an int.
 
@@ -91,9 +109,21 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     is a real session id. The shared no-session rule
     (``tracer.utils.otel.is_no_session``) treats the number 0 as no session,
     as the collector does for an int attribute, so the int 0 is put back.
-    Every other value keeps the form ``_convert_attributes`` gives it.
+    File evidence also preserves its OTLP integer type (including array items).
     """
-    converted = _convert_attributes(attributes)
+    converted = _convert_attributes(attributes, span=True)
+    for item in attributes or []:
+        key, value = item.get("key"), item.get("value") or {}
+        if key == ORDINAL_KEY:
+            array = value.get("arrayValue", value.get("array_value"))
+            values = array.get("values", []) if isinstance(array, dict) else None
+            converted[key] = (
+                [_file_read_int(v) for v in values]
+                if isinstance(values, list) and len(values) <= MAX_ENTRIES
+                else None
+            )
+        elif key in (UNMANAGED_COUNT_KEY, DROPPED_COUNT_KEY):
+            converted[key] = _file_read_int(value)
     # The dict comprehension keeps the last usable entry for a repeated key.
     for item in reversed(attributes or []):
         if item.get("key") != SpanAttributes.SESSION_ID or not item.get("value"):
@@ -108,7 +138,7 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
             if is_zero:
                 converted[SpanAttributes.SESSION_ID] = 0
         break
-    return converted
+    return sanitize_skill_files_read(converted)
 
 
 def _format_id(id_str: str) -> str:

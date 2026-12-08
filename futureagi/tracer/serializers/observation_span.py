@@ -28,6 +28,7 @@ from tracer.serializers.filters import (
     filter_list_query_param_field,
 )
 from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
+from tracer.utils.skill_files_read import stored_events, stored_file_attributes
 
 
 class ProjectScopeQueryParamField(serializers.CharField):
@@ -385,14 +386,18 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
             return PROVIDER_LOGOS.get(provider.lower())
         return None
 
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        if result.get("span_events"):
+            result["span_events"] = stored_events(result["span_events"])
+        return result
+
     def get_span_attributes(self, obj):
         """
         Return span_attributes as the canonical source.
         Falls back to eval_attributes for old data.
         """
-        if obj.span_attributes and obj.span_attributes != {}:
-            return obj.span_attributes
-        return obj.eval_attributes or {}
+        return stored_file_attributes(obj.span_attributes or obj.eval_attributes)
 
 
 class SpanExportQuerySerializer(StrictInputSerializer):

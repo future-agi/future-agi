@@ -7,7 +7,7 @@ import { MetricCell } from './LoadedByTable';
 import { FILES_READ, FILES_READ_COPY, METRIC, formatCount } from './runtimeCopy';
 
 // Per-file load evidence for one published version (group_by=file). Each
-// row is a published file the server matched by position and content hash;
+// row is a published file the server resolved by its ordinal;
 // paths come from the stored version only. Reads the server could not match
 // are shown as counts, never as names. Rows overlap: one load can read many
 // files, so nothing is summed across rows.

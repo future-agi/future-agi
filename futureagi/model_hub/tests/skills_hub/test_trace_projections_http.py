@@ -343,8 +343,31 @@ def test_cursor_is_query_bound_and_pages_detail(http, seeded, ch):
             seeded.span(
                 "load2",
                 name="skill.load",
-                span_attributes={**seeded.attrs, "gen_ai.agent.name": "second"},
-            )
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "second",
+                    "fi.skill.load.evidence": "agent_read",
+                },
+            ),
+            seeded.span(
+                "load3",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "another",
+                    "fi.skill.load.root_file": True,
+                    "fi.skill.files_read.ordinal": [0],
+                },
+            ),
+            seeded.span(
+                "count-only",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "fi.skill.files_read.unmanaged_count": 1,
+                    "fi.skill.load.evidence": "declared",
+                },
+            ),
         ],
         client=ch,
         version_from_created_at=True,
@@ -356,6 +379,15 @@ def test_cursor_is_query_bound_and_pages_detail(http, seeded, ch):
     ).data["result"]
     assert len(second["skills"]) == 1 and second["next_cursor"] is None
     assert second["skills"][0]["agent"] != first["skills"][0]["agent"]
+    page = http(projection="page", trace_ids=[seeded.trace]).data["result"]
+    assert page["traces"][seeded.trace]["skills"] == first["skills"] + second["skills"]
+    assert [
+        (row["evidence"], row["span_ids"], row["root_file"], row["loads"])
+        for row in page["traces"][seeded.trace]["skills"]
+    ] == [
+        ("delivered", ["load", "load3"], True, 1),
+        ("agent_read", ["load2"], False, 1),
+    ]
     changed = http(
         projection="detail", trace_id=str(uuid4()), limit=1, cursor=first["next_cursor"]
     )
