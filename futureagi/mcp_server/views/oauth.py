@@ -17,6 +17,7 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.oauth_provider import _principal_is_active
 from mcp_server.oauth_utils import (
     decrypt_oauth_token,
     generate_authorization_code,
@@ -462,7 +463,26 @@ class MCPOAuthTokenView(APIView):
                 },
                 status=400,
             )
-        clear_invalid_token_attempts(request)
+
+        connection, created = MCPConnection.no_workspace_objects.get_or_create(
+            user=auth_code.user,
+            workspace=auth_code.workspace,
+            deleted=False,
+            defaults={
+                "organization": auth_code.organization,
+                "is_active": True,
+            },
+        )
+        # A connection the user turned off stays off: consent does not turn it
+        # back on, whenever the code was issued. The user turns it on again in
+        # settings.
+        if not connection.is_active:
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="authorization_code_connection_inactive",
+            )
 
         # Generate tokens
         access_token, expires_at = generate_oauth_token(
@@ -478,26 +498,24 @@ class MCPOAuthTokenView(APIView):
             client_id=client_id,
         )
 
-        # Store tokens on MCPConnection
-        connection, created = MCPConnection.no_workspace_objects.get_or_create(
-            user=auth_code.user,
-            workspace=auth_code.workspace,
-            deleted=False,
-            defaults={
-                "organization": auth_code.organization,
-                "is_active": True,
-            },
+        # Store tokens on MCPConnection only while it is still enabled, in one
+        # UPDATE. A turn-off that lands after the check above stays in place,
+        # and these tokens are not handed out.
+        stored = MCPConnection.no_workspace_objects.filter(
+            pk=connection.pk, is_active=True
+        ).update(
+            oauth_token_encrypted=access_token,
+            oauth_refresh_token_encrypted=refresh_token,
+            oauth_token_expires_at=expires_at,
         )
-        connection.oauth_token_encrypted = access_token
-        connection.oauth_refresh_token_encrypted = refresh_token
-        connection.oauth_token_expires_at = expires_at
-        connection.save(
-            update_fields=[
-                "oauth_token_encrypted",
-                "oauth_refresh_token_encrypted",
-                "oauth_token_expires_at",
-            ]
-        )
+        if not stored:
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="authorization_code_connection_inactive",
+            )
+        clear_invalid_token_attempts(request)
 
         # Set enabled tool groups from consent scope
         config, _ = MCPToolGroupConfig.no_workspace_objects.get_or_create(
@@ -564,6 +582,7 @@ class MCPOAuthTokenView(APIView):
                 user_id=user_id,
                 oauth_refresh_token_encrypted=refresh_token,
                 deleted=False,
+                is_active=True,
             )
         except MCPConnection.DoesNotExist:
             return self._invalid_token_response(
@@ -571,6 +590,16 @@ class MCPOAuthTokenView(APIView):
                 error="invalid_grant",
                 status=400,
                 reason="refresh_connection_not_found",
+            )
+
+        # Tokens outlive the account, so check it before minting new ones.
+        if not _principal_is_active(user_id, org_id):
+            logger.warning("oauth_refresh_token_principal_inactive", user_id=user_id)
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_principal_inactive",
             )
 
         clear_invalid_token_attempts(request)

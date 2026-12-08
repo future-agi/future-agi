@@ -221,6 +221,12 @@ class TestRevokedBearerTokens:
         yield
         cache.clear()
 
+    @pytest.fixture(autouse=True)
+    def _keep_test_connection(self, monkeypatch):
+        # The code exchange recycles stale database connections; inside a
+        # test transaction that would close the test's own connection.
+        monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
+
     @pytest.fixture
     def provider(self):
         return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
