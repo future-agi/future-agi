@@ -165,7 +165,9 @@ class _Checkpoint:
             # A raw body, sent as is.
             payload = step
         else:
-            payload = __import__("json").dumps({"choices": [{"message": step}]}).encode()
+            payload = (
+                __import__("json").dumps({"choices": [{"message": step}]}).encode()
+            )
         body = __import__("io").BytesIO(payload)
         return SimpleNamespace(
             status_code=self.status,
@@ -447,15 +449,23 @@ def test_bad_checkpoint_output_is_ungraded(trainer, lock, provider, checkpoint, 
 
 
 def _call(function):
-    return {"content": None, "tool_calls": [{"id": "c1", "type": "function", "function": function}]}
+    return {
+        "content": None,
+        "tool_calls": [{"id": "c1", "type": "function", "function": function}],
+    }
 
 
 @pytest.mark.parametrize(
     "step",
     [
-        pytest.param(_call({"name": "say", "arguments": {"message": "Hi"}}), id="object_arguments"),
+        pytest.param(
+            _call({"name": "say", "arguments": {"message": "Hi"}}),
+            id="object_arguments",
+        ),
         pytest.param(_call("say"), id="function_not_a_dict"),
-        pytest.param({"content": None, "tool_calls": "say"}, id="tool_calls_not_a_list"),
+        pytest.param(
+            {"content": None, "tool_calls": "say"}, id="tool_calls_not_a_list"
+        ),
         pytest.param(b"[" * 500000, id="deeply_nested_body"),
     ],
 )
@@ -480,7 +490,10 @@ def test_deeply_nested_tool_arguments_are_answered_as_invalid(
 ):
     # Arguments too deep to parse get the same tool error as any unparseable arguments; the
     # episode goes on and is not a platform failure.
-    checkpoint.script = [_call({"name": "say", "arguments": "[" * 500000}), {"content": None}]
+    checkpoint.script = [
+        _call({"name": "say", "arguments": "[" * 500000}),
+        {"content": None},
+    ]
     evaluation = _evaluation(_start(trainer))
     trial = _claim(evaluation)[0]
 
@@ -490,8 +503,12 @@ def test_deeply_nested_tool_arguments_are_answered_as_invalid(
     assert trial.state != "pending"
     assert trial.ungraded_code != "sandbox_failed"
     assert len(checkpoint.seen) == 2
-    tool_replies = [m for m in checkpoint.seen[1]["body"]["messages"] if m["role"] == "tool"]
-    assert [json.loads(m["content"]) for m in tool_replies] == [{"error": "invalid_arguments"}]
+    tool_replies = [
+        m for m in checkpoint.seen[1]["body"]["messages"] if m["role"] == "tool"
+    ]
+    assert [json.loads(m["content"]) for m in tool_replies] == [
+        {"error": "invalid_arguments"}
+    ]
 
 
 def test_an_ungraded_episode_is_not_graded(trainer, lock, provider, checkpoint, kicked):
