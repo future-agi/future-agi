@@ -654,15 +654,18 @@ class TestGetUserDefaultWorkspace:
         # Should get invited org's default workspace, not primary's
         assert ws.id == ws_invited.id
 
-    def test_creates_default_workspace_if_missing(
+    def test_member_of_invited_org_does_not_bootstrap_it(
         self, auth_instance, auth_user, org_invited
     ):
-        """Creates default workspace for org if none exists."""
-        # org_invited has no workspaces
-        ws = auth_instance._get_user_default_workspace(auth_user, org_invited)
-        assert ws is not None
-        assert ws.organization_id == org_invited.id
-        assert ws.is_default is True
+        request = _make_request(headers={"X-Organization-Id": str(org_invited.id)})
+        auth_instance._set_workspace_context(request, auth_user)
+
+        assert request.organization == org_invited
+        assert request.workspace is None
+        assert not Workspace.objects.filter(organization=org_invited).exists()
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            user=auth_user, workspace__organization=org_invited
+        ).exists()
 
     def test_returns_none_when_no_org(self, auth_instance, auth_user):
         ws = auth_instance._get_user_default_workspace(auth_user, None)

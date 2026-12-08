@@ -3,6 +3,8 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
+import { enqueueSnackbar } from "src/components/snackbar";
+import { getRecaptchaToken } from "src/utils/recaptchaService";
 import JwtRegisterView from "../jwt-register-view";
 
 const DEFAULT_PATH = "/dashboard/falcon-ai";
@@ -160,6 +162,35 @@ describe("register return path", () => {
         expect(localStorage.getItem("redirectUrl")).toBeNull();
       },
     );
+
+    it.each(["signup-proof", ""])(
+      "submits the site helper's result (%j)",
+      async (proof) => {
+        getRecaptchaToken.mockResolvedValueOnce(proof);
+        openRegisterAtSearch("");
+        await signUpSelfHosted();
+
+        await waitFor(() =>
+          expect(mocks.register).toHaveBeenCalledWith(
+            expect.objectContaining({ recaptcha_response: proof }),
+          ),
+        );
+        expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
+      },
+    );
+
+    it("does not register when the provider is not ready", async () => {
+      getRecaptchaToken.mockRejectedValueOnce(new Error("not ready"));
+      openRegisterAtSearch("");
+      await signUpSelfHosted();
+
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          expect.objectContaining({ variant: "error" }),
+        ),
+      );
+      expect(mocks.register).not.toHaveBeenCalled();
+    });
 
     it("returns to an in-app path", async () => {
       openRegisterAt("/mcp/authorize?request_id=x");

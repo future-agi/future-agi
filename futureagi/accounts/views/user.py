@@ -2,7 +2,6 @@
 from datetime import datetime, timedelta
 
 import structlog
-from django.conf import settings as django_settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
 from django.db import transaction
@@ -75,17 +74,6 @@ def _hash_unknown_account_password(password):
     make_password(password)
 
 
-def _local_host_request(request):
-    """A request to a local install (Host contains "localhost").
-
-    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
-    header cannot turn reCAPTCHA off there.
-    """
-    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
-        return False
-    return "localhost" in request.get_host()
-
-
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
@@ -129,21 +117,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            if not _local_host_request(request):
-                if not verify_recaptcha(recaptcha_token, action="login"):
-                    # A refused token is the client's outcome, not a server
-                    # fault; verify_recaptcha already logs outages at error.
-                    logger.warning("login_recaptcha_failed")
-                    return self._gm.bad_request(
-                        {
-                            "error": "reCAPTCHA verification failed",
-                            "error_code": "LOGIN_RECAPTCHA_FAILED",
-                        }
-                    )
-                else:
-                    logger.debug("recaptcha verification passed")
-            else:
-                logger.info("login_recaptcha_skipped", reason="local_host")
+            if not verify_recaptcha(recaptcha_token, action="login"):
+                logger.warning("login_recaptcha_failed")
+                return self._gm.bad_request(
+                    {
+                        "error": "reCAPTCHA verification failed",
+                        "error_code": "LOGIN_RECAPTCHA_FAILED",
+                    }
+                )
 
             try:
                 # Query without an is_active filter: a deactivated account is
@@ -471,21 +452,9 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = _local_host_request(request)
-            # Only allow localhost_bypass in DEBUG mode
-            localhost_bypass = (
-                validated_data.get("localhost_bypass", False) and settings.DEBUG
-            )
-
-            if not (is_localhost or localhost_bypass):
-                if not verify_recaptcha(recaptcha_token, action="refresh"):
-                    # Client outcome; outages are logged by verify_recaptcha.
-                    logger.warning("refresh_recaptcha_failed")
-                    return self._gm.bad_request("Verification failed.")
-                else:
-                    logger.debug("Refresh recaptcha verification passed")
-            else:
-                logger.info("refresh_recaptcha_skipped", reason="local_host")
+            if not verify_recaptcha(recaptcha_token, action="refresh"):
+                logger.warning("refresh_recaptcha_failed")
+                return self._gm.bad_request("Verification failed.")
 
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:

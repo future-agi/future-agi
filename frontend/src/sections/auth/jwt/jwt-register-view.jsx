@@ -162,18 +162,15 @@ export default function JwtRegisterView() {
 
   const handleSignup = async (data) => {
     persistReturnTo();
-    // No site key on self-hosted, and the backend skips verification there.
-    let token = "";
-    if (!isOSS) {
-      try {
-        token = await getRecaptchaToken("signup");
-      } catch (err) {
-        enqueueSnackbar({
-          message: "reCAPTCHA not ready. Please try again",
-          variant: "error",
-        });
-        return;
-      }
+    let token;
+    try {
+      token = await getRecaptchaToken("signup");
+    } catch {
+      enqueueSnackbar({
+        message: "reCAPTCHA not ready. Please try again",
+        variant: "error",
+      });
+      return;
     }
     setErrorMsg("");
     try {

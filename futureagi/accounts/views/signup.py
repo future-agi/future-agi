@@ -491,19 +491,9 @@ def user_signup(request):
                 old_email=bool(request.data.get("old_email")),
             )
 
-        is_local = os.getenv("ENV_TYPE") == "local"
-
-        if is_local or is_oss():
-            logger.debug(
-                "recaptcha verification skipped",
-                reason="local environment" if is_local else "oss deployment",
-            )
-        elif not verify_recaptcha(recaptcha_token, action="signup"):
-            # Client outcome; outages are logged by verify_recaptcha.
+        if not verify_recaptcha(recaptcha_token, action="signup"):
             logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
-        else:
-            logger.info("recaptcha verification passed")
 
         # Check if a user with the provided email already exists
         if User.objects.filter(email=email).exists():
@@ -527,9 +517,8 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
-        # Cap the accounts one client IP or one email domain can create, under
-        # the same condition as reCAPTCHA: an OSS or local install serves its
-        # own users, often from one address, so it is never capped.
+        # Local and OSS installs often serve their users from one address.
+        is_local = os.getenv("ENV_TYPE") == "local"
         reserved_slots = []
         if not (is_local or is_oss()):
             refused, reserved_slots = _reserve_signup_slots(request, email)

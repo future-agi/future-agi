@@ -10,7 +10,13 @@ import structlog
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.cache import cache
-from django.db import DatabaseError, IntegrityError, InterfaceError, OperationalError
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    transaction,
+)
 from django.http import JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
@@ -745,7 +751,8 @@ class APIKeyAuthentication(BaseAuthentication):
                 # User explicitly requested a workspace they can't access.
                 # Only reject if they already have workspace memberships in
                 # this org (meaning they were assigned to specific workspaces).
-                # Users with zero memberships need the fallback auto-assignment.
+                # With no seats, continue to default resolution; only org
+                # Admins and Owners can bootstrap the default workspace.
                 has_any_ws = WorkspaceMembership.no_workspace_objects.filter(
                     user=user,
                     workspace__organization=organization,
@@ -814,8 +821,7 @@ class APIKeyAuthentication(BaseAuthentication):
         if existing_ws_membership:
             return existing_ws_membership.workspace
 
-        # Last resort: get or create default workspace (only creates membership
-        # when user has NO workspace memberships in this org)
+        # Only org Admins and Owners can bootstrap a missing seat.
         return self._get_or_create_default_workspace(user, organization)
 
     def _get_scoped_default_workspace(self, user, organization):
@@ -839,43 +845,42 @@ class APIKeyAuthentication(BaseAuthentication):
         return workspace if workspace and user.can_access_workspace(workspace) else None
 
     def _get_or_create_default_workspace(self, user, organization):
-        """Get or create the default workspace for an organization.
+        """Bootstrap the default workspace only for a current org Admin or Owner."""
+        from accounts.utils import lock_account_and_membership
 
-        Also ensures the user has a WorkspaceMembership for the workspace,
-        creating one at the role their organization level grants if missing.
-        Without a membership the next request's ``_user_has_workspace_access``
-        check would fail.
-        """
-        org_level = user.get_membership_level(organization)
-        if org_level is None:
-            return None
-        try:
-            # A concurrent first login may create it between our read and
-            # insert; the helper then returns that workspace instead.
-            default_workspace, _created = get_or_create_default_workspace(
-                organization, created_by=user
-            )
-        except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
-            logger.error(f"Failed to create default workspace: {e}")
-            return None
-
-        # Ensure the user has a workspace membership so that subsequent
-        # _user_has_workspace_access checks pass.
-        if not WorkspaceMembership.no_workspace_objects.filter(
-            user=user, workspace=default_workspace, is_active=True
-        ).exists():
+        with transaction.atomic():
+            membership = lock_account_and_membership(organization, user)
+            if (
+                membership is None
+                or not membership.is_active
+                or membership.level_or_legacy < Level.ADMIN
+            ):
+                return None
             try:
-                create_workspace_membership(
-                    workspace=default_workspace,
-                    user=user,
-                    role=Level.to_ws_role(Level.get_default_ws_level(org_level)),
-                    invited_by=user,
+                default_workspace, _created = get_or_create_default_workspace(
+                    organization, created_by=user
                 )
-            except IntegrityError:
-                # Race condition: another request created it concurrently.
-                pass
+            except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
+                logger.error(f"Failed to create default workspace: {e}")
+                return None
 
-        return default_workspace
+            if not WorkspaceMembership.no_workspace_objects.filter(
+                user=user, workspace=default_workspace, is_active=True
+            ).exists():
+                ws_level = Level.get_default_ws_level(membership.level_or_legacy)
+                try:
+                    with transaction.atomic():
+                        create_workspace_membership(
+                            workspace=default_workspace,
+                            user=user,
+                            role=Level.to_ws_role(ws_level),
+                            invited_by=user,
+                            organization_membership=membership,
+                        )
+                except IntegrityError:
+                    # A concurrent assignment may already have created the seat.
+                    pass
+            return default_workspace
 
 
 class LangfuseBasicAuthentication(APIKeyAuthentication):
