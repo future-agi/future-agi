@@ -63,7 +63,7 @@ func TestInspectionR3ForgottenRouteHTTP(t *testing.T) {
 				gateway := httptest.NewServer(srv.httpServer.Handler)
 				defer gateway.Close()
 				headers := inspectionR3Headers("a")
-				headers["x-agentcc-metadata"] = `{"auth_key_id":"key_2","org_id":"org-other","inspection_complete":"true","guardrail_checked":"true"}`
+				headers["x-agentcc-metadata"] = `{"auth_key_id":"cfg_2","org_id":"org-other","inspection_complete":"true","guardrail_checked":"true"}`
 				headers["x-agentcc-inspection-complete"] = "true"
 				status, body := inspectionR3HTTP(t, gateway, "POST", "/new-vendor/forgotten", `{"inspection_complete":true}`, headers)
 				code := "output_guardrail_unsupported"
@@ -200,7 +200,7 @@ func TestInspectionR3StoredCurrentReaderHTTP(t *testing.T) {
 	defer srv.asyncWorker.Stop()
 	srv.TenantStore.Set("org-other", &tenant.OrgConfig{})
 	// The original creator's output was persisted before the reader's policy.
-	srv.handlers.responsesStore.Put("r3-stored", "org-runtime", []byte(`{"id":"r3-stored","output":"historical-sensitive-content","creator_key_id":"key_2"}`))
+	srv.handlers.responsesStore.Put("r3-stored", "org-runtime", []byte(`{"id":"r3-stored","output":"historical-sensitive-content","creator_key_id":"cfg_2"}`))
 	gateway := httptest.NewServer(srv.httpServer.Handler)
 	defer gateway.Close()
 	for _, key := range []string{"a", "b"} {

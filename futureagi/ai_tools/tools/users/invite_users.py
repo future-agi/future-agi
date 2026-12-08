@@ -1,3 +1,4 @@
+import logging
 import re
 from typing import List, Optional
 from uuid import UUID
@@ -8,6 +9,9 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._pending_invites import may_replace_pending_invite
+
+logger = logging.getLogger(__name__)
 
 
 class InviteUsersInput(PydanticBaseModel):
@@ -28,6 +32,131 @@ class InviteUsersInput(PydanticBaseModel):
     )
 
 
+class _AddressRefused(Exception):
+    """One address is refused. Raised inside its transaction, so nothing
+    written for that address is kept."""
+
+
+# Reported after a second unique-key failure or deadlock for the address.
+_CONFLICT_MESSAGE = (
+    "This address could not be invited because it conflicts with an existing "
+    "account or invite."
+)
+
+# The SQLSTATE Postgres fails a transaction with when it breaks a deadlock.
+_DEADLOCK_SQLSTATE = "40P01"
+
+# The SQLSTATE of a write that breaks a unique key (unique_violation).
+_UNIQUE_VIOLATION_SQLSTATE = "23505"
+_FAILED_MESSAGE = "This address could not be invited because of a database error."
+_ACCOUNT_CHANGED_ERROR = "Account changed during the request; retry."
+
+
+def _is_deadlock(error):
+    """Whether a database error is Postgres failing the transaction on a
+    deadlock. Django wraps the driver's error as ``__cause__``; the SQLSTATE
+    is read from it, or from the error itself, as ``sqlstate`` (psycopg 3)
+    or ``pgcode`` (psycopg2). An error with neither is not a deadlock."""
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code == _DEADLOCK_SQLSTATE:
+            return True
+    return False
+
+
+def _is_unique_violation(error):
+    """Whether a database error is a write breaking a unique key, its
+    SQLSTATE read as ``_is_deadlock`` reads it. An error with no SQLSTATE,
+    or another one (a foreign key or a NOT NULL column, say), is not."""
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code == _UNIQUE_VIOLATION_SQLSTATE:
+            return True
+    return False
+
+
+def _sqlstate(error):
+    """The SQLSTATE of a database error, read as ``_is_deadlock`` reads it,
+    or None when it carries none. Logged in place of the error's text,
+    which can hold the address."""
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code:
+            return code
+    return None
+
+
+def _locked_account_for_address(address, organization):
+    """Resolve only an unambiguous account in this organization, under lock."""
+    from accounts.models.user import User
+    from tfc.utils.error_codes import get_error_message
+
+    matches = User.objects.filter(email__iexact=address)
+    locking = matches.select_for_update(no_key=True).order_by("pk")
+    candidates = list(locking)
+    # Row locks do not cover a new spelling committed during the locking
+    # query, so read the matches again from the database that took the locks.
+    locked_ids = {user.pk for user in candidates}
+    current_ids = set(matches.using(locking.db).values_list("pk", flat=True))
+    if len(locked_ids | current_ids) > 1:
+        logger.info(
+            "invite_users: ambiguous address (user_ids=%s)", locked_ids | current_ids
+        )
+        raise _AddressRefused(get_error_message("CANNOT_INVITE_ADDRESS"))
+    if current_ids != locked_ids:
+        raise _AddressRefused(_ACCOUNT_CHANGED_ERROR)
+    if not candidates:
+        return None
+    account = candidates[0]
+    if account.organization_id != organization.pk:
+        logger.info("invite_users: account not homed here (user_id=%s)", account.pk)
+        raise _AddressRefused(get_error_message("CANNOT_INVITE_ADDRESS"))
+    return account
+
+
+def _entries_in_live_workspaces(entries, organization):
+    """The workspace entries of a pending invite that name an active, not
+    deleted workspace of this organization, the filter a requested workspace
+    passes. Others (a workspace deleted, turned off or of another
+    organization since, or an id that is not one) are left out."""
+    from accounts.models.workspace import Workspace
+
+    parsed = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            ws_id = str(UUID(str(entry.get("workspace_id"))))
+        except ValueError:
+            continue
+        parsed.append({**entry, "workspace_id": ws_id})
+    if not parsed:
+        return []
+    live = {
+        str(ws_id)
+        for ws_id in Workspace.objects.filter(
+            id__in=[entry["workspace_id"] for entry in parsed],
+            organization=organization,
+            is_active=True,
+            deleted=False,
+        ).values_list("id", flat=True)
+    }
+    return [entry for entry in parsed if entry["workspace_id"] in live]
+
+
+def _merged_workspace_access(pending_access, requested_access):
+    """The pending invite's workspace seats plus the requested ones, at the
+    higher of the two levels where both name a workspace."""
+    from tfc.constants.levels import Level
+
+    merged: dict[str, int] = {}
+    for entry in list(pending_access or []) + list(requested_access):
+        ws_id = str(entry.get("workspace_id"))
+        level = entry.get("level", Level.WORKSPACE_VIEWER)
+        merged[ws_id] = max(merged.get(ws_id, level), level)
+    return [{"workspace_id": ws_id, "level": level} for ws_id, level in merged.items()]
+
+
 @register_tool
 class InviteUsersTool(BaseTool):
     name = "invite_users"
@@ -40,8 +169,13 @@ class InviteUsersTool(BaseTool):
     input_model = InviteUsersInput
 
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
-        from django.db import transaction
+        from django.db import IntegrityError, OperationalError, transaction
 
+        from accounts.models.organization_invite import (
+            InviteStatus,
+            OrganizationInvite,
+        )
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import (
             OrganizationRoles,
@@ -52,10 +186,15 @@ class InviteUsersTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
-        from accounts.utils import generate_password
+        from accounts.utils import (
+            generate_password,
+            persist_pending_org_invite,
+            send_invite_email,
+        )
         from tfc.constants.levels import Level
         from tfc.constants.roles import RoleMapping
         from tfc.permissions.utils import can_invite_at_level
+        from tfc.utils.error_codes import get_error_message
 
         org = context.organization
         inviter = context.user
@@ -108,50 +247,127 @@ class InviteUsersTool(BaseTool):
             OrganizationRoles.MEMBER_VIEW_ONLY,
         ]
 
+        inviter_level = membership_level(inviter, org)
         role = params.role
-        if role in [r.value for r in organization_level_roles]:
+        is_org_role = role in [r.value for r in organization_level_roles]
+        if is_org_role:
+            org_level = Level.STRING_TO_LEVEL[role]
             # An invite grants at most the inviter's own organization level.
-            if not can_invite_at_level(
-                membership_level(inviter, org), Level.STRING_TO_LEVEL[role]
-            ):
+            if not can_invite_at_level(inviter_level, org_level):
                 return ToolResult.error(
                     "You can't invite someone with a role above your own.",
                     error_code="PERMISSION_DENIED",
                 )
             workspace_role = RoleMapping.get_workspace_role(role)
         else:
+            # The organization level used when the account has none yet.
+            org_level = Level.MEMBER
             workspace_role = role
 
         results = []
         errors = []
 
-        for email in params.emails:
-            email = email.lower().strip()
+        # Each address, with whether it may still be tried once more after a
+        # unique-key failure or a deadlock (see the handler below). A retry
+        # goes back to the front, so results keep the order of the request.
+        queue = [(address.strip(), True) for address in params.emails]
+        while queue:
+            address, may_retry = queue.pop(0)
+            email = address.lower()
             try:
+                # Every refusal below raises inside this block, so nothing
+                # written for the address before it, an account or the
+                # pending invite written first included, is kept.
                 with transaction.atomic():
-                    # Check if user exists in organization
-                    try:
-                        target_user = User.objects.get(email=email, organization=org)
-                        status = "existing"
-                    except User.DoesNotExist:
-                        # Check if user exists in another org
-                        existing_user = (
-                            User.objects.filter(email=email, is_active=True)
-                            .exclude(organization=org)
-                            .first()
-                        )
-                        if existing_user:
-                            errors.append(
-                                {
-                                    "email": email,
-                                    "error": "User already exists in another organization",
-                                }
-                            )
-                            continue
+                    # Lock all matching accounts by pk before resolving the
+                    # address. Then lock the pending invite, organization
+                    # memberships and workspace seats, in that order.
+                    # The role tool, the role service, Reactivate,
+                    # Deactivate and the invite link's POST accept take the
+                    # account row first too, so this tool and any of them
+                    # meet on the account row, and neither holds the invite
+                    # or a membership while waiting on the other. A Members
+                    # page invite takes no account lock and takes the
+                    # invite, then the membership, the order used here.
+                    # When the address has no account yet, the pending
+                    # invite is locked, or written, first, then the account
+                    # made for it, its membership rows and its seats. That
+                    # can still meet a Members page member create for the
+                    # same address, which inserts the account and then the
+                    # invite in one transaction. Once that one commits, the
+                    # account insert here fails on the unique email; if it
+                    # has not, the two can wait on each other's unique keys
+                    # until the database fails one of them on a deadlock.
+                    # A unique-key failure or a deadlock rolls back this
+                    # attempt, the invite it wrote included, and the address
+                    # is tried once more from the top (below). When the
+                    # unique-key failure came from such a member create, that
+                    # request has committed, so the lookup finds the account
+                    # and takes it first. After a deadlock it may not have
+                    # yet, and some conflicts last, so that retry can fail in
+                    # turn; then the address is reported as conflicting.
+                    found_user = _locked_account_for_address(address, org)
 
-                        # Create new user
+                    # Then the pending invite. One is found whatever the case
+                    # of its address, as invite lookups elsewhere match it;
+                    # one is written, at the lowercased address the Members
+                    # page writes, only when none is found, and filled in
+                    # below; a refusal rolls it back. So the address never
+                    # gets a second pending invite that differs in case only.
+                    locked_invites = OrganizationInvite.objects.select_for_update()
+                    held_invite = locked_invites.filter(
+                        organization=org,
+                        target_email__iexact=email,
+                        status=InviteStatus.PENDING,
+                    ).first()
+                    held_created = False
+                    if held_invite is None:
+                        held_invite, held_created = locked_invites.get_or_create(
+                            organization=org,
+                            target_email=email,
+                            status=InviteStatus.PENDING,
+                            defaults={
+                                "level": org_level,
+                                "workspace_access": [],
+                                "invited_by": inviter,
+                            },
+                        )
+                    # Only an invite pending before this run is weighed and
+                    # merged below; the one written here holds nothing yet.
+                    pending_invite = None if held_created else held_invite
+                    # Read now, before this run refreshes its expiry: whether
+                    # an invite pending before this run can still be
+                    # accepted, by the check accept() makes. An inactive
+                    # membership row is waiting for that accept only then.
+                    waiting = pending_invite is not None and not (
+                        pending_invite.is_expired
+                    )
+                    # An invite already pending, expired or not, for an
+                    # account activated or not, or for an address whose
+                    # account is gone, may hold
+                    # a higher level or other workspaces. It is changed only
+                    # when the inviter could have sent it, and then keeps
+                    # its higher level and every seat it offers. This is
+                    # decided before an account is made for the address.
+                    # This is the one gate before any write to that invite:
+                    # the merge, the expiry refresh and the accept below
+                    # all act on it only past here.
+                    if pending_invite and not may_replace_pending_invite(
+                        inviter, inviter_level, pending_invite
+                    ):
+                        raise _AddressRefused(
+                            "Already invited, with an invite you can't "
+                            "change here. Resend or change it on the "
+                            "Members page."
+                        )
+
+                    if found_user is not None:
+                        # The account here, locked above before the invite.
+                        target_user = found_user
+                        status = "existing"
+                    else:
                         password = generate_password()
-                        target_user = User.objects.create_user(
+                        created_user = User.objects.create_user(
                             email=email,
                             password=password,
                             name=email.split("@")[0],
@@ -163,51 +379,248 @@ class InviteUsersTool(BaseTool):
                             ),
                             invited_by=inviter,
                         )
+                        # Locked as an existing account is, here after the
+                        # pending invite; no other transaction sees the new
+                        # row before this one ends.
+                        target_user = User.objects.select_for_update(no_key=True).get(
+                            pk=created_user.pk
+                        )
                         status = "created"
 
-                    # Add to workspaces
-                    ws_added = []
-                    for workspace in workspaces:
-                        # Check for soft-deleted membership
-                        existing_deleted = WorkspaceMembership.all_objects.filter(
-                            workspace=workspace,
-                            user=target_user,
-                            deleted=True,
-                        ).first()
-
-                        if existing_deleted:
-                            existing_deleted.deleted = False
-                            existing_deleted.is_active = True
-                            existing_deleted.role = workspace_role
-                            existing_deleted.invited_by = inviter
-                            existing_deleted.save()
-                        else:
-                            membership, created = (
-                                WorkspaceMembership.no_workspace_objects.get_or_create(
-                                    workspace=workspace,
-                                    user=target_user,
-                                    defaults={
-                                        "role": workspace_role,
-                                        "invited_by": inviter,
-                                        "is_active": True,
-                                    },
-                                )
-                            )
-                            if not created:
-                                membership.role = workspace_role
-                                membership.save()
-
-                        ws_added.append(workspace.name)
-
-                    results.append(
-                        {
-                            "email": email,
-                            "status": status,
-                            "workspaces": ws_added,
-                            "role": workspace_role,
-                        }
+                    # After the account and the pending invite, its
+                    # membership rows here and then its workspace seats
+                    # here are read locked, so a role change, removal or
+                    # seat change running at the same time waits, or is
+                    # seen, before the levels below are worked out from
+                    # them.
+                    membership_rows = list(
+                        OrganizationMembership._base_manager.select_for_update()
+                        .filter(user=target_user, organization=org)
+                        .order_by("id")
+                    )
+                    seat_rows = list(
+                        WorkspaceMembership._base_manager.select_for_update(
+                            of=("self",)
+                        )
+                        .filter(user=target_user, workspace__organization=org)
+                        .order_by("id")
                     )
 
+                    if target_user.is_deactivated:
+                        # As on the Members page, a deactivated account comes
+                        # back only through Reactivate.
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
+
+                    # An inactive, not deleted membership row here is either
+                    # waiting or removed. It is waiting when an invite for
+                    # the address was pending before this run and has not
+                    # expired (read above): the row is the one that invite's
+                    # accept makes active, and that invite was weighed above
+                    # as one the inviter may change. Any other such row is a
+                    # member removed from this organization, at their last
+                    # level, whether the account is active or not yet
+                    # activated. The invite written below would make it
+                    # active, on accept here or through the link, so the
+                    # inviter must pass Reactivate's own level rule: an
+                    # Owner, or strictly above that last level (an Admin
+                    # does not bring back a removed Admin). Otherwise the
+                    # address is refused, with nothing written. One
+                    # allowed comes back at this invite's level, worked out
+                    # below as for anyone with no active membership, not at
+                    # their last level.
+                    removed = next(
+                        (
+                            row
+                            for row in membership_rows
+                            if not row.is_active and not row.deleted
+                        ),
+                        None,
+                    )
+                    if (
+                        removed is not None
+                        and not waiting
+                        and inviter_level < Level.OWNER
+                        and inviter_level <= removed.level_or_legacy
+                    ):
+                        raise _AddressRefused(
+                            "This account was removed from the organization "
+                            "at a role at or above your own. Someone above "
+                            "that role can bring it back with Reactivate on "
+                            "the Members page."
+                        )
+
+                    # As for a Members page invite, accept() writes the
+                    # organization and workspace memberships. This invite
+                    # never lowers the account's current organization
+                    # level, read as access checks read it: the active
+                    # membership, or the legacy organization_role of an
+                    # account with no membership rows in this organization.
+                    # An organization role can raise that level, up to the
+                    # inviter's own level (checked above); a workspace-only
+                    # role keeps it, or gives Member when there is none.
+                    current_level = membership_level(target_user, org)
+                    if is_org_role:
+                        invite_level = max(org_level, current_level)
+                    else:
+                        invite_level = current_level or org_level
+
+                    # Accepting writes the membership at that level, invited
+                    # by this inviter. So the level, kept from an active
+                    # membership or a legacy role, must be one the inviter
+                    # could grant, as for a requested role; an Admin does
+                    # not write an invite for an Owner. That address is
+                    # refused, with nothing written.
+                    if not can_invite_at_level(inviter_level, invite_level):
+                        raise _AddressRefused(
+                            "This account's organization role is above what "
+                            "you can grant. Change it on the Members page."
+                        )
+
+                    requested_ws_level = Level.from_string(
+                        Level.normalize_ws_role(workspace_role)
+                    )
+                    workspace_access = [
+                        {"workspace_id": str(workspace.id), "level": requested_ws_level}
+                        for workspace in workspaces
+                    ]
+
+                    # The pending invite, which the inviter may change
+                    # (checked above), keeps its higher level and its seats
+                    # in workspaces a request could name: active, not
+                    # deleted, of this organization.
+                    if pending_invite:
+                        invite_level = max(invite_level, pending_invite.level)
+                        workspace_access = _merged_workspace_access(
+                            _entries_in_live_workspaces(
+                                pending_invite.workspace_access, org
+                            ),
+                            workspace_access,
+                        )
+
+                    # Nor does it lower a workspace seat the account holds,
+                    # in any workspace the invite names, the requested ones
+                    # and those of a pending invite merged in: each gets the
+                    # higher of the invite's level and the current active
+                    # seat's. This rule is the tool's own, applied here, not
+                    # in accept(), which writes the invite's levels as given
+                    # for every other caller.
+                    seat_levels = {
+                        str(seat.workspace_id): seat.level_or_legacy
+                        for seat in seat_rows
+                        if seat.is_active and not seat.deleted
+                    }
+                    workspace_access = [
+                        {
+                            "workspace_id": entry["workspace_id"],
+                            "level": max(
+                                entry["level"],
+                                seat_levels.get(entry["workspace_id"]) or 0,
+                            ),
+                        }
+                        for entry in workspace_access
+                    ]
+
+                    # The invite held above, at the address as it is stored,
+                    # which persist_pending_org_invite matches exactly. It
+                    # records this inviter as the one who sent it, also when
+                    # it rewrites an invite someone else sent, so accept()
+                    # writes the memberships as invited by this inviter.
+                    invite = persist_pending_org_invite(
+                        organization=org,
+                        target_email=held_invite.target_email,
+                        org_role=Level.to_org_string(invite_level),
+                        workspace_role=workspace_role,
+                        workspaces=workspaces,
+                        invited_by=inviter,
+                        workspace_access=workspace_access,
+                    )
+                    invite.refresh_expiration()
+                    if target_user.is_active:
+                        invite.accept(target_user)
+                    else:
+                        # As a Members page resend does (its invite create
+                        # does not refresh the expiry): a fresh expiry
+                        # (above) and the invite email with the link.
+                        # Accepting there adds the memberships.
+                        send_invite_email(email, org, inviter)
+                        status = "pending"
+
+                    # What was written: the organization level and each
+                    # workspace seat, merged and kept as above.
+                    names = dict(
+                        Workspace.objects.filter(
+                            id__in=[entry["workspace_id"] for entry in workspace_access]
+                        ).values_list("id", "name")
+                    )
+                    written = [
+                        {
+                            "workspace": names.get(
+                                UUID(entry["workspace_id"]), entry["workspace_id"]
+                            ),
+                            "role": Level.to_ws_role(entry["level"]),
+                        }
+                        for entry in workspace_access
+                    ]
+
+                    row = {
+                        "email": email,
+                        "status": status,
+                        "role": workspace_role,
+                        "organization_role": Level.to_org_string(invite_level),
+                        "workspaces": [seat["workspace"] for seat in written],
+                        "workspace_roles": written,
+                    }
+
+                # Recorded only once the address's atomic block has ended
+                # without an error, so an attempt that fails as the block
+                # ends, and is retried, leaves no row of its own.
+                results.append(row)
+
+            except _AddressRefused as refusal:
+                errors.append({"email": email, "error": str(refusal)})
+            except (IntegrityError, OperationalError) as failure:
+                # Retried only for a unique key (SQLSTATE 23505) taken by
+                # another write for this address since it was read, such as
+                # a Members page member create making the account, or the
+                # database failing this attempt on a deadlock (40P01) with
+                # such a write. The atomic block above has already rolled
+                # this attempt back, so it holds no row of the address now.
+                # The address is tried once more from the top, account
+                # lookup first, and not with a lock added here after the
+                # invite's. A second failure is reported without the
+                # database's text, and logged with the error's class and
+                # SQLSTATE only, as that text can hold the address. Any
+                # other IntegrityError (a foreign key or a NOT NULL column
+                # broken, say) is not retried; its text can hold the row
+                # being written, so it is reported with a neutral message
+                # and logged the same way. Any other OperationalError is
+                # not retried and is reported with its own text.
+                if isinstance(failure, IntegrityError):
+                    retryable = _is_unique_violation(failure)
+                else:
+                    retryable = _is_deadlock(failure)
+                if not retryable and isinstance(failure, IntegrityError):
+                    logger.warning(
+                        "invite_users: an address failed on a database "
+                        "constraint (%s, SQLSTATE %s)",
+                        type(failure).__name__,
+                        _sqlstate(failure),
+                    )
+                    errors.append({"email": email, "error": _FAILED_MESSAGE})
+                elif not retryable:
+                    errors.append({"email": email, "error": str(failure)})
+                elif may_retry:
+                    queue.insert(0, (address, False))
+                else:
+                    logger.warning(
+                        "invite_users: an address failed again on its retry "
+                        "(%s, SQLSTATE %s)",
+                        type(failure).__name__,
+                        _sqlstate(failure),
+                    )
+                    errors.append({"email": email, "error": _CONFLICT_MESSAGE})
             except Exception as e:
                 errors.append({"email": email, "error": str(e)})
 
@@ -218,12 +631,17 @@ class InviteUsersTool(BaseTool):
                 [
                     r["email"],
                     r["status"],
-                    r["role"],
-                    ", ".join(r["workspaces"]),
+                    r["organization_role"],
+                    ", ".join(
+                        f"{seat['workspace']} ({seat['role']})"
+                        for seat in r["workspace_roles"]
+                    ),
                 ]
             )
 
-        table = markdown_table(["Email", "Status", "Role", "Workspaces"], rows)
+        table = markdown_table(
+            ["Email", "Status", "Organization role", "Workspaces"], rows
+        )
         content = section(
             f"Invite Results ({len(results)} succeeded, {len(errors)} failed)", table
         )

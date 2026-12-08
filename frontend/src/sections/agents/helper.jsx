@@ -14,7 +14,12 @@ import axios, { readQuery, endpoints } from "src/utils/axios";
 import { Box, Skeleton } from "@mui/material";
 import EvaluationCell from "src/sections/projects/LLMTracing/Renderers/EvaluationCell";
 import { evalColumnMinWidth } from "src/sections/projects/LLMTracing/evalCellModel";
-import { AGENT_TYPES, isLiveKitProvider, VOICE_TRANSPORT } from "./constants";
+import {
+  AGENT_TYPES,
+  connectPromptError,
+  isLiveKitProvider,
+  VOICE_TRANSPORT,
+} from "./constants";
 import AnnotationHeaderCellRenderer from "./CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "./NewAnnotationCellRenderer";
 import {
@@ -224,6 +229,32 @@ export const createAgentDefinitionSchema = (options) => {
             });
           }
         }
+      }
+
+      // A new LiveKit or phone agent's prompt is never read from the agent
+      // itself: its builds are written from this one. An empty one is refused
+      // above. An "others" agent is a phone agent only when it is reached by
+      // its number, with no assistant ID, as the server reads it. Saving an
+      // existing agent (one with an id) is checked as before.
+      const phoneTarget =
+        data.provider === "others" &&
+        data.voiceTransport === VOICE_TRANSPORT.TELEPHONY &&
+        !!data.contactNumber?.trim() &&
+        !data.assistantId?.trim();
+      const promptError =
+        !agentDefinitionId &&
+        !isSourceAgent &&
+        data.agentType === AGENT_TYPES.VOICE &&
+        (isLiveKitProvider(data.provider) || phoneTarget) &&
+        data.description
+          ? connectPromptError(data.description)
+          : null;
+      if (promptError) {
+        ctx.addIssue({
+          path: ["description"],
+          message: promptError,
+          code: z.ZodIssueCode.custom,
+        });
       }
 
       if (isLiveKitProvider(data.provider)) {

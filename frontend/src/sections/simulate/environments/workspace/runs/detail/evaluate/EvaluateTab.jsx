@@ -113,7 +113,10 @@ export default function EvaluateTab({
       {/* ── saved results ── */}
       <Box
         sx={{
-          borderRight: { xs: 0, md: "1px solid" },
+          // Width and style only: a responsive border shorthand resets the colour to the text colour.
+          borderStyle: "solid",
+          borderWidth: 0,
+          borderRightWidth: { md: 1 },
           borderColor: "divider",
           pr: { xs: 0, md: 1.5 },
           minHeight: { md: "calc(100vh - 142px)" },

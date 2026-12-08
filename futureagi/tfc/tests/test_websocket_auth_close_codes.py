@@ -6,7 +6,7 @@ was never checked, so the handshake is refused before a socket is opened.
 """
 
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from asgiref.testing import ApplicationCommunicator
@@ -106,6 +106,101 @@ def test_valid_token_reaches_the_consumer():
     ):
         events = handshake(b"token=synthetic-token")
     assert events == [("websocket.accept", None)]
+
+
+async def _raise_before_accept(scope, receive, send):
+    await receive()
+    raise RuntimeError("synthetic failure")
+
+
+async def _raise_after_accept(scope, receive, send):
+    await receive()
+    await send({"type": "websocket.accept"})
+    raise RuntimeError("synthetic failure")
+
+
+async def _raise_after_own_close(scope, receive, send):
+    await receive()
+    await send({"type": "websocket.accept"})
+    await send({"type": "websocket.close", "code": 4000})
+    raise RuntimeError("synthetic failure")
+
+
+def _guarded_events(inner, *, client_disconnects=False):
+    """Run ``inner`` behind the middleware with a valid token.
+
+    ``wait()`` re-raises an exception the middleware let escape, so finishing
+    shows the error was handled.
+    """
+
+    async def run():
+        app = ApplicationCommunicator(
+            JWTAuthMiddleware(inner),
+            {
+                "type": "websocket",
+                "path": "/ws/connect/",
+                "query_string": b"token=synthetic-token",
+            },
+        )
+        await app.send_input({"type": "websocket.connect"})
+        if client_disconnects:
+            await app.send_input({"type": "websocket.disconnect", "code": 1001})
+        events = []
+        while not await app.receive_nothing(timeout=0.2):
+            events.append(await app.receive_output(timeout=5))
+        await app.wait(timeout=5)
+        return [(e["type"], e.get("code")) for e in events]
+
+    with patch(
+        "tfc.middleware.jwt_auth.decode_token",
+        return_value=(MagicMock(), "synthetic-token", None),
+    ):
+        return asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "inner, expected",
+    [
+        (_raise_before_accept, [("websocket.close", RETRYABLE)]),
+        (
+            _raise_after_accept,
+            [("websocket.accept", None), ("websocket.close", RETRYABLE)],
+        ),
+        # A close the application already sent is not followed by another.
+        (
+            _raise_after_own_close,
+            [("websocket.accept", None), ("websocket.close", 4000)],
+        ),
+    ],
+    ids=["before-accept", "after-accept", "after-own-close"],
+)
+def test_application_error_closes_instead_of_escaping(inner, expected):
+    assert _guarded_events(inner) == expected
+
+
+def test_application_error_after_client_disconnect_sends_nothing():
+    async def inner(scope, receive, send):
+        await receive()
+        await send({"type": "websocket.accept"})
+        await receive()
+        raise RuntimeError("synthetic failure")
+
+    events = _guarded_events(inner, client_disconnects=True)
+    assert events == [("websocket.accept", None)]
+
+
+def test_failing_send_does_not_escape():
+    """The client is gone: the refusal and the fallback close both fail."""
+
+    send = AsyncMock(side_effect=OSError("synthetic connection reset"))
+    receive = AsyncMock(return_value={"type": "websocket.connect"})
+    middleware = JWTAuthMiddleware(AsyncMock())
+    scope = {"type": "websocket", "path": "/ws/connect/", "query_string": b""}
+
+    asyncio.run(middleware(scope, receive, send))
+
+    assert send.await_count == 2
+    middleware.inner.assert_not_awaited()
 
 
 @pytest.mark.parametrize("expiry", ["deactivated", "idle"])
