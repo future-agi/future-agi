@@ -42,7 +42,7 @@ from simulate.models import (
     RlEvaluationTrial,
     RlSession,
 )
-from simulate.services import rl_sessions
+from simulate.services import rl_sessions, sandbox_relay
 from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
@@ -699,6 +699,8 @@ class _Episode:
                 ),
             }
         ).encode()
+        if len(body) > sandbox_relay.MAX_REQUEST_BYTES:
+            raise _CheckpointFault("checkpoint_bad_output")
         self.calls += 1
         status, content = _relay(self.session, "POST", f"{self.name}/call", body)
         if status != 200:
@@ -1141,65 +1143,65 @@ def _play(
                     raise _CheckpointFault("checkpoint_busy") from None
                 raise
             content, tool_calls = _message_parts(message)
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": content,
+                    **({"tool_calls": tool_calls} if tool_calls else {}),
+                }
+            )
+            if not tool_calls:
+                text = _content_text(content)
+                if not (text.strip() and speech):
+                    break
+                answer = episode.call(speech, {"message": text})
+                if not customer_spoke:
+                    customer_spoke = True
+                    rl_sessions.mark_customer_turn(episode.session)
+                if _finished(answer):
+                    finished = True
+                    break
+                messages.append({"role": "user", "content": _text_of(answer)})
+                continue
+            for call in tool_calls:
+                if time.monotonic() >= last_start or (
+                    evaluation.deadline_at and timezone.now() >= evaluation.deadline_at
+                ):
+                    if customer_spoke:
+                        episode.call(terminal, {})
+                    raise _Ungraded("evaluation_timeout")
+                function = call.get("function") or {}
+                tool = str(function.get("name") or "")
+                arguments = _arguments(function)
+                if arguments is None:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call.get("id"),
+                            "content": json.dumps({"error": "invalid_arguments"}),
+                        }
+                    )
+                    continue
+                answer = episode.call(tool, arguments)
+                if tool == speech and not customer_spoke:
+                    customer_spoke = True
+                    rl_sessions.mark_customer_turn(episode.session)
+                if _finished(answer):
+                    finished = True
+                    break
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.get("id"),
+                        "content": _text_of(answer),
+                    }
+                )
         except _CheckpointFault as fault:
             if customer_spoke:
                 # A customer turn ran, so the episode is charged once; its reward is not
                 # the checkpoint's, so it is not counted.
                 episode.call(terminal, {})
             raise _Ungraded(fault.code) from fault
-        messages.append(
-            {
-                "role": "assistant",
-                "content": content,
-                **({"tool_calls": tool_calls} if tool_calls else {}),
-            }
-        )
-        if not tool_calls:
-            text = _content_text(content)
-            if not (text.strip() and speech):
-                break
-            answer = episode.call(speech, {"message": text})
-            if not customer_spoke:
-                customer_spoke = True
-                rl_sessions.mark_customer_turn(episode.session)
-            if _finished(answer):
-                finished = True
-                break
-            messages.append({"role": "user", "content": _text_of(answer)})
-            continue
-        for call in tool_calls:
-            if time.monotonic() >= last_start or (
-                evaluation.deadline_at and timezone.now() >= evaluation.deadline_at
-            ):
-                if customer_spoke:
-                    episode.call(terminal, {})
-                raise _Ungraded("evaluation_timeout")
-            function = call.get("function") or {}
-            tool = str(function.get("name") or "")
-            arguments = _arguments(function)
-            if arguments is None:
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call.get("id"),
-                        "content": json.dumps({"error": "invalid_arguments"}),
-                    }
-                )
-                continue
-            answer = episode.call(tool, arguments)
-            if tool == speech and not customer_spoke:
-                customer_spoke = True
-                rl_sessions.mark_customer_turn(episode.session)
-            if _finished(answer):
-                finished = True
-                break
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.get("id"),
-                    "content": _text_of(answer),
-                }
-            )
         if finished:
             break
     if not finished:
