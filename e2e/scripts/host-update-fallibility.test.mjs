@@ -1435,6 +1435,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "changes",
       "e2e",
       "error-feed",
+      "error-feed-db-control",
       "queue-forks",
       "queue-pool",
       "report",
