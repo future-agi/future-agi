@@ -50,13 +50,17 @@ def test_rl_access_and_annotations(registry, name):
     assert tool is not None
     assert tool.annotations["readOnlyHint"] is (name in READS)
     assert tool.annotations["destructiveHint"] is False
-    assert tool.annotations["idempotentHint"] is (name in READS)
+    assert tool.annotations["idempotentHint"] is True
     assert tool.annotations["openWorldHint"] is (name in SPENDING)
 
 
 def test_rl_run_tool_schemas(registry):
     create = registry.get("create_rl_run")
     assert "policy" in create.input_schema["required"]
+    assert "idempotency_key" in create.input_schema["required"]
+    assert create.request["parameters"].get("headers") == {
+        "idempotency_key": "Idempotency-Key"
+    }
     assert {"env_name", "task_specs", "trials", "policy"} == set(
         create.request["parameters"]["body"]
     )
@@ -75,6 +79,7 @@ def test_rl_run_tool_schemas(registry):
                 "env_name": "retail@retail_base",
                 "policy": {"base_url": "https://example.invalid/v1", "api_key": "k"},
                 "trials": 1,
+                "idempotency_key": str(uuid4()),
             },
         ),
         ("list_rl_run_episodes", {"run_id": str(uuid4())}),
@@ -138,6 +143,7 @@ def test_rl_tools_execute_through_real_mcp_executor_with_api_key(
                 "env_name": "missing@missing_base",
                 "policy": {"base_url": "https://example.invalid/v1", "api_key": "k"},
                 "trials": 1,
+                "idempotency_key": str(uuid4()),
             },
             keyed_context,
         )

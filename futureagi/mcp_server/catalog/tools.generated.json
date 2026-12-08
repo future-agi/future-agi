@@ -18377,11 +18377,18 @@
           },
           "policy": {
             "$ref": "#/definitions/RlPolicy"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Any unique value; reuse it to repeat this call safely."
           }
         },
         "additionalProperties": false,
         "required": [
-          "policy"
+          "policy",
+          "idempotency_key"
         ],
         "definitions": {
           "RlPolicy": {
@@ -18408,7 +18415,7 @@
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
-        "idempotentHint": false,
+        "idempotentHint": true,
         "openWorldHint": true
       },
       "request": {
@@ -18422,7 +18429,10 @@
             "task_specs",
             "trials",
             "policy"
-          ]
+          ],
+          "headers": {
+            "idempotency_key": "Idempotency-Key"
+          }
         }
       },
       "response": {

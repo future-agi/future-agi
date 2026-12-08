@@ -1033,6 +1033,8 @@ tools:
     operation: {method: POST, path: "/simulate/api/rl/v1/runs/"}
     access: write
     open_world: true
+    idempotent: true
+    idempotency_header: true
   - name: list_rl_run_episodes
     group: simulation
     description: Return an RL run's episodes and state.
