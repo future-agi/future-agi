@@ -24,6 +24,7 @@ ROW_MODEL = "gpt-4o"
 VERSION_MODEL = "gpt-4.1"
 BINDING_MODEL = "claude-sonnet-4-5"
 PROMPT_MODEL = "gpt-4o-mini"
+SNAPSHOT_MODEL = "gpt-4.1-nano"
 CONFIG = {
     "eval_type_id": "CustomPromptEvaluator",
     "output": "score",
@@ -57,6 +58,30 @@ def saved_template(organization, workspace, *, with_version=True):
             output_type_normalized="deterministic",
             choice_scores={"Pass": 1.0, "Fail": 0.0},
         )
+    return template
+
+
+def template_whose_version_names_its_model_in_config(
+    organization, workspace, *, row_model
+):
+    """The version's model field is empty; only its config names the model."""
+    template = EvalTemplate.objects.create(
+        name=f"optimiser-config-model-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        model=row_model,
+        config=dict(CONFIG),
+        output_type_normalized="percentage",
+        choice_scores=None,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={**CONFIG, "model": SNAPSHOT_MODEL},
+        model="",
+        organization=organization,
+        workspace=workspace,
+    )
     return template
 
 
@@ -423,6 +448,23 @@ def test_the_rebuild_gives_the_binding_its_own_model_and_the_template_the_stored
 
     assert config.model is None
     assert config.eval_template.model == ROW_MODEL
+
+
+@pytest.mark.parametrize("row_model", [ROW_MODEL, None])
+@pytest.mark.parametrize("route", ["simulation", "dataset"])
+def test_the_engine_gets_the_versions_config_model_when_its_model_field_is_empty(
+    organization, workspace, route, row_model
+):
+    template = template_whose_version_names_its_model_in_config(
+        organization, workspace, row_model=row_model
+    )
+    config = binding(rebuilt(template.id, model=row_model))
+    if route == "simulation":
+        engine, _, _ = run_simulation(simulation_evaluator(organization), config, 1)
+    else:
+        engine, _, _ = run_dataset(dataset_evaluator(organization), config, 1)
+
+    assert engine.call_args.kwargs["model"] == SNAPSHOT_MODEL
 
 
 # --- in both states -----------------------------------------------------------
