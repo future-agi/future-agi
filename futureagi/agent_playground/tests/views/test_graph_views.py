@@ -843,7 +843,9 @@ def test_graph_delete_waits_for_version_creation(authenticated_client, graph, ro
 
 
 @pytest.mark.django_db(transaction=True)
-def test_metadata_patch_waiting_on_delete_returns_not_found(authenticated_client, graph):
+def test_metadata_patch_waiting_on_delete_returns_not_found(
+    authenticated_client, graph
+):
     deleted, patched = _race_writes(
         lambda: _delete_graph(authenticated_client, "single", graph),
         lambda: authenticated_client.patch(
@@ -970,7 +972,10 @@ def test_delete_serializes_with_reference_write(
 
     def reference():
         return _write_reference(
-            authenticated_client, graph, target, version=graph_version if granular else None
+            authenticated_client,
+            graph,
+            target,
+            version=graph_version if granular else None,
         )
 
     if delete_first:

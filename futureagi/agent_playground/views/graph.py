@@ -293,12 +293,16 @@ class GraphViewSet(ModelViewSet):
             referencing_name = (
                 self.get_queryset()
                 .using("default")
-                .filter(pk=node.graph_version.graph_id, workspace=self.request.workspace)
+                .filter(
+                    pk=node.graph_version.graph_id, workspace=self.request.workspace
+                )
                 .values_list("name", flat=True)
                 .first()
             )
             if referencing_name is None or node.graph_version.deleted:
-                return "Unable to delete: a graph version is referenced by another graph"
+                return (
+                    "Unable to delete: a graph version is referenced by another graph"
+                )
             deleted_name = node.ref_graph_version.graph.name
             return f"Unable to delete {deleted_name}: referenced by {referencing_name}"
 

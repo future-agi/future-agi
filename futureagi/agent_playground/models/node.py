@@ -254,7 +254,9 @@ class Node(BaseModel):
                     .select_related("graph")
                     .get(pk=self.graph_version_id)
                 )
-                lock_reference_graphs(owner.graph, [owner.pk, self.ref_graph_version_id])
+                lock_reference_graphs(
+                    owner.graph, [owner.pk, self.ref_graph_version_id]
+                )
                 if not skip_validation:
                     self.clean()
                 return super().save(*args, **kwargs)

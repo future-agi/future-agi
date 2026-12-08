@@ -78,9 +78,13 @@ def _create_graph_execution(
                 graph_execution__deleted=False,
                 graph_execution__graph_version__deleted=False,
             )
-            parent = parents.select_related("graph_execution__graph_version__graph").get()
+            parent = parents.select_related(
+                "graph_execution__graph_version__graph"
+            ).get()
             parent_version = parent.graph_execution.graph_version
-            lock_reference_graphs(parent_version.graph, [parent_version.pk, graph_version_id])
+            lock_reference_graphs(
+                parent_version.graph, [parent_version.pk, graph_version_id]
+            )
             if not parents.exists():
                 raise ValueError("Parent execution no longer exists")
 
@@ -99,9 +103,11 @@ def _create_graph_execution(
 def _execution_is_live(graph_execution_id: str) -> bool:
     from agent_playground.models import GraphExecution
 
-    return GraphExecution.no_workspace_objects.using("default").filter(
-        pk=graph_execution_id
-    ).exists()
+    return (
+        GraphExecution.no_workspace_objects.using("default")
+        .filter(pk=graph_execution_id)
+        .exists()
+    )
 
 
 def _mark_graph_execution_start_failed(
