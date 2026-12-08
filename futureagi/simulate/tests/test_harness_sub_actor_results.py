@@ -814,5 +814,3 @@ def test_an_unverified_worker_fail_keeps_a_verified_task_pass_passed():
         None,
         UNVERIFIED_REASON,
     )
-
-
