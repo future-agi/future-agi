@@ -4,7 +4,6 @@ import traceback
 from datetime import datetime
 
 import structlog
-from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import (
@@ -27,6 +26,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -690,7 +690,7 @@ class WorkspaceInviteAPIView(APIView):
                             # Send invitation email with credentials
                             # ssl_context = ssl.create_default_context()
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            token = default_token_generator.make_token(new_member)
+                            token = invite_token_generator.make_token(new_member)
                             email_helper(
                                 f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
                                 "member_invite.html",
@@ -1687,7 +1687,7 @@ class ResendInviteAPIView(APIView):
             # Send invitation email with workspace context
             try:
                 # Generate token and uid for invitation link
-                token = default_token_generator.make_token(target_user)
+                token = invite_token_generator.make_token(target_user)
                 uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
 
                 email_context = {
@@ -2571,7 +2571,7 @@ class ManageTeamView(APIView):
 
                         member_response = UserSerializer(new_member).data
                         try:
-                            token = default_token_generator.make_token(new_member)
+                            token = invite_token_generator.make_token(new_member)
                             uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
                             email_helper(
                                 f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",

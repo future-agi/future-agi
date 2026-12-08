@@ -44,7 +44,10 @@ from tracer.services.clickhouse.graph_metric_statistic import (
     stamps_metric_statistic,
 )
 from tracer.services.clickhouse.graph_read_cost import reduce_spans_estimate
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    _utc_isoformat,
+)
 from tracer.services.clickhouse.query_builders.session_time_series import (
     SessionRollupTimeSeriesQueryBuilder,
 )
@@ -570,7 +573,7 @@ def _aggregate_session_candidates(
             value = sum(values) / max(len(values), 1)
         points.append(
             {
-                "timestamp": timestamp.isoformat(),
+                "timestamp": _utc_isoformat(timestamp),
                 "value": round(value, 9),
                 "primary_traffic": traffic.get(timestamp, 0),
             }

@@ -47,6 +47,7 @@ from tracer.services.clickhouse.query_builders.agent_graph import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     _unix_microseconds,
+    _utc_isoformat,
     exact_datetime_bound_sql,
     exact_datetime_bounds_in_sql,
 )
@@ -361,7 +362,9 @@ def output_bucket_partitions(
 
     if max_buckets < 1:
         raise ValueError("max_buckets must be positive")
-    if start_date >= end_date:
+    start_instant = _partition_instant(start_date)
+    end_instant = _partition_instant(end_date)
+    if start_instant >= end_instant:
         return ()
     bucket_starts = [
         _align_partition_boundary_timezone(boundary, start_date)
@@ -372,7 +375,9 @@ def output_bucket_partitions(
     cuts = [
         boundary
         for index, boundary in enumerate(bucket_starts)
-        if index > 0 and index % max_buckets == 0 and start_date < boundary < end_date
+        if index > 0
+        and index % max_buckets == 0
+        and start_instant < _partition_instant(boundary) < end_instant
     ]
     boundaries = [start_date, *cuts, end_date]
     return tuple(zip(boundaries, boundaries[1:], strict=False))
@@ -523,10 +528,20 @@ def _align_partition_boundary_timezone(
     """Match generated bucket boundaries to the caller's datetime awareness."""
 
     if reference.tzinfo is not None and boundary.tzinfo is None:
-        return boundary.replace(tzinfo=reference.tzinfo)
+        return boundary.replace(tzinfo=UTC).astimezone(reference.tzinfo)
     if reference.tzinfo is None and boundary.tzinfo is not None:
         return boundary.replace(tzinfo=None)
     return boundary
+
+
+def _partition_instant(value: datetime) -> datetime:
+    """Order an aware bound by its UTC instant, never by its local wall time.
+
+    Python compares two datetimes sharing one ``tzinfo`` by wall time, which
+    misorders the repeated hour when clocks fall back. Naive bounds are UTC.
+    """
+
+    return value.astimezone(UTC) if value.tzinfo is not None else value
 
 
 def _system_metric_payload(
@@ -2952,7 +2967,7 @@ def read_exact_annotation_graph(
         )
         points.append(
             {
-                "timestamp": timestamp.isoformat(),
+                "timestamp": _utc_isoformat(timestamp),
                 "value": round(aggregate, 9),
                 "primary_traffic": len(values),
             }
@@ -5765,7 +5780,7 @@ def read_exact_session_system_graph(
         value, traffic = values.get(_bucket_key(timestamp), (0.0, 0))
         points.append(
             {
-                "timestamp": timestamp.isoformat(),
+                "timestamp": _utc_isoformat(timestamp),
                 # ``None``: an unknown cost in the bucket (see ``session_value``).
                 "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic,

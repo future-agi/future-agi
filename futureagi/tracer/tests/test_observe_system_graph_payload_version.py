@@ -438,6 +438,21 @@ def test_latency_snapshot_marked_mean_is_served(monkeypatch, module, read_graph)
 
 
 @pytest.mark.usefixtures("clean_cache")
+@pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
+def test_legacy_latency_snapshot_serves_utc_bucket(monkeypatch, module, read_graph):
+    old = _cached_payload("latency", metric_statistic="mean")
+    old["data"][0]["timestamp"] = "2026-06-01T00:00:00"
+    _seed_cache_on_first_read(monkeypatch, module, old)
+
+    payload = read_graph(monkeypatch, "latency")
+
+    assert payload["query_cached"] is True
+    assert payload["data"] == [
+        {**old["data"][0], "timestamp": "2026-06-01T00:00:00+00:00"}
+    ]
+
+
+@pytest.mark.usefixtures("clean_cache")
 @pytest.mark.parametrize("metric_id", ["tokens", "cost"])
 @pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
 def test_non_latency_snapshot_without_a_marker_is_still_served(

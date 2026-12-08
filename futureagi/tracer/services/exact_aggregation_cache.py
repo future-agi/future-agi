@@ -924,6 +924,33 @@ def _decorate(snapshot: ExactAggregationSnapshot) -> Any:
     raise TypeError("exact aggregation payload must be a mapping or list")
 
 
+def _normalize_cached_graph_buckets(namespace: str, payload: Any) -> None:
+    """Older workers stored naive UTC bucket strings. Adapt only the response copy."""
+    if namespace not in {
+        "observe-system-graph",
+        "observe-session-system-graph",
+        "observe-user-system-graph",
+        "observe-eval-graph",
+        "observe-eval-chart-series",
+        "observe-annotation-graph",
+    }:
+        return
+    series_list = payload if isinstance(payload, list) else [payload]
+    for series in series_list:
+        if not isinstance(series, dict) or not isinstance(series.get("data"), list):
+            continue
+        for point in series["data"]:
+            stamp = point.get("timestamp") if isinstance(point, dict) else None
+            if not isinstance(stamp, str) or stamp.endswith(("+00:00", "Z")):
+                continue
+            try:
+                bucket = datetime.fromisoformat(stamp)
+            except ValueError:
+                continue
+            if bucket.tzinfo is None:
+                point["timestamp"] = bucket.replace(tzinfo=UTC).isoformat()
+
+
 def read_exact_snapshot(namespace: str, identity: Any) -> Any | None:
     key = snapshot_cache_key(namespace, identity)
     try:
@@ -941,13 +968,15 @@ def read_exact_snapshot(namespace: str, identity: Any) -> Any | None:
     payload = stored.get("payload")
     if not isinstance(completed_at, str) or not isinstance(payload, (dict, list)):
         return None
-    return _decorate(
+    response = _decorate(
         ExactAggregationSnapshot(
             payload=payload,
             completed_at=completed_at,
             cache_hit=True,
         )
     )
+    _normalize_cached_graph_buckets(namespace, response)
+    return response
 
 
 def publish_exact_snapshot(namespace: str, identity: Any, payload: Any) -> Any:
