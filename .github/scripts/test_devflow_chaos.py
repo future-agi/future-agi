@@ -87,16 +87,20 @@ class Mutants(unittest.TestCase):
 
 class LiveFinding(unittest.TestCase):
     """8 Dec 2026, run 48072608338: three ticks in a row each hit one API
-    timeout, and the loop ended. A burst of timeouts must not end it."""
+    timeout (13:50, 13:59, 14:03Z), and the loop ended. A burst of timeouts
+    must never end it (GitHub.request retries reads; run_cmd never stops on
+    a transient error)."""
 
-    def test_a_timeout_burst_ends_the_loop_today(self):
+    def test_a_timeout_burst_never_ends_the_loop(self):
         faults = [{"t": 1800, "kind": "timeout_burst", "k": 0, "x": 0.0, "y": 0.0, "dur": 900}]
         res = world(faults=faults, days=0.15, quiet=0.05)
-        self.assertIn("I12", invs(res))
+        self.assertNotIn("I12", invs(res))
+        self.assertEqual(res["metrics"]["loop_deaths"], 0)
 
-    def test_the_proposed_fix_keeps_the_loop_alive(self):
-        faults = [{"t": 1800, "kind": "timeout_burst", "k": 0, "x": 0.0, "y": 0.0, "dur": 900}]
-        res = world(faults=faults, days=0.15, quiet=0.05, fix_loop=True)
+    def test_5xx_and_timeout_windows_never_end_the_loop(self):
+        faults = [{"t": 1200 + 600 * i, "kind": kind, "k": i, "x": 0.5, "y": 0.9, "dur": 600}
+                  for i, kind in enumerate(("api5xx", "timeout", "api403", "timeout"))]
+        res = world(scale=1.0, faults=faults, days=0.15, quiet=0.05, api_p=0.3)
         self.assertNotIn("I12", invs(res))
 
 

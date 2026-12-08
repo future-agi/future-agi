@@ -958,27 +958,9 @@ class SimGitHub(T.GitHub):
         super().__init__(token, repo)
         self.world, self.role = world, role
 
-    def request(self, method, path, body=None, raw=False):
-        """fix_loop: the proposed fix, a retry with backoff of an idempotent
-        read (GET or a GraphQL query) on a timeout, 5xx or secondary limit."""
-        w = self.world
-        read = method == "GET" or (path.lstrip("/") == "graphql" and not (body or {}).get("query", "").lstrip().startswith("mutation"))
-        if not (w.p.get("fix_loop") and read):
-            return self.request_once(method, path, body, raw)
-        for attempt in range(4):
-            try:
-                status, out = self.request_once(method, path, body, raw)
-            except OSError:
-                if attempt == 3:
-                    raise
-                w.advance(2 ** attempt * 2)
-                continue
-            if (status >= 500 or (status == 403 and "secondary rate limit" in str(out))) and attempt < 3:
-                w.advance(2 ** attempt * 2)
-                continue
-            return status, out
-
-    def request_once(self, method, path, body=None, raw=False):
+    def send(self, method, path, body=None, raw=False):
+        """One call, answered by the world; GitHub.request (the train's own
+        retry) wraps it."""
         w = self.world
         self.calls += 1
         w.calls[self.role] = w.calls.get(self.role, 0) + 1
@@ -1758,9 +1740,6 @@ def drive(w: World):
 
     patches = [(T, "tick", tick), (T, "GitHub", gh_factory), (T, "AppToken", FakeMinter),
                (T, "time", Shim(w)), (T, "devflow_tick", None)]
-    if w.p.get("fix_loop"):
-        # The proposed fix's other half: a transient error never ends the loop.
-        patches.append((T, "MAX_FAILED_TICKS", 10**9))
     saved = [(mod, name, getattr(mod, name)) for mod, name, _ in patches]
     for mod, name, val in patches:
         setattr(mod, name, val)
@@ -1788,7 +1767,7 @@ def drive(w: World):
                 w.loop_active = False
                 gap_start = w.now
                 drain_approvals(w)
-                if crashed and not w.p.get("fix_loop"):
+                if crashed:
                     # Only a later push to dev starts the next run.
                     nxt = w.dev
                     while w.dev == nxt and w.now < w.horizon:

@@ -335,8 +335,11 @@ CHECK_CACHE_SECONDS = 900
 RATE_FLOOR = 200
 # A long loop reads the policy files and required checks on dev again.
 CONFIG_SECONDS = 600
-# Consecutive failed ticks before a live loop stops with the error.
+# Consecutive failed ticks before a live loop stops with the error, unless
+# the error is transient (transient_error): then it never stops, and waits
+# up to TRANSIENT_WAIT_SECONDS between ticks.
 MAX_FAILED_TICKS = 3
+TRANSIENT_WAIT_SECONDS = 600
 # How long a re-run red rollup waits for its required checks to report again
 # before the old failure counts (red_signal). Well above the slowest
 # required workflow's run (50 to 80 min for a full suite).
@@ -1336,6 +1339,14 @@ def classify_failure(logs: list, signatures: list) -> str:
     return "infra"
 
 
+# Retries (own checks) or requeues (queue) of an infra red before on_red
+# rebuilds the rollup instead.
+INFRA_TRIES = 3
+# Run conclusions a retry re-runs (Live.retry: rerun-failed-jobs re-runs the
+# failed and the cancelled jobs). startup_failure ran nothing to re-run.
+RETRYABLE_RUN = ("failure", "timed_out", "cancelled")
+
+
 def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
     """Try the same head once, then split; a red single member leaves.
 
@@ -1347,6 +1358,16 @@ def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
     halves are rollups of any size: the minimum batch is for new batches, and
     bisection must reach the red member, never send it to the queue."""
     members = manifest["members"]
+    if failure == "infra":
+        # Infra (every failed job matches an infra signature, or a run was
+        # cancelled or timed out) says nothing about a member: try the head
+        # again, then rebuild it on a new head with nothing blamed. Never a
+        # split or a train:red on infra.
+        count = "requeues" if signal == "queue" else "retries"
+        if manifest.get(count, 0) < INFRA_TRIES:
+            return {"action": "requeue"} if signal == "queue" else {"action": "retry", "failure": failure}
+        return {"action": "rebuild", "drop": [],
+                "why": f"red on infra {INFRA_TRIES} times: rebuilt on a new head, nothing blamed"}
     if signal == "queue" and manifest.get("requeues", 0) < 1:
         return {"action": "requeue"}
     if signal == "checks" and failure != "test" and manifest.get("retries", 0) < 1:
@@ -2940,6 +2961,41 @@ def members_query(numbers: list) -> str:
 DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }"
 
 
+# A call that fails transiently is sent again this many times in all, after
+# RETRY_BACKOFF_SECONDS, then twice that (GitHub.request).
+READ_TRIES = 3
+RETRY_BACKOFF_SECONDS = 2
+TRANSIENT_STATUS = (500, 502, 503, 504)
+
+
+def idempotent(method: str, path: str, body) -> bool:
+    """Safe to send again: a read, a GraphQL query (not a mutation), adding
+    or removing a label, or a PATCH (it sets fields)."""
+    path = path.lstrip("/")
+    if method == "GET" or method == "PATCH":
+        return True
+    if path == "graphql":
+        return not str((body or {}).get("query", "")).lstrip().startswith("mutation")
+    return "/labels" in path and method in ("POST", "DELETE")
+
+
+def transient_answer(status: int, out) -> bool:
+    """A 5xx, or a 403/429 that names a secondary rate limit."""
+    if status in TRANSIENT_STATUS:
+        return True
+    return status in (403, 429) and "secondary rate limit" in str(out).lower()
+
+
+def transient_error(err: BaseException) -> bool:
+    """A tick that failed on GitHub being briefly unwell, not on the train:
+    a network failure or timeout, or a call() error with a 5xx, a secondary
+    rate limit or a timeout in it. The loop never stops on these."""
+    if isinstance(err, (OSError, http.client.HTTPException)):
+        return True
+    text = str(err).lower()
+    return bool(re.search(r": (5\d\d) |secondary rate limit|timed out", text))
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -2963,7 +3019,32 @@ class GitHub:
         self.unreadable: list = []
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
-        """Returns (status, parsed JSON or text). Raises on any 4xx/5xx it is not told to expect."""
+        """send(), with a retry of a call that is safe to repeat (idempotent:
+        a GET, a GraphQL query, a label write, a PATCH) on a transient
+        failure: a timeout or network error, a 5xx, or a secondary rate
+        limit. One such failure no longer fails a whole tick (8 Dec 2026:
+        three ticks in a row each hit one read timeout, and the loop ended).
+        A write that is not idempotent (a comment, a merge, a mutation) is
+        sent once."""
+        tries = READ_TRIES if idempotent(method, path, body) else 1
+        for attempt in range(tries):
+            last = attempt + 1 == tries
+            try:
+                status, out = self.send(method, path, body, raw)
+            except (OSError, http.client.HTTPException) as err:
+                if last:
+                    raise
+                print(f"::warning title=train retry::{method} {path[:80]}: {err}", flush=True)
+            else:
+                if last or not transient_answer(status, out):
+                    return status, out
+                print(f"::warning title=train retry::{method} {path[:80]}: {status}", flush=True)
+            time.sleep(RETRY_BACKOFF_SECONDS * 2**attempt)
+        raise AssertionError("unreachable")
+
+    def send(self, method: str, path: str, body=None, raw: bool = False):
+        """One HTTP call: (status, parsed JSON or text). Raises on a network
+        failure; any HTTP status is returned."""
         url = (
             path
             if path.startswith("https://")
@@ -3445,7 +3526,10 @@ class GitHub:
                 runs["workflow_runs"] = [
                     r for r in runs["workflow_runs"] if r["head_sha"] == sha
                 ]
-        return [r for r in runs["workflow_runs"] if r.get("conclusion") == "failure"]
+        # A cancelled or timed-out run turns its required check red too; a
+        # retry that skipped it re-ran nothing and the red came back after
+        # RETRY_WAIT_SECONDS.
+        return [r for r in runs["workflow_runs"] if r.get("conclusion") in RETRYABLE_RUN]
 
     def attach_ci_starts(self, data: dict, now: float):
         """data["ci_started"]: group commit -> epoch seconds of its earliest
@@ -4758,6 +4842,10 @@ def tick(
         jobs = reader.failed_jobs(runs, required)
         red_jobs[number] = jobs
         failures[number] = classify_failure(reader.job_logs(jobs), cfg.signatures)
+        if failures[number] != "test" and any(r.get("conclusion") in ("cancelled", "timed_out") for r in runs):
+            # A lost runner or a timeout: its jobs read as cancelled, not
+            # failed, so the logs show nothing. Not a member's red.
+            failures[number] = "infra"
         named = [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
         step = on_red(manifest, failures[number], signal)["action"]
         if step == "evict":
@@ -5033,32 +5121,41 @@ def run_cmd(args: argparse.Namespace) -> int:
         live.publish_status(status_body("The loop started; its first tick is running.", time.time()))
     try:
         while True:
-            if time.monotonic() - loaded > CONFIG_SECONDS:
-                loaded, cfg, required = load()
-                if live:
-                    live.cfg = cfg
-            if minter:
-                live.app.token = minter.get()
             began = time.time()
             try:
+                # The reload and the token are reads too: inside the try.
+                if time.monotonic() - loaded > CONFIG_SECONDS:
+                    loaded, cfg, required = load()
+                    if live:
+                        live.cfg = cfg
+                if minter:
+                    live.app.token = minter.get()
                 result = tick(reader, required, cfg, live, breaker, file_trips)
                 failed = 0
-            except (RuntimeError, OSError) as err:
-                # State lives in GitHub, so the next tick starts clean. A
-                # run of failures is not transient: stop and show it.
+            except (RuntimeError, OSError, http.client.HTTPException) as err:
+                # State lives in GitHub, so the next tick starts clean. A run
+                # of failures that are not transient (a refusal, a bug) stops
+                # and shows it; GitHub being unwell never ends the loop: it
+                # waits longer each time and ticks again (8 Dec 2026, run
+                # 48072608338 ended on three read timeouts in a row).
                 failed += 1
                 print(f"::error title=train tick failed ({failed})::{err}", flush=True)
-                stops = failed >= MAX_FAILED_TICKS or not args.loop_minutes
+                passing = transient_error(err)
+                stops = not args.loop_minutes or (failed >= MAX_FAILED_TICKS and not passing)
+                wait = min(args.interval * 2 ** min(failed - 1, 3), TRANSIENT_WAIT_SECONDS)
                 if live:
                     live.publish_status(status_body(
-                        f"Tick failed ({failed} in a row; the loop stops at {MAX_FAILED_TICKS})"
-                        f"{': stopped' if stops else ''}: {err}",
+                        f"Tick failed ({failed} in a row; "
+                        + ("transient: the loop goes on" if passing else f"the loop stops at {MAX_FAILED_TICKS}")
+                        + f"){': stopped' if stops else ''}: {err}",
                         time.time(),
-                        None if stops else time.time() + args.interval,
+                        None if stops else time.time() + wait,
                     ))
                 if stops:
                     raise
-                time.sleep(args.interval)
+                if not keep_looping(time.monotonic(), deadline, wait):
+                    return 0
+                time.sleep(wait)
                 continue
             if live:
                 more = keep_looping(time.monotonic(), deadline, args.interval)

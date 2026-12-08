@@ -2118,7 +2118,15 @@ class RedHandling(unittest.TestCase):
                 train.on_red(self.manifest(6), failure), {"action": "retry", "failure": failure}
             )
         split = {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]}
-        self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), split)
+        self.assertEqual(train.on_red(self.manifest(6, retries=1), "red"), split)
+        # Chaos B7: infra never splits or evicts: retried up to INFRA_TRIES,
+        # then rebuilt with nothing blamed.
+        self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), {"action": "retry", "failure": "infra"})
+        for n in (1, 6):
+            rebuilt = train.on_red(self.manifest(n, retries=train.INFRA_TRIES), "infra")
+            self.assertEqual((rebuilt["action"], rebuilt["drop"]), ("rebuild", []))
+            rebuilt = train.on_red(self.manifest(n, requeues=train.INFRA_TRIES), "infra", "queue")
+            self.assertEqual((rebuilt["action"], rebuilt["drop"]), ("rebuild", []))
         # B6: a queue red is enqueued again once, never re-run.
         self.assertEqual(train.on_red(self.manifest(6), "red", "queue"), {"action": "requeue"})
         self.assertEqual(train.on_red(self.manifest(6, requeues=1), "red", "queue"), split)
@@ -2586,9 +2594,16 @@ class Plan(unittest.TestCase):
             ),
             REQUIRED,
             cfg(),
-            {70: "infra"},
+            {70: "red"},
         )
         self.assertEqual(again["rollup_actions"][0]["action"], "split")
+        infra = train.plan(
+            data(prs, [rollup_node(70, self.MEMBERS, requeues=1, removals=2, removals_seen=1)]),
+            REQUIRED,
+            cfg(),
+            {70: "infra"},
+        )
+        self.assertEqual(infra["rollup_actions"][0]["action"], "requeue", "an infra queue red is enqueued again")
 
     def test_execute_requeue_counts_it_and_reruns_nothing(self):
         out = train.plan(
