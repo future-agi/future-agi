@@ -677,6 +677,13 @@ describe('CodeBlock in a narrow container', () => {
       expect(screen.getByLabelText('Short command')).toHaveAttribute('data-fade-end', 'false');
     }));
   });
+  it('keeps a lone copy icon beside the code, with no header row', () => {
+    withBoxWidth(358, () => {
+      render(<CodeBlock code="env_123" ariaLabel="Copy environment ID" />);
+      expect(document.querySelector('[data-code-layout]')).toHaveAttribute('data-code-layout', 'floating');
+      expect(document.querySelector('[data-code-header]')).toBeNull();
+    });
+  });
   it('floats the control from 600px, as before', () => {
     withBoxWidth(800, () => {
       render(<CodeBlock label="Command" code="echo hi" />);
