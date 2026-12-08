@@ -8,6 +8,7 @@ from urllib.parse import parse_qs
 import structlog
 from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
+from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
@@ -20,22 +21,50 @@ from ee.usage.schemas.events import UsageEvent
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import emit
 from ee.usage.services.metering import check_usage
-from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.membership import (
+    MEMBERSHIP_CLOSE_CODE,
+    MembershipSocketGuard,
+    user_socket_group,
+)
 from sockets.org_scope import (
     membership_organization,
     organization_membership_is_active,
 )
 from sockets.saml_guard import SamlSocketGuard
-from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
+from tfc.ee_gating import (
+    EEFeature,
+    FeatureUnavailable,
+    check_ee_feature,
+    entitlements_unavailable,
+)
 
 logger = structlog.get_logger(__name__)
 _URL_FETCH_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="falcon-url")
-# Close code for a socket whose user can no longer use its workspace.
-WORKSPACE_CLOSE_CODE = 4003
 # Frames a run sends as it starts work: a Falcon tool batch, or a
 # cluster-analysis step. Each is sent only once the run's access check
 # (FalconAIConsumer._run_may_continue) passes; otherwise the run stops.
 _RUN_STEP_FRAMES = frozenset({"tool_call_start", "rca_step_start"})
+
+# Close codes for a refused connection. A refusal is delivered after accepting
+# the handshake: a browser reports a close before acceptance as a dropped
+# connection without a code, so the client could not tell a refusal from an
+# outage and would keep reconnecting. The client does not reconnect after
+# these codes.
+UNAUTHENTICATED_CLOSE_CODE = 4001
+NO_ORGANIZATION_CLOSE_CODE = MEMBERSHIP_CLOSE_CODE
+# The same code the OSS stub consumer sends when the feature is not available.
+FEATURE_UNAVAILABLE_CLOSE_CODE = 4402
+# The access token is scoped to a different organization than the one the
+# connection resolved to.
+ORGANIZATION_SCOPE_CLOSE_CODE = 4403
+# The user has no access to the requested workspace, or lost it while
+# connected.
+WORKSPACE_ACCESS_CLOSE_CODE = 4404
+# An unexpected server error. Not a refusal: the client may reconnect with
+# back-off.
+UNEXPECTED_ERROR_CLOSE_CODE = 1011
+
+_INVALID_FRAME_ERROR = {"type": "error", "data": {"error": "Invalid message"}}
 
 
 class FalconAIConsumer(AsyncJsonWebsocketConsumer):
@@ -60,6 +89,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         self._rate_limit = 10  # max messages per window
         self._rate_window = 60  # seconds
         self.user_group_name = None
+        # Set once a close has been sent, so the error guard does not send a
+        # second one.
+        self._close_sent = False
+        # Set when connect() refuses the socket. A refused socket is accepted
+        # only to deliver its close code; no frame on it is processed.
+        self._refused = False
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
         # Set once a check finds that the user can no longer use the socket's
@@ -69,10 +104,77 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # user's access has ended.
         self._detached_access_ended = False
 
+    async def dispatch(self, message):
+        """Close cleanly when a handler raises an unexpected error.
+
+        An exception that escapes a handler reaches the ASGI server, which
+        then drops the TCP connection without a close frame; during the
+        handshake a proxy in front of it sees a partial response. Log the
+        error and close with 1011 instead. Before acceptance this rejects the
+        handshake; after it the client sees a close code it may retry.
+        """
+
+        try:
+            await super().dispatch(message)
+        except StopConsumer:
+            raise
+        except Exception as exc:
+            message_type = message.get("type")
+            logger.exception(
+                "falcon_ai_ws_unexpected_error",
+                message_type=message_type,
+                error_type=type(exc).__name__,
+            )
+            if message_type == "websocket.disconnect":
+                # The socket is already gone; end the consumer as the
+                # disconnect handler would have.
+                raise StopConsumer() from exc
+            await self._close_after_error()
+
+    async def close(self, *args, **kwargs):
+        self._close_sent = True
+        await super().close(*args, **kwargs)
+
+    async def _close_after_error(self):
+        if self._close_sent:
+            return
+        try:
+            await self.close(code=UNEXPECTED_ERROR_CLOSE_CODE)
+        except Exception as exc:  # noqa: BLE001 - the connection may be gone
+            logger.warning(
+                "falcon_ai_ws_close_failed",
+                error_type=type(exc).__name__,
+            )
+
+    async def websocket_receive(self, message):
+        # A client can send a frame right after the handshake, before it
+        # reads the close: a refused or closing socket must not act on it.
+        if self._refused or self._close_sent:
+            return
+        await super().websocket_receive(message)
+
+    async def _refuse(self, code, reason):
+        """Accept only to deliver ``code``, then close.
+
+        No group is joined and no frame is sent; accepting just lets the
+        browser report the code. Marked refused first, so a frame the client
+        sends before it reads the close is dropped (see websocket_receive).
+        """
+
+        self._refused = True
+        logger.warning(
+            "falcon_ai_ws_refused",
+            close_code=code,
+            reason=reason,
+            user_id=str(self.user.id) if self.user else None,
+        )
+        await self.accept()
+        await self.close(code=code)
+
     async def connect(self):
         user = self.scope.get("user")
         if not user or not user.is_authenticated:
-            await self.close(code=4001)
+            await self._refuse(UNAUTHENTICATED_CLOSE_CODE, "unauthenticated")
             return
 
         self.user = user
@@ -80,7 +182,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return
 
         # Parse workspace_id from query string FIRST — it determines the org
-        params = parse_qs(self.scope.get("query_string", b"").decode())
+        params = parse_qs(
+            self.scope.get("query_string", b"").decode("utf-8", errors="replace")
+        )
         self.workspace_id = params.get("workspace_id", [None])[0]
 
         # Resolve organization: prefer workspace_id (accurate), fall back to membership
@@ -95,13 +199,15 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             self.organization = await self._get_organization()
 
         if self.organization is None:
-            await self.close(code=4002)
+            await self._refuse(NO_ORGANIZATION_CLOSE_CODE, "no_organization")
             return
         auth_scope = self.scope.get("auth_scope")
         if auth_scope is not None and str(self.organization.id) != str(
             auth_scope.org_id
         ):
-            await self.close(code=4003)
+            await self._refuse(
+                ORGANIZATION_SCOPE_CLOSE_CODE, "organization_scope_mismatch"
+            )
             return
         self.organization_id = str(self.organization.id)
 
@@ -110,15 +216,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 EEFeature.FALCON_AI,
                 org_id=self.organization_id,
             )
-        except FeatureUnavailable:
-            await self.close(code=4003)
+        except FeatureUnavailable as exc:
+            if entitlements_unavailable(exc):
+                # The entitlement service could not answer: not a refusal,
+                # so close as an error and let the client retry.
+                logger.warning("falcon_ai_ws_entitlements_unavailable")
+                await self._close_after_error()
+                return
+            await self._refuse(FEATURE_UNAVAILABLE_CLOSE_CODE, "feature_unavailable")
             return
 
         # Resolve workspace. Without one, only organization-wide roles may chat:
         # tools treat a missing workspace as covering the whole organization.
         self.workspace = await self._get_workspace()
         if self.workspace is None and not await self._has_global_workspace_access():
-            await self.close(code=4003)
+            await self._refuse(WORKSPACE_ACCESS_CLOSE_CODE, "no_workspace_access")
             return
 
         # The per-user group lets membership changes close this socket.
@@ -133,7 +245,27 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             workspace_id=str(self.workspace.id) if self.workspace else None,
         )
 
-    async def receive_json(self, content):
+    async def receive(self, text_data=None, bytes_data=None, **kwargs):
+        # The base class raises on a binary or non-JSON frame, and
+        # receive_json expects an object; answer those with an error frame.
+        content = None
+        if text_data is not None:
+            try:
+                content = await self.decode_json(text_data)
+            except ValueError:
+                content = None
+        if isinstance(content, dict):
+            await self.receive_json(content, **kwargs)
+            return
+        # Any inbound frame is answered only after the same checks as
+        # receive_json.
+        if not await self._ensure_live(inbound=True):
+            return
+        if not await self._ensure_member():
+            return
+        await self.send_json(_INVALID_FRAME_ERROR)
+
+    async def receive_json(self, content, **kwargs):
         if not await self._ensure_live(inbound=True):
             return
         if not await self._ensure_member():
@@ -446,7 +578,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             user_id=str(self.user.id) if self.user else None,
             workspace_id=str(self.workspace.id) if self.workspace else None,
         )
-        await self.close(code=WORKSPACE_CLOSE_CODE)
+        await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
         await self._stop_all_agent_runs()
         return False
 
@@ -1027,9 +1159,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # or the user's access ended: a run checks it before each tool batch and
         # before saving its answer, also after the socket closed (_run_may_continue).
         if self.user_group_name:
-            await self.channel_layer.group_discard(
-                self.user_group_name, self.channel_name
-            )
+            try:
+                await self.channel_layer.group_discard(
+                    self.user_group_name, self.channel_name
+                )
+            except Exception as exc:  # noqa: BLE001 - the socket is gone either way
+                # The channel layer expires stale group entries on its own.
+                logger.warning(
+                    "falcon_ai_ws_group_discard_failed",
+                    error_type=type(exc).__name__,
+                )
 
     async def send_json(self, content, close=False):
         await self._deliver_json(content, close=close)
@@ -1301,7 +1440,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
             message.save()
             return message
-        except Conversation.DoesNotExist:
+        # A malformed id is answered like an unknown conversation.
+        except (Conversation.DoesNotExist, ValueError, ValidationError):
             return None
 
     @database_sync_to_async
@@ -1602,5 +1742,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             message.feedback = feedback
             message.save(update_fields=["feedback", "updated_at"])
             return True
-        except Message.DoesNotExist:
+        # A malformed id is answered like an unknown message.
+        except (Message.DoesNotExist, ValueError, ValidationError):
             return False

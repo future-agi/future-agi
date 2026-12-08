@@ -24,7 +24,7 @@ from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from ee.falcon_ai.consumers import FalconAIConsumer
+from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 from ee.falcon_ai.models import Message
 from ee.falcon_ai.tests.test_workspace_memories import _conversation, _member
 from saml2_auth.models import SAMLMetadataModel
@@ -275,7 +275,7 @@ def test_step_starts_only_after_a_fresh_workspace_check(
     # The text streamed before the refused step is not saved either.
     assert _saved_answers(conversation) == []
     if check == "access_ended":
-        consumer.close.assert_called_once_with(code=4003)
+        consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
         assert consumer._access_refused() is True
     else:
         # Nothing was refused, so the socket stays open.
@@ -873,7 +873,7 @@ def test_chat_in_a_deactivated_workspace_closes_the_socket(
         }
     )
 
-    consumer.close.assert_called_once_with(code=4003)
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     consumer._start_agent_run.assert_not_called()
     consumer.send_json.assert_not_awaited()
     assert not Message.no_workspace_objects.filter(conversation=conversation).exists()
@@ -1411,7 +1411,7 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
     assert model.call_count == len(replies)
     assert "rca_step_start" not in sent
     assert statuses[-1] == "cancelled"
-    consumer.close.assert_called_once_with(code=4003)
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     cluster.refresh_from_db()
     assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
     assert cluster.rca_at == before_at
@@ -1467,7 +1467,7 @@ def test_refusal_after_the_worker_finished_still_bills_the_run_once(
 
     assert sent == ["rca_step_start", "rca_step_result"]
     assert statuses[-1] == "cancelled"
-    consumer.close.assert_called_once_with(code=4003)
+    consumer.close.assert_called_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
     assert _saved_answers(conversation) == []
     # Stored before the refusal; a write already made stays.
     cluster.refresh_from_db()

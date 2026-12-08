@@ -1,0 +1,330 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import React from "react";
+import { fireEvent, render, screen } from "src/utils/test-utils";
+import ExecutionDetailView from "../ExecutionDetailView";
+import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
+
+vi.mock("src/api/agent-playground/agent-playground", () => ({
+  useGetExecutionDetail: vi.fn(),
+}));
+
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+
+vi.mock("src/components/AgentGraph", () => ({
+  AgentGraph: () => <div data-testid="agent-graph" />,
+}));
+
+vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
+  default: ({ leftPanel, rightPanel }) => (
+    <div>
+      {leftPanel}
+      {rightPanel}
+    </div>
+  ),
+}));
+
+vi.mock("../../AgentBuilder/RunAgentPanel/NodeOutputDetail", () => ({
+  default: ({ executionId, nodeExecutionId }) => (
+    <output>{`${executionId}/${nodeExecutionId}`}</output>
+  ),
+}));
+
+vi.mock("src/components/svg-color", () => ({
+  default: ({ src }) => <span data-testid="svg-color" data-src={src} />,
+}));
+
+vi.mock("src/components/iconify", () => ({
+  default: () => <span />,
+}));
+
+// Shape of GET execution detail: nodes carry node_execution (brief) and
+// subgraph nodes carry the child run as sub_graph.
+const nodeExecution = (id, start, end) => ({
+  id,
+  status: "success",
+  started_at: `2026-12-01T${start}Z`,
+  completed_at: `2026-12-01T${end}Z`,
+  error_message: null,
+});
+
+const subAgentRun = {
+  id: "exec-root",
+  status: "success",
+  input_payload: {},
+  output_payload: {},
+  started_at: "2026-12-01T10:00:00Z",
+  completed_at: "2026-12-01T10:00:06Z",
+  error_message: null,
+  nodes: [
+    {
+      id: "n-plan",
+      type: "atomic",
+      name: "Planner",
+      node_execution: nodeExecution("ne-plan", "10:00:00", "10:00:01.500"),
+      sub_graph: null,
+    },
+    {
+      id: "n-research",
+      type: "subgraph",
+      name: "Research agent",
+      node_execution: nodeExecution("ne-research", "10:00:02", "10:00:05"),
+      sub_graph: {
+        id: "exec-child",
+        status: "success",
+        started_at: "2026-12-01T10:00:02Z",
+        completed_at: "2026-12-01T10:00:05Z",
+        nodes: [
+          {
+            id: "n-search",
+            type: "atomic",
+            name: "Searcher",
+            node_execution: nodeExecution(
+              "ne-search",
+              "10:00:02",
+              "10:00:04.250",
+            ),
+            sub_graph: null,
+          },
+          {
+            id: "n-sum",
+            type: "atomic",
+            name: "Summariser",
+            node_execution: nodeExecution("ne-sum", "10:00:04.250", "10:00:05"),
+            sub_graph: null,
+          },
+        ],
+        node_connections: [],
+      },
+    },
+    {
+      id: "n-skipped",
+      type: "atomic",
+      name: "Fallback",
+      node_execution: null,
+      sub_graph: null,
+    },
+  ],
+  node_connections: [],
+};
+
+describe("ExecutionDetailView node output list", () => {
+  beforeEach(() => {
+    // One stable object, as react-query returns between renders.
+    useGetExecutionDetail.mockReturnValue({
+      data: subAgentRun,
+      isLoading: false,
+      isError: false,
+    });
+  });
+
+  it("lists executed nodes and sub-agent nodes and drives the detail panel", () => {
+    render(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+
+    const names = ["Planner", "Research agent", "Searcher", "Summariser"];
+    for (const name of names) {
+      expect(screen.getByText(name)).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Fallback")).not.toBeInTheDocument();
+
+    expect(screen.getByText("1.50s")).toBeInTheDocument();
+    expect(screen.getByText("3.00s")).toBeInTheDocument();
+    expect(screen.getByText("2.25s")).toBeInTheDocument();
+    expect(screen.getByText("750ms")).toBeInTheDocument();
+    expect(screen.queryByText("0.0000")).not.toBeInTheDocument();
+
+    expect(screen.getByRole("status")).toHaveTextContent("exec-child/ne-sum");
+
+    fireEvent.click(screen.getByText("Planner"));
+    expect(screen.getByRole("status")).toHaveTextContent("exec-root/ne-plan");
+
+    fireEvent.click(screen.getByText("Searcher"));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "exec-child/ne-search",
+    );
+
+    fireEvent.click(screen.getByText("Research agent"));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "exec-root/ne-research",
+    );
+  });
+
+  it("keeps the clicked node across polls while it is still in the run", () => {
+    const view = (
+      <ExecutionDetailView graphId="graph-1" executionId="exec-root" />
+    );
+    const { rerender } = render(view);
+    fireEvent.click(screen.getByText("Planner"));
+    expect(screen.getByRole("status")).toHaveTextContent("exec-root/ne-plan");
+
+    // A poll returns a new data object with the same nodes.
+    useGetExecutionDetail.mockReturnValue({
+      data: { ...subAgentRun, nodes: [...subAgentRun.nodes] },
+      isLoading: false,
+      isError: false,
+    });
+    // A fresh element, so React re-renders the view and reads the new data.
+    rerender(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+    expect(screen.getByRole("status")).toHaveTextContent("exec-root/ne-plan");
+
+    // Once the clicked node is gone, auto-select picks the last executed node.
+    useGetExecutionDetail.mockReturnValue({
+      data: { ...subAgentRun, nodes: subAgentRun.nodes.slice(1) },
+      isLoading: false,
+      isError: false,
+    });
+    rerender(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+    expect(screen.getByRole("status")).toHaveTextContent("exec-child/ne-sum");
+  });
+
+  it("follows the latest executed node across polls until the user picks one", () => {
+    // First poll: only the planner has run, so it is auto-selected.
+    const [plan, research, skipped] = subAgentRun.nodes;
+    useGetExecutionDetail.mockReturnValue({
+      data: {
+        ...subAgentRun,
+        status: "running",
+        nodes: [plan, { ...research, node_execution: null }, skipped],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    const { rerender } = render(
+      <ExecutionDetailView graphId="graph-1" executionId="exec-root" />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("exec-root/ne-plan");
+
+    // Next poll: the planner is still there and the sub-agent has run.
+    useGetExecutionDetail.mockReturnValue({
+      data: { ...subAgentRun, nodes: [...subAgentRun.nodes] },
+      isLoading: false,
+      isError: false,
+    });
+    rerender(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+    expect(screen.getByRole("status")).toHaveTextContent("exec-child/ne-sum");
+  });
+
+  it("auto-selects the step that started last, two sub-agent levels down", () => {
+    // API order is graph order: the last top-level node started earlier
+    // than a step inside a nested sub-agent.
+    const atomic = (id, name, exec) => ({
+      id,
+      type: "atomic",
+      name,
+      node_execution: exec,
+      sub_graph: null,
+    });
+    useGetExecutionDetail.mockReturnValue({
+      data: {
+        ...subAgentRun,
+        nodes: [
+          {
+            id: "n-outer",
+            type: "subgraph",
+            name: "Outer agent",
+            node_execution: nodeExecution("ne-outer", "10:00:00", "10:00:09"),
+            sub_graph: {
+              id: "exec-mid",
+              nodes: [
+                {
+                  id: "n-inner",
+                  type: "subgraph",
+                  name: "Inner agent",
+                  node_execution: nodeExecution(
+                    "ne-inner",
+                    "10:00:01",
+                    "10:00:09",
+                  ),
+                  sub_graph: {
+                    id: "exec-deep",
+                    nodes: [
+                      atomic(
+                        "n-late",
+                        "Late step",
+                        nodeExecution("ne-late", "10:00:08", "10:00:09"),
+                      ),
+                    ],
+                  },
+                },
+                atomic(
+                  "n-mid",
+                  "Mid step",
+                  nodeExecution("ne-mid", "10:00:02", "10:00:03"),
+                ),
+              ],
+            },
+          },
+          atomic(
+            "n-last",
+            "Last in order",
+            nodeExecution("ne-last", "10:00:04", "10:00:05"),
+          ),
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    render(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+    expect(screen.getByText("Late step")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("exec-deep/ne-late");
+  });
+
+  it("does not list or auto-select pending and skipped steps", () => {
+    const [plan, research] = subAgentRun.nodes;
+    const record = (id, status) => ({
+      id,
+      status,
+      started_at: null,
+      completed_at: null,
+      error_message: null,
+    });
+    useGetExecutionDetail.mockReturnValue({
+      data: {
+        ...subAgentRun,
+        status: "running",
+        nodes: [
+          plan,
+          {
+            ...research,
+            node_execution: record("ne-research", "pending"),
+            sub_graph: null,
+          },
+          {
+            id: "n-fallback",
+            type: "atomic",
+            name: "Fallback",
+            node_execution: record("ne-fallback", "skipped"),
+            sub_graph: null,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    render(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+    expect(screen.getByText("Planner")).toBeInTheDocument();
+    expect(screen.queryByText("Research agent")).not.toBeInTheDocument();
+    expect(screen.queryByText("Fallback")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("exec-root/ne-plan");
+  });
+
+  it("drops a picked step back to auto-select once its record disappears", () => {
+    const { rerender } = render(
+      <ExecutionDetailView graphId="graph-1" executionId="exec-root" />,
+    );
+    fireEvent.click(screen.getByText("Planner"));
+    expect(screen.getByRole("status")).toHaveTextContent("exec-root/ne-plan");
+
+    // A poll keeps the planner node but without its execution record.
+    const [plan, ...rest] = subAgentRun.nodes;
+    const nodes = [{ ...plan, node_execution: null }, ...rest];
+    useGetExecutionDetail.mockReturnValue({
+      data: { ...subAgentRun, nodes },
+      isLoading: false,
+      isError: false,
+    });
+    rerender(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+    expect(screen.getByRole("status")).toHaveTextContent("exec-child/ne-sum");
+  });
+});
