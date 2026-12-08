@@ -241,15 +241,14 @@ export const PROPOSALS_COPY = {
   personalReplaced: "Personal fields replaced",
   reference: {
     file: "File",
-    usedAs: "Used as",
-    // Plain "Reference" or "Policy" when the tested-agent switch isn't known
-    // (outside a ready review).
+    // What the file was attached as, in the picker's words; the group heading
+    // already says the agent can look things up in it.
+    usedAs: "Attached as",
     usedAsValue: (testedAgent, role) => {
-      const used = role === "policy" ? "Policy" : "Reference";
-      if (testedAgent == null) return used;
-      return testedAgent
-        ? `${used}, the agent can look things up in it`
-        : `${used}, kept from the tested agent`;
+      const used = role === "policy" ? "Rules" : "Reference";
+      return testedAgent === false
+        ? `${used}, kept from the tested agent`
+        : used;
     },
     rules: "Rules",
     // Withheld policy text has no titles yet, so its count would be false.

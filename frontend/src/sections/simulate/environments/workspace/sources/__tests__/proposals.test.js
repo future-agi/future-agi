@@ -202,9 +202,12 @@ describe("mergePrepared", () => {
 });
 
 describe("reference usedAsValue", () => {
-  it("names a policy-role source a policy, not a reference", () => {
+  it("says what the file was attached as, and when the tested agent can't read it", () => {
     const { usedAsValue } = PROPOSALS_COPY.reference;
-    expect(usedAsValue(true, "policy")).toMatch(/^Policy,/);
+    expect(usedAsValue(true, "policy")).toBe("Rules");
     expect(usedAsValue(null, "reference")).toBe("Reference");
+    expect(usedAsValue(false, "policy")).toBe(
+      "Rules, kept from the tested agent",
+    );
   });
 });
