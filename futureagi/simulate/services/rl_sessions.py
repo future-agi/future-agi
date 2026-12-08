@@ -1312,12 +1312,6 @@ def _boot(session_id) -> None:
         server_env["PYTHONPATH"] = "/work/alk-src"
     sandbox.process.create_session(_SERVER_SESSION)
     require_isolation = bool(getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False))
-    if not require_isolation:
-        logger.warning(
-            "rl_session_unisolated",
-            session_id=str(session.id),
-            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
-        )
     try:
         sandbox.process.execute_session_command(
             _SERVER_SESSION,
@@ -1359,6 +1353,13 @@ def _boot(session_id) -> None:
             hint=_ISOLATION_OPERATOR_HINT,
         )
         raise _refuse("sandbox_isolation_unavailable", ISOLATION_MESSAGE, 503)
+    if isolation != "per_user":
+        logger.warning(
+            "rl_session_unisolated",
+            session_id=str(session.id),
+            isolation=isolation,
+            provider=getattr(provider, "name", settings.HOSTED_SANDBOX_PROVIDER),
+        )
     logger.info(
         "rl_session_booted",
         session_id=str(session.id),

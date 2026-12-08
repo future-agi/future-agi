@@ -1395,3 +1395,22 @@ def test_boot_refuses_missing_health_isolation_when_setting_off(
     assert session.failure["code"] == "sandbox_isolation_unavailable"
     assert provider.deleted == ["sbx-0"]
     assert second.status_code == 410
+
+
+def test_setting_off_does_not_log_unisolated_when_per_user(
+    trainer, lock, monkeypatch, settings
+):
+    import structlog.testing
+
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=False,
+        health_payload={"status": "ok", "isolation": "per_user"},
+    )
+    with structlog.testing.capture_logs() as logged:
+        _sid, session, _first, second, _requests_sent, _provider = run_boot(trainer)
+
+    assert session.state == session.State.READY
+    assert second.status_code == 200
+    assert not any(entry["event"] == "rl_session_unisolated" for entry in logged)
