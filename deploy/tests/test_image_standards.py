@@ -401,6 +401,19 @@ class GoServiceToolchain(unittest.TestCase):
                 )
                 self.assertEqual(re.findall(r"(?m)^toolchain\b.*$", module), [])
 
+    def test_collector_e2e_prerequisites_match_go_mod(self):
+        module = (ROOT / "fi-collector/go.mod").read_text(encoding="utf-8")
+        (minimum,) = re.findall(r"(?m)^go (\S+)$", module)
+        guide = ROOT / "futureagi/docs/E2E_TESTS.md"
+        runner = ROOT / "futureagi/scripts/run-e2e.sh"
+        for source, text in (
+            (guide, guide.read_text(encoding="utf-8")),
+            (runner, subprocess.check_output(["bash", runner, "--help"], text=True)),
+        ):
+            with self.subTest(source=source):
+                versions = re.findall(r"(?m)^(?:# *)?- Go (\S+)", text)
+                self.assertEqual(versions, [f"{minimum}+"])
+
     def test_the_go_stages_keep_the_pinned_toolchain(self):
         for service, builder in GO_SERVICES.items():
             with self.subTest(service=service):
