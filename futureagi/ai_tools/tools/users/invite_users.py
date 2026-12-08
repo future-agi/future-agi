@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import Any, List, Optional
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class InviteUsersInput(PydanticBaseModel):
-    emails: List[str] = Field(description="List of email addresses to invite")
+    emails: list[str] = Field(description="List of email addresses to invite")
     role: str = Field(
         default="workspace_member",
         description=(
@@ -23,7 +23,7 @@ class InviteUsersInput(PydanticBaseModel):
             "Workspace-level: workspace_admin, workspace_member, workspace_viewer."
         ),
     )
-    workspace_ids: Optional[List[UUID]] = Field(
+    workspace_ids: list[UUID] | None = Field(
         default=None,
         description=(
             "List of workspace UUIDs to add users to. "
