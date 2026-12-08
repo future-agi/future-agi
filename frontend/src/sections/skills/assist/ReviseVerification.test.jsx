@@ -131,6 +131,32 @@ describe('revision proposal review', () => {
     expect(onRefresh).toHaveBeenCalledTimes(2);
   });
 
+  it('reloads the per-version counts each time more attempts of a running check finish', () => {
+    const onRefresh = vi.fn();
+    const none = { planned: 1, completed: 0, routingPassed: 0, routingGraded: 0, deliveryPassed: 0, deliveryGraded: 0, answerPassed: 0, answerGraded: 0 };
+    const running = (proposalArm) => proposal({ verification: { ...diagnostic, status: 'running', proposal: proposalArm, base: none, decision: { improvedCases: 0, regressedCases: 0, unchangedCases: 0, unmatchedCases: 1 } } });
+    const show = (view, value) => view.rerender(<AssistProposal skill={skill} proposal={value} beforeFiles={[]} isStale={false} onApply={vi.fn()} onRefresh={onRefresh} />);
+    api.run = { status: 'running', counts: { finished: 0, graded: 0 } };
+    const view = mount(running(none), { onRefresh });
+    expect(screen.getByText('Check in progress. Counts update as attempts finish.')).toBeInTheDocument();
+    expect(screen.getByText(/^Proposal: answers passed 0 of 0 graded/)).toBeInTheDocument();
+    expect(screen.queryByText(/improved ·/)).not.toBeInTheDocument();
+    // The proposal was just read, so the first sight of the run reloads nothing.
+    expect(onRefresh).not.toHaveBeenCalled();
+    // An attempt finishes: the proposal is reloaded for its per-version counts.
+    api.run = { status: 'running', counts: { finished: 1, graded: 1 } };
+    show(view, running(none));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    // The reloaded counts show; the same progress does not reload again.
+    show(view, running(arm(1)));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/^Proposal: answers passed 1 of 1 graded/)).toBeInTheDocument();
+    expect(screen.getByText('Check in progress. Counts update as attempts finish.')).toBeInTheDocument();
+    api.run = { status: 'running', counts: { finished: 2, graded: 2 } };
+    show(view, running(arm(1)));
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+  });
+
   it('reports raw diagnostic counts with no percentage delta', () => {
     api.run = { status: 'completed' };
     mount(proposal({ verification: diagnostic }));

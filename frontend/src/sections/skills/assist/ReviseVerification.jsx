@@ -71,6 +71,17 @@ export default function ReviseVerification({ skill, proposal, onRefresh }) {
   const runId = verification?.runId ?? startedRunId;
   const run = useSkillTestRun(skill.id, runId ?? undefined);
   const runStatus = run.data?.status;
+  const progress = `${run.data?.counts?.finished}:${run.data?.counts?.graded}`;
+  const seenProgress = useRef(null);
+  // The run's own counts do not split by version, so while the check runs, reload the proposal's
+  // per-version counts each time more attempts finish or are graded. The proposal shown on first
+  // sight is already current; refreshing never starts work.
+  useEffect(() => {
+    if (!runId || !isActiveSkillJob(runStatus)) return;
+    const previous = seenProgress.current;
+    seenProgress.current = { runId, progress };
+    if (previous?.runId === runId && previous.progress !== progress) onRefresh?.();
+  }, [runId, runStatus, progress, onRefresh]);
   const refreshed = useRef(null);
   // Reload the proposal's stored counts once the check settles; refreshing never starts work.
   useEffect(() => {
