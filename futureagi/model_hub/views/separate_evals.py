@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -138,6 +139,11 @@ from model_hub.services.eval_log_source_navigation import (
     resolve_eval_log_source_navigation,
 )
 from model_hub.services.eval_template_as_of import (
+    COMPOSITE,
+    counts_as_differing,
+    differing_graded_fields,
+)
+from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
 )
 from model_hub.utils.api_log_config import parse_api_log_config
@@ -148,17 +154,27 @@ from model_hub.utils.eval_playground_call_context import (
 from model_hub.utils.eval_playground_span_context import (
     build_span_context as _build_span_context,
 )
+from model_hub.utils.eval_playground_span_context import (
+    read_trace_spans,
+    span_for_run,
+    span_recordings_withheld,
+    trace_context_for_run,
+)
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
-from model_hub.views.utils.evals import run_eval_func, run_eval_func_task
+from model_hub.views.utils.evals import (
+    PLAYGROUND_CALL_ID_LOG_KEY,
+    run_eval_func,
+    run_eval_func_task,
+)
 from sdk.serializers.contracts import SDKEvaluationDenialResponseSerializer
+from simulate.utils.recording_visibility import normalised_text, recording_url_key
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
-from tfc.settings.settings import BASE_URL
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -181,6 +197,7 @@ from tracer.services.exact_aggregation_cache import (
     read_exact_snapshot,
     read_or_schedule_exact_snapshot,
 )
+from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 logger = structlog.get_logger(__name__)
 
@@ -188,6 +205,383 @@ try:
     from ee.usage.models.usage import APICallLog
 except ImportError:
     APICallLog = None
+
+
+# The call metadata the eval playground hands the judge: the keys the run grader
+# puts in front of it as call context (simulate.temporal.activities.xl
+# ``_build_transcript_data``), less the simulator's own prompt, which the
+# playground keeps out of the eval. Nothing else is passed on, so provider
+# fields, recording artifacts and connection settings stay out of its input.
+PLAYGROUND_CALL_METADATA_KEYS = ("agent_description", "language", "initial_message")
+
+
+def playground_call_metadata(call_metadata: Any) -> dict:
+    """The allow-listed part of a call's metadata, for the playground judge."""
+    if not isinstance(call_metadata, dict):
+        return {}
+    return {
+        key: call_metadata[key]
+        for key in PLAYGROUND_CALL_METADATA_KEYS
+        if key in call_metadata
+    }
+
+
+def _is_recording_key(key: Any) -> bool:
+    """Whether a key of a call's provider data or metadata names a recording."""
+    from simulate.utils.recording_sources import RECORDING_URL_FIELDS
+
+    name = str(key)
+    return name in RECORDING_URL_FIELDS or "recording" in name.lower()
+
+
+def call_recording_urls(call_execution: Any) -> set[str]:
+    """Every recording URL a simulation call holds.
+
+    The call's own recording fields, and any URL held under a recording key
+    of its provider data (``<provider>.recording``, ``recordings``,
+    ``artifact.recording``, ``recordingUrl`` ...) or its metadata (hosted and
+    ALK recording artifacts, stereo recording URLs). Non-empty strings only.
+    """
+    urls = {
+        url.strip()
+        for url in (
+            getattr(call_execution, "recording_url", None),
+            getattr(call_execution, "stereo_recording_url", None),
+        )
+        if isinstance(url, str) and url.strip()
+    }
+    stack = [
+        (getattr(call_execution, "provider_call_data", None), False),
+        (getattr(call_execution, "call_metadata", None), False),
+    ]
+    while stack:
+        item, under_recording = stack.pop()
+        if isinstance(item, str):
+            if under_recording and "://" in item and item.strip():
+                urls.add(item.strip())
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                stack.append((child, under_recording or _is_recording_key(key)))
+        elif isinstance(item, (list, tuple)):
+            stack.extend((child, under_recording) for child in item)
+    return urls
+
+
+def _strings_in(value: Any):
+    """Every string in a request payload, dict keys included."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            stack.extend(key for key in item if isinstance(key, str))
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+
+
+# How recording URLs are normalised and recognised is shared with the read
+# paths that withhold them (``simulate.utils.recording_visibility``), so a
+# URL the playground refuses is the same URL a read path leaves out.
+_normalised_text = normalised_text
+_recording_url_key = recording_url_key
+
+
+def payload_holds_any(payload: Any, urls: set[str]) -> bool:
+    """Whether any string in ``payload`` holds one of ``urls``.
+
+    Both sides are normalised first (``_normalised_text``), and a URL is
+    looked for by its host and path (``_recording_url_key``), so a
+    re-encoded, escaped, re-cased or re-queried copy of it is found too.
+    """
+    keys = {
+        _recording_url_key(url) for url in urls if isinstance(url, str) and url.strip()
+    }
+    keys.discard("")
+    if not keys:
+        return False
+    for text in _strings_in(payload):
+        normalised = _normalised_text(text)
+        if any(key in normalised for key in keys):
+            return True
+    return False
+
+
+CALL_UNAVAILABLE_MESSAGE = "The selected simulation call is unavailable."
+
+
+@dataclass
+class PlaygroundCall:
+    """A simulation call as the eval playground hands it to the judge."""
+
+    context: dict
+    recording_urls: set[str]
+    artifact_level: str | None
+    keeps_recordings: bool
+    call_execution: Any = None
+
+
+def named_call_id(call_id: Any, call_context: Any) -> str | None:
+    """The simulation call an eval playground request names, if any.
+
+    ``call_id`` when sent; otherwise the ``id`` of the request's
+    ``call_context``, which is how a call detail sent whole names its call.
+    """
+    if call_id:
+        return str(call_id)
+    if isinstance(call_context, dict):
+        context_id = call_context.get("id")
+        if context_id is not None and str(context_id).strip():
+            return str(context_id).strip()
+    return None
+
+
+def load_playground_call(request, org, call_id, run_test_id=None):
+    """The call context the eval playground builds for a simulation call.
+
+    The call is looked up in the request's organization and workspace, and
+    in its run test when the request names one. Returns a ``PlaygroundCall``,
+    or ``None`` when no such call is found or it cannot be read (an id that is
+    not a call id included). The recording is offered only where the run's
+    environment keeps one, and the call's metadata is reduced to
+    ``PLAYGROUND_CALL_METADATA_KEYS``. A context the caller sent is never
+    used in its place.
+    """
+    try:
+        from simulate.models.test_execution import CallExecution, CallTranscript
+        from simulate.services.harness_evals import (
+            harness_artifact_level,
+            recordings_kept,
+        )
+        from simulate.utils.recording_visibility import _bounded_lookup
+        from simulate.utils.speaker_roles import SpeakerRoleResolver
+        from simulate.views.scoping import run_test_workspace_filter
+
+        calls = CallExecution.objects.filter(
+            run_test_workspace_filter(request, "test_execution__run_test"),
+            id=call_id,
+            test_execution__run_test__organization=org,
+            test_execution__run_test__deleted=False,
+            test_execution__deleted=False,
+            deleted=False,
+        )
+        if run_test_id is not None:
+            calls = calls.filter(test_execution__run_test_id=run_test_id)
+        call = calls.select_related("test_execution__run_test").first()
+        if call is None:
+            return None
+
+        # Filter out system prompt and normalise speaker labels via the
+        # resolver so the simulator persona never reaches the eval.
+        provider = SpeakerRoleResolver.detect_provider(call.provider_call_data)
+        is_outbound = SpeakerRoleResolver.detect_is_outbound(call)
+        transcript_rows = CallTranscript.objects.filter(
+            call_execution_id=call.id,
+            speaker_role__in=SpeakerRoleResolver.get_conversational_roles(),
+        ).order_by("start_time_ms")[:200]
+        # The recording is offered only where the run's environment keeps one.
+        # The level is read under the recording lookups' own statement timeout.
+        with _bounded_lookup():
+            artifact_level = harness_artifact_level(call.test_execution.run_test_id)
+        keeps_recordings = recordings_kept(artifact_level)
+        context = {
+            "id": str(call.id),
+            "status": call.status,
+            "call_type": call.call_type,
+            "simulation_call_type": call.simulation_call_type,
+            "phone_number": call.phone_number,
+            "started_at": str(call.started_at) if call.started_at else None,
+            "ended_at": str(call.ended_at) if call.ended_at else None,
+            "duration_seconds": call.duration_seconds,
+            **({"recording_url": call.recording_url} if keeps_recordings else {}),
+            "call_summary": call.call_summary,
+            "ended_reason": call.ended_reason,
+            "overall_score": (
+                float(call.overall_score) if call.overall_score is not None else None
+            ),
+            "error_message": call.error_message,
+            "message_count": call.message_count,
+            "response_time_ms": call.response_time_ms,
+            "call_metadata": playground_call_metadata(call.call_metadata),
+            "analysis_data": call.analysis_data or {},
+            "evaluation_data": call.evaluation_data or {},
+            "eval_outputs": call.eval_outputs or {},
+            "logs_summary": call.logs_summary,
+            "scenario": build_eval_playground_scenario_context(call),
+            "transcript": [
+                {
+                    "speaker": SpeakerRoleResolver.get_eval_role_label(
+                        row.speaker_role,
+                        provider=provider,
+                        is_outbound=is_outbound,
+                    ),
+                    "content": row.content,
+                    "start_ms": row.start_time_ms,
+                }
+                for row in transcript_rows
+            ],
+        }
+        return PlaygroundCall(
+            context=context,
+            recording_urls=call_recording_urls(call),
+            artifact_level=artifact_level,
+            keeps_recordings=keeps_recordings,
+            call_execution=call,
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure leaves the call unavailable
+        logger.warning(
+            "playground_call_unavailable",
+            call_id=str(call_id),
+            error_type=type(exc).__name__,
+        )
+        return None
+
+
+def playground_recording_refusal(call, judge_inputs: Any) -> str | None:
+    """Why ``judge_inputs`` may not be handed to the judge, or ``None``.
+
+    ``judge_inputs`` are the final values the judge would be given. Where the
+    named call's environment keeps no recordings, inputs that hold any
+    recording of the call are refused, in the run grader's wording.
+    """
+    if call is None or call.keeps_recordings:
+        return None
+    if not payload_holds_any(judge_inputs, call.recording_urls):
+        return None
+    return (
+        "This evaluation's inputs include the call recording, which this "
+        f"environment's artifact level ({call.artifact_level}) does not keep."
+    )
+
+
+def logged_run_recording_refusal(
+    request, org, log_config: Any, feedback: Any = None
+) -> str | None:
+    """Why a logged eval playground run may not be used again, or ``None``.
+
+    A run on a simulation call logs the call's id
+    (``PLAYGROUND_CALL_ID_LOG_KEY``). Its logged config, the inputs a
+    recalculate runs again and the feedback example is built from included,
+    and the ``feedback`` sent with it are checked against that call as a new
+    playground run is (``playground_recording_refusal``): refused only where
+    they hold one of the call's recordings and its run keeps none.
+
+    A call the caller can no longer open as a playground call (deleted since,
+    or in another workspace of the organization) is checked the same way
+    through ``_out_of_scope_call_refusal``: refused as unavailable only on a
+    match at a level that keeps no recordings, otherwise allowed. A log that
+    names no call, or a call that is not in the organization at all, is not
+    checked: nothing ties it to a recording.
+    """
+    if not isinstance(log_config, dict):
+        return None
+    call_id = log_config.get(PLAYGROUND_CALL_ID_LOG_KEY)
+    if not call_id:
+        return None
+    inputs = {"log": log_config, "feedback": feedback}
+    call = load_playground_call(request, org, str(call_id))
+    if call is None:
+        return _out_of_scope_call_refusal(org, str(call_id), inputs)
+    return playground_recording_refusal(call, inputs)
+
+
+def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
+    """``logged_run_recording_refusal`` for a call outside the caller's scope.
+
+    The call is looked up in ``org`` only, through the plain manager, so a
+    deleted call or one in another workspace is found. Where its run keeps
+    no recordings and ``inputs`` hold one of the call's recordings, the run
+    is refused as unavailable; any other case, a call not found included,
+    is allowed.
+    """
+    from simulate.models.test_execution import CallExecution
+    from simulate.services.harness_evals import harness_artifact_level, recordings_kept
+    from simulate.utils.recording_visibility import _bounded_lookup
+
+    try:
+        call_uuid = uuid.UUID(str(call_id))
+    except (TypeError, ValueError, AttributeError):
+        # An id that is not a call id names no call. Any other failure below
+        # reaches the view's handler rather than letting the run through.
+        return None
+    call = (
+        CallExecution._base_manager.filter(
+            id=call_uuid, test_execution__run_test__organization=org
+        )
+        .select_related("test_execution")
+        .first()
+    )
+    if call is None:
+        return None
+    # Read under the recording lookups' own statement timeout.
+    with _bounded_lookup():
+        artifact_level = harness_artifact_level(call.test_execution.run_test_id)
+    if recordings_kept(artifact_level):
+        return None
+    if not payload_holds_any(inputs, call_recording_urls(call)):
+        return None
+    return CALL_UNAVAILABLE_MESSAGE
+
+
+def playground_call_context_for_run(call, call_context: Any) -> Any:
+    """The final ``call_context`` handed to the judge for a named call.
+
+    Where the named call's run keeps no recordings, every URL is left out of
+    the whole context (``without_urls``), however it was built: by
+    ``load_playground_call``, or for a hosted harness call by
+    ``call_context_for``, whose transcript, tool calls and world records
+    may quote one. The context keeps its type, so a hosted harness call's
+    context is still read as one. Where the run keeps its recordings, or no
+    call is named, the context is returned as it is.
+    """
+    from common.utils.data_injection import HostedCallContext
+    from simulate.utils.recording_visibility import without_urls
+
+    if call is None or call.keeps_recordings or not isinstance(call_context, dict):
+        return call_context
+    served = without_urls(call_context)
+    if isinstance(call_context, HostedCallContext):
+        return HostedCallContext(served)
+    return served
+
+
+def composite_call_context(request, org, req, child_links) -> tuple[Any, str | None]:
+    """The call context a composite playground run hands its children.
+
+    Returns ``(call_context, refusal)``. A ``call_context`` whose ``id`` names
+    a simulation call in the request's organization and workspace is
+    replaced by the context the single playground builds for that call, and
+    the run is refused where its final inputs hold a recording the call's
+    environment does not keep; otherwise the context is handed on as
+    ``playground_call_context_for_run`` serves it. An ``id`` that names no
+    such call is refused as unavailable rather than passed on. A context
+    with no ``id`` names no call and is passed on as sent.
+    """
+    call_id = named_call_id(None, req.call_context)
+    if call_id is None:
+        return req.call_context, None
+    call = load_playground_call(request, org, call_id)
+    if call is None:
+        return None, CALL_UNAVAILABLE_MESSAGE
+    refusal = playground_recording_refusal(
+        call,
+        {
+            "mapping": req.mapping,
+            "config": req.config,
+            # Each child runs with its link config laid over ``config``.
+            "child_configs": [getattr(link, "config", None) for link in child_links],
+            "input_data_types": req.input_data_types,
+            "row_context": req.row_context,
+            "span_context": req.span_context,
+            "trace_context": req.trace_context,
+            "session_context": req.session_context,
+            "call_context": call.context,
+        },
+    )
+    if refusal:
+        return None, refusal
+    return playground_call_context_for_run(call, call.context), None
 
 
 def apply_filters(row_data, filters):
@@ -3313,6 +3707,11 @@ class EvalTemplateDetailView(APIView):
 
             # Get actual version info
             from model_hub.models.evals_metric import EvalTemplateVersion
+            from model_hub.services.eval_template_as_of import (
+                COMPOSITE,
+                counts_as_differing,
+                differing_graded_fields,
+            )
 
             version_count = EvalTemplateVersion.objects.filter(
                 eval_template=template
@@ -3321,6 +3720,15 @@ class EvalTemplateDetailView(APIView):
             # Drafts have no version row; show "V1" placeholder.
             current_version_num = (
                 default_version.version_number if default_version else 1
+            )
+            has_unsaved_changes = (
+                counts_as_differing(differing_graded_fields(template, default_version))
+                if (
+                    template.owner == OwnerChoices.USER.value
+                    and template.template_type != COMPOSITE
+                    and default_version is not None
+                )
+                else False
             )
 
             # Detail should reflect current template state.
@@ -3391,6 +3799,7 @@ class EvalTemplateDetailView(APIView):
                 current_version=(
                     f"V{current_version_num}" if current_version_num > 0 else "V1"
                 ),
+                has_unsaved_changes=has_unsaved_changes,
                 tags=template.eval_tags or [],
                 check_internet=config.get("check_internet", False),
                 error_localizer_enabled=template.error_localizer_enabled,
@@ -3416,6 +3825,81 @@ class EvalTemplateDetailView(APIView):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Evaluation template could not be loaded")
+
+
+_NON_GRADED_UPDATE_KEYS = frozenset(
+    {"name", "description", "tags", "publish", "is_draft"}
+)
+_NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
+_EVAL_TYPE_ID_MAP = {
+    "agent": "AgentEvaluator",
+    "llm": "CustomPromptEvaluator",
+    "code": "CustomCodeEval",
+}
+
+
+def _maybe_save_update_version(
+    template: EvalTemplate,
+    *,
+    user,
+    request_touches_graded_input: bool,
+    publish: bool = False,
+    is_draft: bool = False,
+):
+    """Save a new default version after an update when graded fields differ.
+
+    Must run inside the same ``transaction.atomic()`` block that locks and
+    saves ``template``. Copies ``template.config`` as-is without adding keys.
+    """
+    if is_draft or template.template_type == COMPOSITE:
+        return None
+    if not publish and not request_touches_graded_input:
+        return None
+
+    from model_hub.models.evals_metric import EvalTemplateVersion
+
+    default_version = EvalTemplateVersion.objects.get_default(template)
+    if default_version is None:
+        should_create_version = bool(publish)
+    else:
+        should_create_version = request_touches_graded_input and counts_as_differing(
+            differing_graded_fields(template, default_version)
+        )
+
+    if not should_create_version:
+        return None
+
+    cfg = copy.deepcopy(template.config or {})
+    return EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        prompt_messages=cfg.get("messages") or [],
+        config_snapshot=cfg,
+        criteria=template.criteria or "",
+        model=template.model or "",
+        user=user,
+        organization=template.organization,
+        workspace=getattr(template, "workspace", None),
+        make_default=True,
+    )
+
+
+def _metadata_update_needs_row_lock(template: EvalTemplate) -> bool:
+    """Return True when a metadata-only update may still mutate config or model.
+
+    A code eval carrying a decision model or mapping is repaired in-place by
+    ``drop_jev_model_from_code_eval``, and a decision-model template runs
+    ``validate_jev_template_save`` which writes ``config['jev_mapping']``.
+    """
+    from evaluations.decision_models import is_decision_model
+
+    cfg = template.config if isinstance(template.config, dict) else {}
+    if cfg.get("eval_type_id") == "CustomCodeEval" and (
+        is_decision_model(template.model)
+        or is_decision_model(cfg.get("model"))
+        or "jev_mapping" in cfg
+    ):
+        return True
+    return is_decision_model(template.model) or is_decision_model(cfg.get("model"))
 
 
 class EvalTemplateUpdateView(APIView):
@@ -3453,342 +3937,428 @@ class EvalTemplateUpdateView(APIView):
 
                 return self._gm.bad_request(format_request_error(e))
 
+            if req.is_draft and req.publish:
+                return self._gm.bad_request(
+                    "Cannot set both is_draft and publish on the same update."
+                )
+
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-
-            try:
-                # select_related caches the org + workspace FKs so downstream
-                # accesses stay in Python instead of firing fresh SELECTs.
-                template = EvalTemplate.objects.select_related(
-                    "organization", "workspace"
-                ).get(
-                    id=template_id,
-                    organization=organization,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
-                )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.not_found(
-                    "Eval template not found or cannot be edited (system templates are read-only)."
-                )
-
-            # Snapshot for update_fields diffing at save() below.
-            # deepcopy so in-place JSONField mutations (template.config[...] = ...)
-            # register as changes; a shallow reference would alias the same dict.
-            _original_field_values = {
-                f.attname: copy.deepcopy(getattr(template, f.attname))
-                for f in template._meta.concrete_fields
-            }
-
-            # Update fields if provided
-            # Skip the validation + uniqueness scan when the name is unchanged;
-            # autosave otherwise fires the collision query on every keystroke.
-            if req.name is not None and req.name.strip() != template.name:
-                cleaned = req.name.strip()
-                if not re.match(r"^[a-z0-9_-]+$", cleaned):
-                    return self._gm.bad_request(
-                        "Name can only contain lowercase letters, numbers, hyphens, or underscores."
-                    )
-                if (
-                    EvalTemplate.objects.filter(
-                        name=cleaned, organization=organization, deleted=False
-                    )
-                    .exclude(id=template_id)
-                    .exists()
-                ):
-                    return self._gm.bad_request(
-                        "An evaluation with this name already exists."
-                    )
-                template.name = cleaned
-
-            # Single source of truth for template format
-            template_format = req.template_format or (template.config or {}).get(
-                "template_format", "mustache"
+            request_touches_graded_input = any(
+                key not in _NON_GRADED_UPDATE_KEYS
+                and (value is not None or key in _NULLABLE_GRADED_UPDATE_KEYS)
+                for key, value in request.validated_data.items()
             )
+            needs_row_lock = bool(req.publish) or request_touches_graded_input
 
-            if req.instructions is not None:
-                # For code evals, `criteria` stores the Python/JS code — don't
-                # overwrite it with LLM prompt instructions.
-                if template.config.get("eval_type_id") != "CustomCodeEval":
-                    template.criteria = req.instructions
-                # Update backward-compat config fields.
-                # Use the same regex as CREATE (any {{...}}) and strip
-                # auto-context roots (row/span/trace/session) from
-                # required_keys, merging the matching data_injection flags
-                # into the stored config.
-                _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
-                _AUTO_CTX_ROOT_TO_FLAG = {
-                    "row": "full_row",
-                    "span": "span_context",
-                    "trace": "trace_context",
-                    "session": "session_context",
-                    "call": "call_context",
-                }
-                # Collect text from instructions + all messages
-                _all_text = [req.instructions or ""]
-                _msgs = (
-                    req.messages
-                    if req.messages
-                    else (template.config or {}).get("messages", [])
-                )
-                if _msgs:
-                    for msg in _msgs:
-                        _all_text.append(
-                            msg.get("content", "") if isinstance(msg, dict) else ""
+            with transaction.atomic():
+                if needs_row_lock:
+                    # Verify workspace-scoped visibility before locking through
+                    # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                    # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                    if not EvalTemplate.objects.filter(
+                        id=template_id,
+                        organization=organization,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    ).exists():
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
                         )
-                _combined_text = "\n".join(t for t in _all_text if t)
-
-                if template_format == "jinja":
-                    from model_hub.utils.jinja_variables import extract_jinja_variables
-
-                    _raw_vars = []
-                    for t in _all_text:
-                        if t.strip():
-                            _raw_vars.extend(extract_jinja_variables(t))
-                    _raw_vars = list(set(_raw_vars))
+                    try:
+                        template = (
+                            EvalTemplate.no_workspace_objects.select_for_update().get(
+                                id=template_id,
+                                organization=organization,
+                                owner=OwnerChoices.USER.value,
+                                deleted=False,
+                            )
+                        )
+                    except EvalTemplate.DoesNotExist:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
                 else:
-                    _raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text)
-                    _raw_vars = [v.strip() for v in _raw_vars]
-                _auto_flags: dict = {}
-                _filtered: list = []
-                for v in _raw_vars:
-                    head = v.split(".", 1)[0].strip()
-                    if head in _AUTO_CTX_ROOTS:
-                        _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
-                    else:
-                        _filtered.append(v)
+                    try:
+                        # Metadata-only updates never touch config or versions;
+                        # select_related keeps the fetch to a single query.
+                        template = EvalTemplate.objects.select_related(
+                            "organization", "workspace"
+                        ).get(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    except EvalTemplate.DoesNotExist:
+                        return self._gm.not_found(
+                            "Eval template not found or cannot be edited (system templates are read-only)."
+                        )
 
-                if template.config is None:
-                    template.config = {}
-                template.config["required_keys"] = list(set(_filtered))
-                template.config["rule_prompt"] = req.instructions
-                if _auto_flags:
-                    di = template.config.get("data_injection") or {}
-                    di.update(_auto_flags)
-                    # Any auto-context root means the template is no
-                    # longer variables-only.
-                    di.pop("variables_only", None)
-                    di.pop("variablesOnly", None)
-                    template.config["data_injection"] = di
+                    if _metadata_update_needs_row_lock(template):
+                        try:
+                            template = EvalTemplate.no_workspace_objects.select_for_update().get(
+                                id=template_id,
+                                organization=organization,
+                                owner=OwnerChoices.USER.value,
+                                deleted=False,
+                            )
+                        except EvalTemplate.DoesNotExist:
+                            return self._gm.not_found(
+                                "Eval template not found or cannot be edited (system templates are read-only)."
+                            )
 
-            if req.model is not None:
-                template.model = req.model
-                if template.config is None:
-                    template.config = {}
-                template.config["model"] = req.model
-
-            if req.output_type is not None:
-                template.output_type_normalized = req.output_type
-                output_map = {
-                    "pass_fail": "Pass/Fail",
-                    "percentage": "score",
-                    "deterministic": "choices",
+                # Snapshot for update_fields diffing at save() below.
+                # deepcopy so in-place JSONField mutations (template.config[...] = ...)
+                # register as changes; a shallow reference would alias the same dict.
+                _original_field_values = {
+                    f.attname: copy.deepcopy(getattr(template, f.attname))
+                    for f in template._meta.concrete_fields
                 }
-                if template.config is None:
-                    template.config = {}
-                template.config["output"] = output_map.get(req.output_type, "Pass/Fail")
-                # Only pass_fail owns choices here; other types manage their
-                # own labels via choice_scores below.
-                if req.output_type == "pass_fail":
-                    template.config["choices"] = ["Passed", "Failed"]
-                    template.choices = ["Passed", "Failed"]
-                    template.config.pop("choices_map", None)
-                    template.config.pop("multi_choice", None)
 
-            if req.pass_threshold is not None:
-                errors = validate_pass_threshold(req.pass_threshold)
-                if errors:
-                    return self._gm.bad_request("; ".join(errors))
-                template.pass_threshold = req.pass_threshold
-                if template.config is None:
-                    template.config = {}
-                template.config["pass_threshold"] = req.pass_threshold
+                # Update fields if provided
+                # Skip the validation + uniqueness scan when the name is unchanged;
+                # autosave otherwise fires the collision query on every keystroke.
+                if req.name is not None and req.name.strip() != template.name:
+                    cleaned = req.name.strip()
+                    if not re.match(r"^[a-z0-9_-]+$", cleaned):
+                        return self._gm.bad_request(
+                            "Name can only contain lowercase letters, numbers, hyphens, or underscores."
+                        )
+                    if (
+                        EvalTemplate.objects.filter(
+                            name=cleaned, organization=organization, deleted=False
+                        )
+                        .exclude(id=template_id)
+                        .exists()
+                    ):
+                        return self._gm.bad_request(
+                            "An evaluation with this name already exists."
+                        )
+                    template.name = cleaned
 
-            if "choice_scores" in request.validated_data:
-                if req.choice_scores:
-                    errors = validate_choice_scores(req.choice_scores)
-                    if errors:
-                        return self._gm.bad_request("; ".join(errors))
-                    template.choice_scores = req.choice_scores
-                    template.choices = list(req.choice_scores.keys())
+                # Single source of truth for template format
+                template_format = req.template_format or (template.config or {}).get(
+                    "template_format", "mustache"
+                )
+
+                if req.instructions is not None:
+                    effective_eval_type_id: str | None
+                    if req.eval_type is not None:
+                        effective_eval_type_id = _EVAL_TYPE_ID_MAP[req.eval_type]
+                        effective_is_code = req.eval_type == "code"
+                    elif req.code is not None:
+                        effective_eval_type_id = "CustomCodeEval"
+                        effective_is_code = True
+                    else:
+                        effective_eval_type_id = (template.config or {}).get(
+                            "eval_type_id"
+                        )
+                        effective_is_code = (
+                            template.eval_type == "code"
+                            or effective_eval_type_id == "CustomCodeEval"
+                        )
+                    _msgs = (
+                        req.messages
+                        if req.messages is not None
+                        else (template.config or {}).get("messages") or []
+                    )
+                    if not req.instructions.strip():
+                        if effective_eval_type_id == "DeterministicEvaluator":
+                            return self._gm.bad_request(
+                                "Evaluation criteria (rule_prompt) are required. Add grading instructions."
+                            )
+                        if not effective_is_code and not any(
+                            isinstance(msg, dict)
+                            and isinstance(msg.get("content"), str)
+                            and msg["content"].strip()
+                            for msg in _msgs
+                        ):
+                            return self._gm.bad_request(
+                                "Instructions or at least one non-empty message prompt is required."
+                            )
+
+                    # For code evals, `criteria` stores the Python/JS code — don't
+                    # overwrite it with LLM prompt instructions.
+                    if (template.config or {}).get("eval_type_id") != "CustomCodeEval":
+                        template.criteria = req.instructions
+                    # Update backward-compat config fields.
+                    # Use the same regex as CREATE (any {{...}}) and strip
+                    # auto-context roots (row/span/trace/session) from
+                    # required_keys, merging the matching data_injection flags
+                    # into the stored config.
+                    _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
+                    _AUTO_CTX_ROOT_TO_FLAG = {
+                        "row": "full_row",
+                        "span": "span_context",
+                        "trace": "trace_context",
+                        "session": "session_context",
+                        "call": "call_context",
+                    }
+                    # Collect text from instructions + all messages
+                    _all_text = [req.instructions or ""]
+                    if _msgs:
+                        for msg in _msgs:
+                            if isinstance(msg, dict) and isinstance(
+                                msg.get("content"), str
+                            ):
+                                _all_text.append(msg["content"])
+                    _combined_text = "\n".join(t for t in _all_text if t)
+
+                    if template_format == "jinja":
+                        from model_hub.utils.jinja_variables import (
+                            extract_jinja_variables,
+                        )
+
+                        _raw_vars = []
+                        for t in _all_text:
+                            if t.strip():
+                                _raw_vars.extend(extract_jinja_variables(t))
+                        _raw_vars = list(set(_raw_vars))
+                    else:
+                        _raw_vars = re.findall(
+                            r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text
+                        )
+                        _raw_vars = [v.strip() for v in _raw_vars]
+                    _auto_flags: dict = {}
+                    _filtered: list = []
+                    for v in _raw_vars:
+                        head = v.split(".", 1)[0].strip()
+                        if head in _AUTO_CTX_ROOTS:
+                            _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
+                        else:
+                            _filtered.append(v)
+
                     if template.config is None:
                         template.config = {}
-                    template.config["choices"] = list(req.choice_scores.keys())
-                    template.config["choices_map"] = {
-                        k: "pass" if v >= 0.7 else ("neutral" if v >= 0.3 else "fail")
-                        for k, v in req.choice_scores.items()
+                    extracted_keys = set(_filtered)
+                    stored_keys = template.config.get("required_keys")
+                    keep_stored_keys = (stored_keys is None and not extracted_keys) or (
+                        isinstance(stored_keys, list)
+                        and set(stored_keys) == extracted_keys
+                    )
+                    if not keep_stored_keys:
+                        template.config["required_keys"] = sorted(extracted_keys)
+                    template.config["rule_prompt"] = req.instructions
+                    if _auto_flags:
+                        di = template.config.get("data_injection") or {}
+                        di.update(_auto_flags)
+                        # Any auto-context root means the template is no
+                        # longer variables-only.
+                        di.pop("variables_only", None)
+                        di.pop("variablesOnly", None)
+                        template.config["data_injection"] = di
+
+                if req.model is not None and (
+                    req.model != template.model or "model" in (template.config or {})
+                ):
+                    template.model = req.model
+                    if template.config is None:
+                        template.config = {}
+                    template.config["model"] = req.model
+
+                if req.output_type is not None:
+                    template.output_type_normalized = req.output_type
+                    output_map = {
+                        "pass_fail": "Pass/Fail",
+                        "percentage": "score",
+                        "deterministic": "choices",
                     }
-                    template.config["choice_scores"] = req.choice_scores
-                else:
-                    # Clear scores only; choices are owned elsewhere.
-                    # FE sends choice_scores=null on every pass_fail keystroke.
-                    template.choice_scores = None
-                    if template.config:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["output"] = output_map.get(
+                        req.output_type, "Pass/Fail"
+                    )
+                    # Only pass_fail owns choices here; other types manage their
+                    # own labels via choice_scores below.
+                    if req.output_type == "pass_fail":
+                        template.config["choices"] = ["Passed", "Failed"]
+                        template.choices = ["Passed", "Failed"]
                         template.config.pop("choices_map", None)
-                        template.config.pop("choice_scores", None)
+                        template.config.pop("multi_choice", None)
 
-            if req.multi_choice is not None:
-                template.multi_choice = req.multi_choice
-                if template.config is None:
-                    template.config = {}
-                template.config["multi_choice"] = req.multi_choice
+                if req.pass_threshold is not None:
+                    errors = validate_pass_threshold(req.pass_threshold)
+                    if errors:
+                        return self._gm.bad_request("; ".join(errors))
+                    template.pass_threshold = req.pass_threshold
+                    if template.config is None:
+                        template.config = {}
+                    template.config["pass_threshold"] = req.pass_threshold
 
-            if req.description is not None:
-                template.description = req.description
+                if "choice_scores" in request.validated_data:
+                    if req.choice_scores:
+                        errors = validate_choice_scores(req.choice_scores)
+                        if errors:
+                            return self._gm.bad_request("; ".join(errors))
+                        template.choice_scores = req.choice_scores
+                        template.choices = list(req.choice_scores.keys())
+                        if template.config is None:
+                            template.config = {}
+                        template.config["choices"] = list(req.choice_scores.keys())
+                        template.config["choices_map"] = {
+                            k: (
+                                "pass"
+                                if v >= 0.7
+                                else ("neutral" if v >= 0.3 else "fail")
+                            )
+                            for k, v in req.choice_scores.items()
+                        }
+                        template.config["choice_scores"] = req.choice_scores
+                    else:
+                        # Clear scores only; choices are owned elsewhere.
+                        # FE sends choice_scores=null on every pass_fail keystroke.
+                        template.choice_scores = None
+                        if template.config:
+                            template.config.pop("choices_map", None)
+                            template.config.pop("choice_scores", None)
 
-            if req.tags is not None:
-                template.eval_tags = req.tags
+                if req.multi_choice is not None:
+                    template.multi_choice = req.multi_choice
+                    if template.config is None:
+                        template.config = {}
+                    template.config["multi_choice"] = req.multi_choice
 
-            if req.check_internet is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["check_internet"] = req.check_internet
+                if req.description is not None:
+                    template.description = req.description
 
-            # Code eval fields
-            if req.code is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["code"] = req.code
-                template.config["eval_type_id"] = "CustomCodeEval"
-                template.eval_type = "code"
-                template.criteria = req.code
+                if req.tags is not None:
+                    template.eval_tags = req.tags
 
-            if req.code_language is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["language"] = req.code_language
+                if req.check_internet is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["check_internet"] = req.check_internet
 
-            # LLM-as-a-judge fields
-            if req.messages is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["messages"] = req.messages
+                # Code eval fields
+                if req.code is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["code"] = req.code
+                    template.config["eval_type_id"] = "CustomCodeEval"
+                    template.eval_type = "code"
+                    template.criteria = req.code
 
-            if req.few_shot_examples is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["few_shot_examples"] = req.few_shot_examples
+                if req.code_language is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["language"] = req.code_language
 
-            # Agent eval fields
-            if req.mode is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["agent_mode"] = req.mode
+                # LLM-as-a-judge fields
+                if req.messages is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["messages"] = req.messages
 
-            if req.tools is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["tools"] = req.tools
+                if req.few_shot_examples is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["few_shot_examples"] = req.few_shot_examples
 
-            if req.knowledge_bases is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["knowledge_bases"] = req.knowledge_bases
+                # Agent eval fields
+                if req.mode is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["agent_mode"] = req.mode
 
-            if req.data_injection is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["data_injection"] = req.data_injection
+                if req.tools is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["tools"] = req.tools
 
-            if req.summary is not None:
-                if template.config is None:
-                    template.config = {}
-                template.config["summary"] = req.summary
+                if req.knowledge_bases is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["knowledge_bases"] = req.knowledge_bases
 
-            # eval_type change: rewrite eval_type_id so the runtime routes to
-            # the correct evaluator class. Applied last so other config edits
-            # above land in the same save.
-            if req.eval_type is not None:
-                _EVAL_TYPE_ID_MAP = {
-                    "agent": "AgentEvaluator",
-                    "llm": "CustomPromptEvaluator",
-                    "code": "CustomCodeEval",
-                }
-                template.eval_type = req.eval_type
-                if template.config is None:
-                    template.config = {}
-                template.config["eval_type_id"] = _EVAL_TYPE_ID_MAP[req.eval_type]
+                if req.data_injection is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["data_injection"] = req.data_injection
 
-            # Error Localization (Phase 19)
-            if req.error_localizer_enabled is not None:
-                template.error_localizer_enabled = req.error_localizer_enabled
-                if template.config is None:
-                    template.config = {}
-                template.config["error_localizer_enabled"] = bool(
-                    req.error_localizer_enabled
+                if req.summary is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["summary"] = req.summary
+
+                # eval_type change: rewrite eval_type_id so the runtime routes to
+                # the correct evaluator class. Applied last so other config edits
+                # above land in the same save.
+                if req.eval_type is not None:
+                    template.eval_type = req.eval_type
+                    if template.config is None:
+                        template.config = {}
+                    template.config["eval_type_id"] = _EVAL_TYPE_ID_MAP[req.eval_type]
+
+                # Error Localization (Phase 19)
+                if req.error_localizer_enabled is not None:
+                    template.error_localizer_enabled = req.error_localizer_enabled
+                    if template.config is None:
+                        template.config = {}
+                    template.config["error_localizer_enabled"] = bool(
+                        req.error_localizer_enabled
+                    )
+
+                if req.template_format is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["template_format"] = req.template_format
+
+                from model_hub.utils.jev_templates import (
+                    drop_jev_model_from_code_eval,
+                    validate_jev_template_save,
                 )
 
-            # Store template_format in config
-            if template.config is None:
-                template.config = {}
-            template.config["template_format"] = template_format
+                if "jev_mapping" in request.validated_data:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["jev_mapping"] = req.jev_mapping
+                # A code eval runs no model: a Jev model kept from an LLM draft
+                # would route it to Jev, which can't run code, and the picker that
+                # could change it is hidden on the Code tab.
+                drop_jev_model_from_code_eval(template)
+                if req.input_data_types is not None:
+                    if template.config is None:
+                        template.config = {}
+                    template.config["input_data_types"] = req.input_data_types
+                jev_config = template.config if template.config is not None else {}
+                jev_error = validate_jev_template_save(
+                    jev_config,
+                    model=template.model or jev_config.get("model"),
+                    previous_model=_original_field_values.get("model")
+                    or (_original_field_values.get("config") or {}).get("model"),
+                    mapping_provided="jev_mapping" in request.validated_data
+                    and "jev_mapping" in jev_config,
+                    choice_scores=template.choice_scores,
+                    multi_choice=template.multi_choice,
+                )
+                if jev_error is not None:
+                    return jev_error
 
-            from model_hub.utils.jev_templates import (
-                drop_jev_model_from_code_eval,
-                validate_jev_template_save,
-            )
+                # Publish draft → make visible in UI
+                if req.publish:
+                    template.visible_ui = True
 
-            if "jev_mapping" in request.validated_data:
-                template.config["jev_mapping"] = req.jev_mapping
-            # A code eval runs no model: a Jev model kept from an LLM draft
-            # would route it to Jev, which can't run code, and the picker that
-            # could change it is hidden on the Code tab.
-            drop_jev_model_from_code_eval(template)
-            if req.input_data_types is not None:
-                template.config["input_data_types"] = req.input_data_types
-            jev_error = validate_jev_template_save(
-                template.config,
-                model=template.model or template.config.get("model"),
-                previous_model=_original_field_values.get("model")
-                or (_original_field_values.get("config") or {}).get("model"),
-                mapping_provided="jev_mapping" in request.validated_data
-                and "jev_mapping" in template.config,
-                choice_scores=template.choice_scores,
-                multi_choice=template.multi_choice,
-            )
-            if jev_error is not None:
-                return jev_error
-
-            # Publish draft → make visible in UI
-            if req.publish:
-                template.visible_ui = True
-
-            # Write only dirty columns; default save() rewrites the whole row.
-            _dirty_fields = [
-                name
-                for name, orig in _original_field_values.items()
-                if getattr(template, name) != orig
-            ]
-            if _dirty_fields:
-                # auto_now=True on updated_at only fires if it's in update_fields.
-                if "updated_at" not in _dirty_fields:
+                # Write only dirty columns; default save() rewrites the whole row.
+                _dirty_fields = [
+                    name
+                    for name, orig in _original_field_values.items()
+                    if getattr(template, name) != orig
+                ]
+                if _dirty_fields and "updated_at" not in _dirty_fields:
                     _dirty_fields.append("updated_at")
-                template.save(update_fields=_dirty_fields)
 
-            # Lazy V1 on first publish (idempotent).
-            if req.publish:
-                from model_hub.models.evals_metric import EvalTemplateVersion
+                if _dirty_fields:
+                    template.save(update_fields=_dirty_fields)
 
-                already_has_version = EvalTemplateVersion.objects.filter(
-                    eval_template=template
-                ).exists()
-                if not already_has_version:
-                    try:
-                        cfg = template.config or {}
-                        EvalTemplateVersion.objects.create_version(
-                            eval_template=template,
-                            prompt_messages=cfg.get("messages") or [],
-                            config_snapshot=cfg,
-                            criteria=template.criteria or "",
-                            model=template.model or "",
-                            user=request.user,
-                            organization=template.organization,
-                            workspace=getattr(template, "workspace", None),
-                            make_default=True,
-                        )
-                    except Exception as ver_err:
-                        logger.warning(f"Failed to create V1 on publish: {ver_err}")
+                _maybe_save_update_version(
+                    template,
+                    user=request.user,
+                    request_touches_graded_input=request_touches_graded_input,
+                    publish=bool(req.publish),
+                    is_draft=req.is_draft,
+                )
 
             response = EvalUpdateResponse(
                 id=str(template.id),
@@ -3936,58 +4506,81 @@ class EvalTemplateVersionCreateView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
 
-            try:
-                template = EvalTemplate.objects.get(
+            from model_hub.utils.jev_templates import validate_jev_template_save
+
+            with transaction.atomic():
+                # Verify workspace-scoped visibility before locking through
+                # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                if not EvalTemplate.objects.filter(
                     id=template_id,
                     organization=organization,
                     owner=OwnerChoices.USER.value,
                     deleted=False,
+                ).exists():
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
+
+                try:
+                    template = (
+                        EvalTemplate.no_workspace_objects.select_for_update().get(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.not_found(
+                        "Eval template not found or not editable."
+                    )
+
+                # Use live template.config; FE-supplied snapshot is incomplete.
+                effective_config = copy.deepcopy(template.config or {})
+                supplied_snapshot = req.config_snapshot or {}
+                mapping_provided = (
+                    "jev_mapping" in request.validated_data
+                    or "jev_mapping" in supplied_snapshot
                 )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found or not editable.")
-
-            # Use live template.config; FE-supplied snapshot is incomplete.
-            from model_hub.utils.jev_templates import validate_jev_template_save
-
-            effective_config = copy.deepcopy(template.config or {})
-            supplied_snapshot = req.config_snapshot or {}
-            mapping_provided = (
-                "jev_mapping" in request.validated_data
-                or "jev_mapping" in supplied_snapshot
-            )
-            if mapping_provided:
-                effective_config["jev_mapping"] = (
-                    req.jev_mapping
-                    if "jev_mapping" in request.validated_data
-                    else supplied_snapshot["jev_mapping"]
+                if mapping_provided:
+                    effective_config["jev_mapping"] = (
+                        req.jev_mapping
+                        if "jev_mapping" in request.validated_data
+                        else supplied_snapshot["jev_mapping"]
+                    )
+                effective_model = (
+                    req.model or template.model or effective_config.get("model") or ""
                 )
-            effective_model = (
-                req.model or template.model or effective_config.get("model") or ""
-            )
-            effective_config["model"] = effective_model
-            jev_error = validate_jev_template_save(
-                effective_config,
-                model=effective_model,
-                previous_model=template.model,
-                mapping_provided=mapping_provided,
-                choice_scores=template.choice_scores,
-                multi_choice=template.multi_choice,
-            )
-            if jev_error is not None:
-                return jev_error
-            version = EvalTemplateVersion.objects.create_version(
-                eval_template=template,
-                prompt_messages=effective_config.get("messages") or [],
-                config_snapshot=effective_config,
-                criteria=req.criteria or template.criteria or "",
-                model=req.model or template.model or "",
-                user=request.user,
-                organization=organization,
-                workspace=getattr(template, "workspace", None),
-                make_default=True,
-            )
+                effective_config["model"] = effective_model
+                jev_error = validate_jev_template_save(
+                    effective_config,
+                    model=effective_model,
+                    previous_model=template.model,
+                    mapping_provided=mapping_provided,
+                    choice_scores=template.choice_scores,
+                    multi_choice=template.multi_choice,
+                )
+                if jev_error is not None:
+                    return jev_error
 
-            # Save always makes the new version the template's default (make_default=True above).
+                version = EvalTemplateVersion.objects.create_version(
+                    eval_template=template,
+                    prompt_messages=effective_config.get("messages") or [],
+                    config_snapshot=effective_config,
+                    criteria=req.criteria or template.criteria or "",
+                    model=req.model or template.model or "",
+                    user=request.user,
+                    organization=organization,
+                    workspace=getattr(template, "workspace", None),
+                    make_default=True,
+                )
+
+                if template.template_type != COMPOSITE:
+                    update_fields = _apply_version_snapshot_to_template(
+                        template, version
+                    )
+                    template.save(update_fields=update_fields)
 
             response = CreateVersionResponse(
                 id=str(version.id),
@@ -5141,6 +5734,7 @@ class CompositeEvalExecuteView(APIView):
         from model_hub.types import CompositeExecuteRequest, CompositeExecuteResponse
         from model_hub.utils.composite_execution import (
             execute_composite_children_sync,
+            prepare_composite_child,
         )
 
         try:
@@ -5168,14 +5762,20 @@ class CompositeEvalExecuteView(APIView):
             if not child_links:
                 return self._gm.bad_request("Composite eval has no children.")
 
+            prepared_children = {
+                str(link.child_id): prepare_composite_child(link, org=org)
+                for link in child_links
+            }
+
             # Defence in depth — if a child has been edited since it was added
             # to the composite, reject the run with a clear message rather than
             # silently aggregating mismatched score shapes.
             if parent.composite_child_axis:
                 for link in child_links:
+                    effective_child, _ = prepared_children[str(link.child_id)]
                     try:
                         _validate_child_matches_axis(
-                            link.child, parent.composite_child_axis
+                            effective_child, parent.composite_child_axis
                         )
                     except ValueError as ve:
                         return self._gm.bad_request(
@@ -5184,6 +5784,14 @@ class CompositeEvalExecuteView(APIView):
                         )
 
             workspace = getattr(request, "workspace", None)
+
+            # A call detail sent as call_context names its call by id: the
+            # server's context for that call is used, as in the playground.
+            call_context, refusal = composite_call_context(
+                request, org, req, child_links
+            )
+            if refusal:
+                return self._gm.bad_request(refusal)
 
             outcome = execute_composite_children_sync(
                 parent=parent,
@@ -5198,9 +5806,10 @@ class CompositeEvalExecuteView(APIView):
                 span_context=req.span_context,
                 trace_context=req.trace_context,
                 session_context=req.session_context,
-                call_context=req.call_context,
+                call_context=call_context,
                 error_localizer=req.error_localizer,
                 source="composite_eval",
+                prepared_children=prepared_children,
             )
 
             # Persist Evaluation records: 1 parent + N children
@@ -5279,6 +5888,7 @@ class CompositeEvalAdhocExecuteView(APIView):
         )
         from model_hub.utils.composite_execution import (
             execute_composite_children_sync,
+            prepare_composite_child,
         )
 
         try:
@@ -5324,13 +5934,6 @@ class CompositeEvalAdhocExecuteView(APIView):
                     "One or more child template IDs are invalid or not accessible."
                 )
 
-            if req.composite_child_axis:
-                for child in children_by_id.values():
-                    try:
-                        _validate_child_matches_axis(child, req.composite_child_axis)
-                    except ValueError as ve:
-                        return self._gm.bad_request(str(ve))
-
             # Build an unsaved parent template carrying the aggregation config
             # the runner reads. Never .save() this — it must stay in-memory.
             parent = EvalTemplate(
@@ -5361,6 +5964,32 @@ class CompositeEvalAdhocExecuteView(APIView):
                 )
                 child_links.append(link)
 
+            # As in the saved composite's run: a call detail's id names its
+            # call, whose server-built context is used.
+            call_context, refusal = composite_call_context(
+                request, org, req, child_links
+            )
+            if refusal:
+                return self._gm.bad_request(refusal)
+
+            prepared_children = {}
+            for link in child_links:
+                child_key = str(link.child_id)
+                if child_key not in prepared_children:
+                    prepared_children[child_key] = prepare_composite_child(
+                        link, org=org
+                    )
+
+            if req.composite_child_axis:
+                for link in child_links:
+                    effective_child, _ = prepared_children[str(link.child_id)]
+                    try:
+                        _validate_child_matches_axis(
+                            effective_child, req.composite_child_axis
+                        )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
             outcome = execute_composite_children_sync(
                 parent=parent,
                 child_links=child_links,
@@ -5374,9 +6003,10 @@ class CompositeEvalAdhocExecuteView(APIView):
                 span_context=req.span_context,
                 trace_context=req.trace_context,
                 session_context=req.session_context,
-                call_context=req.call_context,
+                call_context=call_context,
                 error_localizer=req.error_localizer,
                 source="composite_eval_adhoc",
+                prepared_children=prepared_children,
             )
 
             completed = sum(
@@ -5931,6 +6561,35 @@ def eval_usage_snapshot_lists_by_source(snapshot) -> bool:
     )
 
 
+# How a Usage payload ends its range: ``end_date`` is exclusive, so a one-day
+# pick has no chart bucket and no run at the next midnight. Every payload this
+# code computes carries it. An older worker read ``end_date`` as inclusive and
+# can still take a refresh job keyed by the new identity during a rolling
+# deploy, so a payload without this value is a cache miss.
+EVAL_USAGE_RANGE_END = "exclusive"
+
+
+def eval_usage_snapshot_is_servable(snapshot) -> bool:
+    """Whether a cached Usage payload was computed under the current rules."""
+
+    return (
+        eval_usage_snapshot_lists_by_source(snapshot)
+        and snapshot.get("range_end") == EVAL_USAGE_RANGE_END
+    )
+
+
+def _public_eval_usage_payload(payload):
+    """A Usage payload as the API returns it: without ``range_end``.
+
+    The marker stays on stored snapshots, where the cache checks it before
+    serving one; it is not part of the response contract.
+    """
+
+    if isinstance(payload, dict) and "range_end" in payload:
+        return {key: value for key, value in payload.items() if key != "range_end"}
+    return payload
+
+
 def _eval_usage_source_project_ids(request, workspace, template_id) -> list[str]:
     """Projects whose trace-attached eval logs the Usage page may list.
 
@@ -6129,6 +6788,10 @@ class EvalUsageStatsView(APIView):
                 # source (TH-4804) dropped logs whose eval config had moved or
                 # been deleted; a new identity never serves them.
                 "trace_logs_by": EVAL_USAGE_TRACE_LOGS_BY,
+                # Snapshots computed while end_date was inclusive count runs
+                # and chart a bucket at the end; a new identity never serves
+                # them.
+                "range_end": EVAL_USAGE_RANGE_END,
                 # Which logs are listed depends on the projects the caller may
                 # read and, for older logs, on the projects running this eval:
                 # a snapshot computed for another scope is never served.
@@ -6138,30 +6801,31 @@ class EvalUsageStatsView(APIView):
             }
             if clickhouse_usage_enabled:
                 previous_exact = read_exact_snapshot("eval-usage", cache_identity)
-                if not eval_usage_snapshot_lists_by_source(previous_exact):
+                if not eval_usage_snapshot_is_servable(previous_exact):
                     previous_exact = None
                 if not getattr(request, "_exact_aggregation_worker", False):
+                    served_payload = read_or_schedule_exact_snapshot(
+                        "eval-usage",
+                        cache_identity,
+                        # Serve the snapshot, refreshing it in the
+                        # background once newer runs exist.
+                        refresh=bool(query["refresh"])
+                        or eval_usage_snapshot_is_stale(
+                            usage_log_model=APICallLog,
+                            organization=organization,
+                            template_id=template_id,
+                            cache_identity=cache_identity,
+                            snapshot=previous_exact,
+                        ),
+                        pending_payload=_pending_eval_usage_payload(
+                            template_id,
+                            page,
+                            page_size,
+                        ),
+                        accept_snapshot=eval_usage_snapshot_is_servable,
+                    )
                     return self._gm.success_response(
-                        read_or_schedule_exact_snapshot(
-                            "eval-usage",
-                            cache_identity,
-                            # Serve the snapshot, refreshing it in the
-                            # background once newer runs exist.
-                            refresh=bool(query["refresh"])
-                            or eval_usage_snapshot_is_stale(
-                                usage_log_model=APICallLog,
-                                organization=organization,
-                                template_id=template_id,
-                                cache_identity=cache_identity,
-                                snapshot=previous_exact,
-                            ),
-                            pending_payload=_pending_eval_usage_payload(
-                                template_id,
-                                page,
-                                page_size,
-                            ),
-                            accept_snapshot=eval_usage_snapshot_lists_by_source,
-                        )
+                        _public_eval_usage_payload(served_payload)
                     )
 
             if period in ("30m", "6h", "1d"):
@@ -6206,8 +6870,9 @@ class EvalUsageStatsView(APIView):
                 if workspace:
                     base_qs = base_qs.filter(workspace=workspace)
                 total_runs = base_qs.count()
+                # Half-open like the ClickHouse read: end_date is exclusive.
                 period_qs = base_qs.filter(
-                    created_at__gte=start_date, created_at__lte=end_date
+                    created_at__gte=start_date, created_at__lt=end_date
                 )
                 runs_period = period_qs.count()
 
@@ -6220,7 +6885,9 @@ class EvalUsageStatsView(APIView):
                     bucket.bucket.isoformat(): bucket for bucket in usage_read.chart
                 }
                 current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
-                while current_bucket <= end_date:
+                # An empty half-open range [t, t) has no bucket, even when t
+                # falls inside one; the fallback below charts none either.
+                while start_date < end_date and current_bucket < end_date:
                     ts_key = current_bucket.isoformat()
                     bucket = chart_by_bucket.get(ts_key)
                     avg_duration = _finite_usage_metric(
@@ -6314,7 +6981,7 @@ class EvalUsageStatsView(APIView):
                 # the SAME function as the per-log keys so they line up.
                 current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
                 all_bucket_keys = []
-                while current_bucket <= end_date:
+                while current_bucket < end_date:
                     all_bucket_keys.append(current_bucket.isoformat())
                     if bucket_minutes >= 1440:
                         current_bucket += timedelta(days=1)
@@ -6394,6 +7061,9 @@ class EvalUsageStatsView(APIView):
                 "kb_id",
                 "row_context",
                 "result",
+                "working_copy",
+                "version_id",
+                "version_number",
             }
 
             for log in logs_page:
@@ -6509,8 +7179,13 @@ class EvalUsageStatsView(APIView):
                 # stamped at execution time (null for pre-tracking rows).
                 # Stringified deliberately: the contract types this cell as
                 # a nullable string, not a string/number union.
+                is_working_copy = bool(
+                    isinstance(config, dict) and config.get("working_copy")
+                )
                 if template.owner == OwnerChoices.SYSTEM.value:
                     version_value = ""
+                elif is_working_copy:
+                    version_value = "Working copy"
                 else:
                     version_number = (
                         config.get("version_number")
@@ -6566,6 +7241,7 @@ class EvalUsageStatsView(APIView):
                             if isinstance(config, dict)
                             else None
                         ),
+                        "working_copy": is_working_copy,
                     },
                 }
 
@@ -6625,7 +7301,7 @@ class EvalUsageStatsView(APIView):
                     request, "_exact_aggregation_worker", False
                 ):
                     return self._gm.success_response(
-                        mark_refresh_failed(previous_exact)
+                        _public_eval_usage_payload(mark_refresh_failed(previous_exact))
                     )
                 return self._gm.custom_error_response(
                     503,
@@ -6637,14 +7313,15 @@ class EvalUsageStatsView(APIView):
             # instead of shipping a drifted shape to the FE.
             serialized = EvalUsageStatsResponseResultSerializer(instance=response).data
             serialized["trace_logs_by"] = EVAL_USAGE_TRACE_LOGS_BY
-            if (
-                getattr(request, "_exact_aggregation_worker", False)
-                or not clickhouse_usage_enabled
-            ):
+            serialized["range_end"] = EVAL_USAGE_RANGE_END
+            if getattr(request, "_exact_aggregation_worker", False):
+                # The worker returns the payload it publishes, marker included.
                 return self._gm.success_response(serialized)
-            return self._gm.success_response(
-                publish_exact_snapshot("eval-usage", cache_identity, serialized)
-            )
+            if clickhouse_usage_enabled:
+                serialized = publish_exact_snapshot(
+                    "eval-usage", cache_identity, serialized
+                )
+            return self._gm.success_response(_public_eval_usage_payload(serialized))
 
         except EvalUsageReadError as exc:
             logger.warning(
@@ -6655,7 +7332,9 @@ class EvalUsageStatsView(APIView):
             if getattr(request, "_exact_aggregation_worker", False):
                 raise
             if previous_exact is not None:
-                return self._gm.success_response(mark_refresh_failed(previous_exact))
+                return self._gm.success_response(
+                    _public_eval_usage_payload(mark_refresh_failed(previous_exact))
+                )
             return self._gm.custom_error_response(
                 503,
                 "Evaluation usage could not be loaded. Please try again later.",
@@ -6816,6 +7495,20 @@ class TraceEvalView(APIView):
             trace_input = trace.input if hasattr(trace, "input") else {}
             trace_output = trace.output if hasattr(trace, "output") else {}
 
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            resolved_version = None
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            if build_from_version_enabled():
+                resolved_version = eval_instance_module.resolve_version(
+                    template, organization=organization
+                )
+                template = template_as_of_version(template, resolved_version)
+
             # Build mapping from trace data
             config = template.config or {}
             required_keys = config.get("required_keys", [])
@@ -6840,9 +7533,6 @@ class TraceEvalView(APIView):
             try:
                 from model_hub.views.utils.evals import run_eval_func
 
-                organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
                 runtime_config = {"mapping": mapping}
 
                 result = run_eval_func(
@@ -6851,6 +7541,7 @@ class TraceEvalView(APIView):
                     template,
                     organization,
                     model=req.model,
+                    resolved_version=resolved_version,
                 )
 
                 output = result.get("output", {}) if isinstance(result, dict) else {}
@@ -7118,6 +7809,7 @@ class EvalPlayGroundAPIView(APIView):
             if not mapping_paths and isinstance(runtime_config, dict):
                 mapping_paths = runtime_config.get("mapping_paths", {}) or {}
             template_id = validated_data.get("template_id", None)
+            use_working_copy = validated_data.get("use_working_copy", False)
             input_data_types = validated_data.get("input_data_types", {})
             if not input_data_types and isinstance(runtime_config, dict):
                 input_data_types = runtime_config.get("input_data_types", {})
@@ -7152,6 +7844,7 @@ class EvalPlayGroundAPIView(APIView):
                     # below maps both.
                     from tracer.models.project import Project
                     from tracer.services.clickhouse.v2 import get_reader
+                    from tracer.services.simulation_recordings import trace_row_metadata
 
                     # Pinned to the org's projects: the same span id can
                     # exist in another organization.
@@ -7169,8 +7862,37 @@ class EvalPlayGroundAPIView(APIView):
                             id=_s.project_id, organization=org
                         ).exists()
                     ):
-                        span_context = _build_span_context(
+                        # A span is handed over without recordings where it,
+                        # any other span of its trace, or the metadata of
+                        # its trace's Postgres trace row is linked to a
+                        # simulation call of this organization whose run
+                        # keeps no recordings, as the trace context is. A
+                        # trace over the trace detail's bound raises where
+                        # the span or a span read names a call or a
+                        # simulation mark, or the organization has any
+                        # simulation call, and no span context is handed
+                        # over.
+                        _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
+                        )
+                        _memo: dict = {}
+                        with get_reader() as reader:
+                            _trace_spans = read_trace_spans(
+                                reader,
+                                _s.trace_id,
+                                _s.project_id,
+                                org,
+                                span=_span_context,
+                                memo=_memo,
+                            )
+                        span_context = span_for_run(
+                            _span_context,
+                            org,
+                            _memo,
+                            trace_spans=_trace_spans,
+                            trace_metadata=trace_row_metadata(
+                                _s.trace_id, _s.project_id
+                            ),
                         )
                 except Exception as _e:
                     logger.warning(f"Failed to fetch span {_span_id}: {_e}")
@@ -7209,7 +7931,7 @@ class EvalPlayGroundAPIView(APIView):
                             for s in _ch_spans[:200]
                         ]
 
-                        trace_context = {
+                        _built_trace_context = {
                             "id": str(_t.id),
                             "project_id": (
                                 str(_t.project_id) if _t.project_id else None
@@ -7237,6 +7959,17 @@ class EvalPlayGroundAPIView(APIView):
                             "end_time": (str(_agg_end) if _agg_end else None),
                             "spans": _span_summaries,
                         }
+                        # A trace whose spans, or whose trace row's own
+                        # metadata, link a simulation call of this
+                        # organization whose run keeps no recordings is
+                        # handed over without them, as its spans are. Set
+                        # only once checked, so a failed check hands over no
+                        # trace context at all.
+                        trace_context = trace_context_for_run(
+                            _built_trace_context,
+                            [_chspan_to_eval_playground_view(s) for s in _ch_spans],
+                            org,
+                        )
                 except Exception as _e:
                     logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
             if session_context is None and _session_id:
@@ -7382,11 +8115,20 @@ class EvalPlayGroundAPIView(APIView):
                     project_id=_map_project_id,
                 )
                 try:
-                    resolved_session_mapping = _process_session_mapping(
-                        dict(mapping_paths),
-                        _ss_for_mapping,
-                        template_id,
-                    )
+                    # Spans linked to a simulation call of this organization
+                    # whose run keeps no recordings, or of a trace another span
+                    # of which is, are read without them and with no URL at
+                    # all: a path to one of their recordings reads as not
+                    # found. The decision here comes from the spans; unlike
+                    # the span id path above (``span_for_run``), a link held
+                    # only in the trace row's own metadata is not read, and
+                    # the trace row's own fields are served as they are.
+                    with span_recordings_withheld(org):
+                        resolved_session_mapping = _process_session_mapping(
+                            dict(mapping_paths),
+                            _ss_for_mapping,
+                            template_id,
+                        )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
                 logger.info(
@@ -7403,99 +8145,31 @@ class EvalPlayGroundAPIView(APIView):
                 _merged.update(mapping or {})
                 mapping = _merged
 
+            # A named call's context is always built here, from call_id or else
+            # from the id of the call_context sent; the caller's own context
+            # is not used. A named call that is not found is refused.
+            _playground_call = None
             _hosted_ce = None
-            if call_context is None and _call_id:
+            _named_call_id = named_call_id(_call_id, call_context)
+            if _named_call_id:
+                _playground_call = load_playground_call(
+                    request, org, _named_call_id, run_test_id=_run_test_id
+                )
+                if _playground_call is None:
+                    return self._gm.bad_request(CALL_UNAVAILABLE_MESSAGE)
+                call_context = _playground_call.context
                 try:
-                    from simulate.models.test_execution import (
-                        CallExecution,
-                        CallTranscript,
-                    )
-                    from simulate.utils.speaker_roles import SpeakerRoleResolver
-                    from simulate.views.scoping import run_test_workspace_filter
-
-                    _ce = (
-                        CallExecution.objects.select_related("test_execution__run_test")
-                        .filter(
-                            run_test_workspace_filter(
-                                request, "test_execution__run_test"
-                            ),
-                            id=_call_id,
-                            test_execution__run_test_id=_run_test_id,
-                            test_execution__run_test__organization=org,
-                            test_execution__run_test__deleted=False,
-                            test_execution__deleted=False,
-                            deleted=False,
-                        )
-                        .first()
-                    )
-                    if _ce:
-                        # Filter out system prompt and normalise speaker labels via
-                        # the resolver so the simulator persona never reaches the eval.
-                        _ce_provider = SpeakerRoleResolver.detect_provider(
-                            _ce.provider_call_data
-                        )
-                        _ce_is_outbound = SpeakerRoleResolver.detect_is_outbound(_ce)
-                        _conversational_roles = (
-                            SpeakerRoleResolver.get_conversational_roles()
-                        )
-                        _transcript_rows = CallTranscript.objects.filter(
-                            call_execution_id=_ce.id,
-                            speaker_role__in=_conversational_roles,
-                        ).order_by("start_time_ms")[:200]
-                        call_context = {
-                            "id": str(_ce.id),
-                            "status": _ce.status,
-                            "call_type": _ce.call_type,
-                            "simulation_call_type": _ce.simulation_call_type,
-                            "phone_number": _ce.phone_number,
-                            "started_at": (
-                                str(_ce.started_at) if _ce.started_at else None
-                            ),
-                            "ended_at": str(_ce.ended_at) if _ce.ended_at else None,
-                            "duration_seconds": _ce.duration_seconds,
-                            "recording_url": _ce.recording_url,
-                            "call_summary": _ce.call_summary,
-                            "ended_reason": _ce.ended_reason,
-                            "overall_score": (
-                                float(_ce.overall_score)
-                                if _ce.overall_score is not None
-                                else None
-                            ),
-                            "error_message": _ce.error_message,
-                            "message_count": _ce.message_count,
-                            "response_time_ms": _ce.response_time_ms,
-                            "call_metadata": _ce.call_metadata or {},
-                            "analysis_data": _ce.analysis_data or {},
-                            "evaluation_data": _ce.evaluation_data or {},
-                            "eval_outputs": _ce.eval_outputs or {},
-                            "logs_summary": _ce.logs_summary,
-                            "scenario": build_eval_playground_scenario_context(_ce),
-                            "transcript": [
-                                {
-                                    "speaker": SpeakerRoleResolver.get_eval_role_label(
-                                        t.speaker_role,
-                                        provider=_ce_provider,
-                                        is_outbound=_ce_is_outbound,
-                                    ),
-                                    "content": t.content,
-                                    "start_ms": t.start_time_ms,
-                                }
-                                for t in _transcript_rows
-                            ],
-                        }
-                    else:
-                        return self._gm.bad_request(
-                            "The selected simulation call is unavailable."
-                        )
                     from simulate.services.harness_call_context import is_harness_call
 
-                    if is_harness_call(_ce):
-                        _hosted_ce = _ce
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch call {_call_id}: {_e}")
-                    return self._gm.bad_request(
-                        "The selected simulation call is unavailable."
+                    if is_harness_call(_playground_call.call_execution):
+                        _hosted_ce = _playground_call.call_execution
+                except Exception as _e:  # noqa: BLE001 - failure refuses the call
+                    logger.warning(
+                        "playground_call_unclassified",
+                        call_id=str(_named_call_id),
+                        error_type=type(_e).__name__,
                     )
+                    return self._gm.bad_request(CALL_UNAVAILABLE_MESSAGE)
 
             if isinstance(runtime_config, dict):
                 config_params = runtime_config.get("params", {})
@@ -7504,6 +8178,23 @@ class EvalPlayGroundAPIView(APIView):
                 ) and isinstance(top_level_params, dict):
                     runtime_config["params"] = top_level_params
 
+            resolved_version = None
+            if not use_working_copy:
+                from evaluations.engine import instance as eval_instance_module
+                from evaluations.engine.version_switch import (
+                    build_from_version_enabled,
+                )
+                from model_hub.services.eval_template_as_of import (
+                    template_as_of_version,
+                )
+
+                if build_from_version_enabled():
+                    resolved_version = eval_instance_module.resolve_version(
+                        eval_template, organization=org
+                    )
+                    eval_template = template_as_of_version(
+                        eval_template, resolved_version
+                    )
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
@@ -7532,6 +8223,31 @@ class EvalPlayGroundAPIView(APIView):
                     or call_context
                 )
 
+            # Checked on the final values handed to the judge, so the span,
+            # trace and session contexts built above from ids are covered too.
+            _refusal = playground_recording_refusal(
+                _playground_call,
+                {
+                    "mapping": mapping,
+                    "config": runtime_config,
+                    "input_data_types": input_data_types,
+                    "row_context": row_context,
+                    "span_context": span_context,
+                    "trace_context": trace_context,
+                    "session_context": session_context,
+                    "call_context": call_context,
+                },
+            )
+            if _refusal:
+                return self._gm.bad_request(_refusal)
+
+            # The final call context, after the hosted harness override above:
+            # where the named call's run keeps no recordings, it is handed
+            # over with no URL in it.
+            call_context = playground_call_context_for_run(
+                _playground_call, call_context
+            )
+
             try:
                 # Run the evaluation with the provided config
                 response = run_eval_func(
@@ -7550,6 +8266,13 @@ class EvalPlayGroundAPIView(APIView):
                     trace_context=trace_context,
                     session_context=session_context,
                     call_context=call_context,
+                    use_working_copy=use_working_copy,
+                    resolved_version=resolved_version,
+                    # The call found above, by the id it was found by, so a
+                    # recalculate from this run's log is checked against it.
+                    playground_call_id=(
+                        _playground_call.context["id"] if _playground_call else None
+                    ),
                 )
 
                 return self._gm.success_response(
@@ -7649,6 +8372,7 @@ class EvalCodeSnippetAPIView(APIView):
                 model = ModelChoices.TURING_LARGE.value
 
             code = EVAL_PLAYGROUND_PYTHON_CODE.format(
+                sdk_base_url_export(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 eval_template.name,
@@ -7663,14 +8387,14 @@ class EvalCodeSnippetAPIView(APIView):
                 "error_localizer": error_localizer,
             }
             curl_code = EVAL_PLAYGROUND_CURL_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),
             )
 
             js_code = EVAL_PLAYGROUND_JS_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),
@@ -7735,6 +8459,18 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 row_dict = config.get("mappings", {})
             except APICallLog.DoesNotExist:
                 return self._gm.bad_request("Invalid Evaluation Id provided")
+
+            # The logged inputs become an example for later runs below, and a
+            # recalculate runs them again: both are checked first against the
+            # simulation call the run was checked against, as a new run is.
+            _refusal = logged_run_recording_refusal(
+                request,
+                getattr(request, "organization", None) or request.user.organization,
+                config,
+                {"value": value, "explanation": explanation},
+            )
+            if _refusal:
+                return self._gm.bad_request(_refusal)
 
             try:
                 feedback = Feedback.objects.get(
@@ -7819,6 +8555,10 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 safe_input_data_types = json.loads(
                     json.dumps(input_data_types, default=str)
                 )
+                # A run checked against a call (``logged_run_recording_refusal``
+                # above) names it in the new log as well: the task reads it
+                # from the log named by ``log_id``, so no argument is added
+                # that a worker on another release would not accept.
                 run_eval_func_task.delay(
                     safe_values,
                     str(log.source_id),
@@ -7882,88 +8622,132 @@ class UpdateEvalTemplateView(APIView):
             eval_type_id = validated_data.get("eval_type_id")
             error_localizer_enabled = validated_data.get("error_localizer_enabled")
 
-            try:
-                eval_template = EvalTemplate.objects.get(
+            request_touches_graded_input = (
+                any(
+                    key in raw_data
+                    for key in (
+                        "criteria",
+                        "multi_choice",
+                        "choices_map",
+                        "check_internet",
+                        "required_keys",
+                        "eval_type_id",
+                    )
+                )
+                or model is not None
+                or bool(function_eval)
+            )
+
+            with transaction.atomic():
+                # Verify workspace-scoped visibility before locking through
+                # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
+                # the nullable side of BaseModelManager's workspace LEFT JOIN).
+                if not EvalTemplate.objects.filter(
                     id=eval_template_id,
                     organization=org,
                     owner=OwnerChoices.USER.value,
                     deleted=False,
-                )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
-
-            config = eval_template.config
-            if "description" in raw_data:
-                eval_template.description = description
-            if "criteria" in raw_data:
-                eval_template.criteria = criteria
-            if "eval_tags" in raw_data:
-                eval_template.eval_tags = eval_tags
-            if "multi_choice" in raw_data:
-                eval_template.multi_choice = multi_choice
-                config["multi_choice"] = multi_choice
-
-            if name is not None:
-                if (
-                    EvalTemplate.no_workspace_objects.filter(
-                        _request_workspace_filter(request),
-                        name=name,
-                        organization=org,
-                        owner=OwnerChoices.USER.value,
-                        deleted=False,
-                    )
-                    .exclude(id=eval_template.id)
-                    .exists()
-                ):
+                ).exists():
                     return self._gm.bad_request(
-                        get_error_message("EVAL_TEMPLATE_ALREADY_EXISTS")
+                        get_error_message("MISSING_EVAL_TEMPLATE")
                     )
-                else:
-                    eval_template.name = name
 
-            if model is not None:
-                config["model"] = model
-                eval_template.model = model
+                try:
+                    eval_template = (
+                        EvalTemplate.no_workspace_objects.select_for_update().get(
+                            id=eval_template_id,
+                            organization=org,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                    )
+                except EvalTemplate.DoesNotExist:
+                    return self._gm.bad_request(
+                        get_error_message("MISSING_EVAL_TEMPLATE")
+                    )
 
-            if "choices_map" in raw_data:
-                choices_map = choices_map or {}
-                config["choices_map"] = choices_map
-                eval_template.choices = list(choices_map.keys())
+                config = copy.deepcopy(eval_template.config or {})
+                if "description" in raw_data:
+                    eval_template.description = description
+                if "criteria" in raw_data:
+                    eval_template.criteria = criteria
+                if "eval_tags" in raw_data:
+                    eval_template.eval_tags = eval_tags
+                if "multi_choice" in raw_data:
+                    eval_template.multi_choice = multi_choice
+                    config["multi_choice"] = multi_choice
 
-            if "check_internet" in raw_data:
-                config["check_internet"] = check_internet
+                if name is not None:
+                    if (
+                        EvalTemplate.no_workspace_objects.filter(
+                            _request_workspace_filter(request),
+                            name=name,
+                            organization=org,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                        .exclude(id=eval_template.id)
+                        .exists()
+                    ):
+                        return self._gm.bad_request(
+                            get_error_message("EVAL_TEMPLATE_ALREADY_EXISTS")
+                        )
+                    else:
+                        eval_template.name = name
 
-            if "required_keys" in raw_data:
-                config["required_keys"] = required_keys or []
+                if model is not None and (
+                    model != eval_template.model or "model" in config
+                ):
+                    config["model"] = model
+                    eval_template.model = model
 
-            if function_eval:
-                configuration = eval_template.config.copy()
-                configuration["function_eval"] = True
-                configuration["config"] = validated_data.get("config", {}).get("config")
-                config = configuration
+                if "choices_map" in raw_data:
+                    choices_map = choices_map or {}
+                    config["choices_map"] = choices_map
+                    eval_template.choices = list(choices_map.keys())
 
-            if "eval_type_id" in raw_data:
-                config["eval_type_id"] = eval_type_id
+                if "check_internet" in raw_data:
+                    config["check_internet"] = check_internet
 
-            if error_localizer_enabled is not None:
-                eval_template.error_localizer_enabled = error_localizer_enabled
+                if "required_keys" in raw_data:
+                    config["required_keys"] = required_keys or []
 
-            eval_template.config = config
-            eval_template.updated_at = timezone.now()
-            eval_template.save(
-                update_fields=[
-                    "description",
-                    "criteria",
-                    "eval_tags",
-                    "multi_choice",
-                    "model",
-                    "choices",
-                    "config",
-                    "error_localizer_enabled",
-                    "updated_at",
-                    "name",
-                ]
-            )
+                if function_eval:
+                    configuration = config.copy()
+                    configuration["function_eval"] = True
+                    configuration["config"] = (validated_data.get("config") or {}).get(
+                        "config"
+                    )
+                    config = configuration
+
+                if "eval_type_id" in raw_data:
+                    config["eval_type_id"] = eval_type_id
+
+                if error_localizer_enabled is not None:
+                    eval_template.error_localizer_enabled = error_localizer_enabled
+
+                eval_template.config = config
+                eval_template.updated_at = timezone.now()
+                eval_template.save(
+                    update_fields=[
+                        "description",
+                        "criteria",
+                        "eval_tags",
+                        "multi_choice",
+                        "model",
+                        "choices",
+                        "config",
+                        "error_localizer_enabled",
+                        "updated_at",
+                        "name",
+                    ]
+                )
+
+                _maybe_save_update_version(
+                    eval_template,
+                    user=request.user,
+                    request_touches_graded_input=request_touches_graded_input,
+                )
 
             return self._gm.success_response("Evaluation template updated successfully")
 
