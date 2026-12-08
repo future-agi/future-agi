@@ -47,7 +47,6 @@ const {
 } = await import("src/api/harness/harness");
 const { default: RepoForm } = await import("../forms/RepoForm");
 const { default: UploadForm } = await import("../forms/UploadForm");
-const { rememberParallelism } = await import("../../hooks/usePanelBuild");
 const { resetEnvironmentsStore } = await import(
   "../../store/useEnvironmentsStore"
 );
@@ -113,7 +112,6 @@ async function capture(ui, fill) {
 }
 
 beforeEach(() => {
-  rememberParallelism(null);
   preflightHarnessJob.mockReset();
   preflightHarnessJob.mockResolvedValue(PASS);
   storeHarnessSecretValues.mockReset();
@@ -146,8 +144,6 @@ describe("the drawer sends what the Build tab sent", () => {
       scenarios: "25",
       parallel: "3",
     };
-    // An earlier preflight on this deployment said parallel worlds are on.
-    rememberParallelism(true);
     const drawer = await capture(<RepoForm />, async () => {
       change(box("Repository link"), values.repo);
       change(box("Branch or tag"), values.branch);
@@ -187,8 +183,8 @@ describe("the drawer sends what the Build tab sent", () => {
       pick(container);
       await waitFor(() => expect(box("Entry file")).toBeInTheDocument());
       await waitFor(() => expect(uploadHarnessSource).toHaveBeenCalled());
-      // Nothing has said yet whether parallel worlds are on here.
-      expect(box("Parallel worlds")).toBeDisabled();
+      // Open until this form's preflight says parallel worlds are off.
+      expect(box("Parallel worlds")).toBeEnabled();
       fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
       expect(
         await screen.findByText(/code builds need a single agent/i),

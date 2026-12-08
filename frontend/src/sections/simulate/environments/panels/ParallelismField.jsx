@@ -9,7 +9,9 @@ export default function ParallelismField({
   enabled = true,
   admitted,
 }) {
-  const shown = enabled ? value : 1;
+  // null until preflight answers: editable, with a hint that preflight checks it.
+  const on = enabled !== false;
+  const shown = on ? value : 1;
   return (
     <Stack spacing={0.5}>
       <Stack
@@ -21,12 +23,12 @@ export default function ParallelismField({
           size="small"
           type="number"
           label={PARALLELISM_COPY.label}
-          value={enabled ? input ?? String(value) : 1}
+          value={on ? input ?? String(value) : 1}
           onChange={(event) => onChange(event.target.value)}
-          disabled={!enabled}
+          disabled={!on}
           inputProps={{ min: 1, max: MAX_PARALLELISM }}
           helperText={
-            enabled && String(input ?? "") !== String(value)
+            on && String(input ?? "") !== String(value)
               ? `Will use ${value}`
               : undefined
           }
@@ -36,7 +38,7 @@ export default function ParallelismField({
           {PARALLELISM_COPY.hint(enabled)}
         </Typography>
       </Stack>
-      {enabled && typeof admitted === "number" && (
+      {on && typeof admitted === "number" && (
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>
           {PARALLELISM_COPY.admitted(admitted, shown)}
         </Typography>

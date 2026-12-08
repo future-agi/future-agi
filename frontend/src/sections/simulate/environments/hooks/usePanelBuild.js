@@ -51,12 +51,6 @@ const sourceIdentity = (draft) =>
  *     workspace (`/environments/:jobId`), which hosts the build experience and
  *     then becomes the live workspace. There is no separate /build page.
  */
-// shortcut: kept for the page session only, a reload asks preflight again.
-let knownParallelism = null;
-export const rememberParallelism = (enabled) => {
-  knownParallelism = enabled;
-};
-
 export default function usePanelBuild() {
   const navigate = useNavigate();
   const setDraft = useEnvironmentsStore((s) => s.setDraft);
@@ -100,14 +94,10 @@ export default function usePanelBuild() {
   const runSeq = useRef(0);
   const [parallelismInput, setParallelismInput] = useState("1");
   const parallelism = clampParallelism(parallelismInput);
-  // Whether parallel worlds are on is a property of the deployment, not of the
-  // form, so the last preflight's answer holds after an edit resets preflight
-  // and in the next form. Unknown (null) until a preflight answers: the field
-  // starts greyed rather than editable-then-greyed.
+  // Preflight answers per form (the agent type sizes the sandbox), so the field
+  // stays editable until this form's preflight says no. null until it answers.
   const answered = preflight.data?.parallelism_enabled;
-  if (typeof answered === "boolean") knownParallelism = answered;
-  const parallelismEnabled =
-    typeof answered === "boolean" ? answered : knownParallelism;
+  const parallelismEnabled = typeof answered === "boolean" ? answered : null;
 
   const dropStaleTyped = useCallback((draft, formValues) => {
     const identity = sourceIdentity(draft);
@@ -230,7 +220,9 @@ export default function usePanelBuild() {
       (p) => p.ok && p.target_name,
     )?.target_name;
     const draft = {
-      ...(parallelismEnabled ? prepared : { ...prepared, parallelism: 1 }),
+      ...(parallelismEnabled !== false
+        ? prepared
+        : { ...prepared, parallelism: 1 }),
       ...(agentName ? { agentName } : {}),
     };
     // Keep the passing draft in the persisted slot so the panel form rehydrates

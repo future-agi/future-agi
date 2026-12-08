@@ -486,13 +486,15 @@ export function ParallelRow({ build }) {
     parallelismInput,
     admittedParallelism,
   } = build;
+  // null until preflight answers: editable, with a hint that preflight checks it.
+  const on = enabled !== false;
   // The notes the old Build tab showed: what a typed-over-the-limit value becomes, and
   // what preflight admits once it has run.
   const notes = [
-    enabled &&
+    on &&
       String(parallelismInput ?? "") !== String(parallelism) &&
       `Will use ${parallelism}.`,
-    enabled &&
+    on &&
       typeof admittedParallelism === "number" &&
       PARALLELISM_COPY.admitted(admittedParallelism, parallelism),
   ].filter(Boolean);
@@ -513,9 +515,9 @@ export function ParallelRow({ build }) {
           ))}
         </>
       }
-      value={enabled ? parallelismInput : "1"}
+      value={on ? parallelismInput : "1"}
       onChange={build.setParallelism}
-      disabled={!enabled}
+      disabled={!on}
     />
   );
 }

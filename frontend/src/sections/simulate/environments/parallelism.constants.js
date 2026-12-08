@@ -17,7 +17,7 @@ export const PARALLELISM_COPY = {
   disabledHint:
     "Parallel execution is not yet enabled for this environment, so runs use a single world.",
   unknownHint:
-    "Preflight checks whether parallel worlds are available. Until then, runs use a single world.",
+    "Preflight checks whether this environment can run several worlds at once.",
   // `enabled` is true, false, or null before any preflight has answered.
   hint: (enabled) =>
     enabled
