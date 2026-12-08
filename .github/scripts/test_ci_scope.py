@@ -472,6 +472,45 @@ def collector_filter():
     return textwrap.dedent(step.split("        run: |\n", 1)[1])
 
 
+class MergeQueueOnlyE2E(unittest.TestCase):
+    def check(self, event, base_ref, opt_in="", standalone=False):
+        flags = {"any": True, "backend": True}
+        moved = scope["merge_queue_only_e2e"](
+            flags, event, base_ref, opt_in, standalone
+        )
+        return moved, flags
+
+    def test_a_pull_request_into_dev_leaves_e2e_to_the_queue(self):
+        moved, flags = self.check("pull_request", "dev")
+        self.assertTrue(moved)
+        self.assertFalse(flags["any"])
+        self.assertTrue(flags["backend"])  # only E2E moves
+
+    def test_everything_else_keeps_e2e(self):
+        for args in (
+            ("merge_group", "dev"),
+            ("push", ""),
+            ("schedule", ""),
+            ("workflow_dispatch", ""),
+            ("pull_request", "main"),
+            ("pull_request", "release/1.2"),
+            ("pull_request", "feature/x"),
+            ("pull_request", "dev", "on"),
+            ("pull_request", "dev", "", True),
+        ):
+            with self.subTest(args=args):
+                moved, flags = self.check(*args)
+                self.assertFalse(moved)
+                self.assertTrue(flags["any"])
+
+    def test_the_workflow_passes_the_switch_and_explains_the_skip(self):
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        self.assertIn(
+            "E2E_ON_PULL_REQUESTS: ${{ vars.E2E_ON_PULL_REQUESTS }}", text
+        )
+        self.assertIn("the merge queue runs E2E for every entry", text)
+
+
 class CandidateScope(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -2054,7 +2093,7 @@ class FullLabelRerun(unittest.TestCase):
 
 
 class E2eConcurrency(unittest.TestCase):
-    """E2E CI cancels a superseded dev push run, and no merge-queue run."""
+    """E2E CI cancels a superseded dev push run and a stale queue run."""
 
     @staticmethod
     def expressions():
@@ -2066,11 +2105,18 @@ class E2eConcurrency(unittest.TestCase):
             found[key] = raw
         return found
 
-    def run_of(self, event, ref, sha="abc"):
+    def run_of(self, event, ref, sha="abc", run_attempt="1"):
         github = type(
             "Github",
             (),
-            dict(event_name=event, ref=ref, sha=sha, workflow="E2E CI", run_id=1),
+            dict(
+                event_name=event,
+                ref=ref,
+                sha=sha,
+                workflow="E2E CI",
+                run_id=1,
+                run_attempt=run_attempt,
+            ),
         )
         # Workflow expressions spell Python's and/or as && and ||.
         def render(match):
@@ -2088,12 +2134,20 @@ class E2eConcurrency(unittest.TestCase):
         self.assertEqual(first[0], second[0])
         self.assertIs(first[1], True)
 
-    def test_merge_group_never_cancels_and_never_shares(self):
+    def test_merge_group_first_attempt_supersedes_on_its_queue_ref(self):
         ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
+        # A rebuilt group keeps its queue ref but gets a new commit: same group,
+        # and its first attempt cancels the stale commit's run.
         first = self.run_of("merge_group", ref, sha="a")
-        second = self.run_of("merge_group", ref + "x", sha="b")
-        self.assertIs(first[1], False)
-        self.assertNotEqual(first[0], second[0])
+        rebuilt = self.run_of("merge_group", ref, sha="b")
+        self.assertEqual(first[0], rebuilt[0])
+        self.assertIs(rebuilt[1], True)
+        # A manual re-run never cancels.
+        rerun = self.run_of("merge_group", ref, sha="b", run_attempt="2")
+        self.assertIs(rerun[1], False)
+        # Two different queue refs never share a group.
+        other = self.run_of("merge_group", ref + "x", sha="b")
+        self.assertNotEqual(first[0], other[0])
 
     def test_main_push_keeps_a_run_per_commit(self):
         first = self.run_of("push", "refs/heads/main", sha="a")

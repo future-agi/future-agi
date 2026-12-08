@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 @pytest.fixture
 def protocol_client(user, workspace, monkeypatch):
     @asynccontextmanager
-    async def connect(key_workspace=None, expires_at=None, *, principal=None):
+    async def connect(key_workspace=None, expires_at=None, key_user=None):
         bound = key_workspace or workspace
         credentials = await sync_to_async(OrgApiKey.objects.create)(
             name="MCP transport test",
@@ -42,7 +42,7 @@ def protocol_client(user, workspace, monkeypatch):
             secret_key=uuid4().hex,
             organization_id=bound.organization_id,
             workspace=bound,
-            user=principal or user,
+            user=key_user or user,
             type="mcp",
             expires_at=expires_at,
         )
@@ -859,7 +859,7 @@ async def test_protocol_applies_tool_group_changes(
         assert cache.get(day) == 4999
 
     member, other = other_workspace_member
-    async with protocol_client(key_workspace=other, principal=member) as client:
+    async with protocol_client(key_workspace=other, key_user=member) as client:
         admitted = await client.call_tool("whoami", {})
         assert not admitted.isError, admitted
         assert admitted.structuredContent["id"] == str(member.id)

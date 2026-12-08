@@ -137,8 +137,8 @@ def _redis_script(lua: str):
 # Maps subscription tier names to rate limit tier keys
 TIER_MAPPING = {
     "free": "free",
-    "basic": "pro",
-    "basic_yearly": "pro",
+    "basic": "basic",
+    "basic_yearly": "basic",
     "custom": "enterprise",
 }
 
