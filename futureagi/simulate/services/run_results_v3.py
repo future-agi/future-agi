@@ -491,15 +491,15 @@ def _harness_scenarios(
         calls, {call.id: scenarios.get(str(call.id)) for call in calls}, keys
     )
     resolved: dict[str, HostedHarnessScenario] = {}
-    for call_id, scenario in pinned.items():
-        if scenario is not None:
+    for call_id, pinned_scenario in pinned.items():
+        if pinned_scenario is not None:
             call_key = str(call_id)
             if (
-                getattr(scenario, "_job_organization_id", None) is None
+                getattr(pinned_scenario, "_job_organization_id", None) is None
                 and call_key in org_ids_by_call
             ):
-                scenario._job_organization_id = org_ids_by_call[call_key]  # type: ignore[attr-defined]
-            resolved[call_key] = scenario
+                pinned_scenario._job_organization_id = org_ids_by_call[call_key]  # type: ignore[attr-defined]
+            resolved[call_key] = pinned_scenario
     return resolved
 
 

@@ -151,7 +151,7 @@ def check(
 
         allowed = bool(getattr(django_settings, feature.flag_setting, False))
         if not allowed and org_id is not None and feature.org_ids_setting is not None:
-            allowed_orgs = getattr(
+            allowed_orgs: frozenset[str] = getattr(
                 django_settings, feature.org_ids_setting, frozenset()
             )
             allowed = str(org_id) in allowed_orgs

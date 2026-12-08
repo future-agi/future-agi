@@ -1099,7 +1099,7 @@ def _overlay_cached_liveness(
                         ):
                             trial_copy["started_at"] = entry["started_at"]
                         if counts_copy is None:
-                            counts_copy = dict(run_summary["counts"])  # type: ignore[assignment]
+                            counts_copy = run_summary["counts"].copy()
                         counts_copy["queued"] = max(0, counts_copy["queued"] - 1)
                         counts_copy["running"] = counts_copy["running"] + 1
                     updated_trials[idx] = trial_copy
@@ -1321,7 +1321,7 @@ def get_live_run_snapshot(
 
     execution_id_text = str(execution.id)
     epoch = _read_snapshot_epoch(execution_id_text)
-    cache_key: str | None = live_run_snapshot_cache_key(execution_id_text, epoch=epoch)
+    cache_key = live_run_snapshot_cache_key(execution_id_text, epoch=epoch)
     cached = _read_snapshot_cache(cache_key, execution_id_text, server_now=now)
     if cached is not None:
         return _overlay_cached_liveness(cached, execution_id_text, server_now=now)
@@ -1359,7 +1359,7 @@ def get_live_run_snapshot(
                 break
 
     try:
-        if lock_status is True and cache_key is not None:
+        if lock_status is True:
             cached = _read_snapshot_cache(cache_key, execution_id_text, server_now=now)
             if cached is not None:
                 return _overlay_cached_liveness(
@@ -1368,16 +1368,14 @@ def get_live_run_snapshot(
         # Reload projection inputs after capturing the cache epoch so a commit between
         # caller scope lookup and epoch read cannot cache pre-commit state under the new epoch.
         fresh_execution = _load_projection_execution(execution.id)
-        if fresh_execution is not None:
-            projection_execution = fresh_execution
-        else:
-            projection_execution = execution
-            cache_key = None
+        projection_execution = (
+            fresh_execution if fresh_execution is not None else execution
+        )
 
         snapshot, listen_expires_at = _build_live_run_snapshot_with_expiry(
             projection_execution, server_now=now
         )
-        if cache_key is not None:
+        if fresh_execution is not None:
             run_status = snapshot["run"]["status"]
             ttl_seconds = (
                 LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS

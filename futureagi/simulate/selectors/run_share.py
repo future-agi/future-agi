@@ -405,7 +405,8 @@ def get_cached_shared_run_report(
         if expires_at is None or expires_at <= current_time:
             _delete_shared_run_report_cache_keys((token,))
             return None
-    status_row = (
+    status_row = cast(
+        tuple[str, str | None, str | None] | None,
         TestExecution.no_workspace_objects.filter(
             id=execution_id,
             deleted=False,
@@ -416,7 +417,7 @@ def get_cached_shared_run_report(
             "hosted_harness_job__state",
             "hosted_harness_job__cancel_confirmed_by",
         )
-        .first()
+        .first(),
     )
     if status_row is None:
         _delete_shared_run_report_cache_keys((token,))
