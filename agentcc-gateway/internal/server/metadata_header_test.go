@@ -289,6 +289,52 @@ func TestIsBlockedMetadataKeyCostFamily(t *testing.T) {
 	}
 }
 
+// The video family is an exact list too: the keys the video lifecycle and the
+// budget and cost plugins hand each other are reserved, and nothing else that
+// merely starts with video_.
+func TestIsBlockedMetadataKeyVideoFamily(t *testing.T) {
+	blocked := []string{
+		"video_id", "video_settlement", "video_cost_usd", "video_global_scopes", "video_wire",
+		"VIDEO_SETTLEMENT", "Video_Cost_USD",
+	}
+	for _, k := range blocked {
+		if !isBlockedMetadataKey(k) {
+			t.Errorf("%q is writable by callers but the server owns it", k)
+		}
+	}
+
+	allowed := []string{"video_title", "video_campaign", "video_ids", "videos", "video"}
+	for _, k := range allowed {
+		if isBlockedMetadataKey(k) {
+			t.Errorf("%q is a caller dimension and must not be reserved", k)
+		}
+	}
+}
+
+// A caller cannot set a server-owned video key in any case, and the business
+// dimension sent beside it is still stored and recorded as the caller's.
+func TestParseMetadataHeaderDropsServerOwnedVideoKeys(t *testing.T) {
+	for _, key := range []string{"video_id", "video_settlement", "video_cost_usd", "video_global_scopes", "video_wire"} {
+		for _, variant := range []string{key, strings.ToUpper(key), strings.ToUpper(key[:1]) + key[1:]} {
+			t.Run(variant, func(t *testing.T) {
+				header, err := json.Marshal(map[string]string{variant: "direct", "video_title": "launch"})
+				if err != nil {
+					t.Fatalf("marshal header: %v", err)
+				}
+				rc := &models.RequestContext{Metadata: map[string]string{}}
+				parseMetadataHeader(string(header), rc)
+
+				if len(rc.Metadata) != 1 || rc.Metadata["video_title"] != "launch" {
+					t.Errorf("Metadata = %v, want only video_title=launch", rc.Metadata)
+				}
+				if len(rc.CustomMetadataKeys) != 1 || rc.CustomMetadataKeys[0] != "video_title" {
+					t.Errorf("CustomMetadataKeys = %v, want [video_title]", rc.CustomMetadataKeys)
+				}
+			})
+		}
+	}
+}
+
 // The Anthropic and Gemini endpoints never unmarshal the body into a canonical
 // struct on their native pass-through path, so extras are read from the raw
 // bytes against each dialect's own field set.
