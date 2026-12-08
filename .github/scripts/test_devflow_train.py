@@ -2865,6 +2865,31 @@ class UnmergeableInTheQueue(unittest.TestCase):
         self.assertEqual(sorted(pr for b in opened for pr in b), [2, 5], "#70's member waits: it is still in #70")
 
 
+
+class ConflictCheckSeesEveryEntry(unittest.TestCase):
+    """TH-13800: the conflict check simulates every queue entry, whoever
+    enqueued it: a person's own pull request, a train rollup a person
+    enqueued, and the train's solos."""
+
+    def test_every_queued_entry_is_ahead_of_a_new_batch(self):
+        def entry(pos, state, number, group=None):
+            return {"position": pos, "state": state, "headCommit": {"oid": group} if group else None,
+                    "pullRequest": {"number": number, "headRefOid": sha(number), "files": {"nodes": []}}}
+
+        payload = data([pr_node(1), pr_node(2)], [rollup_node(70, [(10, sha(10))], in_queue=True)])
+        payload["repository"]["admitted"]["nodes"].append(pr_node(10, isInMergeQueue=True))
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            entry(1, "AWAITING_CHECKS", 9, "g9"),
+            entry(2, "QUEUED", 97),  # a person's pull request, not a candidate
+            entry(3, "QUEUED", 70),  # a train rollup a person enqueued
+            entry(4, "QUEUED", 98),  # sent alone by the train
+        ]
+        result = train.plan(payload, REQUIRED, cfg())
+        tip, ahead = train.queue_units(payload["repository"], result)
+        self.assertEqual(tip[1], "g9")
+        self.assertEqual(ahead[:3], [("queued #97", sha(97)), ("queued #70", sha(70)), ("queued #98", sha(98))])
+
+
 class LiveStatus(unittest.TestCase):
     """TH-13800 (8 Dec 2026): the loop's job log is not readable while it
     runs, so each tick rewrites ONE status record (an issue body)."""
