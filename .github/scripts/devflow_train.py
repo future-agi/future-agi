@@ -29,11 +29,12 @@ One tick reads GitHub, plans, and (live mode only) acts:
    never holds a rollup: once its required checks are green and the other
    runs finished, it enqueues with one alert comment that names the red
    check. The train's own plan run never holds a rollup. A rollup whose
-   required checks failed has its failed jobs re-run once on the same head
-   (a pass is recorded as passed on retry), unless a failed job's log shows
-   the backend's in-job retry of its failed tests ran and failed too: that
-   red is a test's, and a re-run repeats it, so it splits at once. One the
-   queue removed red is enqueued again once. After that it
+   required checks failed has its failed jobs re-run once on the same head,
+   infra or not (the CI infra signatures label the re-run `infra` or
+   `flake`; a pass is recorded as passed on retry), unless a failed job's
+   log shows the backend's in-job retry of its failed tests ran and failed
+   too: that red is a test's, and a re-run repeats it, so it splits at
+   once. One the queue removed red is enqueued again once. After that it
    splits in halves of any size (bisection must reach the red member), and
    a red single member leaves with train:red. A red single
    member whose failed job also fails on dev's newest finished push run is
@@ -203,9 +204,13 @@ CODEOWNERS_FILE = ".github/CODEOWNERS"
 # request that edits one (test_devflow_train.py pins the two lists equal).
 # The guard is not required, so the train holds such a pull request itself.
 RELEASE_PLEASE_FILES = ("CHANGELOG.md",)
-# Failures a retry can fix, shared with registry-retry.sh. Every failed job
-# of a red rollup must match one, or the rollup splits. Without the file on
-# dev, nothing counts as infra.
+# Failures a retry can fix, shared with registry-retry.sh. on_red re-runs the
+# failed jobs of a red rollup once, infra or not, unless classify_failure
+# calls it a test red (a failed job's in-job test retry failed too and its
+# log tail matches no infra signature): that rollup splits at once, and a
+# single member leaves. A match also labels the re-run: `infra` when every
+# failed job matches, else `flake` (the manifest's `retried`, and the
+# passed-on-retry note). Without the file on dev, nothing counts as infra.
 SIGNATURES_FILE = ".github/ci-infra-signatures.json"
 INFRA_CLASSES = {"rate_limit", "transient", "apt"}
 POSIX_CLASSES = {
