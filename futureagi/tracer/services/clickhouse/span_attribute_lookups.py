@@ -9,8 +9,8 @@ on the 656 GB ``tracer_observation_span`` table now that the GINs are gone.
 Each helper degrades gracefully: if ClickHouse is disabled / unavailable
 it returns the same shape an empty result would, with an info-level log,
 so callers can keep working (though potentially with degraded results
-until CH is restored). The simulator lookup raises a failed read instead
-of answering it with an empty set.
+until CH is restored). The simulator lookup and the per-trace attribute
+lookup raise a failed read instead of answering it with an empty result.
 
 Notes on the schema (the v2 ``spans`` table):
   - ``attrs_string``/``attrs_number``/``attrs_bool`` are Map columns
@@ -67,6 +67,8 @@ _SPAN_VERSION_KEY = (
 # a UUID) and ClickHouse parses at most max_query_size (256 KiB) of it.
 _TRACE_ID_BATCH = 2_500
 _SIMULATOR_CALL_KEY = "fi.simulator.call_execution_id"
+# Stable error code of a failed per-trace attribute read, for logs and callers.
+TRACE_ATTRIBUTES_READ_FAILED = "trace_attributes_read_failed"
 
 
 def _read_settings(*, max_result_rows: int) -> dict[str, int | str]:
@@ -99,6 +101,16 @@ class TraceAttribute:
     key: str
     type: str  # "string" | "number" | "boolean"
     values: list[str]  # stringified for transport — caller may coerce on type
+
+
+class TraceAttributesUnavailable(RuntimeError):
+    """The per-trace attribute read failed: the trace's attributes are
+    unknown, which is not the same as a trace that carries none. ``code`` is
+    a stable error code for logs and callers."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
 
 
 def _ch_available() -> bool:
@@ -163,7 +175,10 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
     Only the spans ``project_id`` holds are read: the same trace id can be
     held by another project. A missing project or trace reads nothing.
 
-    Returns an empty list (with a log) if ClickHouse is unavailable.
+    Returns an empty list (with a log) if ClickHouse is disabled. A failed
+    read is logged at error level and raises ``TraceAttributesUnavailable``
+    (code ``TRACE_ATTRIBUTES_READ_FAILED``): the attributes are unknown, not
+    empty. A trajectory refusal keeps its own type.
     """
     if not project_id or not trace_id:
         return []
@@ -224,6 +239,10 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
         ORDER BY attr_key
     """
     params = {"pid": str(project_id), "trace_id": str(trace_id)}
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
 
     try:
         client = ClickHouseClient()
@@ -233,13 +252,20 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
             timeout_ms=_READ_TIMEOUT_MS,
             settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
         )
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # A trajectory refusal reaches the caller as itself, never as a
+        # failed attribute read.
+        raise
     except Exception as e:
-        logger.warning(
+        logger.error(
             "ch_trace_attributes_lookup_failed",
+            error_code=TRACE_ATTRIBUTES_READ_FAILED,
+            error_class=type(e).__name__,
             error=str(e),
+            project_id=project_id,
             trace_id=trace_id,
         )
-        return []
+        raise TraceAttributesUnavailable(TRACE_ATTRIBUTES_READ_FAILED) from e
 
     logger.info(
         "trace_attributes_fetched",

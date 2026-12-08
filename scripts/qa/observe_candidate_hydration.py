@@ -102,7 +102,9 @@ def hydrate_page(reader, builder, payload, *, entity, request, timing=None):
     The content SQL is built under one read state, which also hydrates its
     rows: a deduplicated span is rebuilt from its stored items, as the public
     lists do, and content that cannot be rebuilt refuses the page instead of
-    passing its preview off as content.
+    passing its preview off as content. That state is the one the caller
+    pinned; the replay runner pins one probed on its own connection, since
+    the app's default probe would ask an endpoint the runner never reads.
     """
     if entity not in {"traces", "spans"}:
         raise replay.ReplayError("REPLAY_HYDRATION_ENTITY_UNSUPPORTED")

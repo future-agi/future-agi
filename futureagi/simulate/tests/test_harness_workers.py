@@ -2757,6 +2757,79 @@ def test_a_hand_off_by_one_agent_is_not_taken_for_another_agent_s_hand_off_of_th
     ) == ["None", f"{RUN}/writer"]
 
 
+def _researcher_run(unread):
+    """The researcher's run, each side in `unread` read only as the marker."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    return _span(
+        "a1",
+        "t1",
+        "agent",
+        "researcher",
+        "2024-11-01T09:50:02",
+        "2024-11-01T09:50:19",
+        input=CONTENT_UNAVAILABLE_TEXT if "input" in unread else "find x",
+        output=CONTENT_UNAVAILABLE_TEXT if "output" in unread else "x found",
+        content_unavailable=list(unread),
+    )
+
+
+def test_a_hand_off_row_with_no_id_is_matched_by_time_to_a_span_whose_task_was_unread():
+    spans = [*_LAUNCHED, _researcher_run(["input"])]
+    events = worker_timeline(
+        spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=[_hand_off_row()]
+    )["events"]
+    # The marker is never compared with the row's task: the row is the span's hand-off
+    # by time, shown once, with the row's task in place of the marker.
+    (handed,) = [one for one in events if one["type"] == "delegated"]
+    assert (handed["span_id"], handed["row"], handed["task"]) == ("t1", 0, "find x")
+    # Two rows in its time: the marker tells neither apart, so both are kept.
+    rows = [_hand_off_row(arguments={"input": "find y"}), _hand_off_row()]
+    events = worker_timeline(spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=rows)[
+        "events"
+    ]
+    assert [one["type"] for one in events].count("delegated") == 3
+
+
+def test_a_hand_off_row_with_no_id_is_the_hand_off_of_a_span_whose_answer_was_unread():
+    for unread in (["output"], ["input", "output"]):
+        events = worker_timeline(
+            [*_LAUNCHED, _researcher_run(unread)],
+            _RESEARCH_DECLARED,
+            run_key=RUN,
+            traced_calls=[_hand_off_row()],
+        )["events"]
+        # The marker is no answer that differs from the row's: one hand-off, shown
+        # with the row's task and answer.
+        (handed,) = [one for one in events if one["type"] == "delegated"]
+        (back,) = [one for one in events if one["type"] == "returned"]
+        assert (handed["row"], handed["task"]) == (0, "find x")
+        assert (back["row"], back["result"]) == (0, "x found")
+
+
+def test_a_hand_off_row_naming_its_span_gives_the_task_the_span_could_not_read():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    spans = [*_LAUNCHED, _researcher_run(["input"])]
+    rows = [_hand_off_row(span_id="t1")]
+    events = worker_timeline(spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=rows)[
+        "events"
+    ]
+    (handed,) = [one for one in events if one["type"] == "delegated"]
+    assert (handed["span_id"], handed["task"]) == ("t1", "find x")
+    # A row that kept no task leaves the marker as it is.
+    rows = [_hand_off_row(span_id="t1", arguments=None)]
+    events = worker_timeline(spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=rows)[
+        "events"
+    ]
+    (handed,) = [one for one in events if one["type"] == "delegated"]
+    assert handed["task"] == CONTENT_UNAVAILABLE_TEXT
+
+
 def test_a_transfer_recorded_on_the_agent_run_replaces_the_hand_off_of_its_launching_tool():
     spans = [
         _span(

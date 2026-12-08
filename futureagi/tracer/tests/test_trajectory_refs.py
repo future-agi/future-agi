@@ -643,6 +643,8 @@ def test_session_message_picker_guards_the_dev_sql_outside_a_compacted_scope():
         trajectory_sql.INPUT_SIDE, "session_message_rows"
     )
     marker = f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}'"
+    retry_marker = f"'{trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE}'"
+    written = "tupleElement(tupleElement(session_message, 1), 4) AS created_at"
     for state, compacted, shape in (
         (TrajectoryReadState.NOT_READY, True, "dev"),
         (TrajectoryReadState.READY, False, "guarded"),
@@ -667,6 +669,10 @@ def test_session_message_picker_guards_the_dev_sql_outside_a_compacted_scope():
         # the chosen message only: a compacted one fails the read.
         assert (f"SELECT {guard} AS val" in sql) is (shape == "guarded")
         assert (marker in sql) is (shape != "dev")
+        # The chosen message carries its write time: one written within the
+        # fresh window fails with the retryable marker (replica lag).
+        assert (written in sql) is (shape != "dev")
+        assert (retry_marker in sql) is (shape != "dev")
     analytics = _CapturingAnalytics()
     with (
         pinned_read_state(TrajectoryReadState.KILLED),

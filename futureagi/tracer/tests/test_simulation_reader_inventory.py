@@ -606,13 +606,6 @@ _NO_LIVE_CALLER_ERROR_ANALYSIS = filed(
     NOT_A_USER_READ,
     why=("no live caller: its package exports the builder and nothing imports it"),
 )
-_NO_LIVE_CALLER_SESSION_ANALYTICS = filed(
-    NOT_A_USER_READ,
-    why=(
-        "no live caller: its package exports the first-generation builder and "
-        "nothing imports it; the live session reads use SessionAnalyticsQueryBuilderV2"
-    ),
-)
 _NO_LIVE_CALLER_TRACE_GRAPH = filed(
     NOT_A_USER_READ,
     why=(
@@ -1415,17 +1408,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
-    },
-    "tracer.services.clickhouse.query_builders.session_analytics": {
-        (
-            "SessionAnalyticsQueryBuilder.build_session_metrics_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_session_navigation_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_user_stats_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
     },
     "tracer.services.clickhouse.query_builders.session_list": {
         "SessionListQueryBuilder._bounded_eval_membership_ctes": filed(
@@ -3085,9 +3067,6 @@ EXPORT_ONLY = {
         {"tracer/services/clickhouse/query_builders/__init__.py"}
     ),
     "ErrorAnalysisQueryBuilder": frozenset(
-        {"tracer/services/clickhouse/query_builders/__init__.py"}
-    ),
-    "SessionAnalyticsQueryBuilder": frozenset(
         {"tracer/services/clickhouse/query_builders/__init__.py"}
     ),
 }

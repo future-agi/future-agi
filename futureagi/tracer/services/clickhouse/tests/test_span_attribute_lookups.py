@@ -3,13 +3,19 @@
 from unittest.mock import patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from tracer.services.clickhouse import span_attribute_lookups
 from tracer.services.clickhouse.span_attribute_lookups import (
+    TraceAttributesUnavailable,
     aggregate_attribute_over_traces,
     list_attribute_keys_for_traces,
     list_attributes_for_trace,
     trace_ids_with_simulator_call_execution_id,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
 )
 
 
@@ -172,6 +178,34 @@ class TestListAttributesForTrace:
             ("retries", "number", ["2"]),
         ]
         assert_guarded_read(mock_ch, max_result_rows=100_000)
+
+    def test_a_failed_read_raises_a_typed_error_and_logs_it(self, mock_ch):
+        # An empty list would read as a trace that carries no attributes.
+        mock_ch.execute_read.side_effect = RuntimeError("Code: 241")
+        with capture_logs() as logs, pytest.raises(TraceAttributesUnavailable) as err:
+            list_attributes_for_trace("proj-1", "t1")
+
+        assert err.value.code == "trace_attributes_read_failed"
+        assert isinstance(err.value.__cause__, RuntimeError)
+        (logged,) = [
+            log for log in logs if log["event"] == "ch_trace_attributes_lookup_failed"
+        ]
+        assert logged["log_level"] == "error"
+        assert logged["error_code"] == "trace_attributes_read_failed"
+
+    @pytest.mark.parametrize(
+        "refusal",
+        [
+            TrajectoryHydrationUnavailable("items_not_yet_visible"),
+            TrajectoryContentUnavailable(surface="cluster_rca"),
+        ],
+        ids=["hydration_unavailable", "content_unavailable"],
+    )
+    def test_a_trajectory_refusal_keeps_its_type(self, mock_ch, refusal):
+        mock_ch.execute_read.side_effect = refusal
+        with pytest.raises(type(refusal)) as err:
+            list_attributes_for_trace("proj-1", "t1")
+        assert err.value is refusal
 
 
 class TestSimulatorTraceLookup:

@@ -9850,124 +9850,6 @@ class TestSessionTimeSeriesQueryBuilder:
 
 
 # ============================================================================
-# 24. Session Analytics Query Builder Tests
-# ============================================================================
-
-
-@pytest.mark.unit
-class TestSessionAnalyticsQueryBuilder:
-    """Test SessionAnalyticsQueryBuilder for all query methods."""
-
-    PROJECT_ID = "test-project-id"
-
-    def _make_builder(self, **kwargs):
-        from tracer.services.clickhouse.query_builders.session_analytics import (
-            SessionAnalyticsQueryBuilder,
-        )
-
-        return SessionAnalyticsQueryBuilder(project_id=self.PROJECT_ID, **kwargs)
-
-    def test_build_raises_not_implemented(self):
-        """build() should raise NotImplementedError."""
-        builder = self._make_builder()
-        with pytest.raises(NotImplementedError):
-            builder.build()
-
-    # -- Session metrics query --
-
-    def test_session_metrics_query_structure(self):
-        """Session metrics should aggregate by trace_session_id."""
-        builder = self._make_builder()
-        query, params = builder.build_session_metrics_query(["sess-1", "sess-2"])
-        assert "trace_session_id" in query
-        # Remap-aware: groups by the survivor-resolved session id.
-        assert "id_remap.survivor_id" in query
-        assert "GROUP BY" in query
-        assert "count(DISTINCT trace_id)" in query
-        assert "sum(total_tokens)" in query
-        assert "sum(cost)" in query
-        assert params["session_ids"] == ["sess-1", "sess-2"]
-
-    def test_session_metrics_query_selects_time_columns(self):
-        """Session metrics should include first/last trace time."""
-        builder = self._make_builder()
-        query, _ = builder.build_session_metrics_query(["sess-1"])
-        assert "first_trace_time" in query
-        assert "last_trace_time" in query
-        assert "started_at" in query
-        assert "ended_at" in query
-
-    def test_session_metrics_query_has_project_filter(self):
-        """Session metrics should filter by project_id."""
-        builder = self._make_builder()
-        query, params = builder.build_session_metrics_query(["sess-1"])
-        assert "project_id" in query
-        assert params["project_id"] == self.PROJECT_ID
-
-    # -- Session navigation query --
-
-    def test_session_navigation_query_structure(self):
-        """Navigation query should list all sessions ordered by start time."""
-        builder = self._make_builder()
-        query, params = builder.build_session_navigation_query()
-        assert "trace_session_id" in query
-        assert "GROUP BY trace_session_id" in query
-        assert "ORDER BY started_at DESC" in query
-        # UUID-vs-empty-string makes CH raise Code 376 (Cannot parse uuid).
-        assert "trace_session_id != ''" not in query
-        assert "trace_session_id IS NOT NULL" in query
-
-    def test_session_navigation_has_aggregate_columns(self):
-        """Navigation query should include count, tokens, cost."""
-        builder = self._make_builder()
-        query, _ = builder.build_session_navigation_query()
-        assert "count(DISTINCT trace_id)" in query
-        assert "sum(total_tokens)" in query
-        assert "sum(cost)" in query
-
-    def test_session_navigation_excludes_nil_uuid(self):
-        """Navigation query should exclude the ClickHouse nil UUID."""
-        builder = self._make_builder()
-        query, _ = builder.build_session_navigation_query()
-        assert "00000000-0000-0000-0000-000000000000" in query
-
-    # -- User stats query --
-
-    def test_user_stats_query_structure(self):
-        """User stats should aggregate by end_user_id."""
-        builder = self._make_builder()
-        query, params = builder.build_user_stats_query("user-123")
-        assert "end_user_id" in query
-        assert params["user_id"] == "user-123"
-        assert "session_count" in query
-        assert "total_tokens" in query
-        assert "total_cost" in query
-        assert "first_seen" in query
-        assert "last_seen" in query
-
-    def test_user_stats_has_project_filter(self):
-        """User stats should filter by project_id."""
-        builder = self._make_builder()
-        query, params = builder.build_user_stats_query("user-123")
-        assert "project_id" in query
-        assert params["project_id"] == self.PROJECT_ID
-
-    # -- Span content --
-
-    def test_no_query_reads_span_content(self):
-        """No query selects span input or output, which may hold only a preview."""
-        builder = self._make_builder()
-        assert not hasattr(builder, "build_first_last_message_query")
-        queries = [
-            builder.build_session_metrics_query(["sess-1"])[0],
-            builder.build_session_navigation_query()[0],
-            builder.build_user_stats_query("user-123")[0],
-        ]
-        for query in queries:
-            assert not re.search(r"\b(input|output|payload_envelope)\b", query)
-
-
-# ============================================================================
 # 24. QueryType and Route Settings for New Builders
 # ============================================================================
 
@@ -10017,7 +9899,6 @@ class TestNewQueryTypeRoutingSettings:
 
         assert "AnnotationGraphQueryBuilder" in pkg.__all__
         assert "MonitorMetricsQueryBuilder" in pkg.__all__
-        assert "SessionAnalyticsQueryBuilder" in pkg.__all__
 
 
 # ============================================================================

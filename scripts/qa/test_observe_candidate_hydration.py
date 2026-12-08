@@ -6,9 +6,10 @@ No database socket or production query is opened by these tests.
 from datetime import datetime, timezone
 import hashlib
 import json
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import observe_candidate_hydration as hydration
 import probe_long_text_index_contract_readonly as setup
@@ -450,6 +451,197 @@ class HydrationTests(unittest.TestCase):
             self.assertEqual(result["table"], rows)
             self.assertEqual(list(result["query_phases"]), ["hydration"])
             self.assertEqual(result["session_order_mode"], "uuid_string" if preferred else "uuid")
+
+    def runner_row(self, entity, answer):
+        """One trace or span case through the replay runner's own dispatch.
+
+        Returns the ledger row, the reader, and in order every read-state
+        probe statement, the state selection ran under and the state the
+        content SQL was built under. The app's default probe never answers:
+        a page read under it shows up in ``default_probes``.
+        """
+        import replay_observe_queries_readonly as queries
+        from django.test import override_settings
+        from tracer.services.clickhouse.v2 import trajectory_hydration as store
+        from tracer.services.clickhouse.v2.query_builders.span_list import (
+            SpanListQueryBuilderV2,
+        )
+        from tracer.services.clickhouse.v2.query_builders.trace_list import (
+            TraceListQueryBuilderV2,
+        )
+
+        events, default_probes = [], []
+
+        def probe(sql, params, names):
+            events.append("probe")
+            return answer()
+
+        def default_probe(sql, params, names):
+            default_probes.append(sql)
+            raise ConnectionRefusedError("the configured endpoint is never read")
+
+        def select(*args):
+            events.append(("selection", store.trajectory_read_state()))
+            return {"query_complete": True, "table": [self.row(entity)]}
+
+        def build_content_query(*args, **kwargs):
+            events.append(("content", store.trajectory_read_state()))
+            return "SELECT content", {}
+
+        reader = Reader([[{**self.row(entity), "input": "full input"}]])
+        reader.close = lambda: None
+        reader.deadline = float("inf")
+        reader.remaining_read_ms = lambda: 60000
+        reader.read_state_probe = lambda: store.ReadStateProbe("replay-test", probe)
+        builder = (
+            SpanListQueryBuilderV2 if entity == "spans" else TraceListQueryBuilderV2
+        )
+        adapter = queries.CandidateQueries(
+            SimpleNamespace(
+                relational_metadata=None, safety_seconds=60, verify_trace_ids=False
+            ),
+            {"scope": {"project_id": PROJECT}},
+            [PROJECT],
+        )
+        store.reset_read_state_cache()
+        self.addCleanup(store.reset_read_state_cache)
+        with (
+            # A true flag lets the app's own probe assume READY when it
+            # cannot connect; the runner's probe must assume nothing.
+            override_settings(
+                FI_TRAJECTORY_STORE_READ_ENABLED=True,
+                FI_TRAJECTORY_HYDRATION_KILL=False,
+                FI_TRAJECTORY_READ_PROBE_CLUSTER="",
+            ),
+            patch.object(
+                store,
+                "_default_probe",
+                return_value=store.ReadStateProbe("ch25", default_probe),
+            ),
+            patch.object(queries, "ReadOnlyExecutor", return_value=reader),
+            patch.object(queries, "normalize_filters", return_value=[]),
+            patch.object(queries, "collect_selector_page", side_effect=select),
+            patch.object(
+                builder, "build_content_query", side_effect=build_content_query
+            ),
+        ):
+            row = adapter.run(
+                {
+                    "id": "case",
+                    "surface": entity,
+                    "period": "7D",
+                    "target_ms": 5000,
+                    "blocked": None,
+                    "request": {"target_rows": 25},
+                }
+            )
+        return row, reader, events, default_probes
+
+    def test_runner_pages_read_under_the_state_probed_on_its_own_connection(self):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+        )
+
+        for entity in ("traces", "spans"):
+            with self.subTest(entity=entity):
+                # No pointer column and no trajectory_items table: NOT_READY.
+                row, reader, events, default_probes = self.runner_row(
+                    entity, lambda: []
+                )
+                self.assertEqual(row["status"], "COMPLETE_UNVERIFIED")
+                self.assertEqual(row["trajectory_read_state"], "not_ready")
+                # The schema is read first, and selection and the content SQL
+                # both use what the runner's own connection answered.
+                self.assertTrue(events[:-2])
+                self.assertEqual(set(events[:-2]), {"probe"})
+                self.assertEqual(
+                    events[-2:],
+                    [
+                        ("selection", TrajectoryReadState.NOT_READY),
+                        ("content", TrajectoryReadState.NOT_READY),
+                    ],
+                )
+                self.assertEqual(default_probes, [])
+                self.assertEqual([sql for sql, _ in reader.calls], ["SELECT content"])
+                phases = {p["name"]: p for p in row["local_timing_phases"]}
+                self.assertTrue(phases["trajectory_read_state"]["completed"])
+
+    def test_runner_probe_failure_refuses_the_page_and_assumes_no_state(self):
+        def unanswered():
+            raise ConnectionResetError("the probe statement got no answer")
+
+        for entity in ("traces", "spans"):
+            with self.subTest(entity=entity):
+                row, reader, events, default_probes = self.runner_row(
+                    entity, unanswered
+                )
+                # A true flag still assumes nothing: the page is refused with
+                # the typed code before selection, and no content is read.
+                self.assertEqual(row["status"], "ERROR")
+                self.assertEqual(
+                    row["exception_class"], "TrajectoryHydrationUnavailable"
+                )
+                self.assertEqual(row["error_code"], "read_state_probe_failed")
+                self.assertEqual(events, ["probe"])
+                self.assertEqual(reader.calls, [])
+                self.assertEqual(default_probes, [])
+                phases = {p["name"]: p for p in row["local_timing_phases"]}
+                self.assertFalse(phases["trajectory_read_state"]["completed"])
+
+    def test_runner_probe_reads_metadata_readonly_outside_the_query_ledger(self):
+        import replay_observe_queries_readonly as queries
+        from django.test import override_settings
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            probe_read_state,
+        )
+
+        args = SimpleNamespace(
+            host="unused.invalid", port=1, database="test", safety_seconds=60
+        )
+        driver = Mock()
+        driver.execute.return_value = []
+        with patch("clickhouse_driver.Client", return_value=driver):
+            reader = queries.ReadOnlyExecutor(args, [PROJECT], time.monotonic() + 60)
+        self.addCleanup(reader.close)
+        with override_settings(
+            FI_TRAJECTORY_STORE_READ_ENABLED=None,
+            FI_TRAJECTORY_HYDRATION_KILL=False,
+            FI_TRAJECTORY_READ_PROBE_CLUSTER="",
+        ):
+            state = probe_read_state(reader.read_state_probe())
+        self.assertIs(state, TrajectoryReadState.NOT_READY)
+        self.assertEqual(reader.calls, [])
+        self.assertTrue(driver.execute.call_args_list)
+        for call in driver.execute.call_args_list:
+            self.assertTrue(call.args[0].startswith("SELECT "))
+            self.assertTrue(call.kwargs["query_id"].startswith(reader.prefix))
+            self.assertEqual(call.kwargs["settings"]["readonly"], 2)
+            self.assertEqual(call.kwargs["settings"]["max_threads"], 1)
+            self.assertLessEqual(call.kwargs["settings"]["max_execution_time"], 3)
+        # Anything but a plain metadata read is refused before the driver.
+        probe = reader.read_state_probe()
+        executed = driver.execute.call_count
+        for sql, code in (
+            ("SHOW TABLES", "SELECT_ONLY"),
+            (
+                "SELECT * FROM url('http://unused.invalid', CSV)",
+                "EXTERNAL_TABLE_FUNCTION_FORBIDDEN",
+            ),
+            ("SELECT 1 SETTINGS readonly = 0", "INLINE_SAFETY_SETTING_OVERRIDE"),
+        ):
+            with (
+                self.subTest(code=code),
+                self.assertRaisesRegex(replay.ReplayError, code),
+            ):
+                probe.run(sql, {}, ())
+        with (
+            patch.object(reader, "remaining_read_ms", return_value=0),
+            self.assertRaises(ReadDeadlineExceeded),
+        ):
+            probe.run("SELECT currentDatabase() AS database", {}, ("database",))
+        self.assertEqual(driver.execute.call_count, executed)
 
 
 if __name__ == "__main__":

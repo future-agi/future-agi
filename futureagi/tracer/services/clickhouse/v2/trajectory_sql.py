@@ -62,9 +62,8 @@ Scope gate
     unreadable envelope). Session first/last messages read there (the
     message filter-value picker, the session list's message filters and
     sorts, the session graph's message filters) carry a guard on the stored
-    input they aggregate (``inline_scope_guard_text_sql``), which always
-    fails with ``LOGICAL_CONTENT_UNAVAILABLE``: not every one of those
-    readers' rows carries the span's write time. Span
+    input they aggregate (``inline_scope_guard_text_sql``), which fails with
+    the same two markers, so their rows carry the span's ``created_at``. Span
     content sorts and attribute reads have no such guard. Positive answers
     are cached; a probe error counts as compacted.
 
@@ -717,18 +716,23 @@ def inline_scope_guard_sql(side: LogicalSide, predicate: str, alias: str = "") -
 
 def inline_scope_guard_text_sql(side: LogicalSide, alias: str = "") -> str:
     """The side's stored column (the dev SQL's value) for a scope the gate
-    found without items, failing a row that is compacted all the same with
-    ``LOGICAL_CONTENT_UNAVAILABLE`` instead of returning its preview.
+    found without items, failing a row that is compacted all the same instead
+    of returning its preview.
 
     The value form of ``inline_scope_guard_sql``, for readers that select or
-    aggregate the text itself (session first/last messages). Row-local: only
-    a row whose value the statement computes can fail it. Unlike the
-    predicate form it does not tell replica lag apart: not every reader's
-    rows carry the span's write time."""
+    aggregate the text itself (session first/last messages), with the same
+    markers: a row with a v2 template written within ``FRESH_MISSING_WINDOW``
+    fails with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``, which is retried; any
+    other compacted row with ``LOGICAL_CONTENT_UNAVAILABLE``, which is not.
+    Row-local: only a row whose value the statement computes can fail it.
+    The rows ``alias`` names must carry the span's ``created_at``."""
     a = _q(alias)
+    compacted = f"(NOT {side_is_inline_sql(side, alias)})"
+    lagging = _compacted_row_may_be_lagging_sql(side, alias)
     return (
-        f"if(throwIf(NOT {side_is_inline_sql(side, alias)}, "
-        f"'{LOGICAL_CONTENT_UNAVAILABLE}') = 0, {a}{side.column}, '')"
+        f"if((throwIf({compacted} AND {lagging}, '{LOGICAL_CONTENT_NOT_YET_VISIBLE}')"
+        f" + throwIf({compacted} AND NOT {lagging}, '{LOGICAL_CONTENT_UNAVAILABLE}'))"
+        f" = 0, {a}{side.column}, '')"
     )
 
 

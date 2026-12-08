@@ -894,12 +894,20 @@ def test_inline_scope_guard_tells_replica_lag_from_content_that_is_gone():
     assert f"INTERVAL {window} SECOND" in relation
     # The guard names only CH25 columns, so the v2 rewrite leaves it alone.
     assert rewrite_v1_sql_to_v2(guard) == guard
-    # The value form reads rows that need not carry the write time: it keeps
-    # the single non-retryable marker.
+    # The value form (session first/last messages) tells the two apart the
+    # same way, and its value is the stored column.
     text = trajectory_sql.inline_scope_guard_text_sql(side, "s")
-    assert nyv not in text
-    assert "created_at" not in text
-    assert f"'{unavailable}'" in text
+    assert text == (
+        f"if((throwIf({compacted} AND {lagging}, '{nyv}')"
+        f" + throwIf({compacted} AND NOT {lagging}, '{unavailable}')) = 0,"
+        " s.input, '')"
+    )
+    assert rewrite_v1_sql_to_v2(text) == text
+    # Unaliased (the session list's root scan), it reads the row's own write
+    # time.
+    bare = trajectory_sql.inline_scope_guard_text_sql(side)
+    assert f"AND created_at >= now64(6, 'UTC') - INTERVAL {window} SECOND" in bare
+    assert bare.endswith(" = 0, input, '')")
 
 
 def test_killed_compacted_scope_still_refuses_content():
@@ -982,6 +990,10 @@ def test_graph_session_message_aggregates_guard_outside_a_compacted_scope(state,
     assert f"argMin({guard}, rs.start_time) AS first_message" in source
     assert f"argMax({guard}, rs.start_time) AS last_message" in source
     assert "rs.payload_envelope" in source
+    # A root written within the fresh window can be replica lag (retried);
+    # an older one is content that is gone.
+    assert "rs.created_at >= now64(6, 'UTC')" in source
+    assert f"'{trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE}'" in source
     assert f"'{trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE}'" in source
     assert "trajectory_items" not in source
     for aggregate in _DEV_GRAPH_MESSAGES:
@@ -1087,6 +1099,12 @@ def test_session_list_message_aggregates_guard_outside_a_compacted_scope(
     assert f"argMax({guard}, start_time) AS last_message" in statements["build"]
     assert "rs.payload_encoding AS payload_encoding" in statements["build"]
     assert "rs.payload_envelope AS payload_envelope" in statements["build"]
+    # Each root carries its write time, which tells replica lag (retried)
+    # from content that is gone.
+    assert "rs.created_at AS created_at" in statements["build"]
+    nyv = f"'{trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE}'"
+    for name in ("build", "candidate"):
+        assert nyv in statements[name], name
     assert (
         f"argMax(tuple({guard}), _version).1 AS latest_input" in statements["candidate"]
     )

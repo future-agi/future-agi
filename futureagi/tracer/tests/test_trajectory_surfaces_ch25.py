@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -583,6 +584,55 @@ def test_session_graph_message_filter_fails_on_a_compacted_root_the_gate_missed(
     dev = _graph_session_ids(ch, INLINE, NOT_READY, item)
     assert S1 in dev
     assert _graph_session_ids(ch, INLINE, READY, item) == dev
+
+
+def _fresh_compacted_project(ch):
+    """The COMPACT spans under a new project, written just now (the table's
+    default write time) and without items: a project's first compacted spans
+    on a replica that does not have their items yet."""
+    project = str(uuid.uuid4())
+    spans, _items = _rows(COMPACT)
+    for row in spans:
+        row["project_id"] = project
+        row.pop("created_at")
+    _insert(ch.http, "spans", spans)
+    return project
+
+
+def test_session_message_reads_retry_a_fresh_compacted_root_the_gate_missed(ch):
+    """A compacted root written within the fresh window can be replica lag:
+    the picker, the session list and the session graph fail it with the
+    retryable marker, not the one for content that is gone (the roots the
+    tests above read were written long ago)."""
+    from tracer.services.clickhouse.filter_value_reads import (
+        read_session_message_filter_values,
+    )
+
+    project = _fresh_compacted_project(ch)
+    item = _message_text_filter()
+    with (
+        pinned_read_state(READY),
+        trajectory_sql.pinned_compacted_scope(False),
+        pytest.raises(trajectory_hydration.TrajectoryHydrationUnavailable) as caught,
+    ):
+        read_session_message_filter_values(
+            ch.analytics,
+            project_id=project,
+            message_position="first",
+            now=T0 + timedelta(days=1),
+        )
+    assert caught.value.code == "logical_content_not_yet_visible"
+    assert caught.value.retryable
+    with pytest.raises(Exception) as listed:
+        _session_list_ids(ch, project, READY, filters=(item,))
+    typed = trajectory_sql.logical_content_error(listed.value)
+    assert typed is not None, str(listed.value)[:500]
+    assert typed.code == "logical_content_not_yet_visible"
+    with pytest.raises(Exception) as graphed:
+        _graph_session_ids(ch, project, READY, item)
+    typed = trajectory_sql.logical_content_error(graphed.value)
+    assert typed is not None, str(graphed.value)[:500]
+    assert typed.code == "logical_content_not_yet_visible"
 
 
 # --------------------------------------------------------------------------- #
