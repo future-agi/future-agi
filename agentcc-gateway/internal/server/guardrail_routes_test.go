@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -158,6 +159,37 @@ func TestInputGuardrailBlocksOnEveryRoute(t *testing.T) {
 					t.Fatalf("clean prompt: status %d, upstream calls %d; want 200 and one: %s", w.Code, up.served(), w.Body.String())
 				}
 			})
+		}
+	}
+}
+
+func TestNativeGenAIRefusesUninspectableToolSchema(t *testing.T) {
+	up := &dialectUpstream{reply: "ok"}
+	upstream := httptest.NewServer(up)
+	defer upstream.Close()
+	org := &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{
+		"keyword-blocklist": {Enabled: true, Action: "block", ConfidenceThreshold: .5},
+	}}
+	srv, _ := runtimePolicyServer(t, upstream.URL, org, map[string]guardrails.Guardrail{
+		"keyword-blocklist": blocklist.New(map[string]interface{}{"words": []interface{}{"fixtureword"}}),
+	})
+	for _, action := range []string{"generateContent", "streamGenerateContent"} {
+		for _, tc := range []struct {
+			params string
+			status int
+		}{
+			{`{"type":"OBJECT"}`, http.StatusForbidden}, // control: the org rule blocks the text
+			{`42`, http.StatusBadRequest},               // the schema cannot be converted
+		} {
+			body := `{"contents":[{"role":"user","parts":[{"text":"fixtureword"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":` + tc.params + `}]}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3.8-flash:"+action, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			if w.Code != tc.status || up.served() != 0 {
+				t.Fatalf("%s: status %d, upstream calls %d; want %d and none", action, w.Code, up.served(), tc.status)
+			}
 		}
 	}
 }

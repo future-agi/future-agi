@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -251,11 +252,14 @@ func (p *Provider) releaseSemaphore() {
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
-	drops := models.GeminiOmittedParams(req)
-	if len(drops) == 0 || rejectUnsupportedTools(req.Tools, false) != nil || validateToolPolicy(req) != nil {
+	if req == nil || rejectUnsupportedTools(req.Tools, false) != nil {
 		return models.RouteGemini, nil
 	}
-	return models.RouteGemini, drops
+	prepared, err := prepareToolRequest(req)
+	if err != nil {
+		return models.RouteGemini, nil
+	}
+	return models.RouteGemini, models.GeminiOmittedParams(prepared)
 }
 
 func logToolPolicyDrops(req *models.ChatCompletionRequest) {
@@ -264,24 +268,51 @@ func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 	}
 }
 
-func validateToolPolicy(req *models.ChatCompletionRequest) error {
-	// Non-function tools retain their raw payload; the drop ruling applies
-	// only to function declarations that we translate ourselves.
+// prepareToolRequest selects the callable declarations before checking their
+// schemas. Translation receives that same set; retries keep the caller's tools.
+func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
-			return models.ErrBadRequest("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
+			return nil, models.ErrBadRequest("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
 		}
 	}
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
 	if err != nil {
-		return models.ErrBadRequest("invalid_tool_choice", err.Error())
+		return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
 	}
+	prepared := *req
 	if allowed != nil {
-		if _, err := allowed.Filter(req.Tools); err != nil {
-			return models.ErrBadRequest("invalid_tool_choice", err.Error())
+		prepared.ToolChoice, _ = json.Marshal(allowed.Mode)
+	} else if len(req.ToolChoice) != 0 && !bytes.Equal(bytes.TrimSpace(req.ToolChoice), []byte("null")) {
+		choice := translateToolChoice(req.ToolChoice)
+		if choice == nil {
+			return nil, models.ErrBadRequest("invalid_tool_choice", "unrecognized Gemini tool choice")
+		}
+		if len(choice.AllowedFunctionNames) != 0 {
+			allowed = &models.AllowedToolsChoice{Names: choice.AllowedFunctionNames}
 		}
 	}
-	return nil
+	if allowed != nil {
+		prepared.Tools, err = allowed.Filter(req.Tools)
+		if err != nil {
+			return nil, models.ErrBadRequest("invalid_tool_choice", err.Error())
+		}
+	} else {
+		prepared.Tools = slices.Clone(req.Tools)
+	}
+	for i := range prepared.Tools {
+		tool := &prepared.Tools[i]
+		fn := &tool.Function
+		if !tool.IsFunction() || fn.Strict == nil || !*fn.Strict || len(fn.Parameters) == 0 {
+			continue
+		}
+		params, ok := strictToolSchema(fn.Parameters)
+		if !ok {
+			return nil, models.ErrBadRequest("unsupported_tool_schema", fmt.Sprintf("gemini cannot preserve the strict schema for function %q", fn.Name))
+		}
+		fn.Parameters = params
+	}
+	return &prepared, nil
 }
 
 // ChatCompletion sends a non-streaming request to Gemini.
@@ -290,7 +321,8 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, err
 	}
 
-	if err := validateToolPolicy(req); err != nil {
+	req, err := prepareToolRequest(req)
+	if err != nil {
 		return nil, err
 	}
 	if err := p.acquireSemaphore(ctx); err != nil {
@@ -356,12 +388,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
-		if err := validateToolPolicy(req); err != nil {
+		if err := RejectUnsupportedTools(req.Tools); err != nil {
 			errs <- err
 			return
 		}
 
-		if err := RejectUnsupportedTools(req.Tools); err != nil {
+		req, err := prepareToolRequest(req)
+		if err != nil {
 			errs <- err
 			return
 		}
