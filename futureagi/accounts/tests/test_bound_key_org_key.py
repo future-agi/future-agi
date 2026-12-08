@@ -113,12 +113,15 @@ def test_a_key_minted_with_a_workspace_bound_key_is_bound_to_that_workspace():
 def test_a_key_minted_without_a_workspace_bound_caller_is_not_bound():
     key = _admin_key()
     OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
-    admin = key.user
-    session = APIClient()
-    session.force_authenticate(user=admin)
 
-    by_key = _mint(_key_client(key), "minted-by-unbound-key")
-    by_session = _mint(session, "minted-by-session")
+    minted = _mint(_key_client(key), "minted-by-unbound-key")
 
-    assert by_key.workspace_id is None
-    assert by_session.workspace_id is None
+    assert minted.workspace_id is None
+    assert _read_organization_key(minted).status_code == status.HTTP_200_OK
+
+
+def test_a_session_with_a_selected_workspace_mints_an_unbound_user_key(auth_client):
+    minted = _mint(auth_client, "minted-by-session")
+
+    assert minted.workspace_id is None
+    assert _read_organization_key(minted).status_code == status.HTTP_200_OK

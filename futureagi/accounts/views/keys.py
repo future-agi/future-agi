@@ -411,7 +411,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 if key_type in ("coding_agent", "rl_trainer")
                 else {"user": request.user}
             )
-            org_key = OrgApiKey.objects.create(
+            org_key = OrgApiKey(
                 name=key_name,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -421,6 +421,10 @@ class SecretKeyAPIViewSet(ViewSet):
                 **owner,
                 expires_at=request.validated_data.get("expires_at"),
             )
+            # A user key inherits the caller's binding, not the request workspace.
+            if key_type == "user" and workspace is None:
+                org_key.disable_auto_workspace_assignment = True
+            org_key.save(force_insert=True)
             try:
                 from tfc.deployment_telemetry.events import record_event
 
