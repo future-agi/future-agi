@@ -59,7 +59,7 @@ import re
 import uuid
 from collections.abc import Iterable
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
 from simulate.utils.recording_sources import RECORDING_URL_FIELDS
@@ -217,7 +217,7 @@ def run_test_recordings_kept(run_test_id, memo: dict | None = None) -> bool:
         with _bounded_lookup():
             level = harness_evals.harness_artifact_level(run_test_id)
         memo[key] = harness_evals.recordings_kept(level)
-    return memo[key]
+    return cast(bool, memo[key])
 
 
 def call_recordings_kept(call: Any, memo: dict | None = None) -> bool:
@@ -668,7 +668,7 @@ def organization_has_calls(organization, memo: dict | None = None) -> bool:
             memo[key] = CallExecution._base_manager.filter(
                 test_execution__run_test__organization=organization
             ).exists()
-    return memo[key]
+    return cast(bool, memo[key])
 
 
 # --- Recording URLs -------------------------------------------------------------
@@ -978,7 +978,7 @@ def _cut_recording_urls(text: str, urls: frozenset) -> str:
     as ``_URL_IN_TEXT`` finds it, cut out, a sentence's closing punctuation
     aside."""
 
-    def _cut(match: re.Match) -> str:
+    def _cut(match: re.Match[str]) -> str:
         found = match.group(0)
         bare = found.rstrip(_TRAILING_PUNCTUATION)
         if recording_url_key(found) in urls or recording_url_key(bare) in urls:

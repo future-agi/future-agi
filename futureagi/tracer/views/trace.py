@@ -242,7 +242,7 @@ TRACE_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_M
 # comparison) runs under one wall of its own: each ClickHouse statement is
 # stopped by the server at what is left of it, no Postgres statement starts
 # after it, and a page whose gate does not finish within it is unavailable.
-TRACE_ROW_RECORDING_GATE_WALL_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+TRACE_ROW_RECORDING_GATE_WALL_MS = TRACE_LIST_WALL_DEADLINE_MS
 # A cursor page of the observe trace list stops acquiring rows here and
 # publishes the rows found so far plus a resumable checkpoint. Numbered pages,
 # the prototype list and voice lanes cannot resume, so they keep the candidate

@@ -873,7 +873,7 @@ def withhold_trace_headers(
     metadata = [row.get("metadata") for row in rows]
     # One attributes object per row: the gate keeps each row's links, those
     # of its metadata included, by the object's identity.
-    attributes = [{} for _ in rows]
+    attributes: list[dict] = [{} for _ in rows]
     trace_keys = list(dict.fromkeys(filter(None, keys)))
     trace_spans = None
     if trace_keys and spans_may_link_a_call(

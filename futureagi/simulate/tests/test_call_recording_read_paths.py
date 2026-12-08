@@ -219,9 +219,7 @@ def test_call_serializer_serves_no_recording_where_none_is_kept(
 
 
 @pytest.mark.parametrize("level", KEPT_LEVELS)
-def test_call_serializer_keeps_the_recording_where_kept(
-    organization, workspace, level
-):
+def test_call_serializer_keeps_the_recording_where_kept(organization, workspace, level):
     run_test, _, (call,) = _voice_run(organization, workspace)
     _own(run_test, level, organization, workspace)
 
@@ -252,9 +250,7 @@ def test_a_deleted_environment_still_withholds_its_runs_recordings(
 ):
     run_test, _, (call,) = _voice_run(organization, workspace)
     _own(run_test, "traces", organization, workspace)
-    HostedHarnessJob._base_manager.filter(run_test_id=run_test.id).update(
-        deleted=True
-    )
+    HostedHarnessJob._base_manager.filter(run_test_id=run_test.id).update(deleted=True)
 
     data = CallExecutionDetailSerializer(call, context={"detail_mode": True}).data
 
@@ -872,6 +868,4 @@ def test_payload_text_that_cannot_be_read_has_its_escaped_urls_blanked(form):
     scrubbed = without_recordings({"raw_log": raw_log})
 
     assert scrubbed["raw_log"] == '{"recordingUrl": "", "ended'
-    assert recording_urls_in({"recording": raw_log}) == {
-        recording_url_key(ESCAPED_URL)
-    }
+    assert recording_urls_in({"recording": raw_log}) == {recording_url_key(ESCAPED_URL)}

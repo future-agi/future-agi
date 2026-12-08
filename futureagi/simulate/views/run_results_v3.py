@@ -1466,7 +1466,7 @@ def _call_detail_recordings_kept(call: CallExecution, memo: dict) -> bool:
     asked). A lookup that fails reads as not kept."""
     try:
         return call_recordings_kept(call, memo)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any failure reads as not kept
         logger.warning(
             "call_detail_recordings_unresolved",
             call_execution_id=str(call.id),

@@ -429,7 +429,7 @@ def load_playground_call(request, org, call_id, run_test_id=None):
             keeps_recordings=keeps_recordings,
             call_execution=call,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - any failure leaves the call unavailable
         logger.warning(
             "playground_call_unavailable",
             call_id=str(call_id),
@@ -8163,9 +8163,11 @@ class EvalPlayGroundAPIView(APIView):
 
                     if is_harness_call(_playground_call.call_execution):
                         _hosted_ce = _playground_call.call_execution
-                except Exception as _e:
+                except Exception as _e:  # noqa: BLE001 - failure refuses the call
                     logger.warning(
-                        f"Failed to classify call {_named_call_id}: {type(_e).__name__}"
+                        "playground_call_unclassified",
+                        call_id=str(_named_call_id),
+                        error_type=type(_e).__name__,
                     )
                     return self._gm.bad_request(CALL_UNAVAILABLE_MESSAGE)
 

@@ -463,11 +463,13 @@ def _resolve_shared_issue_trace(request, link, trace_id):
         project_id=str(group.project_id),
     )
     if link.organization is None and isinstance(detail, dict):
+        from typing import cast
+
         from simulate.utils.recording_visibility import withhold_every_url
 
         # No call the trace names can be checked in an organization that is
         # unknown, so the trace is served with no URL at all.
-        withhold_every_url(detail)
+        withhold_every_url(cast(dict, detail))
     return detail
 
 

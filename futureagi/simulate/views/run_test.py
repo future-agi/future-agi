@@ -3454,7 +3454,7 @@ class TestExecutionDetailView(APIView):
                 },
             )
             call_rows = call_executions_serializer.data
-            for call, call_row in zip(paginated_calls, call_rows, strict=True):
+            for call, call_row in zip(paginated_calls or [], call_rows, strict=True):
                 if not call_recordings_kept(call, recordings_memo):
                     # The call's own recordings, those of its provider data
                     # and metadata included, are left out of the row under

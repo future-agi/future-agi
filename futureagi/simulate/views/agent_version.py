@@ -546,7 +546,9 @@ class AgentVersionCallExecutionView(APIView):
             # Whether each row's run keeps recordings, asked for the page at
             # once rather than once per row.
             serializer = CallExecutionSerializer(
-                result_page, many=True, context=recordings_kept_context(result_page)
+                result_page,
+                many=True,
+                context=recordings_kept_context(result_page or []),
             )
 
             return paginator.get_paginated_response(serializer.data)

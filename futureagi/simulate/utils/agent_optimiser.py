@@ -667,7 +667,7 @@ def _optimiser_recordings_kept(optimiser: AgentOptimiser) -> bool:
         return all(
             run_test_recordings_kept(run_test_id, memo) for run_test_id in run_test_ids
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any failure reads as not kept
         logger.warning(
             "optimiser_result_recordings_unresolved",
             error_type=type(error).__name__,

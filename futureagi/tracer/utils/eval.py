@@ -3260,11 +3260,12 @@ def _gated_span_attributes(span) -> dict:
     gate = _span_attributes_gate.get()
     if gate is None:
         return span_attrs
-    return gate(
+    served: dict = gate(
         span_attrs,
         getattr(span, "metadata", None),
         trace_id=getattr(span, "trace_id", None),
     )
+    return served
 
 
 def _resolve_span_path(span: ObservationSpan, path: str):

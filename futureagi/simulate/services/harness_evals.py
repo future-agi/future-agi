@@ -337,9 +337,7 @@ def harness_artifact_levels(run_test_ids) -> dict:
     # Keys as asked for, so a string id and a UUID id both find their level.
     return {
         run_test_id: _strictest_level(
-            by_run_test.get(run_test_id)
-            or by_run_test.get(_as_uuid(run_test_id))
-            or []
+            by_run_test.get(run_test_id) or by_run_test.get(_as_uuid(run_test_id)) or []
         )
         for run_test_id in ids
     }

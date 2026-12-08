@@ -396,8 +396,7 @@ def _version_calls(organization, workspace, level):
         eval_outputs={"quality": {"name": "Quality", "output": "Passed"}},
     )
     url = (
-        f"/simulate/agent-definitions/{agent.id}/versions/{version.id}"
-        "/call-executions/"
+        f"/simulate/agent-definitions/{agent.id}/versions/{version.id}/call-executions/"
     )
     return url, calls
 
