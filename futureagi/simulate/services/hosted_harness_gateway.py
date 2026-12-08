@@ -39,8 +39,8 @@ from django.utils import timezone
 from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
-from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from agentcc.services.url_safety import ensure_public_http_url
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
