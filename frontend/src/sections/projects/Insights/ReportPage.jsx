@@ -402,7 +402,15 @@ function ReportSkeleton() {
 }
 
 /** A completed run: question, findings, changes, highlights, categories. */
-function ReportBody({ config, run, lens, methodOpen, onMethod }) {
+function ReportBody({
+  config,
+  run,
+  lens,
+  methodOpen,
+  onMethod,
+  focus,
+  singleRun,
+}) {
   const result = run.result || {};
   const meta = reportMetaParts(run, lens);
   const categories = result.categories || [];
@@ -455,6 +463,8 @@ function ReportBody({ config, run, lens, methodOpen, onMethod }) {
             reportId={config.id}
             run={run}
             attributes={run.settings?.attributes || config.attributes}
+            focus={focus}
+            singleRun={singleRun}
           />
         </>
       )}
@@ -474,6 +484,8 @@ ReportBody.propTypes = {
   lens: PropTypes.string,
   methodOpen: PropTypes.bool.isRequired,
   onMethod: PropTypes.func.isRequired,
+  focus: PropTypes.object,
+  singleRun: PropTypes.bool,
 };
 
 // A failed run, and what to do next: run it again when another try could
@@ -558,11 +570,17 @@ export default function ReportPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [methodOpen, setMethodOpen] = useState(false);
   const deleting = useCancellable("The report could not be deleted.");
+  const { inHub } = useInsightsHub();
+  // In the hub, a category picked on the share card is shown in the table
+  // below; a row still opens its explorer.
+  const [focus, setFocus] = useState(null);
 
   const openCategory = useCallback(
     (id) => onView({ category: id, example: null }, { push: true }),
     [onView],
   );
+  const focusCategory = useCallback((id) => setFocus({ id }), []);
+  const pickCategory = inHub ? focusCategory : openCategory;
   const openExample = useCallback(
     (unitId) => onView({ example: unitId }),
     [onView],
@@ -624,6 +642,7 @@ export default function ReportPage({
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
     .slice(1)
     .every((r) => r.taxonomy_mode === "classify");
+  const singleRun = runs.filter((r) => r.status === "completed").length < 2;
   const currentSegments = completed
     ? buildSegments(resultTops(model.categories), {
         order: model.order,
@@ -631,6 +650,8 @@ export default function ReportPage({
       })
     : [];
   const showExplorer = Boolean(categoryId) && completed;
+  // In the hub a pick lands on a table row: a run with no categories has none.
+  const canPick = completed && (!inHub || model.categories.length > 0);
 
   const remove = () =>
     deleting.run(async () => {
@@ -707,6 +728,8 @@ export default function ReportPage({
         lens={lens}
         methodOpen={methodOpen}
         onMethod={setMethodOpen}
+        focus={inHub ? focus : null}
+        singleRun={singleRun}
       />
     );
 
@@ -776,7 +799,7 @@ export default function ReportPage({
                   currentSegments={currentSegments}
                   sharedTaxonomy={sharedTaxonomy}
                   onSelectRun={onSelectRun}
-                  onCategory={completed ? openCategory : undefined}
+                  onCategory={canPick ? pickCategory : undefined}
                   onRunNow={
                     latestActive || !canRun
                       ? undefined
