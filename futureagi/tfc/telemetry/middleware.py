@@ -76,6 +76,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # An agent step's detail carries its raw port payloads and error message,
+    # and is polled while the step runs.
+    "/agent-playground/executions/*/nodes/",
 )
 
 
@@ -293,10 +296,11 @@ class OTelContextMiddleware:
             if headers:
                 span.set_attribute("http.request.headers", _safe_json(headers))
 
-            # Request body
+            # Request body; the route-relative path, so a deployment mounted
+            # under a script prefix is matched too.
             if (
                 self.capture_request_body
-                and not is_sensitive_body_path(request.path)
+                and not is_sensitive_body_path(request.path_info)
                 and request.body
             ):
                 self._capture_request_body(span, request)
@@ -358,11 +362,12 @@ class OTelContextMiddleware:
             self._capture_user_context(span, request)
 
             # Response body; a sensitive path's error can echo its request.
+            # Matched on the route-relative path, as for the request body.
             is_error = response.status_code >= 400
             should_capture = (
                 self.capture_response_body
                 or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path)
+            ) and not is_sensitive_body_path(request.path_info)
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)
