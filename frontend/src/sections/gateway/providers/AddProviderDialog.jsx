@@ -422,6 +422,8 @@ const AddProviderDialog = ({
   const [maxConcurrent, setMaxConcurrent] = useState("");
   // null keeps the locked row's weight; only a server refusal opens the input.
   const [replacementWeight, setReplacementWeight] = useState(null);
+  // The refusal's own words, kept as the Weight field's hint while it is edited.
+  const [weightRule, setWeightRule] = useState("");
 
   // AWS Bedrock credentials
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -572,6 +574,7 @@ const AddProviderDialog = ({
       const storedLimit = c.max_concurrent;
       setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
       setReplacementWeight(null);
+      setWeightRule("");
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -784,6 +787,7 @@ const AddProviderDialog = ({
     setTimeoutVal("");
     setMaxConcurrent("");
     setReplacementWeight(null);
+    setWeightRule("");
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -1123,6 +1127,7 @@ const AddProviderDialog = ({
             typeof weightMessage === "string"
           ) {
             setReplacementWeight((value) => value ?? "");
+            setWeightRule(weightMessage);
             setErrors((prev) => ({ ...prev, weight: weightMessage }));
             setSummaryDismissed(false);
             return;
@@ -1677,7 +1682,7 @@ const AddProviderDialog = ({
                 setErrors((prev) => ({ ...prev, weight: undefined }));
               }}
               error={!!errors.weight}
-              helperText={errors.weight}
+              helperText={errors.weight || weightRule}
             />
           )}
 

@@ -338,6 +338,9 @@ describe("AddProviderDialog validation", () => {
       expect(updateMutate).toHaveBeenCalledTimes(1);
 
       fireEvent.change(weight, { target: { value: typed } });
+      // Editing clears the error, not the range the refusal named.
+      expect(weight).not.toHaveAttribute("aria-invalid", "true");
+      expect(weight).toHaveAccessibleDescription(weightMessage);
       await userEvent.click(save);
       const { config } = updateMutate.mock.calls[1][0];
       expect(config.weight).toBe(expected);
