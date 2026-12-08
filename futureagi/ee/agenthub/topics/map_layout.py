@@ -245,16 +245,33 @@ def _squash(coords: np.ndarray) -> np.ndarray:
     return np.asarray(np.where(size > knee, np.sign(coords) * tail, coords))
 
 
+def _size(coords: np.ndarray) -> float:
+    """Root-mean-square distance from the origin."""
+    return float(np.sqrt((coords**2).sum(axis=1).mean())) if len(coords) else 0.0
+
+
 def _fit(coords: np.ndarray, floor: float) -> np.ndarray:
     """Keep an aligned layout as it is when its widest reach lies between
     ``floor`` and the edge of the unit box, so sessions that stay keep their
-    place. Past the edge, only the outlying coordinates are drawn in
-    (``_squash``): scaling the whole map down would shrink it run after run
-    and move every topic towards the centre. Below ``floor``, the map is
-    scaled up about the origin by one factor."""
+    place. Past the edge, the outlying coordinates are drawn in (``_squash``)
+    and the map is scaled by the one factor that keeps its overall size, so
+    the map neither shrinks run after run nor pulls every topic towards the
+    centre. Below ``floor``, the map is scaled up about the origin by one
+    factor."""
     half = float(np.abs(coords).max()) if coords.size else 0.0
     if half > 1:
-        return _squash(coords)
+        target = _size(coords)
+        low, high = 1.0, 1.0
+        # The squashed size grows with the factor and stays below the box.
+        while _size(_squash(coords * high)) < target and high < 64.0:
+            low, high = high, high * 2.0
+        for _ in range(60):
+            middle = (low + high) / 2.0
+            if _size(_squash(coords * middle)) < target:
+                low = middle
+            else:
+                high = middle
+        return _squash(coords * high)
     if 0 < half < floor:
         return coords * (floor / half)
     return coords

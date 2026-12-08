@@ -264,15 +264,32 @@ class TestLayout:
         inside = rng.uniform(-0.7, 0.7, size=(50, 3))
         coords = np.vstack([inside, [[1.6, -0.2, 0.3]]])
         fitted = map_layout._fit(coords, floor=MIN_REACH)
-        # Everything inside the knee keeps its exact place and size.
-        np.testing.assert_array_equal(fitted[:50], inside)
-        # The outlier is drawn in, stays on its side and inside the box.
-        assert 0.9 <= fitted[50, 0] < 1.0
-        np.testing.assert_array_equal(fitted[50, 1:], [-0.2, 0.3])
+
+        def size(points):
+            return float(np.sqrt((points**2).sum(axis=1).mean()))
+
+        # The map keeps its overall size and fits the box.
+        assert np.isclose(size(fitted), size(coords), rtol=1e-6)
         assert float(np.abs(fitted).max()) < 1.0
+        # Everything inside moves out by one common factor, a little at most.
+        factor = fitted[:50] / inside
+        assert np.allclose(factor, factor[0, 0])
+        assert 1.0 <= factor[0, 0] < 1.2
+        # The outlier is drawn in and stays on its side.
+        assert 0.9 <= fitted[50, 0] < 1.0
         # The order along each axis is kept.
         for axis in range(3):
             assert (np.argsort(fitted[:, axis]) == np.argsort(coords[:, axis])).all()
+
+    def test_a_fitted_map_is_kept_on_the_next_fit(self):
+        # Once inside the box, fitting again changes nothing, so a rerun
+        # that lands in the same place keeps every session where it was.
+        rng = np.random.default_rng(11)
+        coords = rng.normal(scale=0.25, size=(200, 3))
+        coords[0] = [2.5, 0.0, 0.0]
+        once = map_layout._fit(coords, floor=MIN_REACH)
+        twice = map_layout._fit(once, floor=MIN_REACH)
+        np.testing.assert_array_equal(twice, once)
 
     def test_alignment_keeps_the_previous_spread(self):
         rng = np.random.default_rng(6)
