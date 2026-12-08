@@ -120,6 +120,10 @@ def update_ci_ordinary_inputs():
     then names inputs four ways: a string or a `/` chain that is a tracked
     file, a tracked directory joined with another of its strings, a glob or
     rglob from the repository root, and a glob literal (a git pathspec).
+
+    Not seen: a path built in an f-string or by os.walk/iterdir, a glob with a
+    computed pattern, and reads inside shell or YAML inputs. UPDATE_CI_NAMES
+    would also hide a future whole-tree read of a named directory.
     """
     tracked = subprocess.run(
         [GIT, "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
