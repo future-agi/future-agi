@@ -23,6 +23,7 @@ import {
   useStartSlackInstall,
 } from "src/api/integrations";
 import IntegrationCard from "./IntegrationCard";
+import GitHubConnectionsSection from "./GitHubConnectionsSection";
 import PlatformLogo from "./PlatformLogo";
 import AddIntegrationWizard from "./AddIntegrationWizard";
 import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
@@ -56,6 +57,14 @@ export default function IntegrationsList() {
 
   const wizardOpen = selectedPlatform !== null;
   const connections = Array.isArray(data) ? data : [];
+  const githubConnections = connections.filter(
+    (conn) => conn.platform === "github",
+  );
+  const otherConnections = connections.filter(
+    (conn) => conn.platform !== "github",
+  );
+  const canManageGitHub =
+    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -263,23 +272,48 @@ export default function IntegrationsList() {
       {/* Active Connections */}
       {connections.length > 0 ? (
         <Box mb={theme.spacing(4)}>
-          <Typography
-            sx={{
-              typography: "s2",
-              fontWeight: "fontWeightMedium",
-              color: "text.tertiary",
-              mb: theme.spacing(1.5),
-            }}
-          >
-            Connections ({connections.length})
-          </Typography>
-          <Grid container spacing={1.5}>
-            {connections.map((conn) => (
-              <Grid item xs={12} sm={6} md={4} key={conn.id}>
-                <IntegrationCard connection={conn} />
+          {githubConnections.length > 0 && (
+            <Box mb={otherConnections.length > 0 ? theme.spacing(3) : 0}>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontWeight: "fontWeightMedium",
+                  color: "text.tertiary",
+                  mb: theme.spacing(1.5),
+                }}
+              >
+                Organization Integrations
+              </Typography>
+              <GitHubConnectionsSection
+                connections={githubConnections}
+                canManage={canManageGitHub}
+                connecting={connectingGitHub}
+                onAddOrganization={() => startInstall("github")}
+                onManageOrganization={() => startInstall("github")}
+              />
+            </Box>
+          )}
+          {otherConnections.length > 0 && (
+            <Box>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontWeight: "fontWeightMedium",
+                  color: "text.tertiary",
+                  mb: theme.spacing(1.5),
+                }}
+              >
+                Connections ({otherConnections.length})
+              </Typography>
+              <Grid container spacing={1.5}>
+                {otherConnections.map((conn) => (
+                  <Grid item xs={12} sm={6} md={4} key={conn.id}>
+                    <IntegrationCard connection={conn} />
+                  </Grid>
+                ))}
               </Grid>
-            ))}
-          </Grid>
+            </Box>
+          )}
         </Box>
       ) : (
         <Section

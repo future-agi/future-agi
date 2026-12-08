@@ -21,10 +21,13 @@ const installWindow = vi.hoisted(() => ({
 }));
 const githubState = vi.hoisted(() => ({
   data: null,
+  connections: null,
   isLoading: false,
   isError: false,
   refetch: () => {},
 }));
+const mockSourceRepositories = vi.hoisted(() => vi.fn());
+const mockSourceBranches = vi.hoisted(() => vi.fn());
 const scanState = vi.hoisted(() => ({
   data: null,
   isError: false,
@@ -39,8 +42,17 @@ vi.mock("react-router-dom", async () => {
 
 vi.mock("src/api/integrations", () => ({
   useGitHubConnection: () => ({ ...githubState }),
-  useSourceRepositories: () => ({ data: [], isFetching: false }),
-  useSourceBranches: () => ({ data: [], isFetching: false }),
+  useGitHubConnections: () => ({
+    ...githubState,
+    data:
+      githubState.connections !== null
+        ? githubState.connections
+        : githubState.data
+          ? [githubState.data]
+          : [],
+  }),
+  useSourceRepositories: (...args) => mockSourceRepositories(...args),
+  useSourceBranches: (...args) => mockSourceBranches(...args),
 }));
 
 vi.mock("src/api/agents/agentConnect", () => ({
@@ -134,8 +146,13 @@ beforeEach(() => {
   installWindow.open = vi.fn();
   installWindow.focus = vi.fn();
   githubState.data = null;
+  githubState.connections = null;
   githubState.isError = false;
   githubState.refetch = vi.fn();
+  mockSourceRepositories.mockReset();
+  mockSourceRepositories.mockReturnValue({ data: [], isFetching: false });
+  mockSourceBranches.mockReset();
+  mockSourceBranches.mockReturnValue({ data: [], isFetching: false });
 });
 
 describe("GitHubConnectFlow", () => {
@@ -548,5 +565,99 @@ describe("GitHubConnectFlow", () => {
     expect(
       within(hardBlock).queryByRole("button", { name: "Move project here" }),
     ).toBeNull();
+  });
+
+  it("keeps single-org repository picking clean without an organization switcher", () => {
+    githubState.connections = [
+      {
+        id: "conn-1",
+        status: "active",
+        display_name: "acme",
+        external_project_name: "42",
+      },
+    ];
+    renderWithRouter(<GitHubConnectFlow />);
+
+    expect(screen.getByText("· from GitHub (acme)")).toBeInTheDocument();
+    expect(screen.queryByLabelText("GitHub organization")).toBeNull();
+    expect(mockSourceRepositories).toHaveBeenCalledWith("conn-1", "");
+  });
+
+  it("shows an organization switcher for multiple GitHub orgs and scopes repos and suspended warnings per org", () => {
+    githubState.connections = [
+      {
+        id: "conn-suspended",
+        status: "paused",
+        display_name: "paused-org",
+        external_project_name: "11",
+      },
+      {
+        id: "conn-acme",
+        status: "active",
+        display_name: "acme",
+        external_project_name: "42",
+      },
+      {
+        id: "conn-beta",
+        status: "active",
+        display_name: "beta",
+        external_project_name: "99",
+      },
+    ];
+    mockSourceRepositories.mockImplementation((connId) => ({
+      data:
+        connId === "conn-beta"
+          ? [
+              {
+                id: 901,
+                full_name: "beta/helper",
+                default_branch: "main",
+                private: true,
+              },
+            ]
+          : [],
+      isFetching: false,
+    }));
+
+    renderWithRouter(<GitHubConnectFlow />);
+
+    // Auto-selects the first active org (acme), not the paused one.
+    expect(screen.queryByText(/from GitHub/)).toBeNull();
+    const orgSelect = screen.getByRole("combobox", {
+      name: "GitHub organization",
+    });
+    expect(orgSelect).toHaveTextContent("acme");
+    expect(mockSourceRepositories).toHaveBeenCalledWith("conn-acme", "");
+
+    // Switch to beta and pick a private repo — scan receives beta's installation_id.
+    fireEvent.mouseDown(orgSelect);
+    fireEvent.click(screen.getByRole("option", { name: /beta/ }));
+    expect(mockSourceRepositories).toHaveBeenCalledWith("conn-beta", "");
+
+    const repoInput = screen.getByRole("combobox", { name: "Repository" });
+    fireEvent.mouseDown(repoInput);
+    fireEvent.click(screen.getByRole("option", { name: /beta\/helper/ }));
+    expect(mockStartScan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository: "beta/helper",
+        installation_id: "99",
+        visibility: "private",
+      }),
+      expect.anything(),
+    );
+
+    // Switch to the suspended org — shows per-org suspended alert without blocking switching back.
+    fireEvent.mouseDown(orgSelect);
+    fireEvent.click(screen.getByRole("option", { name: /paused-org/ }));
+    expect(
+      screen.getByText(/The GitHub App is suspended for paused-org/),
+    ).toBeInTheDocument();
+
+    // Selecting "Add GitHub organization" in the dropdown opens the install popup.
+    fireEvent.mouseDown(orgSelect);
+    fireEvent.click(
+      screen.getByRole("option", { name: /Add GitHub organization/ }),
+    );
+    expect(installWindow.open).toHaveBeenCalledTimes(1);
   });
 });

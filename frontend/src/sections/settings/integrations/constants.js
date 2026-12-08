@@ -45,7 +45,7 @@ export const INSTALL_FLOWS = {
     urlField: "install_url",
     connected: "GitHub connected successfully.",
     manageText:
-      "Reconnect to change which repositories the GitHub App can read, or disconnect to stop building environments from its private repositories.",
+      "Shared across all workspaces in this organization. Reconnect to change which repositories the GitHub App can read, or disconnect to remove this GitHub account from the organization.",
   },
 };
 
@@ -57,7 +57,7 @@ export const GITHUB_INSTALL_OUTCOMES = {
   },
   already_connected: {
     severity: "warning",
-    text: "This workspace is already connected to another GitHub account. Disconnect it first.",
+    text: "This GitHub account is already connected to your organization.",
   },
   error: { severity: "error", text: "Could not connect GitHub. Please try again." },
 };
@@ -160,8 +160,9 @@ export const PLATFORMS = [
   {
     id: "github",
     name: "GitHub",
-    description: "Build environments from private repositories",
-    wizardDescription: "Install the GitHub App on your repositories",
+    description: "Connect GitHub organizations (shared across workspaces)",
+    wizardDescription:
+      "Install the GitHub App on one or more GitHub accounts or organizations",
     logo: null,
     icon: "eva:github-fill",
     available: true,

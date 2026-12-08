@@ -40,6 +40,7 @@ class _GitHub:
         self.suspended_at = None
         self.fail_repositories = False
         self.account = {"login": "acme", "id": 1001, "type": "Organization"}
+        self.installation_logins = {}
         self.membership_status = 200
         self.membership = {"state": "active", "role": "admin"}
         self.viewer_id = 1001
@@ -88,8 +89,10 @@ class _GitHub:
         if "/commits/" in url:
             return _response(self.head_status, None, text=f"{self.head_sha}\n")
         if "/app/installations/" in url:
+            inst_id = url.rsplit("/app/installations/", 1)[-1].split("/", 1)[0]
+            login = self.installation_logins.get(inst_id, self.account["login"])
             return _response(
-                200, {"account": {"login": "acme"}, "suspended_at": self.suspended_at}
+                200, {"account": {"login": login}, "suspended_at": self.suspended_at}
             )
         if url.endswith("/installation/repositories"):
             if self.fail_repositories:
@@ -135,10 +138,10 @@ def github():
 
 
 @pytest.fixture
-def github_connection(organization, workspace, user):
+def github_connection(organization, user):
     return IntegrationConnection.no_workspace_objects.create(
         organization=organization,
-        workspace=workspace,
+        workspace=None,
         created_by=user,
         platform=IntegrationPlatform.GITHUB,
         display_name="acme",
@@ -221,7 +224,7 @@ class TestGitHubInstall:
         )
         assert (connection.organization_id, connection.workspace_id) == (
             organization.id,
-            workspace.id,
+            None,
         )
         assert connection.external_project_name == "42"
         assert connection.display_name == "acme"
@@ -282,7 +285,7 @@ class TestGitHubInstall:
             api_client, state, client=auth_client, code="code", installation_id="42"
         ) == ("error")
 
-    def test_a_second_github_account_is_refused_while_one_is_connected(
+    def test_a_second_github_account_connects_alongside_the_first(
         self,
         api_client,
         auth_client,
@@ -293,18 +296,54 @@ class TestGitHubInstall:
         github_connection,
     ):
         github.installations = ["99"]
+        github.account = {"login": "beta", "id": 2002, "type": "Organization"}
+        github.installation_logins["99"] = "beta"
         state = _state(organization, workspace, user)
 
         outcome = _callback(
             api_client, state, client=auth_client, code="code", installation_id="99"
         )
 
-        assert outcome == "already_connected"
-        assert list(
+        assert outcome == "connected"
+        rows = list(
             IntegrationConnection.no_workspace_objects.filter(
-                platform=IntegrationPlatform.GITHUB
-            ).values_list("external_project_name", flat=True)
-        ) == ["42"]
+                organization=organization,
+                platform=IntegrationPlatform.GITHUB,
+            ).values_list("external_project_name", "display_name", "workspace_id")
+        )
+        assert set(rows) == {("42", "acme", None), ("99", "beta", None)}
+
+    def test_reconnecting_the_same_github_account_updates_it_in_place(
+        self,
+        api_client,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        github,
+        github_connection,
+    ):
+        github.installations = ["42"]
+        github.installation_logins["42"] = "acme-renamed"
+        github_connection.status = ConnectionStatus.PAUSED
+        github_connection.save(update_fields=["status"])
+        state = _state(organization, workspace, user)
+
+        outcome = _callback(
+            api_client, state, client=auth_client, code="code", installation_id="42"
+        )
+
+        assert outcome == "connected"
+        github_connection.refresh_from_db()
+        assert github_connection.display_name == "acme-renamed"
+        assert github_connection.status == ConnectionStatus.ACTIVE
+        assert github_connection.workspace_id is None
+        assert (
+            IntegrationConnection.no_workspace_objects.filter(
+                organization=organization, platform=IntegrationPlatform.GITHUB
+            ).count()
+            == 1
+        )
 
     def test_a_suspended_installation_is_saved_paused(
         self, api_client, auth_client, organization, workspace, user, github
@@ -686,6 +725,96 @@ class TestSourceListing:
             str(github_connection.id)
         ]
 
+    def test_another_workspace_in_the_same_organization_shares_github_connections(
+        self, organization, user, github, github_connection
+    ):
+        from conftest import WorkspaceAwareAPIClient
+
+        other_workspace = Workspace.objects.create(
+            name="Second workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        second_connection = IntegrationConnection.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            created_by=user,
+            platform=IntegrationPlatform.GITHUB,
+            display_name="beta",
+            host_url=github_app.HOST_URL,
+            encrypted_credentials=CredentialManager.encrypt({"installation_id": "99"}),
+            external_project_name="99",
+            status=ConnectionStatus.ACTIVE,
+            backfill_completed=True,
+        )
+        other_client = WorkspaceAwareAPIClient(workspace=other_workspace)
+        other_client.force_authenticate(user=user)
+        github.repositories = [_repository(1, "acme/agent")]
+
+        listed = other_client.get("/integrations/connections/", {"platform": "github"})
+        assert listed.status_code == 200
+        assert {row["id"] for row in listed.json()["result"]["connections"]} == {
+            str(github_connection.id),
+            str(second_connection.id),
+        }
+
+        repos = other_client.get(self._repositories_url(github_connection))
+        assert repos.status_code == 200
+        assert [r["full_name"] for r in repos.json()["result"]["repositories"]] == [
+            "acme/agent"
+        ]
+
+        deleted = other_client.delete(
+            f"/integrations/connections/{github_connection.id}/"
+        )
+        assert deleted.status_code == 200
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            id=github_connection.id
+        ).exists()
+        assert IntegrationConnection.no_workspace_objects.filter(
+            id=second_connection.id
+        ).exists()
+
+    def test_viewer_cannot_disconnect_org_github_connection(
+        self, organization, workspace, github_connection
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from conftest import WorkspaceAwareAPIClient
+        from tfc.constants.roles import OrganizationRoles
+
+        viewer = User.objects.create_user(
+            email="viewer@futureagi.com",
+            password="testpassword123",
+            name="Viewer",
+            organization=organization,
+            organization_role=OrganizationRoles.WORKSPACE_VIEWER,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=viewer,
+            organization=organization,
+            defaults={"role": OrganizationRoles.WORKSPACE_VIEWER},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=viewer,
+            workspace=workspace,
+            defaults={"role": OrganizationRoles.WORKSPACE_VIEWER, "is_active": True},
+        )
+        viewer_client = WorkspaceAwareAPIClient(workspace=workspace)
+        viewer_client.force_authenticate(user=viewer)
+
+        response = viewer_client.delete(
+            f"/integrations/connections/{github_connection.id}/"
+        )
+
+        assert response.status_code == 403
+        assert IntegrationConnection.no_workspace_objects.filter(
+            id=github_connection.id
+        ).exists()
+
 
 def _without_request_organization(request, user, workspace, url):
     """Call the view behind ``url`` with a workspace but no request organization,
@@ -903,11 +1032,10 @@ class TestPrivateSourceOwnership:
         assert refused.value.code == "github_installation_not_connected"
         assert refused.value.status_code == 422
 
-    def test_another_workspaces_installation_is_refused(
+    def test_another_workspace_in_the_same_organization_shares_the_installation(
         self, organization, user, github_connection
     ):
         from simulate.services.harness_provider import _validate_github_installation
-        from simulate.services.hosted_harness import HostedHarnessError
 
         other_workspace = Workspace.objects.create(
             name="Other team",
@@ -917,13 +1045,10 @@ class TestPrivateSourceOwnership:
             created_by=user,
         )
 
-        with pytest.raises(HostedHarnessError) as refused:
-            _validate_github_installation(
-                organization.id, other_workspace.id, self._payload()
-            )
-
-        assert refused.value.code == "github_installation_not_connected"
-        assert not github_app.installation_connected(
+        _validate_github_installation(
+            organization.id, other_workspace.id, self._payload()
+        )
+        assert github_app.installation_connected(
             organization_id=organization.id,
             workspace_id=other_workspace.id,
             installation_id="42",

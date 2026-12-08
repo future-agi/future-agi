@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import structlog
 from django.db import IntegrityError
+from django.db.models import Q
 from django.http import Http404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
@@ -14,6 +15,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
+    ORG_SCOPED_PLATFORMS,
     ConnectionStatus,
     IntegrationConnection,
     IntegrationPlatform,
@@ -40,6 +42,7 @@ from integrations.services.credentials import CredentialManager
 from integrations.services.registry import ensure_services_loaded
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.utils.otel import get_or_create_project
@@ -173,6 +176,31 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
 
     serializer_class = IntegrationConnectionListSerializer
     permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        request = getattr(self, "request", None)
+        organization = getattr(request, "organization", None)
+        if not organization and request is not None and hasattr(request, "user"):
+            from accounts.utils import get_user_organization
+
+            organization = get_user_organization(request.user)
+        if not organization:
+            return IntegrationConnection.no_workspace_objects.none()
+
+        queryset = IntegrationConnection.no_workspace_objects.filter(
+            organization=organization
+        )
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            if workspace.organization_id != organization.id:
+                return IntegrationConnection.no_workspace_objects.none()
+            queryset = queryset.filter(
+                workspace_scope_q(IntegrationConnection, workspace)
+                | Q(platform__in=ORG_SCOPED_PLATFORMS)
+            )
+        elif not self._no_workspace_read_allowed(request):
+            return IntegrationConnection.no_workspace_objects.none()
+        return queryset
 
     def get_serializer_class(self):
         if self.action == "list":
@@ -553,6 +581,22 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            if instance.platform in ORG_SCOPED_PLATFORMS:
+                workspace = getattr(request, "workspace", None)
+                if workspace is not None:
+                    can_disconnect = (
+                        workspace.organization_id == instance.organization_id
+                        and request.user.can_write_to_workspace(workspace)
+                    )
+                else:
+                    can_disconnect = request.user.has_global_workspace_access(
+                        instance.organization
+                    )
+                if not can_disconnect:
+                    return _error_response(
+                        "Workspace write access is required to disconnect GitHub.",
+                        status.HTTP_403_FORBIDDEN,
+                    )
             if instance.platform == IntegrationPlatform.SLACK:
                 instance.encrypted_credentials = CredentialManager.encrypt({})
                 instance.save(update_fields=["encrypted_credentials"])

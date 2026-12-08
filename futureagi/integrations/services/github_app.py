@@ -252,7 +252,7 @@ def forget_fallback_read_token() -> None:
 
 
 def start_github_install(
-    *, organization: Organization, workspace: Workspace, user: Any
+    *, organization: Organization, workspace: Workspace | None, user: Any
 ) -> str:
     slug = _setting("GITHUB_APP_SLUG")
     if (
@@ -261,17 +261,23 @@ def start_github_install(
         or not _setting("GITHUB_APP_CLIENT_SECRET")
     ):
         raise ValueError("The GitHub App is not configured.")
-    if (
-        workspace.organization_id != organization.id
-        or not user.is_authenticated
-        or not user.can_write_to_workspace(workspace)
-    ):
+    if not user.is_authenticated:
+        raise ValueError("A valid user and workspace are required to connect GitHub.")
+    if workspace is not None:
+        if (
+            workspace.organization_id != organization.id
+            or not user.can_write_to_workspace(workspace)
+        ):
+            raise ValueError(
+                "A valid user and workspace are required to connect GitHub."
+            )
+    elif not user.has_global_workspace_access(organization):
         raise ValueError("A valid user and workspace are required to connect GitHub.")
     state = issue_state(
         {
             "user_id": str(user.pk),
             "organization_id": str(organization.pk),
-            "workspace_id": str(workspace.pk),
+            "workspace_id": str(workspace.pk) if workspace is not None else None,
         },
         salt=STATE_SALT,
         cache_prefix=STATE_CACHE_PREFIX,
@@ -403,7 +409,6 @@ def _installation_account(installation_id: str) -> tuple[str, bool]:
 def _save_connection(
     *,
     organization: Organization,
-    workspace: Workspace,
     user: Any,
     installation_id: str,
     account: str,
@@ -416,26 +421,31 @@ def _save_connection(
             IntegrationConnection.no_workspace_objects.select_for_update()
             .filter(
                 organization=organization,
-                workspace=workspace,
                 platform=IntegrationPlatform.GITHUB,
+                external_project_name=installation_id,
             )
             .first()
         )
-        if existing is not None and existing.external_project_name != installation_id:
-            return InstallResult(outcome="already_connected", connection_id=existing.id)
         connection: IntegrationConnection | None
         if existing is not None:
             existing.display_name = account
             existing.status = status
             existing.status_message = status_message
+            existing.workspace = None
             existing.save(
-                update_fields=["display_name", "status", "status_message", "updated_at"]
+                update_fields=[
+                    "display_name",
+                    "status",
+                    "status_message",
+                    "workspace",
+                    "updated_at",
+                ]
             )
             connection = existing
         else:
             connection = _create_connection(
                 organization=organization,
-                workspace=workspace,
+                workspace=None,
                 created_by=user,
                 platform=IntegrationPlatform.GITHUB,
                 display_name=account,
@@ -451,9 +461,11 @@ def _save_connection(
             )
             if connection is None:
                 return InstallResult(outcome="already_connected")
+    forget_repositories(installation_id)
     logger.info(
         "github_connection_saved",
         connection_id=str(connection.id),
+        organization_id=str(organization.id),
         status=status,
     )
     return InstallResult(outcome="connected", connection_id=connection.id)
@@ -466,7 +478,7 @@ def _create_connection(**fields: Any) -> IntegrationConnection | None:
     except IntegrityError:
         logger.info(
             "github_connection_raced",
-            workspace_id=str(fields["workspace"].pk),
+            organization_id=str(fields["organization"].pk),
         )
         return None
 
@@ -502,14 +514,18 @@ def complete_github_install(
     user_model = get_user_model()
     user_id = context["user_id"]
     organization_id = context["organization_id"]
-    workspace_id = context["workspace_id"]
-    if user_id is None or organization_id is None or workspace_id is None:
-        raise ValueError("The GitHub installation no longer matches a workspace.")
+    workspace_id = context.get("workspace_id")
+    if user_id is None or organization_id is None:
+        raise ValueError("The GitHub installation no longer matches an organization.")
     try:
         user = user_model.objects.get(pk=user_id)
         organization = Organization.objects.get(pk=organization_id)
-        workspace = Workspace.objects.get(
-            pk=workspace_id, organization=organization, is_active=True
+        workspace = (
+            Workspace.objects.get(
+                pk=workspace_id, organization=organization, is_active=True
+            )
+            if workspace_id is not None
+            else None
         )
     except (
         user_model.DoesNotExist,
@@ -519,8 +535,13 @@ def complete_github_install(
         raise ValueError(
             "The GitHub installation no longer matches a workspace."
         ) from exc
-    if not user.is_active or not user.can_write_to_workspace(workspace):
-        raise ValueError("The user can no longer connect GitHub in this workspace.")
+    if not user.is_active:
+        raise ValueError("The user can no longer connect GitHub in this organization.")
+    if workspace is not None:
+        if not user.can_write_to_workspace(workspace):
+            raise ValueError("The user can no longer connect GitHub in this workspace.")
+    elif not user.has_global_workspace_access(organization):
+        raise ValueError("The user can no longer connect GitHub in this organization.")
     if setup_action == "request":
         _consume(state)
         return InstallResult(outcome="requested")
@@ -531,7 +552,6 @@ def complete_github_install(
     _consume(state)
     return _save_connection(
         organization=organization,
-        workspace=workspace,
         user=user,
         installation_id=installation_id,
         account=account,
@@ -540,17 +560,22 @@ def complete_github_install(
 
 
 def installation_connected(
-    *, organization_id: UUID, workspace_id: UUID | None, installation_id: str
+    *, organization_id: UUID, workspace_id: UUID | None = None, installation_id: str
 ) -> bool:
-    connections = IntegrationConnection.no_workspace_objects.filter(
+    """Whether ``installation_id`` is an active GitHub connection for ``organization_id``.
+
+    GitHub App installations are scoped to the organization (shared across all
+    workspaces); ``workspace_id`` is accepted for caller compatibility.
+    """
+    del workspace_id
+    if not organization_id or not installation_id:
+        return False
+    return IntegrationConnection.no_workspace_objects.filter(
         organization_id=organization_id,
         platform=IntegrationPlatform.GITHUB,
         external_project_name=installation_id,
         status=ConnectionStatus.ACTIVE,
-    )
-    if workspace_id is None:
-        return connections.filter(workspace__isnull=True).exists()
-    return connections.filter(workspace_id=workspace_id).exists()
+    ).exists()
 
 
 def _repositories_key(installation_id: str) -> str:

@@ -90,7 +90,20 @@ def short_ref(ref: str | None) -> str | None:
     return text if text and text != "HEAD" else None
 
 
-def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | None:
+def _workspace_installation(
+    organization_id: Any,
+    workspace_id: Any = None,
+    *,
+    repository: str | None = None,
+) -> str | None:
+    """Return an active GitHub App installation id for ``organization_id``.
+
+    GitHub connections are scoped to the organization (shared across all
+    workspaces). When ``repository`` (``owner/repo``) is provided and multiple
+    GitHub organizations are connected, prefer the installation whose
+    ``display_name`` matches the repository owner.
+    """
+    del workspace_id
     if not organization_id:
         return None
     from integrations.models import (
@@ -99,22 +112,33 @@ def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | No
         IntegrationPlatform,
     )
 
-    installation_id = (
-        IntegrationConnection.no_workspace_objects.filter(
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            platform=IntegrationPlatform.GITHUB,
-            status=ConnectionStatus.ACTIVE,
-        )
-        .values_list("external_project_name", flat=True)
-        .first()
+    qs = IntegrationConnection.no_workspace_objects.filter(
+        organization_id=organization_id,
+        platform=IntegrationPlatform.GITHUB,
+        status=ConnectionStatus.ACTIVE,
     )
+    owner = (
+        repository.split("/", 1)[0].strip() if repository and "/" in repository else ""
+    )
+    if owner:
+        matched = (
+            qs.filter(display_name__iexact=owner)
+            .values_list("external_project_name", flat=True)
+            .first()
+        )
+        if matched:
+            return str(matched)
+    installation_id = qs.values_list("external_project_name", flat=True).first()
     return str(installation_id) if installation_id else None
 
 
 @contextmanager
 def read_credential(
-    organization_id: Any = None, workspace_id: Any = None, *, allow_public: bool = False
+    organization_id: Any = None,
+    workspace_id: Any = None,
+    *,
+    allow_public: bool = False,
+    repository: str | None = None,
 ) -> Iterator[ReadCredential]:
     from integrations.services.github_app import (
         GitHubAppError,
@@ -123,7 +147,11 @@ def read_credential(
         revoke_installation_token,
     )
 
-    installation_id = _workspace_installation(organization_id, workspace_id)
+    installation_id = (
+        _workspace_installation(organization_id, workspace_id, repository=repository)
+        if repository
+        else _workspace_installation(organization_id, workspace_id)
+    )
     token = None
     if installation_id:
         try:

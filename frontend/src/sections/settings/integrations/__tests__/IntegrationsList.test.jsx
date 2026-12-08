@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderWithRouter, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  renderWithRouter,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import IntegrationsList from "../IntegrationsList";
 import {
   GITHUB_INSTALL_MESSAGE,
@@ -12,6 +18,8 @@ import {
 const mockCompleteInstall = vi.fn();
 const mockStartGitHubInstall = vi.fn();
 const mockStartSlackInstall = vi.fn();
+const mockDeleteConnection = vi.fn();
+const mockConnections = vi.hoisted(() => ({ current: [] }));
 
 vi.mock("src/api/integrations", () => ({
   integrationKeys: {
@@ -19,7 +27,7 @@ vi.mock("src/api/integrations", () => ({
     connections: () => ["integrations", "connections"],
   },
   useIntegrationConnections: () => ({
-    data: [],
+    data: mockConnections.current,
     isLoading: false,
     isError: false,
   }),
@@ -33,6 +41,10 @@ vi.mock("src/api/integrations", () => ({
   }),
   useStartSlackInstall: () => ({
     mutate: mockStartSlackInstall,
+    isPending: false,
+  }),
+  useDeleteConnection: () => ({
+    mutate: mockDeleteConnection,
     isPending: false,
   }),
 }));
@@ -65,6 +77,8 @@ beforeEach(() => {
   mockCompleteInstall.mockReset();
   mockStartGitHubInstall.mockReset();
   mockStartSlackInstall.mockReset();
+  mockDeleteConnection.mockReset();
+  mockConnections.current = [];
   closeWindow = vi.spyOn(window, "close").mockImplementation(() => {});
 });
 
@@ -319,5 +333,60 @@ describe("IntegrationsList return path after an install", () => {
     expect(
       window.sessionStorage.getItem(`${platform}-integration-return-to`),
     ).toBeNull();
+  });
+});
+
+describe("IntegrationsList organization-wide GitHub organizations", () => {
+  it("renders each connected GitHub organization with status, add, manage, and disconnect actions", () => {
+    mockConnections.current = [
+      {
+        id: "gh-1",
+        platform: "github",
+        display_name: "acme",
+        external_project_name: "42",
+        status: "active",
+        created_at: "2026-06-01T10:00:00Z",
+      },
+      {
+        id: "gh-2",
+        platform: "github",
+        display_name: "beta",
+        external_project_name: "99",
+        status: "paused",
+        status_message: "The GitHub App installation is suspended on GitHub.",
+        created_at: "2026-06-02T10:00:00Z",
+      },
+    ];
+
+    renderIntegrations(INTEGRATIONS_PATH);
+
+    expect(screen.getByText("Organization Integrations")).toBeInTheDocument();
+    expect(screen.getByText("GitHub (2)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Shared across all workspaces in this organization"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("acme")).toBeInTheDocument();
+    expect(screen.getByText("beta")).toBeInTheDocument();
+    expect(
+      screen.getByText("The GitHub App installation is suspended on GitHub."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add GitHub organization" }),
+    );
+    expect(mockStartGitHubInstall).toHaveBeenCalledTimes(1);
+
+    const disconnectButtons = screen.getAllByRole("button", {
+      name: "Disconnect",
+    });
+    fireEvent.click(disconnectButtons[0]);
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Disconnect acme?")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(mockDeleteConnection).toHaveBeenCalledWith(
+      "gh-1",
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
   });
 });

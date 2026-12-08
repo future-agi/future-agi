@@ -102,13 +102,24 @@ export const useCompleteGitHubInstall = () =>
       axios.post(endpoints.integrations.github.installComplete, handoff),
   });
 
+const fetchGitHubConnections = () =>
+  axios.get(endpoints.integrations.connections.list, {
+    params: { platform: "github", page_size: 100 },
+  });
+
+export const useGitHubConnections = (options = {}) =>
+  useQuery({
+    queryKey: [...integrationKeys.connections(), "github"],
+    queryFn: fetchGitHubConnections,
+    select: (response) => response.data?.result?.connections ?? [],
+    staleTime: 1000 * 60 * 2,
+    ...options,
+  });
+
 export const useGitHubConnection = (options = {}) =>
   useQuery({
     queryKey: [...integrationKeys.connections(), "github"],
-    queryFn: () =>
-      axios.get(endpoints.integrations.connections.list, {
-        params: { platform: "github" },
-      }),
+    queryFn: fetchGitHubConnections,
     select: (response) => response.data?.result?.connections?.[0] ?? null,
     staleTime: 1000 * 60 * 2,
     ...options,

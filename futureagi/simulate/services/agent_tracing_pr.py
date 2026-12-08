@@ -891,8 +891,13 @@ def _resolve_installation_id(
             )
         return configured_id
 
-    workspace_installation = _workspace_installation(
-        agent.organization_id, target_workspace_id
+    repository = str(source.get("repository") or "").strip() or None
+    workspace_installation = (
+        _workspace_installation(
+            agent.organization_id, target_workspace_id, repository=repository
+        )
+        if repository
+        else _workspace_installation(agent.organization_id, target_workspace_id)
     )
     if workspace_installation and workspace_installation.isdigit():
         return workspace_installation
