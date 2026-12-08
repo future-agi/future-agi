@@ -571,7 +571,12 @@ def contains_id_token(value: object) -> bool:
 
 
 def rejected_id_groups(groups: list[Iterable[tuple[str, str]]]) -> set[int]:
-    """Return all affected span/trace indexes, not just the second claimant."""
+    """Return all affected span/trace indexes, not just the second claimant.
+
+    Each pair reflects its own project's redaction decision. Without a key,
+    an unchanged id is accepted unless the sender supplied a reserved token;
+    that input rule applies in both modes, independently of redaction.
+    """
     if not settings.ID_TOKEN_SECRET:
         return {
             i

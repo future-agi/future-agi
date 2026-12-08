@@ -1934,9 +1934,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     def perform_update(self, serializer):
         try:
             self._save_span(serializer)
+        except SpanIdCollisionError:
+            raise serializers.ValidationError({"id": ID_REFUSAL}) from None
         except Exception as exc:
-            if not isinstance(exc, SpanIdCollisionError):
-                logger.error("span_update_failed", error_type=type(exc).__name__)
+            logger.error("span_update_failed", error_type=type(exc).__name__)
             raise APIException("The span could not be updated.") from None
 
     def create(self, request, *args, **kwargs):

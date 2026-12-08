@@ -32,7 +32,7 @@ from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.create_otel_span import (
     admitted_otel_spans,
     contains_id_token,
-    insert_changed_span,
+    log_span_id_collision,
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
 )
@@ -809,12 +809,12 @@ def _prepare_observation_spans_and_trace_updates(
     return spans_to_create, traces_to_update
 
 
-def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
-    """Set timestamps and insert ordinary spans in the batch transaction."""
+def _try_copy_observation_spans(spans_to_create: list[ObservationSpan]) -> bool:
+    """Copy the group in a savepoint. Only a span primary-key clash returns False."""
     if not spans_to_create:
-        return
+        return True
 
-    # Manually set timestamps because we are bypassing the ORM's auto-field handling.
+    # COPY does not set the ORM's automatic timestamp fields.
     now = timezone.now()
     for span in spans_to_create:
         if not span.created_at:
@@ -830,28 +830,55 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
     except (IntegrityError, PgUniqueViolation) as e:
         if not _is_pk_unique_violation(e, "tracer_observation_span"):
             raise
-        logger.warning(
-            "observation_span_copy_pk_violation_falling_back",
-            batch_size=len(spans_to_create),
-        )
-        ObservationSpan.objects.bulk_create(
-            spans_to_create,
-            ignore_conflicts=True,
-            batch_size=500,
-        )
+        return False
+    return True
+
+
+def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
+    """Ordinary span ids keep their existing repeat-delivery behaviour."""
+    if _try_copy_observation_spans(spans_to_create):
+        return
+    logger.warning(
+        "observation_span_copy_pk_violation_falling_back",
+        batch_size=len(spans_to_create),
+    )
+    ObservationSpan.objects.bulk_create(
+        spans_to_create,
+        ignore_conflicts=True,
+        batch_size=500,
+    )
 
 
 def _insert_admitted_spans(spans, parsed) -> set[int]:
-    """Keep ordinary COPY semantics; isolate each changed-PK refusal."""
-    refused = set()
+    """Return indices omitted from inserts, trace updates and usage counts."""
+    omitted = set()
     ordinary = []
+    changed = {}
     for i, (span, data) in enumerate(zip(spans, parsed, strict=True)):
         if not data["changed_pk"]:
             ordinary.append(span)
-        elif not insert_changed_span(span):
-            refused.add(i)
+        elif span.pk in changed:
+            # Admission already excluded distinct sent ids with the same stored id.
+            omitted.add(i)
+        else:
+            changed[span.pk] = (i, span)
+
+    # Normally one COPY. Split only a group that actually hit the span PK,
+    # so unrelated spans still use COPY and only conflicting rows are counted.
+    pending = [list(changed.values())] if changed else []
+    while pending:
+        group = pending.pop()
+        if _try_copy_observation_spans([span for _, span in group]):
+            continue
+        if len(group) == 1:
+            i, span = group[0]
+            log_span_id_collision(span.project_id)
+            omitted.add(i)
+        else:
+            mid = len(group) // 2
+            pending.extend((group[mid:], group[:mid]))
     _bulk_insert_observation_spans(ordinary)
-    return refused
+    return omitted
 
 
 def _bulk_update_traces(
@@ -1167,18 +1194,18 @@ def bulk_create_observation_span_task(
             )
 
             # 4. Perform bulk database writes
-            refused = _insert_admitted_spans(
+            omitted = _insert_admitted_spans(
                 observation_spans_to_create, parsed_data_list
             )
-            if refused:
-                # Refused inserts must not update their trace or curated dimensions.
+            if omitted:
+                # Only inserted spans contribute updates and dimensions.
                 observation_spans_to_create = [
                     span
                     for i, span in enumerate(observation_spans_to_create)
-                    if i not in refused
+                    if i not in omitted
                 ]
                 accepted = [
-                    d for i, d in enumerate(parsed_data_list) if i not in refused
+                    d for i, d in enumerate(parsed_data_list) if i not in omitted
                 ]
                 _, ch_end_users = _resolve_end_user_ids(accepted, organization_id)
                 all_session_ids, ch_sessions = _resolve_session_ids(accepted)

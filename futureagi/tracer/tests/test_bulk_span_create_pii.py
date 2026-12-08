@@ -268,6 +268,35 @@ def test_rest_span_create_and_patch_store_project_content(
     assert span.output == [value]
 
 
+@pytest.mark.parametrize(
+    "secret,parent", [("", EMAIL), (TEST_ID_TOKEN_SECRET, EMAIL_TOKEN)]
+)
+def test_patch_id_refusal_returns_400_without_modifying_the_span(
+    trace_write_client, project, trace, secret, parent
+):
+    _redaction(project, True)
+    span = ObservationSpan.objects.create(
+        id="patch-id-check",
+        trace=trace,
+        project=project,
+        observation_type="llm",
+        parent_span_id="previous",
+        name="original",
+    )
+    with override_settings(ID_TOKEN_SECRET=secret), capture_logs() as logs:
+        response = trace_write_client.patch(
+            f"/tracer/observation-span/{span.pk}/",
+            {"parent_span_id": parent, "name": "replacement"},
+            format="json",
+        )
+    assert response.status_code == 400, response.content
+    assert b"Span ids must remain distinct after redaction." in response.content
+    assert parent.encode() not in response.content
+    assert_collision_logged(logs, project, parent)
+    span.refresh_from_db()
+    assert (span.name, span.parent_span_id) == ("original", "previous")
+
+
 @pytest.mark.parametrize("redact", [True, False])
 @pytest.mark.parametrize("bulk", [True, False])
 def test_trace_writes_store_project_content(trace_write_client, project, redact, bulk):

@@ -345,7 +345,7 @@ def send_id_batch(organization, workspace, user, monkeypatch):
     pii_scrubber._analyzer.analyze.side_effect = find
     monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", mock.Mock())
 
-    def send(*entries, parent=None, link=None, trace_ids=None, users=None):
+    def send(*entries, parent=None, link=None, trace_ids=None, users=None, amend=None):
         request = ExportTraceServiceRequest()
         for project, raw in entries:
             resource = request.resource_spans.add()
@@ -360,6 +360,8 @@ def send_id_batch(organization, workspace, user, monkeypatch):
                 start_time_unix_nano=1_700_000_000_000_000_000,
                 end_time_unix_nano=1_700_000_001_000_000_000,
             )
+            if amend is not None:
+                amend(span)
             if users and raw in users:
                 span.attributes.add(key="user.id").value.string_value = users[raw]
             if parent and raw in parent:
@@ -392,6 +394,20 @@ def test_plain_id_collision_refuses_the_otlp_batch(
         send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]))
     assert_collision_logged(logs, project, *CARD_IDS, count=2)
     assert not ObservationSpan.all_objects.filter(project=project).exists()
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_id_changes_are_decided_per_project(
+    organization, workspace, send_id_batch
+):
+    redacting = _project(organization, workspace, redaction=True)
+    unchanged = _project(organization, workspace, redaction=False)
+    raw = CARD_IDS[0]
+    with capture_logs() as logs:
+        send_id_batch((redacting, raw), (unchanged, raw))
+    assert_collision_logged(logs, redacting, raw)
+    assert not ObservationSpan.all_objects.filter(project=redacting).exists()
+    assert ObservationSpan.all_objects.get(project=unchanged).pk == raw
 
 
 @pytest.mark.parametrize("historical_row", [True, False])
@@ -481,7 +497,9 @@ def test_only_live_spans_participate_in_keyed_collisions(
         capture_logs() as logs,
     ):
         send_id_batch(
-            (project, CARD_IDS[0]), (project, CARD_IDS[1]), (project, keep),
+            (project, CARD_IDS[0]),
+            (project, CARD_IDS[1]),
+            (project, keep),
             trace_ids={CARD_IDS[0]: trace.pk},
         )
     assert_collision_logged(logs, project, *CARD_IDS, count=2 if state == "live" else 0)
@@ -492,6 +510,51 @@ def test_only_live_spans_participate_in_keyed_collisions(
     assert not stored.filter(trace=trace).exists()
 
 
+def test_keyed_changed_ids_use_one_sanitized_copy(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+
+    def amend(span):
+        span.name = "meter\x00reading"
+        span.attributes.add(key="measurement").value.double_value = float("nan")
+
+    with mock.patch.object(
+        trace_ingestion,
+        "_bulk_create_with_copy",
+        wraps=trace_ingestion._bulk_create_with_copy,
+    ) as copy_rows:
+        send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]), amend=amend)
+
+    batches = [
+        len(rows)
+        for (model, rows), _ in copy_rows.call_args_list
+        if model is ObservationSpan
+    ]
+    assert batches == [2]
+    rows = ObservationSpan.all_objects.filter(project=project)
+    assert {row.pk for row in rows} == {
+        expected_id_token(project, raw, "CREDIT_CARD") for raw in CARD_IDS
+    }
+    for row in rows:
+        assert row.name == "meterreading"
+        assert row.span_attributes["measurement"] is None
+        assert row.eval_attributes["measurement"] is None
+
+
+def test_repeated_changed_id_is_stored_and_counted_once(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    entry = (project, CARD_IDS[0])
+    with capture_logs() as logs:
+        send_id_batch(entry, entry)
+    assert_collision_logged(logs, project, *CARD_IDS, count=0)
+    span = ObservationSpan.all_objects.get(project=project)
+    assert span.pk == expected_id_token(project, entry[1], "CREDIT_CARD")
+    assert trace_ingestion.emit_span_ingestion_usage.call_args.kwargs["num_spans"] == 1
+
+
 def test_changed_pk_conflict_counts_only_the_refused_span(
     organization, workspace, send_id_batch
 ):
@@ -500,10 +563,11 @@ def test_changed_pk_conflict_counts_only_the_refused_span(
     send_id_batch((project, CARD_IDS[0]))
     first = ObservationSpan.all_objects.get(project=project)
     with capture_logs() as logs:
-        send_id_batch((project, CARD_IDS[0]), (project, keep))
+        send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]), (project, keep))
     assert_collision_logged(logs, project, *CARD_IDS, first.pk)
     spans = ObservationSpan.all_objects.filter(project=project)
-    assert set(spans.values_list("pk", flat=True)) == {keep, first.pk}
+    second = expected_id_token(project, CARD_IDS[1], "CREDIT_CARD")
+    assert set(spans.values_list("pk", flat=True)) == {keep, first.pk, second}
 
 
 @pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
