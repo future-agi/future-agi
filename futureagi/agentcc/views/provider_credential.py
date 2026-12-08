@@ -1,3 +1,5 @@
+from http import HTTPStatus
+
 import requests as http_requests
 import structlog
 from django.db import DataError, transaction
@@ -636,14 +638,17 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
 
         if api_format == _DEEPGRAM_API_FORMAT:
             # Deepgram's /v1/models is public, so /v1/projects validates the key.
+            # 403 proves the key authenticated without project:read scope.
             # Empty prefix mirrors the gateway joining /v1/listen and /v1/speak.
             deepgram_base_url = base_url or _DEEPGRAM_BASE_URL
             headers = {"Authorization": f"Token {api_key}"}
-            http.get(
+            projects_response = http.get(
                 _join_api_endpoint(deepgram_base_url, "", "/v1/projects"),
                 headers=headers,
                 timeout=timeout,
-            ).raise_for_status()
+            )
+            if projects_response.status_code != HTTPStatus.FORBIDDEN:
+                projects_response.raise_for_status()
             response = http.get(
                 _join_api_endpoint(deepgram_base_url, "", "/v1/models"),
                 headers=headers,

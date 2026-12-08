@@ -1,5 +1,6 @@
 """End-to-end Django lifecycle tests for the Deepgram gateway provider."""
 
+from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,6 +20,7 @@ _UPDATE_PROVIDER_URL = "/agentcc/gateways/default/update-provider/"
 _GATEWAY_CONFIG_URL = "/agentcc/gateways/default/config/"
 _VALID_KEY = "dg-synthetic-valid-key-0001"
 _INVALID_KEY = "dg-synthetic-invalid-key-0002"
+_USAGE_ONLY_KEY = "dg-synthetic-usage-only-key-0003"
 _SELECTED_MODELS = ["nova-3-general", "aura-2"]
 _DEEPGRAM_CATALOGUE = {
     "stt": [
@@ -36,7 +38,7 @@ _DEEPGRAM_CATALOGUE = {
 _EXPECTED_DISCOVERED_MODELS = ["aura", "aura-2", "nova-3", "nova-3-general"]
 
 
-def _build_deepgram_session(recorded_calls, *, valid_key):
+def _build_deepgram_session(recorded_calls, *, valid_key, forbidden_key=None):
     session = MagicMock()
 
     def handle_get(url, *, headers=None, timeout=None):
@@ -45,17 +47,23 @@ def _build_deepgram_session(recorded_calls, *, valid_key):
         )
         auth_header = (headers or {}).get("Authorization", "")
         if url.endswith("/v1/projects"):
+            if forbidden_key and auth_header == f"Token {forbidden_key}":
+                forbidden = MagicMock(status_code=HTTPStatus.FORBIDDEN)
+                forbidden.raise_for_status.side_effect = http_requests.HTTPError(
+                    "403 Forbidden", response=forbidden
+                )
+                return forbidden
             if auth_header != f"Token {valid_key}":
-                unauthorized = MagicMock(status_code=401)
+                unauthorized = MagicMock(status_code=HTTPStatus.UNAUTHORIZED)
                 unauthorized.raise_for_status.side_effect = http_requests.HTTPError(
                     "401 Unauthorized", response=unauthorized
                 )
                 return unauthorized
-            projects_ok = MagicMock(status_code=200)
+            projects_ok = MagicMock(status_code=HTTPStatus.OK)
             projects_ok.json.return_value = {"projects": [{"project_id": "proj-1"}]}
             return projects_ok
         if url.endswith("/v1/models"):
-            models_ok = MagicMock(status_code=200)
+            models_ok = MagicMock(status_code=HTTPStatus.OK)
             models_ok.json.return_value = _DEEPGRAM_CATALOGUE
             return models_ok
         raise AssertionError(f"Unexpected Deepgram discovery URL: {url}")
@@ -236,3 +244,55 @@ def test_deepgram_update_provider_refuses_loopback_base_url(
         deleted=False,
     ).exists()
     gateway_client.set_org_config.assert_not_called()
+
+
+def test_deepgram_fetch_models_accepts_usage_only_key_with_403_on_projects(
+    auth_client, provider_dns
+):
+    provider_dns({"api.deepgram.com": ["93.184.216.34"]})
+    recorded_calls = []
+    session = _build_deepgram_session(
+        recorded_calls, valid_key=_VALID_KEY, forbidden_key=_USAGE_ONLY_KEY
+    )
+
+    with patch(
+        "agentcc.views.provider_credential.build_ssrf_safe_session",
+        return_value=session,
+    ):
+        forbidden_key_response = auth_client.post(
+            _FETCH_MODELS_URL,
+            {
+                "api_key": _USAGE_ONLY_KEY,
+                "base_url": _DEEPGRAM_BASE_URL,
+                "api_format": _DEEPGRAM_API_FORMAT,
+            },
+            format="json",
+        )
+        assert forbidden_key_response.status_code == 200, forbidden_key_response.json()
+        assert forbidden_key_response.json()["result"] == {
+            "models": _EXPECTED_DISCOVERED_MODELS
+        }
+        assert _USAGE_ONLY_KEY not in forbidden_key_response.content.decode()
+        assert [call["url"] for call in recorded_calls] == [
+            f"{_DEEPGRAM_BASE_URL}/v1/projects",
+            f"{_DEEPGRAM_BASE_URL}/v1/models",
+        ]
+
+        recorded_calls.clear()
+        invalid_key_response = auth_client.post(
+            _FETCH_MODELS_URL,
+            {
+                "api_key": _INVALID_KEY,
+                "base_url": _DEEPGRAM_BASE_URL,
+                "api_format": _DEEPGRAM_API_FORMAT,
+            },
+            format="json",
+        )
+        assert invalid_key_response.status_code == 200, invalid_key_response.json()
+        assert invalid_key_response.json()["result"] == {
+            "models": [],
+            "error": "Failed to fetch models from provider",
+        }
+        assert [call["url"] for call in recorded_calls] == [
+            f"{_DEEPGRAM_BASE_URL}/v1/projects"
+        ]

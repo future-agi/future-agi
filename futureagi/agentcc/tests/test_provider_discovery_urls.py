@@ -13,6 +13,7 @@ catalogue and its chat endpoint sit on different APIs, so
 spellings of one thing.
 """
 
+from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -182,7 +183,7 @@ def test_deepgram_lists_batch_transcription_models_and_speech_families():
 
 def test_deepgram_key_check_failure_stops_the_listing():
     session = MagicMock()
-    projects_response = MagicMock()
+    projects_response = MagicMock(status_code=HTTPStatus.UNAUTHORIZED)
     projects_response.raise_for_status.side_effect = http_requests.HTTPError(
         "401 Unauthorized"
     )
@@ -202,6 +203,40 @@ def test_deepgram_key_check_failure_stops_the_listing():
 
     assert session.get.call_count == 1
     assert session.get.call_args.args[0] == "https://api.deepgram.com/v1/projects"
+
+
+def test_deepgram_projects_forbidden_still_lists_models():
+    session = MagicMock()
+    projects_response = MagicMock(status_code=HTTPStatus.FORBIDDEN)
+    projects_response.raise_for_status.side_effect = http_requests.HTTPError(
+        "403 Forbidden"
+    )
+    models_response = _deepgram_catalogue_response(
+        {
+            "stt": [{"canonical_name": "nova-3-general", "batch": True}],
+            "tts": [{"architecture": "aura-2"}],
+        }
+    )
+    session.get.side_effect = [projects_response, models_response]
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        models = AgentccProviderCredentialViewSet()._fetch_models_from_provider(
+            "deepgram", "https://api.deepgram.com", "sk-usage-only", "deepgram"
+        )
+
+    assert models == ["aura-2", "nova-3-general"]
+    assert [call.args[0] for call in session.get.call_args_list] == [
+        "https://api.deepgram.com/v1/projects",
+        "https://api.deepgram.com/v1/models",
+    ]
+    for call in session.get.call_args_list:
+        assert call.kwargs["headers"] == {"Authorization": "Token sk-usage-only"}
 
 
 @pytest.mark.parametrize("api_path_prefix", [None, "/any/path", ""])
