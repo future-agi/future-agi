@@ -249,7 +249,12 @@ def test_workflow_tools_reuse_existing_operations(name, method, path):
     assert tool.is_available()
     concrete = path
     for field in tool.request["parameters"]["path"]:
-        value = uuid4().hex if field == "edit_id" else str(uuid4())
+        if field == "edit_id":
+            value = uuid4().hex
+        elif field == "repository_id":
+            value = "12345"
+        else:
+            value = str(uuid4())
         concrete = concrete.replace("{" + field + "}", value)
     match = resolve(concrete)
     view = match.func
