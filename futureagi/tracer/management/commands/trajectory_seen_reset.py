@@ -8,6 +8,10 @@ It sets a new ``traj:epoch`` (collectors that read the epoch stop reusing
 anything seen under the old one within seconds), then removes every
 ``traj:seen:*`` key with SCAN and UNLINK. Prints counts only. After it, each
 active item is written once more, which costs storage, not data.
+
+It runs only as an operator one-shot (model_hub.apps refuses it otherwise):
+
+    SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_seen_reset
 """
 
 from __future__ import annotations

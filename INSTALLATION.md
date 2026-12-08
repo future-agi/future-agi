@@ -1325,10 +1325,14 @@ Back up and restore:
    (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so
    the items backup holds everything the spans backup points at.
 3. Restore both tables.
-4. Run `python manage.py trajectory_seen_reset`. It sets a new `traj:epoch`
-   and removes every `traj:seen:*` key, so no collector reuses an item the
-   restore removed. It prints counts only. Seen sets are a cache: the reset
-   removes no stored item, and collectors write each active item once more.
+4. Run `trajectory_seen_reset` as a one-off operator process, like the
+   harness backfill above:
+   `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
+   (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
+   It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
+   collector reuses an item the restore removed. It prints counts only. Seen
+   sets are a cache: the reset removes no stored item, and collectors write
+   each active item once more.
 5. Start the collectors.
 6. Run `python manage.py trajectory_audit --since <backup time>` and expect
    `"violations": 0`.

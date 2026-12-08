@@ -1,55 +1,63 @@
-"""Open the collectors' trajectory dedup gate, or show it.
+"""Open, close or show the trajectory dedup gate (``fi:trajectory:dedup_allowed``).
 
-The collectors write pointer (``items_v1``) rows only while the Redis key
-``fi:trajectory:dedup_allowed`` exists (``DefaultGateKey`` in
-``fi-collector/pkg/trajectory/gate.go``). The gate checks the key's presence
-only; it is set to ``"1"`` with no expiry, as the collector's own tests set
-it. Deleting the key is the stop button: the collectors close within one
-gate interval (60 s).
+It runs only as an operator one-shot, with SERVICE_TYPE=bootstrap and
+STARTUP_DB_MUTATION_MODE=operator set (model_hub.apps refuses it otherwise):
 
-``--open`` sets the key only when the app's read state is READY, decided by
-the readers' own schema probe (``trajectory_hydration.probe_read_state``) on
-the CH25 endpoint, across every replica when
-``FI_TRAJECTORY_READ_PROBE_CLUSTER`` is set. The probe runs fresh in this
-process: no cached or pinned state, no ``hasColumnInTable`` second-chance
-probe, no READY assumed from a true flag. NOT_READY, KILLED, a partial schema
-or a failed probe refuse with a non-zero exit and leave the key as it is.
+    SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --status
+    SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open --expect-collectors 3 [--cluster <name>]
+    SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --close
 
-``--status`` prints whether the key exists and the read state, and changes
-nothing.
+``--close`` is the stop button: it deletes the key, reads nothing first, and
+every collector writes rows exactly as with dedup off within 60 s, with no
+deploy. Rows already written keep hydrating.
+
+``--open`` refuses (and writes nothing) unless the readers on this backend's
+ClickHouse endpoint would be READY, at least ``--expect-collectors``
+collectors wrote the reuse contract key within the last 75 minutes, and no
+legacy seen-store key exists. On hosted production it also needs the probe
+cluster (``--cluster`` or FI_TRAJECTORY_READ_PROBE_CLUSTER), so every replica
+is checked. The collectors write the contract key only once their dedup mode
+is canary or on, so set the mode first, then open the gate.
 
 The key is written to the ``REDIS_URL`` host, database
-``FI_TRAJECTORY_SEEN_REDIS_DB`` (whatever database ``REDIS_URL`` names),
-opened as ``trajectory_seen_reset`` opens it. That must be the Redis the
-collectors read, their ``FI_AUTH_REDIS_ADDR``: this command cannot check it,
-and on a different Redis ``--open`` succeeds while the collectors never see
-the key (the gate stays closed). Both actions print the host, port and
-database they used, with no credentials, to compare with the collectors'
-``FI_AUTH_REDIS_ADDR``. Other backend processes probe on their own, so run
-``--open`` only once every backend process runs a hydrating image, and at
-least 15 s after 040 was applied (a reader caches a pre-040 NOT_READY for up
-to 15 s).
+``FI_TRAJECTORY_SEEN_REDIS_DB``, opened as ``trajectory_seen_reset`` opens
+it. That must be the Redis the collectors read, their ``FI_AUTH_REDIS_ADDR``:
+this command cannot check it, and on a different Redis ``--open`` succeeds
+while the collectors never see the key (the gate stays closed). The report's
+``redis_target`` gives the host, port and database used, with no
+credentials, to compare with the collectors' ``FI_AUTH_REDIS_ADDR``.
+
+Prints one JSON report. Exits non-zero when --open is refused.
 """
 
 from __future__ import annotations
 
+import getpass
+import json
+import os
+
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from tracer.services.clickhouse.v2 import trajectory_hydration
+from tracer.services import trajectory_gate
+from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
 from tracer.services.trajectory_seen_contract import open_seen_redis
 
-# DefaultGateKey in fi-collector/pkg/trajectory/gate.go.
-GATE_KEY = "fi:trajectory:dedup_allowed"
-# The gate reads presence only; this is the value the collector's tests set.
-GATE_VALUE = "1"
+
+def _hosted_production() -> bool:
+    return is_hosted_production(
+        os.environ.get("ENV_TYPE", str(getattr(settings, "ENV_TYPE", ""))),
+        os.environ.get(
+            "CLOUD_DEPLOYMENT", str(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+        ),
+    )
 
 
-def _read_state() -> tuple[str, str]:
-    """The app read state's value, or ``""`` and the refusal code."""
+def _operator() -> str:
     try:
-        return trajectory_hydration.probe_read_state().value, ""
-    except trajectory_hydration.TrajectoryHydrationUnavailable as exc:
-        return "", exc.code
+        return getpass.getuser()
+    except (KeyError, OSError):  # no passwd entry in a distroless pod
+        return ""
 
 
 def _redis_target(client) -> str:
@@ -65,51 +73,75 @@ def _redis_target(client) -> str:
 
 
 class Command(BaseCommand):
-    help = (
-        "Open the collectors' trajectory dedup gate, only while the app read "
-        "state is READY, or show the gate and the read state."
-    )
+    help = "Open, close or show the gate that lets collectors write trajectory pointer rows."
 
     def add_arguments(self, parser):
         action = parser.add_mutually_exclusive_group(required=True)
         action.add_argument(
-            "--status",
-            action="store_true",
-            help="Print whether the gate key exists and the app read state.",
-        )
-        action.add_argument(
             "--open",
             action="store_true",
-            help="Set the gate key; refused unless the app read state is READY.",
+            help="Set the gate key if every check passes.",
+        )
+        action.add_argument(
+            "--close", action="store_true", help="Delete the gate key (stop button)."
+        )
+        action.add_argument(
+            "--status",
+            action="store_true",
+            help="Show the key, contract writers and read state.",
+        )
+        parser.add_argument(
+            "--expect-collectors",
+            type=int,
+            default=None,
+            help="With --open: how many collector pods run now; each must have "
+            "written the reuse contract key within the last 75 minutes.",
+        )
+        parser.add_argument(
+            "--cluster",
+            default=None,
+            help="ClickHouse cluster whose every replica must have the 040 schema "
+            "(default: FI_TRAJECTORY_READ_PROBE_CLUSTER).",
         )
 
     def handle(self, *args, **options):
-        state, error = _read_state()
-        shown = state or f"unavailable ({error})"
+        if options["open"] and options.get("expect_collectors") is None:
+            raise CommandError(
+                "--open needs --expect-collectors N (the collector pods running now)"
+            )
+        if (
+            options.get("expect_collectors") is not None
+            and options["expect_collectors"] < 1
+        ):
+            raise CommandError("--expect-collectors must be at least 1")
         client = open_seen_redis()
-        # Printed first, so a refused --open shows it too.
-        self.stdout.write(
-            f"{_redis_target(client)} (must be the collectors' FI_AUTH_REDIS_ADDR)"
-        )
+        # Read before close(): which Redis the key went to, with no
+        # credentials. Printed with the report, refused or not.
+        redis_target = _redis_target(client)
         try:
-            present = bool(client.exists(GATE_KEY))
-            if options["status"]:
-                self.stdout.write(
-                    f"gate_key={'present' if present else 'absent'} read_state={shown}"
+            if options["close"]:
+                report = trajectory_gate.close_gate(client)
+            elif options["open"]:
+                report = trajectory_gate.open_gate(
+                    client=client,
+                    probe=trajectory_gate.backend_read_probe(),
+                    expect_collectors=options["expect_collectors"],
+                    cluster=options.get("cluster"),
+                    require_cluster=_hosted_production(),
+                    opened_by=_operator(),
                 )
-                return
-            if state != trajectory_hydration.TrajectoryReadState.READY.value:
-                raise CommandError(
-                    f"trajectory dedup gate not opened: the app read state is "
-                    f"{shown}, and the gate opens only at ready. The gate key "
-                    f"is {'present' if present else 'absent'} and was left as "
-                    "it is."
+            else:
+                report = trajectory_gate.gate_status(
+                    client=client,
+                    probe=trajectory_gate.backend_read_probe(),
+                    cluster=options.get("cluster"),
                 )
-            client.set(GATE_KEY, GATE_VALUE)
         finally:
             client.close()
-        self.stdout.write(
-            "Trajectory dedup gate key set (app read state ready"
-            f"{', key was already present' if present else ''}). Each collector "
-            "opens at its next gate check once its own schema checks pass."
-        )
+        printed = report.as_dict()
+        printed["redis_target"] = redis_target
+        self.stdout.write(json.dumps(printed, sort_keys=True, default=str))
+        if report.status == "refused":
+            raise CommandError(
+                "trajectory gate not opened: " + ", ".join(report.refusals)
+            )
