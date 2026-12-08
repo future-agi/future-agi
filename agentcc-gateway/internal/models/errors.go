@@ -155,6 +155,12 @@ func ErrGuardrailUnavailable(message string) *APIError {
 	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_unavailable", message)
 }
 
+// ErrGuardrailMisconfigured is ErrGuardrailUnavailable for a check that cannot
+// run because of its own configuration. It fails closed with the same status.
+func ErrGuardrailMisconfigured(message string) *APIError {
+	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_misconfigured", message)
+}
+
 // WriteError writes an OpenAI-compatible error JSON response.
 //
 // The message is redacted here as well as at construction. Most of this
@@ -170,7 +176,7 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 		err = guarded.GuardrailError(err)
 	}
 	// A post-stage refusal must not replay the already completed provider call.
-	if err.Code == "guardrail_unavailable" {
+	if err.Code == "guardrail_unavailable" || err.Code == "guardrail_misconfigured" {
 		w.Header().Set("x-should-retry", "false")
 	}
 	resp := ErrorResponse{
