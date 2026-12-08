@@ -50,7 +50,7 @@ ALLOWED = {
 PENDING = {"futureagi/tracer/tests/test_derived_metric_forward_history_clickhouse.py"}
 
 
-def test_files():
+def files_under_tests():
     for path in sorted(FUTUREAGI.rglob("*.py")):
         relative = path.relative_to(ROOT)
         if "tests" in relative.parts[:-1] and not {".venv", "node_modules"} & set(
@@ -74,7 +74,7 @@ class QueryLogReadsTest(unittest.TestCase):
     def test_every_read_filters_by_database_or_a_unique_id(self):
         unsafe = []
         seen = 0
-        for path, relative in test_files():
+        for path, relative in files_under_tests():
             if relative in PENDING:
                 continue
             for line, statement in reads(path):
