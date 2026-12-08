@@ -3172,6 +3172,138 @@ def test_a_listing_error_logs_neither_the_key_nor_its_url(
     assert key not in str(logger.mock_calls)
 
 
+def _list_gemini_models_answered_400(org, client, key, content):
+    """List a stored Gemini key's models where Google answers 400 with ``content``."""
+    AgentccProviderCredential.no_workspace_objects.create(
+        organization=org,
+        provider_name="gemini",
+        display_name="Gemini",
+        encrypted_credentials=CredentialManager.encrypt({"api_key": key}),
+        api_format="gemini",
+    )
+    upstream = http_requests.Response()
+    upstream.status_code = 400
+    upstream._content = content
+    error = http_requests.HTTPError(
+        "400 Client Error: Bad Request for url: "
+        f"https://generativelanguage.googleapis.com/v1beta/models?key={key}",
+        response=upstream,
+    )
+
+    with (
+        patch(
+            "agentcc.views.provider_credential.AgentccProviderCredentialViewSet"
+            "._fetch_models_from_provider",
+            side_effect=error,
+        ),
+        patch("agentcc.views.provider_credential.logger") as logger,
+    ):
+        response = client.post(
+            "/agentcc/provider-credentials/fetch_models/",
+            {"provider_name": "gemini"},
+            format="json",
+        )
+    return response, logger
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_a_gemini_invalid_key_answer_is_a_key_rejection(
+    secondary_org_context, secondary_org_client
+):
+    # Google answers an invalid key with 400 and the reason API_KEY_INVALID,
+    # not with 401 or 403.
+    org_b, _ = secondary_org_context
+    key = "synthetic-gemini-key-0006"
+    content = json.dumps(
+        {
+            "error": {
+                "code": 400,
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                        "reason": "API_KEY_INVALID",
+                        "domain": "googleapis.com",
+                    }
+                ],
+            }
+        }
+    ).encode()
+
+    response, logger = _list_gemini_models_answered_400(
+        org_b, secondary_org_client, key, content
+    )
+
+    assert response.status_code == 502, response.json()
+    assert response.json()["code"] == "provider_auth_rejected"
+    assert "API key" in response.json()["message"]
+    assert "not valid" not in response.content.decode()
+    assert key not in response.content.decode()
+    logger.warning.assert_called_once()
+    event, fields = logger.warning.call_args
+    assert event == ("fetch_models_error",)
+    assert fields["status_code"] == 400
+    assert key not in str(logger.mock_calls)
+    assert "not valid" not in str(logger.mock_calls)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(
+            json.dumps(
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "User location is not supported for the API use.",
+                        "status": "FAILED_PRECONDITION",
+                    }
+                }
+            ).encode(),
+            id="no-reason",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "Invalid value for page size.",
+                        "status": "INVALID_ARGUMENT",
+                        "details": [
+                            {
+                                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                "reason": "INVALID_ARGUMENT",
+                            }
+                        ],
+                    }
+                }
+            ).encode(),
+            id="another-reason",
+        ),
+        pytest.param(b"<html>Bad Request</html>", id="not-json"),
+    ],
+)
+def test_another_gemini_400_is_not_a_key_rejection(
+    secondary_org_context, secondary_org_client, content
+):
+    org_b, _ = secondary_org_context
+    key = "synthetic-gemini-key-0007"
+
+    response, logger = _list_gemini_models_answered_400(
+        org_b, secondary_org_client, key, content
+    )
+
+    assert response.status_code == 502, response.json()
+    assert response.json()["code"] != "provider_auth_rejected"
+    assert "base URL" in response.json()["message"]
+    assert key not in response.content.decode()
+    assert key not in str(logger.mock_calls)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize(

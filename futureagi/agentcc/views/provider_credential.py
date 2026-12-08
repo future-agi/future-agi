@@ -68,6 +68,32 @@ _LISTING_URL_ERRORS = frozenset(
     {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
 )
 
+# Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
+# with 401 or 403.
+_GOOGLE_KEY_REJECTED_REASONS = frozenset({"API_KEY_INVALID"})
+
+
+def _google_key_rejected(response):
+    """Whether a Google error body gives the key itself as the reason.
+
+    Only each detail's ``reason`` is read; the body is neither logged nor
+    returned.
+    """
+    try:
+        body = response.json()
+    except (ValueError, RecursionError):
+        # A malformed or deeply nested body is not a key rejection, and this
+        # runs inside the caller's error handler, so it must not raise.
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    reasons = {
+        str(item["reason"])
+        for item in (details if isinstance(details, list) else [])
+        if isinstance(item, dict) and item.get("reason")
+    }
+    return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
+
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
     """Mirror of the gateway's ``config.JoinEndpoint``.
@@ -600,7 +626,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             logger.warning(
                 "fetch_models_error", error_type=type(e).__name__, status_code=status
             )
-            if status in (401, 403):
+            if status in (401, 403) or (
+                status == 400 and _google_key_rejected(e.response)
+            ):
                 return self._gm.custom_error_response(
                     502,
                     "Provider denied model lookup. Check the API key and permissions.",
