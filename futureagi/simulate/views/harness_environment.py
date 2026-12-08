@@ -261,7 +261,11 @@ from simulate.services.harness_verify import (
     start_verify,
 )
 from simulate.services.harness_versioning import read as version_reads
-from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    VersionPicks,
+    max_executions_per_run,
+)
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
 from simulate.views.sandbox_logs import (
@@ -2855,9 +2859,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 **plan,
                 "trials": query["trials"],
                 "calls": len(selected) * query["trials"],
-                "max_executions": int(
-                    getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200)
-                ),
+                "max_executions": max_executions_per_run(),
             }
         )
 

@@ -3104,6 +3104,59 @@ def test_e2b_standard_resources_reach_guest_admission(organization, settings):
 
 
 @pytest.mark.django_db
+def test_launch_sizes_the_sandbox_from_the_rebudgeted_run_limit(organization, settings):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["runtime"]["parallelism"] = 4
+    payload["scenario_count"] = 40
+    payload["runtime"].update(
+        cpu_units=8,
+        memory_mb=8192,
+        disk_gb=10,
+        max_duration_seconds=3600,
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="rebudget-launch-ttl"
+    )
+    job.payload = {
+        **job.payload,
+        "metadata": {**(job.payload.get("metadata") or {}), "simulation_only": True},
+    }
+    job.save(update_fields=["payload", "updated_at"])
+    client = _Daytona()
+    client.runtime_digest = "sha256:good"
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:good"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.HARNESS_PARALLELISM_ENABLED = False
+    settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+    settings.ALK_DAYTONA_DOCKERFILE = ""
+    settings.HARNESS_RESOURCE_PROFILES = []
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    simulator_values = {
+        "ALK_HARNESS": "vertex-gemini",
+        "ALK_HARNESS_MODEL": "gemini-2.5-flash",
+    }
+    with patch(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        return_value=simulator_values,
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert client.params.ttl_seconds == 3600 + 40 * 360 + 120
+    job.refresh_from_db()
+    assert job.payload["runtime"]["max_duration_seconds"] == 14400
+
+
+@pytest.mark.django_db
 def test_unified_provider_import_authoring_receives_one_shot_target_key(
     organization, settings, monkeypatch
 ):

@@ -1552,7 +1552,7 @@ def _reading_call_limit() -> int:
 ALK_HOSTED_READING_MAX_MODEL_CALLS = _reading_call_limit()
 # Most scenarios × trials one simulation Run may submit.
 HARNESS_MAX_EXECUTIONS_PER_RUN = int(
-    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "1000")
+    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "4000")
 )
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
