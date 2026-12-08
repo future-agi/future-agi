@@ -143,19 +143,54 @@ describe("social sign-in refusals on the login page", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("retry without a known provider only clears the banner", async () => {
-    const user = userEvent.setup();
+  it("offers no retry without a known provider", () => {
     renderAt(
       `/auth/jwt/login?denied=true&reason=${reason("Unable to process OAuth callback")}&reason_code=oauth_callback_failed`,
       JwtLoginView,
     );
 
-    await user.click(screen.getByRole("button", { name: "Try again" }));
-
-    expect(mocks.get).not.toHaveBeenCalled();
     expect(
-      screen.queryByText("Unable to process OAuth callback"),
+      screen.getByText("Unable to process OAuth callback"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Try again, or sign in with your email and password."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers no retry after a Google Marketplace sign-up", async () => {
+    const user = userEvent.setup();
+    // An earlier sign-in in this tab must not be retried without the token.
+    sessionStorage.setItem("oauthProvider", "github");
+    mocks.get.mockResolvedValueOnce({
+      data: { result: { url: "#synthetic-provider" } },
+    });
+    const { unmount } = renderAt(
+      "/auth/jwt/register?onboarding_gcp_token=synthetic",
+      JwtRegisterView,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Continue with Google/ }),
+    );
+    await waitFor(() =>
+      expect(sessionStorage.getItem("oauthProvider")).toBeNull(),
+    );
+    unmount();
+    renderAt(
+      "/auth/jwt/login?denied=true&reason_code=authorization_cancelled",
+      JwtLoginView,
+    );
+
+    expect(
+      screen.getByText("Sign-in was cancelled. Please try again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
+    expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -170,6 +205,7 @@ describe("social sign-in refusals on the login page", () => {
   ])(
     "offers a retry for the callback's text %s without a reason code",
     (text, shown) => {
+      sessionStorage.setItem("oauthProvider", "google");
       renderAt(`/auth/jwt/login?denied=true&reason=${reason(text)}`, JwtLoginView);
 
       expect(screen.getByText(shown)).toBeInTheDocument();

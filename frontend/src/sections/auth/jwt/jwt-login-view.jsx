@@ -494,13 +494,15 @@ export default function JwtLoginView() {
     }
   };
 
-  // Retries the provider of the refused attempt, or just clears the banner
-  // when it is not known.
+  // Provider of the refused attempt, when a retry can repeat it. The register
+  // page leaves none for a Marketplace sign-up, whose token a retry cannot
+  // send; the banner then offers no retry.
+  const retryProvider = lastSocialProvider();
+
   const handleRetrySocial = () => {
-    const provider = lastSocialProvider();
     setDenial(null);
     setErrorMsg("");
-    if (provider) handleServiceProvider(provider);
+    handleServiceProvider(retryProvider);
   };
 
   // The banner offers a next step only while it shows the refusal itself.
@@ -579,7 +581,7 @@ export default function JwtLoginView() {
           }
           severity="error"
           action={
-            RETRYABLE_DENIALS.has(shownDenial) ? (
+            RETRYABLE_DENIALS.has(shownDenial) && retryProvider ? (
               <Button
                 color="inherit"
                 size="small"

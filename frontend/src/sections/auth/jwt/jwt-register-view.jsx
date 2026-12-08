@@ -45,6 +45,7 @@ import {
 import {
   CONTACT_US_URL,
   WORK_ACCOUNT_SOCIAL_NOTICE,
+  forgetSocialProvider,
   rememberSocialProvider,
 } from "./social-signup";
 import RecaptchaAlert, { RECAPTCHA_UNAVAILABLE_MESSAGE } from "./recaptcha-alert";
@@ -481,7 +482,13 @@ export default function JwtRegisterView() {
       localStorage.setItem("signupProvider", provider);
 
       if (response.data?.result?.url) {
-        rememberSocialProvider(provider);
+        // A retry from the login page cannot send the Marketplace token, so a
+        // Marketplace sign-up leaves no provider to retry.
+        if (onboarding_gcp_token) {
+          forgetSocialProvider();
+        } else {
+          rememberSocialProvider(provider);
+        }
         window.location.href = response.data.result.url;
       } else {
         setSocialLoading("");

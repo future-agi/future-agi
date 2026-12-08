@@ -100,7 +100,17 @@ export const rememberSocialProvider = (provider) => {
       sessionStorage.setItem(SOCIAL_PROVIDER_KEY, provider);
     }
   } catch {
-    // Storage can be unavailable (private mode); retry then just clears.
+    // Storage can be unavailable (private mode); the page then offers no retry.
+  }
+};
+
+// For a sign-in a retry cannot repeat (a Google Marketplace sign-up carries
+// its onboarding token), so no older provider is offered for it either.
+export const forgetSocialProvider = () => {
+  try {
+    sessionStorage.removeItem(SOCIAL_PROVIDER_KEY);
+  } catch {
+    // Storage can be unavailable (private mode); nothing was remembered.
   }
 };
 
