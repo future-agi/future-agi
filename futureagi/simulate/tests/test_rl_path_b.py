@@ -1124,3 +1124,54 @@ def test_out_of_credits_never_starts_a_run(trainer, chat_agent, started, monkeyp
         payload__metadata__has_key="policy_endpoint"
     ).exists()
     assert not _stored_keys().exists()
+
+
+def test_runs_pinning_accepts_matching_lock_and_digest(trainer, chat_agent, started):
+    from simulate.services.rl_sessions import Playable
+
+    record = Playable.of(chat_agent).release_record
+    env_digest = record["environment"]["digest"]
+    suite_digest = record["suite"]["digest"]
+
+    assert _start(trainer, {"lock_id": str(chat_agent.id)}).status_code == 201
+    assert _start(trainer, HTTP_X_LOCK_ID=str(chat_agent.id)).status_code == 201
+    for digest in (env_digest, suite_digest, f"{env_digest}:{suite_digest}"):
+        assert _start(trainer, {"release_digest": digest}).status_code == 201
+    assert _start(trainer, HTTP_X_RELEASE_DIGEST=env_digest).status_code == 201
+    assert (
+        _start(
+            trainer,
+            {"lock_id": str(chat_agent.id), "release_digest": env_digest},
+            HTTP_X_LOCK_ID=str(chat_agent.id),
+            HTTP_X_RELEASE_DIGEST=env_digest,
+        ).status_code
+        == 201
+    )
+
+
+def test_runs_pinning_refuses_stale_lock_with_409(trainer, chat_agent, started):
+    other_id = str(uuid.uuid4())
+    cases = [
+        ({"lock_id": other_id}, {}),
+        ({}, {"HTTP_X_LOCK_ID": other_id}),
+        ({}, {"HTTP_X_LOCK_ID": "not-a-uuid"}),
+        ({"release_digest": "sha256:" + "0" * 64}, {}),
+        ({}, {"HTTP_X_RELEASE_DIGEST": "sha256:" + "0" * 64}),
+        ({"lock_id": str(chat_agent.id)}, {"HTTP_X_LOCK_ID": other_id}),
+        (
+            {"release_digest": "sha256:" + "1" * 64},
+            {"HTTP_X_RELEASE_DIGEST": "sha256:" + "2" * 64},
+        ),
+    ]
+    for body, headers in cases:
+        response = _start(trainer, body, **headers)
+        assert response.status_code == 409, (body, headers, response.content)
+        assert response.json()["error"] == "lock_mismatch"
+
+    assert not started
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        payload__metadata__has_key="policy_endpoint"
+    ).exists()
+    assert not HostedHarnessSecret.no_workspace_objects.filter(
+        name__startswith="rl-policy:"
+    ).exists()

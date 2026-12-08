@@ -101008,6 +101008,8 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
 export const simulateApiRlV1RunsCreateBodyTrialsMax = 20;
 
+export const simulateApiRlV1RunsCreateBodyReleaseDigestMax = 160;
+
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
   task_specs: zod.array(zod.string().min(1)).optional(),
@@ -101016,6 +101018,11 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlV1RunsCreateBodyTrialsMax)
     .default(simulateApiRlV1RunsCreateBodyTrialsDefault),
+  lock_id: zod.string().uuid().optional(),
+  release_digest: zod
+    .string()
+    .max(simulateApiRlV1RunsCreateBodyReleaseDigestMax)
+    .optional(),
   policy: zod.object({
     base_url: zod.string().min(1),
     api_key: zod.string().min(1),

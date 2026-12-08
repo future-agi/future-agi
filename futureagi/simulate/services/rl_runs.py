@@ -186,6 +186,82 @@ def _forget_policy_key(organization_id: Any, name: str) -> None:
     ).delete()
 
 
+def _header_pin_value(request, header_name: str) -> str | None:
+    """Read an optional pinning header, returning None when omitted or blank."""
+    value = request.headers.get(header_name, "").strip()
+    return value or None
+
+
+def _resolve_pin_value(
+    header_value: str | None, body_value: str | None, field_name: str
+) -> str | None:
+    """Return the single pin value from header or body, or refuse on conflict."""
+    if header_value and body_value and header_value != body_value:
+        raise _refuse(
+            "lock_mismatch",
+            f"Conflicting {field_name} values between header and request body.",
+            409,
+        )
+    return header_value or body_value
+
+
+def _verify_playable_pin(
+    playable: rl_sessions.Playable,
+    *,
+    lock_id: str | None = None,
+    release_digest: str | None = None,
+) -> None:
+    """Verify that ``playable`` matches any caller-supplied lock_id or release_digest."""
+    verify = getattr(rl_sessions, "verify_playable_pin", None)
+    if verify is not None:
+        verify(playable, lock_id=lock_id, release_digest=release_digest)
+        return
+    if lock_id is not None and (
+        playable.lock is None or str(playable.lock.id) != lock_id
+    ):
+        raise _refuse(
+            "lock_mismatch",
+            f"Environment {playable.public_name!r} is not on locked version {lock_id!r}.",
+            409,
+        )
+    if release_digest is not None:
+        record = playable.release_record
+        env_digest = record["environment"]["digest"]
+        suite_digest = record["suite"]["digest"]
+        if release_digest not in (
+            env_digest,
+            suite_digest,
+            f"{env_digest}:{suite_digest}",
+        ):
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {playable.public_name!r} does not match release digest {release_digest!r}.",
+                409,
+            )
+
+
+def _verify_run_pin(request, body: Mapping[str, Any], lock: HarnessLockedVersion) -> None:
+    """Enforce optional lock_id / release_digest pinning from headers or request body."""
+    raw_lock_id = body.get("lock_id")
+    body_lock_id = str(raw_lock_id) if raw_lock_id is not None else None
+    body_digest = str(body.get("release_digest") or "").strip() or None
+    lock_id = _resolve_pin_value(
+        _header_pin_value(request, "X-Lock-Id"), body_lock_id, "lock_id"
+    )
+    release_digest = _resolve_pin_value(
+        _header_pin_value(request, "X-Release-Digest"),
+        body_digest,
+        "release_digest",
+    )
+    if lock_id is None and release_digest is None:
+        return
+    _verify_playable_pin(
+        rl_sessions.Playable.of(lock),
+        lock_id=lock_id,
+        release_digest=release_digest,
+    )
+
+
 def start_run(
     request, body: Mapping[str, Any], *, idempotency_key: str | None
 ) -> tuple[HostedHarnessJob, bool]:
@@ -207,6 +283,7 @@ def start_run(
     lock = _authored_lock(
         request, body.get("env_name") or request.headers.get("X-Deployment")
     )
+    _verify_run_pin(request, body, lock)
     roster = locked_version_splits(lock.id).splits
     for task in task_specs or ():
         rl_sessions.require_train_task(roster, task)
