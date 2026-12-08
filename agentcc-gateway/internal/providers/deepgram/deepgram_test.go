@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -380,6 +381,120 @@ func TestCreateSpeechRejectsUnsupportedFormat(t *testing.T) {
 	}
 	if hits := upstreamHits.Load(); hits != 0 {
 		t.Errorf("upstream hits = %d, want 0", hits)
+	}
+}
+
+func TestCreateSpeechStreamsBeforeUpstreamEndsAndReleasesSemaphoreOnce(t *testing.T) {
+	firstChunk := []byte("first-audio-chunk")
+	secondChunk := []byte("second-audio-chunk")
+	releaseSecondChunk := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseUpstream := func() {
+		releaseOnce.Do(func() { close(releaseSecondChunk) })
+	}
+
+	provider := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", defaultSpeechContentType)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(firstChunk)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-releaseSecondChunk
+		_, _ = w.Write(secondChunk)
+	}, func(cfg *config.ProviderConfig) {
+		cfg.MaxConcurrent = 1
+	})
+	t.Cleanup(releaseUpstream)
+
+	stream, contentType, err := provider.CreateSpeech(context.Background(), &models.SpeechRequest{
+		Model: "deepgram/aura-2",
+		Voice: "thalia-en",
+		Input: "stream me",
+	})
+	if err != nil {
+		t.Fatalf("CreateSpeech() error = %v", err)
+	}
+	if contentType != defaultSpeechContentType {
+		t.Errorf("contentType = %q, want %q", contentType, defaultSpeechContentType)
+	}
+	if occupied := len(provider.semaphore); occupied != 1 {
+		t.Errorf("semaphore occupied while open = %d, want 1", occupied)
+	}
+
+	receivedFirst := make([]byte, len(firstChunk))
+	if _, err := io.ReadFull(stream, receivedFirst); err != nil {
+		t.Fatalf("reading first streamed chunk before upstream finished: %v", err)
+	}
+	if string(receivedFirst) != string(firstChunk) {
+		t.Errorf("first chunk = %q, want %q", string(receivedFirst), string(firstChunk))
+	}
+
+	releaseUpstream()
+
+	receivedRest, err := io.ReadAll(stream)
+	if err != nil {
+		t.Fatalf("reading remaining speech stream: %v", err)
+	}
+	if string(receivedRest) != string(secondChunk) {
+		t.Errorf("second chunk = %q, want %q", string(receivedRest), string(secondChunk))
+	}
+
+	if err := stream.Close(); err != nil {
+		t.Fatalf("first Close() error = %v", err)
+	}
+	if occupied := len(provider.semaphore); occupied != 0 {
+		t.Errorf("semaphore occupied after Close() = %d, want 0", occupied)
+	}
+
+	if err := stream.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+	if occupied := len(provider.semaphore); occupied != 0 {
+		t.Errorf("semaphore occupied after second Close() = %d, want 0", occupied)
+	}
+}
+
+func TestCreateSpeechDefaultsEmptyContentTypeToAudioMPEG(t *testing.T) {
+	provider := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["Content-Type"] = nil
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("mp3-bytes"))
+	})
+
+	stream, contentType, err := provider.CreateSpeech(context.Background(), &models.SpeechRequest{
+		Model: "deepgram/aura-2",
+		Voice: "thalia-en",
+		Input: "hello",
+	})
+	if err != nil {
+		t.Fatalf("CreateSpeech() error = %v", err)
+	}
+	defer stream.Close()
+
+	if contentType != defaultSpeechContentType {
+		t.Errorf("contentType = %q, want %q", contentType, defaultSpeechContentType)
+	}
+}
+
+func TestCreateSpeechReleasesSemaphoreOnError(t *testing.T) {
+	provider := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"err_code":"INTERNAL","err_msg":"upstream failed"}`)
+	}, func(cfg *config.ProviderConfig) {
+		cfg.MaxConcurrent = 1
+	})
+
+	_, _, err := provider.CreateSpeech(context.Background(), &models.SpeechRequest{
+		Model: "deepgram/aura-2",
+		Voice: "thalia-en",
+		Input: "hello",
+	})
+	if err == nil {
+		t.Fatal("CreateSpeech() error = nil, want error")
+	}
+	if occupied := len(provider.semaphore); occupied != 0 {
+		t.Errorf("semaphore occupied after error = %d, want 0", occupied)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -29,9 +30,10 @@ const (
 	transcriptJSON = "json"
 	transcriptText = "text"
 
-	contentTypeJSON        = "application/json"
-	contentTypeText        = "text/plain; charset=utf-8"
-	contentTypeOctetStream = "application/octet-stream"
+	contentTypeJSON          = "application/json"
+	contentTypeText          = "text/plain; charset=utf-8"
+	contentTypeOctetStream   = "application/octet-stream"
+	defaultSpeechContentType = "audio/mpeg"
 
 	errCodeUnsupportedResponseFormat = "unsupported_response_format"
 
@@ -41,7 +43,7 @@ const (
 	idleConnTimeout      = 90 * time.Second
 
 	maxTranscriptBodyBytes = 10 * 1024 * 1024
-	maxSpeechBodyBytes     = 50 * 1024 * 1024
+	maxErrorBodyBytes      = 1024 * 1024
 	maxErrorBodyLength     = 500
 )
 
@@ -238,10 +240,10 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, "", models.ErrGatewayTimeout("deepgram: concurrency limit reached")
 	}
-	defer p.releaseSemaphore()
 
 	payload, err := json.Marshal(speakRequest{Text: req.Input})
 	if err != nil {
+		p.releaseSemaphore()
 		return nil, "", models.ErrInternal(fmt.Sprintf("deepgram: marshaling speech request: %v", err))
 	}
 
@@ -258,6 +260,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	endpoint := p.baseURL + speakPath + "?" + query.Encode()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
+		p.releaseSemaphore()
 		return nil, "", models.ErrInternal(fmt.Sprintf("deepgram: creating speech request: %v", err))
 	}
 	httpReq.Header.Set("Content-Type", contentTypeJSON)
@@ -265,23 +268,41 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
+		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("deepgram: speech request timed out")
 		}
 		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: speech request failed: %v", err))
 	}
-	defer resp.Body.Close()
-
-	audio, err := io.ReadAll(io.LimitReader(resp.Body, maxSpeechBodyBytes))
-	if err != nil {
-		return nil, "", common.ReadError(err, resp.StatusCode, "deepgram: reading speech response")
-	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", parseError(resp.StatusCode, audio)
+		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		_ = resp.Body.Close()
+		p.releaseSemaphore()
+		if readErr != nil {
+			return nil, "", common.ReadError(readErr, resp.StatusCode, "deepgram: reading speech response")
+		}
+		return nil, "", parseError(resp.StatusCode, errBody)
 	}
 
-	return io.NopCloser(bytes.NewReader(audio)), resp.Header.Get("Content-Type"), nil
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = defaultSpeechContentType
+	}
+
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, contentType, nil
+}
+
+type semaphoreReadCloser struct {
+	io.ReadCloser
+	release     func()
+	releaseOnce sync.Once
+}
+
+func (stream *semaphoreReadCloser) Close() error {
+	err := stream.ReadCloser.Close()
+	stream.releaseOnce.Do(stream.release)
+	return err
 }
 
 func bareModel(model string) string {

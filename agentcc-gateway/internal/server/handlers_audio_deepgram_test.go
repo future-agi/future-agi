@@ -1,17 +1,21 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
@@ -166,6 +170,102 @@ func TestDeepgramAudioSpeechReturnsUpstreamAudio(t *testing.T) {
 	}
 	if !bytes.Equal(recorder.Body.Bytes(), expectedAudio) {
 		t.Errorf("body = %q, want %q", recorder.Body.String(), string(expectedAudio))
+	}
+}
+
+func TestDeepgramAudioSpeechStreamFlushesFirstChunkBeforeUpstreamEnds(t *testing.T) {
+	firstChunk := []byte("first-streamed-mp3-chunk")
+	secondChunk := []byte("second-streamed-mp3-chunk")
+	releaseSecondChunk := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseUpstream := func() {
+		releaseOnce.Do(func() { close(releaseSecondChunk) })
+	}
+	t.Cleanup(releaseUpstream)
+
+	srv := newDeepgramAudioTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["Content-Type"] = nil
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(firstChunk)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-releaseSecondChunk
+		_, _ = w.Write(secondChunk)
+	})
+
+	gatewayServer := httptest.NewServer(srv.httpServer.Handler)
+	t.Cleanup(gatewayServer.Close)
+
+	req, err := http.NewRequest(
+		http.MethodPost,
+		gatewayServer.URL+"/v1/audio/speech/stream",
+		strings.NewReader(`{"model":"deepgram/aura-2","voice":"thalia-en","input":"stream test"}`),
+	)
+	if err != nil {
+		t.Fatalf("creating stream request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer sk-deepgram-audio")
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := gatewayServer.Client().Do(req)
+	if err != nil {
+		t.Fatalf("POST /v1/audio/speech/stream error = %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 200: %s", resp.StatusCode, string(body))
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	readNextChunk := func() models.AudioStreamChunk {
+		t.Helper()
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("reading SSE stream: %v", err)
+			}
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: ") {
+				continue
+			}
+			payload := strings.TrimPrefix(line, "data: ")
+			var chunk models.AudioStreamChunk
+			if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+				t.Fatalf("unmarshaling SSE chunk %q: %v", payload, err)
+			}
+			return chunk
+		}
+	}
+
+	chunk1 := readNextChunk()
+	if chunk1.ContentType != "audio/mpeg" {
+		t.Errorf("first SSE chunk content_type = %q, want audio/mpeg", chunk1.ContentType)
+	}
+	decoded1, err := base64.StdEncoding.DecodeString(chunk1.Data)
+	if err != nil {
+		t.Fatalf("decoding first SSE chunk: %v", err)
+	}
+	if !bytes.Equal(decoded1, firstChunk) {
+		t.Errorf("first SSE chunk bytes = %q, want %q", string(decoded1), string(firstChunk))
+	}
+
+	releaseUpstream()
+
+	chunk2 := readNextChunk()
+	decoded2, err := base64.StdEncoding.DecodeString(chunk2.Data)
+	if err != nil {
+		t.Fatalf("decoding second SSE chunk: %v", err)
+	}
+	if !bytes.Equal(decoded2, secondChunk) {
+		t.Errorf("second SSE chunk bytes = %q, want %q", string(decoded2), string(secondChunk))
+	}
+
+	doneChunk := readNextChunk()
+	if !doneChunk.Done {
+		t.Errorf("final SSE chunk done = %v, want true", doneChunk.Done)
 	}
 }
 
