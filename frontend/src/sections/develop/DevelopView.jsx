@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
-import { QUICKSTART_DATASET } from "src/components/empty-state/quickstarts";
+import { quickstartDataset } from "src/components/empty-state/quickstarts";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { Box, Button, Divider, Tooltip, Typography } from "@mui/material";
 import { formatDistanceToNow } from "date-fns";
 import { useCallback, useMemo, useState } from "react";
@@ -125,6 +126,7 @@ const DevelopView = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { role } = useAuthContext();
+  const sdkUrls = useSdkUrls();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -277,7 +279,7 @@ const DevelopView = () => {
           description="Rows of inputs and expected outputs to run prompts, experiments and evals against. Upload a file, import from Hugging Face, generate synthetic data or add rows from code."
           link="https://docs.futureagi.com/docs/dataset"
           linkText="Read the docs"
-          quickstart={QUICKSTART_DATASET}
+          quickstart={quickstartDataset(sdkUrls)}
           onLinkClick={() => handleOnDocsClicked("datasets_main_page")}
           action={
             <Button

@@ -4088,9 +4088,17 @@ export const DeploymentInfoResultApiMode = {
   cloud: "cloud",
 } as const;
 
+export interface SdkUrlsApi {
+  /** @minLength 1 */
+  api_url: string;
+  /** @minLength 1 */
+  traces_url: string;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   host_update_status: boolean;
+  sdk_urls: SdkUrlsApi | null;
 }
 
 export interface DeploymentInfoResponseApi {

@@ -134015,7 +134015,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentInfoResult: {
-      required: ["mode", "host_update_status"],
+      required: ["mode", "host_update_status", "sdk_urls"],
       type: "object",
       properties: {
         mode: {
@@ -134026,6 +134026,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         host_update_status: {
           title: "Host update status",
           type: "boolean",
+        },
+        sdk_urls: {
+          $ref: "#/definitions/SdkUrls",
         },
       },
     },
@@ -175444,6 +175447,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    SdkUrls: {
+      required: ["api_url", "traces_url"],
+      type: "object",
+      properties: {
+        api_url: {
+          title: "Api url",
+          type: "string",
+          minLength: 1,
+        },
+        traces_url: {
+          title: "Traces url",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     DerivedMetricUncertainty: {
       description:
