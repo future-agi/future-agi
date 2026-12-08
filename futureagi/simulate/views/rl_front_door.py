@@ -151,20 +151,20 @@ class TasksView(_OrsView):
 
 
 class ToolsView(_OrsView):
-    """The environment's tools: answered from Platform before a session is READY, or
-    relayed to the sandbox once the session is READY."""
+    """The environment's tools: built locks answer from Platform before READY; ready
+    releases keep pure-relay behaviour until READY, when both relay to the sandbox."""
 
     def get(self, request, env_name=None):
         sid = _sid(request)
         if sid:
             session = rl_sessions.live_session(request, sid)
             _session_environment(request, session, env_name)
+            playable = rl_sessions.Playable.of_session(session)
+            lock_id, release_digest = rl_sessions.pin_from_request(request)
+            rl_sessions.verify_playable_pin(
+                playable, lock_id=lock_id, release_digest=release_digest
+            )
             if session.state == RlSession.State.READY:
-                playable = rl_sessions.Playable.of_session(session)
-                lock_id, release_digest = rl_sessions.pin_from_request(request)
-                rl_sessions.verify_playable_pin(
-                    playable, lock_id=lock_id, release_digest=release_digest
-                )
                 fmt = request.GET.get("format")
                 return rl_sessions.relay(
                     session,
@@ -174,7 +174,17 @@ class ToolsView(_OrsView):
                     accept=request.headers.get("Accept", "*/*"),
                     query=urlencode({"format": fmt}) if fmt else "",
                 )
-        playable = _playable(request, env_name)
+            if playable.built_lock is None:
+                if session.state == RlSession.State.OPEN:
+                    raise HostedHarnessError(
+                        "episode_missing", "call /create first", status_code=400
+                    )
+                return rl_sessions.starting_response()
+        else:
+            playable = _playable(request, env_name)
+            if playable.built_lock is None:
+                # Preserve pure-relay refusal when no session header is sent for a ready release.
+                rl_sessions.live_session(request, "")
         return JsonResponse(
             rl_sessions.tools_listing(playable, request.GET.get("format"))
         )

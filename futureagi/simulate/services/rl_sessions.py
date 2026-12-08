@@ -1061,23 +1061,6 @@ _SPEECH_SCHEMA: dict[str, Any] = {
     },
     "required": ["message"],
 }
-_ARGUMENT_SCHEMA_KEYS = (
-    "type",
-    "description",
-    "enum",
-    "items",
-    "properties",
-    "required",
-    "additionalProperties",
-)
-
-
-def _speech_tool_name(taken: Iterable[str]) -> str:
-    taken_set = set(taken)
-    name = _SPEECH_TOOL
-    while name in taken_set:
-        name += "_"
-    return name
 
 
 def _terminal_tool_name(published: Iterable[str]) -> str:
@@ -1126,34 +1109,8 @@ def _in_format(
     return {"name": name, "description": description, "input_schema": dict(schema)}
 
 
-def _normalize_input_schema(tool: Mapping[str, Any]) -> dict[str, Any]:
-    schema = (
-        tool.get("input_schema")
-        if "input_schema" in tool
-        else (tool.get("parameters") or {})
-    )
-    schema = schema if isinstance(schema, Mapping) else {}
-    properties = schema.get("properties") or {}
-    arguments = list(properties.keys()) if isinstance(properties, Mapping) else []
-    out: dict[str, Any] = {
-        "type": "object",
-        "properties": {
-            name: {
-                k: v
-                for k, v in dict(properties.get(name) or {}).items()
-                if k in _ARGUMENT_SCHEMA_KEYS
-            }
-            for name in arguments
-        },
-    }
-    required = [name for name in (schema.get("required") or ()) if name in arguments]
-    if required:
-        out["required"] = required
-    return out
-
-
 def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
-    """Pre-session tools listing matching ALK ``ors_adapter.tools_response``."""
+    """Pre-session tools listing for built locks matching ALK ``ors_adapter.tools_response``."""
     asked = (fmt or "ors").strip().lower()
     if asked not in _TOOL_FORMATS:
         raise HostedHarnessError(
@@ -1161,32 +1118,15 @@ def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
             f"unknown tool format {asked!r}; supported formats: {', '.join(_TOOL_FORMATS)}",
             status_code=400,
         )
-    if playable.built_lock is not None:
-        data = rl_built.published_tools(playable.built_lock)
-        raw_tools = [dict(t) for t in data["tools"]]
-        speech_name: str | None = data["speech_tool"] or None
-    else:
-        release = playable.environment_release
-        if release is None:
-            raise _refuse(
-                "release_removed",
-                "The environment this session trained on is no longer offered; open a new session.",
-                410,
-            )
-        release_tools = [
-            t
-            for t in (release.tools or [])
-            if isinstance(t, Mapping) and isinstance(t.get("name"), str)
-        ]
-        raw_tools = [
-            {
-                "name": str(t["name"]),
-                "description": str(t.get("description") or ""),
-                "input_schema": _normalize_input_schema(t),
-            }
-            for t in release_tools
-        ]
-        speech_name = _speech_tool_name(t["name"] for t in release_tools)
+    if playable.built_lock is None:
+        raise HostedHarnessError(
+            "tools_not_cached",
+            "Pre-session tools listing is only available for built locks.",
+            status_code=409,
+        )
+    data = rl_built.published_tools(playable.built_lock)
+    raw_tools = [dict(t) for t in data["tools"]]
+    speech_name: str | None = data["speech_tool"] or None
     if speech_name:
         raw_tools.append(
             {

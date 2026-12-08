@@ -670,7 +670,7 @@ def test_session_call_and_ready_tools_enforce_pin_headers(
     assert tasks_ok.status_code == 200
 
 
-def test_tools_listing_formats_and_alk_parity(lock, monkeypatch):
+def test_built_lock_tools_listing_formats_match_contract(lock, monkeypatch):
     built = authored(lock, "tools-parity")
     runtime = _attach_agent_runtime(built.environment, commit="tp-1")
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
@@ -695,84 +695,113 @@ def test_tools_listing_formats_and_alk_parity(lock, monkeypatch):
     expected_terminal_desc = rl_sessions._TERMINAL_DESCRIPTION
     expected_speech_desc = rl_sessions._SPEECH_DESCRIPTION
     expected_speech_schema = rl_sessions._SPEECH_SCHEMA
+    target_playable = rl_sessions.Playable.of(built)
 
-    for target_playable in (
-        rl_sessions.Playable.of(built),
-        rl_sessions.Playable.of_release(
-            SimpleNamespace(
-                id="suite-1",
-                digest="sha256:" + "s" * 64,
-                manifest={},
-                environment=SimpleNamespace(
-                    id="rel-1",
-                    name="retail",
-                    digest="sha256:" + "r" * 64,
-                    tools=[
-                        {
-                            "name": "lookup.order",
-                            "description": "Look up an order.",
-                            "parameters": {
-                                "type": "object",
-                                "properties": {"order_id": {"type": "string"}},
-                                "required": ["order_id"],
-                            },
-                        }
-                    ],
-                    manifest={},
-                ),
-            )
-        ),
-    ):
-        ors_out = rl_sessions.tools_listing(target_playable, "ors")
-        assert ors_out == {
-            "tools": [
-                {
-                    "name": "lookup.order",
-                    "description": "Look up an order.",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {"order_id": {"type": "string"}},
-                        "required": ["order_id"],
-                    },
+    ors_out = rl_sessions.tools_listing(target_playable, "ors")
+    assert ors_out == {
+        "tools": [
+            {
+                "name": "lookup.order",
+                "description": "Look up an order.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"order_id": {"type": "string"}},
+                    "required": ["order_id"],
                 },
-                {
-                    "name": "say",
-                    "description": expected_speech_desc,
-                    "input_schema": expected_speech_schema,
-                },
-            ],
-            "terminal_tool": {
-                "name": "end_conversation",
-                "arg": None,
-                "description": expected_terminal_desc,
             },
-        }
+            {
+                "name": "say",
+                "description": expected_speech_desc,
+                "input_schema": expected_speech_schema,
+            },
+        ],
+        "terminal_tool": {
+            "name": "end_conversation",
+            "arg": None,
+            "description": expected_terminal_desc,
+        },
+    }
 
-        openai_out = rl_sessions.tools_listing(target_playable, "openai")
-        assert openai_out["format"] == "openai"
-        assert [t["function"]["name"] for t in openai_out["tools"]] == [
-            "lookup_order",
-            "say",
-            "end_conversation",
-        ]
-        assert openai_out["terminal_tool"]["name"] == "end_conversation"
+    openai_out = rl_sessions.tools_listing(target_playable, "openai")
+    assert openai_out["format"] == "openai"
+    assert [t["function"]["name"] for t in openai_out["tools"]] == [
+        "lookup_order",
+        "say",
+        "end_conversation",
+    ]
+    assert openai_out["terminal_tool"]["name"] == "end_conversation"
 
-        anthropic_out = rl_sessions.tools_listing(target_playable, "anthropic")
-        assert anthropic_out["format"] == "anthropic"
-        assert [t["name"] for t in anthropic_out["tools"]] == [
-            "lookup_order",
-            "say",
-            "end_conversation",
-        ]
+    anthropic_out = rl_sessions.tools_listing(target_playable, "anthropic")
+    assert anthropic_out["format"] == "anthropic"
+    assert [t["name"] for t in anthropic_out["tools"]] == [
+        "lookup_order",
+        "say",
+        "end_conversation",
+    ]
 
-        mcp_out = rl_sessions.tools_listing(target_playable, "mcp")
-        assert mcp_out["format"] == "mcp"
-        assert [t["name"] for t in mcp_out["tools"]] == [
-            "lookup.order",
-            "say",
-            "end_conversation",
-        ]
-        assert "inputSchema" in mcp_out["tools"][0]
+    mcp_out = rl_sessions.tools_listing(target_playable, "mcp")
+    assert mcp_out["format"] == "mcp"
+    assert [t["name"] for t in mcp_out["tools"]] == [
+        "lookup.order",
+        "say",
+        "end_conversation",
+    ]
+    assert "inputSchema" in mcp_out["tools"][0]
+
+
+def test_ready_release_tools_keeps_pure_relay_behavior_before_ready(
+    trainer, lock, provider
+):
+    from simulate.models import RlSession
+    from simulate.tests.test_rl_front_door import (
+        ENV,
+        STREAM,
+        FakeSandbox,
+        _content,
+        _events,
+    )
+
+    # No session header -> same missing-session error as pure relay.
+    no_sid = trainer.get(f"{BASE}/{ENV}/tools")
+    assert no_sid.status_code == 400
+
+    opened = trainer.post(
+        f"{BASE}/create_session",
+        {},
+        format="json",
+        HTTP_X_DEPLOYMENT=ENV,
+        **STREAM,
+    )
+    assert opened.status_code == 200, _content(opened)
+    sid = dict(_events(_content(opened)))["task_id"]
+
+    # OPEN -> 400 episode_missing (never builds a platform list from release.tools).
+    open_resp = trainer.get(f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid)
+    assert open_resp.status_code == 400
+    assert open_resp.json()["error"] == "episode_missing"
+
+    # STARTING -> 503 starting_response.
+    RlSession.no_workspace_objects.filter(id=sid).update(state=RlSession.State.STARTING)
+    starting_resp = trainer.get(f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid)
+    assert starting_resp.status_code == 503
+    assert starting_resp.get("X-Backend-State") == "starting"
+
+    # READY -> relays to sandbox.
+    import time
+
+    server = FakeSandbox("tok-rel")
+    provider.server = server
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.READY,
+        provider_ref="sbx-rel-1",
+    )
+    rl_sessions._PREVIEWS["sbx-rel-1"] = (
+        SimpleNamespace(url=server.URL),
+        time.monotonic(),
+    )
+    ready_resp = trainer.get(f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid)
+    assert ready_resp.status_code == 200
+    assert f"{ENV}/tools" in server.paths
 
 
 def test_is_retryable_boot_error_and_boot_retry_loop(lock, monkeypatch):
