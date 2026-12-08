@@ -107,22 +107,29 @@ script mints the App's installation token itself and again before it
 expires, so one live run can keep ticking for hours. No pull request code
 runs here: the checkout is dev's.
 
-Culprit prediction (DEVFLOW_TRAIN_CULPRIT_MODE: off, the default, or log;
-"on", evicting the predicted member first, is reserved and reads as off).
-In log mode a rollup that splits on a test red (classify_failure "test")
-gets a predicted red member (rank_suspects): the files of the tests that
-failed their in-job retry, and the frames of their tracebacks, matched
-against each member's changed files. The split goes ahead unchanged. Its
-halves, and their halves, carry the prediction in their manifest
-("culprit"). When bisection isolates a red member, its train:red comment
+Culprit prediction (DEVFLOW_TRAIN_CULPRIT_MODE: off, the default, log or
+on). A rollup that splits on a test red (classify_failure "test") gets a
+predicted red member (rank_suspects): the files of the tests that failed
+their in-job retry, and the frames of their tracebacks, matched against
+each member's changed files. In log mode the split goes ahead unchanged.
+In on mode a prediction whose confidence is in
+DEVFLOW_TRAIN_CULPRIT_ON_CONFIDENCE (default "high") splits the rollup
+into the predicted member alone and the rest instead of halves: the
+member leaves with train:red only if its own rollup is red, and a red
+rest is bisected as before, so a wrong call costs one round and never
+evicts a green member. The halves, and their halves, carry the prediction
+in their manifest ("culprit"); only the first red of a lineage predicts.
+When bisection isolates a member on a test red, its train:red comment
 gets a devflow-train:culprit marker with the prediction and that member,
 and culprit-report counts the markers. It reads nothing more: the tick
-already has the logs and the files.
+already has the logs and the files. culprit-backtest runs the same rule
+over the rollups that split since a date, from their kept logs.
 
     python3 -I .github/scripts/devflow_train.py tick [--mode dark|live] [--loop-minutes N]
     python3 -I .github/scripts/devflow_train.py approve-rollup --pr N
     python3 -I .github/scripts/devflow_train.py parity --candidate SHA --landed SHA
     python3 -I .github/scripts/devflow_train.py culprit-report [--days N]
+    python3 -I .github/scripts/devflow_train.py culprit-backtest --since ISO [--budget N]
 
 State lives only in GitHub (labels, the rollup's merge commits, counters in
 the rollup body, marker comments), so every tick rebuilds it and a crash loses nothing. A live run
@@ -367,10 +374,15 @@ class Config:
         # The bare, blobless clone of dev that the workflow makes for it.
         self.git_dir = os.environ.get("DEVFLOW_TRAIN_GIT_DIR", "")
         # Predict the red member of a rollup that splits on a test red
-        # (culprit_step). "log" only records it; "on" (evict it first) is
-        # reserved, not built. Anything but "log" is off.
+        # (culprit_step). "log" only records it; "on" also tests the
+        # predicted member alone first when its confidence is one of
+        # culprit_on_confidence (comma separated). Anything else is off.
         mode = os.environ.get("DEVFLOW_TRAIN_CULPRIT_MODE", "").strip()
-        self.culprit_mode = "log" if mode == "log" else "off"
+        self.culprit_mode = mode if mode in ("log", "on") else "off"
+        levels = os.environ.get("DEVFLOW_TRAIN_CULPRIT_ON_CONFIDENCE", "").strip() or "high"
+        self.culprit_on_confidence = frozenset(
+            level.strip() for level in levels.split(",")
+        ) & {"high", "medium", "low"}
         self.high_globs = tuple(high_globs or ())
         self.signatures: list = []
         self.codeowners = ""  # CODEOWNERS text on dev
@@ -1344,7 +1356,8 @@ def rank_suspects(tests: list, frames: list, members: list) -> list:
     traceback), "package" (a file in the test's packages, test_scope, that
     is not another test module: a helper, a conftest or the source), "app"
     (a file in its app), or None. `hits` counts the failing tests it
-    matches at that level."""
+    matches at that level, and `per_test` holds its level (4 to 0) for each
+    failing test."""
     frames = set(frames)
     scopes = [(test, *test_scope(test)) for test in tests]
     ranked = []
@@ -1367,6 +1380,7 @@ def rank_suspects(tests: list, frames: list, members: list) -> list:
                 "pr": pr,
                 "level": MATCH_LEVELS[best - 1] if best else None,
                 "hits": levels.count(best) if best else 0,
+                "per_test": levels,
             }
         )
     return sorted(ranked, key=culprit_key, reverse=True)
@@ -1378,8 +1392,10 @@ def predict_culprit(rollup: dict, members: dict, logs: list) -> dict | None:
     every other (rank_suspects). Confidence: "high" when that member alone
     changed a failing test file and no other member matches above the app
     level, "medium" for a traceback or package match (or a shared one),
-    "low" for an app match or when another member's file list was cut at
-    GitHub's 100 (files_complete), "none" when it names nobody."""
+    "low" for an app match, when another member matches some failing test
+    better than it does (two tests, two suspects: rollup 7225 on 7 Dec), or
+    when another member's file list was cut at GitHub's 100
+    (files_complete), "none" when it names nobody."""
     tests, frames = failing_tests(logs)
     if not tests:
         return None
@@ -1395,8 +1411,11 @@ def predict_culprit(rollup: dict, members: dict, logs: list) -> dict | None:
     confidence = CONFIDENCE[top["level"]] if named else "none"
     if confidence == "high" and any(r["level"] not in (None, "app") for r in ranked[1:]):
         confidence = "medium"
+    beaten = any(
+        other["per_test"][i] > level for other in ranked[1:] for i, level in enumerate(top["per_test"])
+    )
     cut = {pr for pr, _ in pairs if not (members.get(pr) or {}).get("files_complete")}
-    if named and cut - {top["pr"]}:
+    if named and (beaten or cut - {top["pr"]}):
         confidence = "low"
     return {
         "origin": rollup["manifest"]["id"],
@@ -1433,36 +1452,62 @@ def named(record: dict) -> str:
     return "nobody" if record["predicted"] is None else f"#{record['predicted']}"
 
 
-def culprit_step(result: dict, failures: dict, red_jobs: dict, reader, live) -> dict:
-    """Log mode, after plan(): rollup number -> what this tick predicts or
-    learns. A rollup that splits on a test red gets a prediction
-    (predict_culprit); a splitting rollup that already carries one passes
-    it on. Its halves carry it (Live.open_rollup). A single member evicted
-    on a test red of its own checks, from a rollup that carries one, gets
-    the outcome marker (Live.evict): an infra or queue red is not the
-    predicted test's. No action
-    changes, and nothing new is read: the failed jobs' logs are the ones
-    the tick just read (GitHub.job_logs keeps them). An error only warns."""
-    out, halves, outcomes = {}, {}, {}
+def culprit_first(halves: list, record: dict, cfg: Config) -> list | None:
+    """On mode: the split that tests the predicted member alone, the rest
+    together, when the prediction's confidence is allowed; else None."""
+    pr = record["predicted"]
+    if cfg.culprit_mode != "on" or pr is None or record["confidence"] not in cfg.culprit_on_confidence:
+        return None
+    members = [m for half in halves for m in half]
+    if pr not in members:
+        return None
+    return [[pr], [m for m in members if m != pr]]
+
+
+def culprit_step(result: dict, failures: dict, red_jobs: dict, reader, live, cfg: Config) -> dict:
+    """After plan(), in log or on mode: rollup number -> what this tick
+    predicts or learns. A rollup that splits on a test red of its own
+    checks gets a prediction (predict_culprit): a queue red may be an entry
+    ahead's. A splitting rollup that already carries one passes it on, so
+    only the first red of a lineage predicts. Its halves carry it
+    (Live.open_rollup). In on mode an allowed prediction changes that first
+    split to the member alone and the rest (culprit_first), applied only
+    once every rollup's step went through; nothing else changes. A single
+    member evicted on a test red of its own checks, from a rollup that
+    carries one, gets the outcome marker (Live.evict): an infra or queue
+    red is not the predicted test's. Nothing new is read: the failed jobs'
+    logs are the ones the tick just read (GitHub.job_logs keeps them). An
+    error only warns, and every split stays as plan() made it."""
+    out, halves, outcomes, rewrites = {}, {}, {}, []
     try:
         for act in result["rollup_actions"]:
             rollup = result["_rollups"][act["rollup"]]
             number, record = rollup["number"], carried_culprit(rollup["manifest"])
-            if act["action"] == "split":
-                if record is None and failures.get(number) == "test" and number in red_jobs:
-                    record = predict_culprit(
-                        rollup, result["_members"], reader.job_logs(red_jobs[number])
-                    )
-                    if record:
-                        print(
-                            f"train culprit: rollup #{number} red on {record['tests']}:"
-                            f" predicts {named(record)} ({record['confidence']}),"
-                            f" ranked {record['ranked']}; log mode: it splits as before",
-                            flush=True,
-                        )
-                if record:
-                    halves[rollup["manifest"]["id"]] = record
-                    out[number] = record
+            if act["action"] == "split" and record is not None:
+                # Passed on as it is; "first" belongs to the split that did it.
+                halves[rollup["manifest"]["id"]] = record
+                out[number] = {k: v for k, v in record.items() if k != "first"}
+            elif (
+                act["action"] == "split"
+                and failures.get(number) == "test"
+                and act.get("signal") == "checks"
+                and number in red_jobs
+            ):
+                record = predict_culprit(rollup, result["_members"], reader.job_logs(red_jobs[number]))
+                if record is None:
+                    continue
+                first = culprit_first(act["halves"], record, cfg)
+                print(
+                    f"train culprit: rollup #{number} red on {record['tests']}:"
+                    f" predicts {named(record)} ({record['confidence']}),"
+                    f" ranked {record['ranked']}; {cfg.culprit_mode} mode: "
+                    + (f"it tests {named(record)} alone first" if first else "it splits as before"),
+                    flush=True,
+                )
+                if first:
+                    record = {**record, "first": True}
+                    rewrites.append((act, first))
+                halves[rollup["manifest"]["id"]] = out[number] = record
             elif (
                 act["action"] == "evict"
                 and record
@@ -1481,7 +1526,9 @@ def culprit_step(result: dict, failures: dict, red_jobs: dict, reader, live) -> 
                 )
     except Exception as err:  # noqa: BLE001 - fail open: a prediction never stops a tick
         print(f"::warning title=train culprit::prediction skipped: {err!r}", flush=True)
-        out, halves, outcomes = {}, {}, {}
+        out, halves, outcomes, rewrites = {}, {}, {}, []
+    for act, first in rewrites:
+        act["halves"] = first
     if live:
         live.culprit_halves, live.culprit_outcomes = halves, outcomes
     return out
@@ -1616,6 +1663,191 @@ def culprit_report(reader, train_login: str, days: float, now: float | None = No
         "rollups_read": len(rollups),
         "members_read": len(comments),
         **culprit_tally(rollups, comments, train_login),
+    }
+
+
+# The train's close comments (execute): a split of a red of the rollup's own
+# checks, and a single member that leaves red.
+SPLIT_CLOSE = "Closed by the batch train: red (checks), split into "
+EVICT_CLOSE = re.compile(r"Closed by the batch train: #(\d+) is red on its own\.")
+
+
+def backtest_verdict(record: dict | None, isolated: set, landed: set) -> str:
+    """right, wrong, named nobody or unresolved, from the train's own
+    record below the split: `isolated` members left alone on a test red,
+    `landed` members whose same head merged later. Wrong needs proof that
+    the predicted member was green: another member isolated red does not
+    clear it (two can be red)."""
+    if record is None:
+        return "unresolved"
+    predicted = record["predicted"]
+    if predicted is None:
+        return "named nobody" if isolated else "unresolved"
+    if predicted in isolated:
+        return "right"
+    return "wrong" if predicted in landed else "unresolved"
+
+
+def culprit_backtest(reader, train_login: str, since: str, required: list, signatures: list,
+                     budget: int = 600) -> dict:
+    """culprit_step's rule over history: each rollup created since `since`
+    that the train split on a red of its own checks, the first split of its
+    lineage. The inputs are rebuilt: the red run's kept job logs (the same
+    failing_tests and classify_failure) and the members' changed files
+    (GraphQL now, the same 100-file cap). The truth is the train's own
+    record (manifest parents, its close comments): a member that left alone
+    ("is red on its own") on a test red below the split was red; a member
+    whose same head landed in a later merged rollup was green. REST reads
+    stop at `budget`."""
+    owner, name = reader.repo.split("/")
+    query = (
+        "query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 100, after: $after) "
+        + PAGE.format(
+            "... on PullRequest { number state merged createdAt body author { __typename login } "
+            "comments(last: 10) { nodes { body author { __typename login } } } }"
+        )
+        + " }"
+    )
+    nodes = reader.pages(
+        query, lambda d: d["search"], q=f'repo:{reader.repo} is:pr label:"{ROLLUP_LABEL}" created:>={since}'
+    )
+    train = bot_login(train_login)
+    rollups, children = {}, {}
+    for node in nodes:
+        if not by_train(node, train):
+            continue
+        try:
+            manifest = parse_manifest(node.get("body") or "")
+        except ValueError:
+            continue
+        closes = [c.get("body") or "" for c in (node.get("comments") or {}).get("nodes") or [] if by_train(c, train)]
+        rollups[manifest["id"]] = {"number": node["number"], "merged": bool(node.get("merged")),
+                                   "manifest": manifest, "closed": "\n".join(closes)}
+        if manifest.get("parent"):
+            children.setdefault(manifest["parent"], []).append(manifest["id"])
+
+    def split(rollup: dict) -> bool:
+        return SPLIT_CLOSE in rollup["closed"] and len(rollup["manifest"]["members"]) > 1
+
+    def below(ident: str) -> list:
+        out = []
+        for child in children.get(ident, []):
+            out += [rollups[child], *below(child)]
+        return out
+
+    start = reader.calls
+
+    class OverBudget(Exception):
+        pass
+
+    def red_logs(rollup: dict) -> list:
+        if reader.calls - start >= budget:
+            raise OverBudget
+        runs = reader.failed_runs({"head_sha": rollup["manifest"]["head_sha"]}, "checks")
+        try:
+            jobs = reader.failed_jobs(runs, required)
+        except RuntimeError:  # the jobs listing answers 502 now and then: once more
+            jobs = reader.failed_jobs(runs, required)
+        return reader.job_logs(jobs)
+
+    def ancestors(rollup: dict) -> list:
+        out, seen = [], set()
+        parent = rollup["manifest"].get("parent")
+        while parent in rollups and parent not in seen:
+            seen.add(parent)
+            out.append(parent)
+            parent = rollups[parent]["manifest"].get("parent")
+        return out
+
+    def backtest_row(ident: str, rollup: dict) -> dict:
+        logs = red_logs(rollup)
+        row = {"class": classify_failure(logs, signatures)}
+        if row["class"] != "test":
+            return {**row, "verdict": "not a test red"}
+        members = [m["pr"] for m in rollup["manifest"]["members"]]
+        fields = " ".join(
+            f"pr{n}: pullRequest(number: {n}) {{ number changedFiles files(first: 100) {{ nodes {{ path }} }} }}"
+            for n in members
+        )
+        files = {}
+        for node in (reader.graphql(REPO_VARS.format("", fields), owner=owner, name=name).get("repository") or {}).values():
+            if node:
+                paths = [f["path"] for f in (node.get("files") or {}).get("nodes") or []]
+                files[node["number"]] = {"files": paths, "files_complete": len(paths) >= (node.get("changedFiles") or 0)}
+        record = predict_culprit(rollup, files, logs)
+        # Green: the same member head landed later in any merged rollup.
+        landed = {
+            m["pr"]
+            for m in rollup["manifest"]["members"]
+            if any(
+                later["merged"]
+                and later["number"] > rollup["number"]
+                and (m["pr"], m["head_sha"]) in {(x["pr"], x["head_sha"]) for x in later["manifest"]["members"]}
+                for later in rollups.values()
+            )
+        }
+        isolated = set()
+        for child in below(ident):
+            left = EVICT_CLOSE.search(child["closed"])
+            if left and classify_failure(red_logs(child), signatures) == "test":
+                isolated.add(int(left.group(1)))
+        return {
+            **row,
+            "tests": record["tests"] if record else [],
+            "predicted": record["predicted"] if record else None,
+            "confidence": record["confidence"] if record else "none",
+            "ranked": record["ranked"] if record else [],
+            "isolated": sorted(isolated),
+            "landed": sorted(landed),
+            "verdict": backtest_verdict(record, isolated, landed),
+            # Weaker than a verdict: members that rode with the prediction's
+            # rest landed green, and the predicted member did not land.
+            "rest_landed": bool(
+                record and record["predicted"] is not None
+                and landed - {record["predicted"]} and record["predicted"] not in landed
+            ),
+        }
+
+    rows, predicted_ids = [], set()
+    for ident, rollup in sorted(rollups.items(), key=lambda kv: kv[1]["number"]):
+        # As the live train: a split below one that predicted carries that
+        # prediction; one below a split on another red predicts itself.
+        if not split(rollup) or set(ancestors(rollup)) & predicted_ids:
+            continue
+        row = {"rollup": rollup["number"], "members": [m["pr"] for m in rollup["manifest"]["members"]]}
+        rows.append(row)
+        try:
+            row.update(backtest_row(ident, rollup))
+        except OverBudget:
+            row["verdict"] = "skipped: REST budget"
+        except WRITE_ERRORS as err:
+            row["verdict"] = f"not read: {err}"[:200]
+        if row.get("class") == "test":
+            predicted_ids.add(ident)
+    counted = [r for r in rows if r.get("verdict") in ("right", "wrong", "named nobody")]
+    by_confidence: dict = {}
+    for row in counted:
+        tier = by_confidence.setdefault(row["confidence"], {"right": 0, "wrong": 0, "named nobody": 0})
+        tier[row["verdict"]] += 1
+    return {
+        "since": since,
+        "rollups_read": len(rollups),
+        # GitHub's search stops at 1,000 results: an earlier --since is cut.
+        "search_capped": len(nodes) >= 1000,
+        "splits": len(rows),
+        "rest_calls": reader.calls - start,
+        "resolved": len(counted),
+        **{v: sum(r.get("verdict") == v for r in rows) for v in ("right", "wrong", "named nobody", "unresolved")},
+        "by_confidence": by_confidence,
+        # A level may turn on with 80% or more of its named calls right and
+        # no wrong call over its resolved sample (n is in by_confidence).
+        "qualifying_levels": sorted(
+            level
+            for level, t in by_confidence.items()
+            if level != "none" and t["right"] + t["wrong"]
+            and t["right"] / (t["right"] + t["wrong"]) >= 0.8 and not t["wrong"]
+        ),
+        "rows": rows,
     }
 
 
@@ -3880,7 +4112,8 @@ def summary(result: dict) -> str:
         if a.get("passed_on_retry"):
             lines.append(f"- Rollup #{a['rollup']}: passed on retry ({a['passed_on_retry']})")
     lines += [
-        f"- Rollup #{n}: culprit (log mode) predicted {named(c)} ({c['confidence']})"
+        f"- Rollup #{n}: culprit predicted {named(c)} ({c['confidence']})"
+        + (", tested alone first" if c.get("first") and "actual" not in c else "")
         + (f", isolated #{c['actual']}: {'right' if c['hit'] else 'wrong'}" if "actual" in c else "")
         for n, c in sorted((result.get("culprit") or {}).items())
     ]
@@ -4063,8 +4296,8 @@ def tick(
                 for pr, unit in found["deferred"].items():
                     head = result["_members"][pr]["head_sha"]
                     live.conflict_deferred[pr] = (head, result["dev_sha"], unit, units)
-    if cfg.culprit_mode == "log":
-        result["culprit"] = culprit_step(result, failures, red_jobs, reader, live)
+    if cfg.culprit_mode != "off":
+        result["culprit"] = culprit_step(result, failures, red_jobs, reader, live, cfg)
     reader.log_cache.clear()  # each tick reads its logs again, as before
     if live:
         execute(result, live, red_runs)
@@ -4218,6 +4451,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     parity.add_argument("--landed", required=True)
     report = sub.add_parser("culprit-report", help="culprit predictions against bisection")
     report.add_argument("--days", type=float, default=7)
+    backtest = sub.add_parser("culprit-backtest", help="the culprit rule over past splits")
+    backtest.add_argument("--since", required=True, help="ISO date or time, UTC")
+    backtest.add_argument("--budget", type=int, default=600, help="REST reads at most (about)")
     return parser.parse_args(argv)
 
 
@@ -4247,6 +4483,20 @@ def run_cmd(args: argparse.Namespace) -> int:
         return 0 if ok else 1
     if args.cmd == "culprit-report":
         report = culprit_report(reader, Config().train_login, args.days)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
+    if args.cmd == "culprit-backtest":
+        left = reader.call("GET", "rate_limit")["resources"]["core"]["remaining"]
+        if left < args.budget + RATE_FLOOR:
+            raise RuntimeError(f"{left} REST calls left: below the budget {args.budget} plus {RATE_FLOOR}")
+        report = culprit_backtest(
+            reader,
+            Config().train_login,
+            args.since,
+            reader.required_checks(),
+            parse_signatures(reader.file_text(SIGNATURES_FILE)),
+            args.budget,
+        )
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
 
