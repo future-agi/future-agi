@@ -29,6 +29,12 @@ import {
   scrubSamlSpan,
   scrubSamlTelemetryEvent,
 } from "./utils/saml-telemetry-urls";
+import {
+  insightsUrlPrivacyIntegration,
+  scrubInsightsBreadcrumb,
+  scrubInsightsEvent,
+  scrubInsightsSpan,
+} from "./utils/insights-telemetry";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog } from "./utils/PostHog";
@@ -112,6 +118,7 @@ Sentry.init({
         ),
     }),
     samlUrlPrivacyIntegration(),
+    insightsUrlPrivacyIntegration(),
   ],
   // 100% tracing in production is expensive and noisy; sample at 10% there and
   // keep full fidelity in lower environments. Override via VITE_SENTRY_TRACES_SAMPLE_RATE.
@@ -123,10 +130,13 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
-  beforeBreadcrumb: scrubSamlBreadcrumb,
+  // Each hook runs the SAML projection first, then the Insights one.
+  beforeBreadcrumb: (breadcrumb, hint) =>
+    scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
   // Standalone SDK span envelopes are sent without beforeSendTransaction.
-  beforeSendSpan: scrubSamlSpan,
-  beforeSendTransaction: scrubSamlTelemetryEvent,
+  beforeSendSpan: (span) => scrubInsightsSpan(scrubSamlSpan(span)),
+  beforeSendTransaction: (event) =>
+    scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
   // be null (e.g. "Cannot read properties of null (reading 'useContext')").
@@ -151,7 +161,7 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return scrubSamlTelemetryEvent(event);
+    return scrubInsightsEvent(scrubSamlTelemetryEvent(event));
   },
 });
 

@@ -155,7 +155,8 @@ describe("Replay after the committed frame", () => {
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
-      beforeAddRecordingEvent: scrubSamlRecordingEvent,
+      block: ["[data-sentry-block]"],
+      beforeAddRecordingEvent: expect.any(Function),
     });
     const options = vi.mocked(replayIntegration).mock.calls[0][0]!;
     // The hook is typed for Sentry custom (type 5) frames; the rrweb Meta
