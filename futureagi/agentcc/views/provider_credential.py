@@ -641,6 +641,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             logger.warning(
                 "fetch_models_error", error_type=type(e).__name__, status_code=status
             )
+            # Deepgram answers a key that is not valid with 401 (a 403 on its
+            # projects check is a valid usage-only key and lists models). That
+            # key gets an empty list with the listing's error, not a 502.
+            if api_format == _DEEPGRAM_API_FORMAT and status == HTTPStatus.UNAUTHORIZED:
+                return self._gm.success_response(
+                    {"models": [], "error": "Failed to fetch models from provider"}
+                )
             if status in (401, 403) or (
                 status == 400 and _google_key_rejected(response)
             ):

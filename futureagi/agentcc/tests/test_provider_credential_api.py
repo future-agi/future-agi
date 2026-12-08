@@ -3184,16 +3184,22 @@ def test_model_lookup_timeout_is_actionable(secondary_org_client, error_type):
                 raise http_requests.ConnectionError(exc) from exc
         raise error_type("private request details")
 
+    # A key of the caller's own is listed only at the base URL it names, so
+    # the lookup goes through the SSRF-safe session.
+    session = MagicMock()
+    session.get.side_effect = timeout
+
     with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
         patch(
-            "agentcc.views.provider_credential.http_requests.get",
-            side_effect=timeout,
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
         ),
         patch("agentcc.views.provider_credential.logger") as logger,
     ):
         response = secondary_org_client.post(
             "/agentcc/provider-credentials/fetch_models/",
-            {"api_key": "synthetic-key"},
+            {"api_key": "synthetic-key", "base_url": "https://provider.example"},
             format="json",
         )
 
