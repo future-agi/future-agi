@@ -2,6 +2,7 @@ package guardrails
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -134,7 +135,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 				storeGuardrailResults(rc, result)
 			}
 			if result.Unavailable {
-				return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+				return pipeline.ResultError(resultFailureReply(result, p.buildBlockMessage(result)))
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked(
 				"content_blocked",
@@ -237,8 +238,8 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		if stage == StagePost && rc.Response != nil {
 			rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
 		}
-		if outcomes[blockIdx].Err != nil {
-			return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+		if err := outcomes[blockIdx].Err; err != nil {
+			return pipeline.ResultError(failureReply(err, p.buildBlockMessage(result)))
 		}
 		return pipeline.ResultError(models.ErrGuardrailBlocked(
 			"content_blocked",
@@ -312,6 +313,10 @@ func (p *GuardrailPlugin) runOrgChecksSequential(ctx context.Context, checks []o
 	return outcomes, -1
 }
 
+// errShortCircuited is the cancellation cause for checks still running when
+// another check in the same parallel run blocks the request.
+var errShortCircuited = errors.New("another guardrail check blocked the request")
+
 // runOrgChecksParallel runs remediators first in deterministic order, then
 // read-only checks concurrently against independent snapshots of the remediated
 // content. As soon as one blocks, pending checks are cancelled, but already
@@ -321,8 +326,8 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 		return p.runOrgChecksSequential(ctx, checks, input, timeout, failOpen)
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	type outcome struct {
 		idx int
@@ -361,7 +366,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 		if orgCheckBlocks(checks[o.idx], o.cr) {
 			// Remaining checks are cancelled; anything they report now would
 			// be an artefact of the cancellation, so drop it.
-			cancel()
+			cancel(errShortCircuited)
 			return outcomes, o.idx
 		}
 	}
@@ -544,11 +549,18 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	// A context-aware check can return a cancellation result at the same
 	// instant the deadline fires. Apply the same org policy in either case.
 	if checkCtx.Err() != nil {
-		slog.Warn("dynamic guardrail timed out",
-			"guardrail", g.Name(),
-			"timeout", timeout,
-			"fail_open", failOpen,
-		)
+		if errors.Is(context.Cause(checkCtx), errShortCircuited) {
+			// Another check already decided the request; this one did not time out.
+			slog.Info("dynamic guardrail cancelled after short-circuit",
+				"guardrail", g.Name(),
+			)
+		} else {
+			slog.Warn("dynamic guardrail timed out",
+				"guardrail", g.Name(),
+				"timeout", timeout,
+				"fail_open", failOpen,
+			)
+		}
 		return &CheckResult{
 			FailureAdmitted: failOpen,
 			Pass:            false,
@@ -570,7 +582,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 			FailureAdmitted: failOpen,
 			Pass:            false,
 			Score:           1.0,
-			Message:         fmt.Sprintf("guardrail_unavailable: %q", g.Name()),
+			Message:         failureMessage(g.Name(), res.err),
 			Err:             res.err,
 		}
 	}
@@ -661,7 +673,7 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		// Store structured results even for blocks, so logs capture which guardrails fired.
 		storeGuardrailResults(rc, result)
 		if result.Unavailable {
-			return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+			return pipeline.ResultError(resultFailureReply(result, p.buildBlockMessage(result)))
 		}
 		return pipeline.ResultError(models.ErrGuardrailBlocked(
 			"content_blocked",

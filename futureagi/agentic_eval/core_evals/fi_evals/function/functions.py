@@ -3041,6 +3041,11 @@ def calculate_accuracy(output, expected, **kwargs):
     return {"result": accuracy, "reason": f"Accuracy: {accuracy:.4f} ({correct}/{len(labels)} correct)"}
 
 
+def _resolve_positive_label(labels, positive_label):
+    """Default to the lexicographically last normalized expected label."""
+    return str(positive_label).lower() if positive_label is not None else max(labels)
+
+
 def calculate_precision_score(output, expected, positive_label=None, **kwargs):
     """
     Compute precision for binary/multiclass classification.
@@ -3049,7 +3054,7 @@ def calculate_precision_score(output, expected, positive_label=None, **kwargs):
     Args:
         output: Predicted label(s).
         expected: Expected label(s).
-        positive_label: The label considered as positive (default: auto-detect).
+        positive_label: The positive class (default: last sorted expected label).
 
     Returns:
         dict: {"result": float (0-1), "reason": str}
@@ -3075,11 +3080,7 @@ def calculate_precision_score(output, expected, positive_label=None, **kwargs):
     if len(preds) != len(labels) or not labels:
         return {"result": 0.0, "reason": f"Invalid input: {len(preds)} preds vs {len(labels)} labels"}
 
-    if positive_label is not None:
-        pos = str(positive_label).lower()
-    else:
-        unique = set(labels)
-        pos = sorted(unique)[0] if unique else ""
+    pos = _resolve_positive_label(labels, positive_label)
 
     tp = sum(1 for p, l in zip(preds, labels) if p == pos and l == pos)
     fp = sum(1 for p, l in zip(preds, labels) if p == pos and l != pos)
@@ -3682,7 +3683,7 @@ def calculate_balanced_accuracy(output, expected, **kwargs):
 
 
 def calculate_f_beta_score(output, expected, beta=1.0, positive_label=None, **kwargs):
-    """Compute F-beta score with configurable beta."""
+    """Compute F-beta for the given positive label or the last sorted expected label."""
     def _parse(val):
         if isinstance(val, list):
             return [str(v).lower() for v in val]
@@ -3700,7 +3701,7 @@ def calculate_f_beta_score(output, expected, beta=1.0, positive_label=None, **kw
     if len(preds) != len(labels) or not labels:
         return {"result": 0.0, "reason": "Invalid input"}
     beta = float(beta)
-    pos = str(positive_label).lower() if positive_label else sorted(set(labels))[0]
+    pos = _resolve_positive_label(labels, positive_label)
     tp = sum(1 for p, l in zip(preds, labels) if p == pos and l == pos)
     fp = sum(1 for p, l in zip(preds, labels) if p == pos and l != pos)
     fn = sum(1 for p, l in zip(preds, labels) if p != pos and l == pos)

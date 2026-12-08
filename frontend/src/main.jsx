@@ -10,6 +10,8 @@ import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
+// Every Quill editor in the app uses the snow theme, so its CSS loads globally.
+import "quill/dist/quill.snow.css";
 
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
