@@ -193,8 +193,10 @@ export const FILES_READ_COPY = Object.freeze({
   file: "File",
   loads: "Loads",
   lead: (version) => `Files of ${versionName(version)} read by agents, by published file name.`,
-  unmanaged: (count) => `${plural(count, "read")} of files outside the published version`,
-  dropped: (count) => `${plural(count, "read")} not listed (more than 64 files in one load)`,
+  // A file outside the published version has no name here, only a count.
+  unmanaged: (count) => `${plural(count, "read")} of unmanaged files (outside the published version)`,
+  // Apps list a bounded number of files per report and count the rest.
+  dropped: (count) => `${plural(count, "read")} counted but not listed by the app`,
   unmatched: (count) => `${plural(count, "read")} didn't match the published files`,
   malformed: (count) => `${plural(count, "load")} reported files in a form that couldn't be read`,
   more: "Showing the files read in the most traces.",

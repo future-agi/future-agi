@@ -5,6 +5,7 @@ import {
   SKILL_COLUMN_IDS,
   buildSkillGroupItems,
   chipFilterItems,
+  filterPanelDateFilter,
   filtersSignature,
   hasGroupedSkillItems,
   hasSkillFilter,
@@ -13,6 +14,7 @@ import {
   isSkillFilterItem,
   nextSkillGroup,
   normalizeSkillItem,
+  observeRange,
   parseLinkSort,
   parseSkillPhrase,
   parseSkillSource,
@@ -20,6 +22,7 @@ import {
   serializeFiltersWithSkills,
   skillGroupChipText,
   skillGroups,
+  skillPickerBounds,
   sourceMetricPhrase,
   validateSkillGroups,
 } from "../skillFilters";
@@ -454,5 +457,62 @@ describe("copy", () => {
   it("never says Used, using, in use, Error rate or In scope", () => {
     expect(strings.length).toBeGreaterThan(40);
     strings.forEach((text) => expect(forbiddenRuntimeWords(text)).toEqual([]));
+  });
+});
+
+describe("time bounds for the Skills pickers", () => {
+  const NOW = Date.parse("2026-11-17T12:00:30.000Z");
+  const range = (from, to) => ({ from, to });
+
+  it("reads an Observe date filter as ISO bounds", () => {
+    expect(observeRange({ dateFilter: ["2021-03-02T09:15:00.000Z", "2021-03-03T12:34:56.789Z"] })).toEqual(
+      range("2021-03-02T09:15:00.000Z", "2021-03-03T12:34:56.789Z"),
+    );
+    expect(observeRange({ dateFilter: ["2021-03-02T09:15:00.000Z"] })).toBeNull();
+    expect(observeRange({ dateFilter: ["not a date", "2021-03-03T12:34:56.789Z"] })).toBeNull();
+    expect(observeRange(undefined)).toBeNull();
+  });
+
+  it("follows the list the filter panel edits", () => {
+    const filters = { primaryTrace: "pt", primarySpans: "ps", compareTrace: "ct", compareSpans: "cs" };
+    expect(filterPanelDateFilter({ ...filters, tab: "trace", target: "primary" })).toBe("pt");
+    expect(filterPanelDateFilter({ ...filters, tab: "spans", target: "primary" })).toBe("ps");
+    expect(filterPanelDateFilter({ ...filters, tab: "trace", target: "compare" })).toBe("ct");
+    expect(filterPanelDateFilter({ ...filters, tab: "spans", target: "compare" })).toBe("cs");
+  });
+
+  it("keeps a past range exactly", () => {
+    expect(skillPickerBounds(range("2021-03-02T09:15:00.000Z", "2021-03-03T12:34:56.789Z"), NOW)).toEqual({
+      ...range("2021-03-02T09:15:00.000Z", "2021-03-03T12:34:56.789Z"),
+      clipped: false,
+    });
+  });
+
+  it("ends a range that runs into the future a minute before now, on a whole minute", () => {
+    expect(skillPickerBounds(range("2026-11-17T00:00:00.000Z", "2026-11-18T00:00:00.000Z"), NOW)).toEqual({
+      ...range("2026-11-17T00:00:00.000Z", "2026-11-17T11:59:00.000Z"),
+      clipped: false,
+    });
+  });
+
+  it("keeps the last 30 days of a longer range and says so", () => {
+    expect(skillPickerBounds(range("2026-05-17T00:00:00.000Z", "2026-11-18T00:00:00.000Z"), NOW)).toEqual({
+      ...range("2026-10-18T11:59:00.000Z", "2026-11-17T11:59:00.000Z"),
+      clipped: true,
+    });
+  });
+
+  it("trims a Past 30 days range to 30 days without calling it clipped", () => {
+    // Hour-floored start 30 days back, ending at the next midnight.
+    expect(skillPickerBounds(range("2026-10-18T11:00:00.000Z", "2026-11-18T00:00:00.000Z"), NOW)).toEqual({
+      ...range("2026-10-18T11:59:00.000Z", "2026-11-17T11:59:00.000Z"),
+      clipped: false,
+    });
+  });
+
+  it("reads nothing for a range that has not started, or an unreadable one", () => {
+    expect(skillPickerBounds(range("2026-11-18T00:00:00.000Z", "2026-11-19T00:00:00.000Z"), NOW)).toBeNull();
+    expect(skillPickerBounds(range("x", "2026-11-19T00:00:00.000Z"), NOW)).toBeNull();
+    expect(skillPickerBounds(null, NOW)).toBeNull();
   });
 });

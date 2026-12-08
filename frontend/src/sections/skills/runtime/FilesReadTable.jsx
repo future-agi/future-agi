@@ -1,16 +1,22 @@
 import PropTypes from 'prop-types';
 import { Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import ContentSkeleton from 'src/components/content-skeleton';
-import { useSkillRuntime } from 'src/api/skills/runtime';
+import { runtimeErrorKind, useSkillRuntime } from 'src/api/skills/runtime';
 import { stackedTableSx } from 'src/sections/skills/components/responsiveTable';
 import { MetricCell } from './LoadedByTable';
-import { FILES_READ, FILES_READ_COPY, METRIC, formatCount } from './runtimeCopy';
+import { RuntimeQueryState } from './RuntimeParts';
+import { DIAGNOSIS, FILES_READ, FILES_READ_COPY, METRIC, formatCount } from './runtimeCopy';
 
-// Per-file load evidence for one published version (group_by=file). Each
-// row is a published file the server resolved by its ordinal;
-// paths come from the stored version only. Reads the server could not match
-// are shown as counts, never as names. Rows overlap: one load can read many
-// files, so nothing is summed across rows.
+// Per-file load evidence for one published version (group_by=file). Each row
+// is a published file the server resolved by its ordinal in the stored
+// version, so paths come from the stored version only. Reads the server could
+// not name (unmanaged, unlisted, unmatched or malformed) are shown as counts,
+// never as names. Rows overlap: one load can read many files, so nothing is
+// summed across rows.
+//
+// This read is independent of the all-version Runtime read: it has its own
+// loading and error states, so a failed or oversized read of every version
+// still shows the files of the version in view.
 
 const COLUMNS = Object.freeze(['traces', 'failed', 'last']);
 
@@ -25,6 +31,8 @@ export function filesReadNotes(summary) {
   ].filter(Boolean);
 }
 
+const Heading = () => <Typography variant="m3" component="h3">{FILES_READ}</Typography>;
+
 export default function FilesReadTable({ skillId, versionId, version, window: windowValue, projectIds = [] }) {
   const query = useSkillRuntime(skillId, {
     window: windowValue,
@@ -38,7 +46,20 @@ export default function FilesReadTable({ skillId, versionId, version, window: wi
     return <ContentSkeleton variant="rows" rows={2} label={FILES_READ_COPY.loading} />;
   }
   if (query.isError) {
-    return <Typography variant="s3" color="text.secondary" data-line="files-read-error">{FILES_READ_COPY.error}</Typography>;
+    // Named under its own heading, with Retry, so it is clear which read failed.
+    return (
+      <Stack spacing={1} data-section="files-read">
+        <Heading />
+        <RuntimeQueryState
+          compact
+          query={query}
+          errorKind={runtimeErrorKind(query.error)}
+          errorTitle={FILES_READ_COPY.error}
+          deniedText={DIAGNOSIS.noReadableProjects('skill')}
+          loadingLabel={FILES_READ_COPY.loading}
+        />
+      </Stack>
+    );
   }
   const data = query.data;
   const rows = (data?.rows || []).filter((row) => row.file && typeof row.file.path === 'string');
@@ -47,7 +68,7 @@ export default function FilesReadTable({ skillId, versionId, version, window: wi
   if (!rows.length && !notes.length) return null;
   return (
     <Stack spacing={1} data-section="files-read">
-      <Typography variant="m3" component="h3">{FILES_READ}</Typography>
+      <Heading />
       <Typography variant="s3" color="text.secondary">{FILES_READ_COPY.lead(version)}</Typography>
       {rows.length > 0 && (
         <Table size="small" aria-label={FILES_READ} sx={stackedTableSx}>
@@ -64,9 +85,9 @@ export default function FilesReadTable({ skillId, versionId, version, window: wi
             {rows.map((row) => (
               <TableRow key={`${row.versionId}:${row.file.ordinal}`} data-row="file">
                 <TableCell>
-                  <Typography variant="s1" component="span" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>{row.file.path}</Typography>
+                  <Typography variant="s1" component="code" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>{row.file.path}</Typography>
                 </TableCell>
-                <TableCell align="right">{formatCount(row.loads)}</TableCell>
+                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatCount(row.loads)}</TableCell>
                 {COLUMNS.map((column) => (
                   <TableCell key={column} align={column === 'last' ? 'left' : 'right'}>
                     <MetricCell row={row} column={column} what={row.file.path} />

@@ -168,7 +168,20 @@ describe('RuntimeTab', () => {
     const table = screen.getByRole('table', { name: 'Files read' });
     expect(within(table).getByText('references/api.md')).toBeInTheDocument();
     expect(before(screen.getByRole('table', { name: 'Loaded by' }), table)).toBe(true);
-    expect(screen.getByText('2 reads of files outside the published version')).toBeInTheDocument();
+    // The viewed version names the section, not the production one.
+    expect(screen.getByText('Files of v4 read by agents, by published file name.')).toBeInTheDocument();
+    expect(screen.getByText('2 reads of unmanaged files (outside the published version)')).toBeInTheDocument();
+  });
+
+  it('keeps Loaded by when only the files read fails, and offers a retry for it', () => {
+    hooks.runtime.mockImplementation((_id, options) => (options.groupBy === 'file' ? failure('runtime_read_unavailable') : success(RUNTIME)));
+    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
+    expect(screen.getByRole('table', { name: 'Loaded by' })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Files read' })).not.toBeInTheDocument();
+    const section = within(document.querySelector('[data-section="files-read"]'));
+    expect(section.getByRole('heading', { name: 'Files read' })).toBeInTheDocument();
+    expect(section.getByRole('alert')).toHaveTextContent("Couldn't load the files read.");
+    expect(section.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
   it('shows files for the selected version when the all-version read is too large', () => {
@@ -193,7 +206,7 @@ describe('RuntimeTab', () => {
       ? { rows: [], summary: { filesRead: { unmanagedReads: 5 } } }
       : empty));
     renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
-    expect(screen.getByText('5 reads of files outside the published version')).toBeInTheDocument();
+    expect(screen.getByText('5 reads of unmanaged files (outside the published version)')).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Loaded by' })).not.toBeInTheDocument();
   });
 

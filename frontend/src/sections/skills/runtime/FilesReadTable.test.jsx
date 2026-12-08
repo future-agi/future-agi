@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import FilesReadTable, { filesReadNotes } from './FilesReadTable';
 import { forbiddenRuntimeWords } from './runtimeCopy';
 import { SKILL, V4, failure, pending, renderRuntime, success } from './__tests__/fixtures';
@@ -56,8 +56,8 @@ describe('FilesReadTable', () => {
 
   it('shows reads it could not name as counts only', () => {
     show();
-    expect(screen.getByText('3 reads of files outside the published version')).toBeInTheDocument();
-    expect(screen.getByText('1 read not listed (more than 64 files in one load)')).toBeInTheDocument();
+    expect(screen.getByText('3 reads of unmanaged files (outside the published version)')).toBeInTheDocument();
+    expect(screen.getByText('1 read counted but not listed by the app')).toBeInTheDocument();
     expect(screen.getByText("2 reads didn't match the published files")).toBeInTheDocument();
     expect(screen.getByText("1 load reported files in a form that couldn't be read")).toBeInTheDocument();
   });
@@ -92,9 +92,26 @@ describe('FilesReadTable', () => {
     show();
     expect(screen.getByRole('progressbar', { name: 'Loading files read' })).toBeInTheDocument();
     cleanup();
-    hooks.runtime.mockReturnValue(failure('runtime_read_too_large'));
+    const refetch = vi.fn(() => Promise.resolve());
+    hooks.runtime.mockReturnValue({ ...failure('runtime_read_too_large'), refetch });
     show();
-    expect(screen.getByText("Couldn't load the files read.")).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Files read' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the files read.");
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when the projects cannot be opened, without a retry', () => {
+    hooks.runtime.mockReturnValue(failure('project_not_readable', 403));
+    show();
+    expect(screen.getByRole('status')).toHaveTextContent("You can't open the projects where this skill is loaded. Ask a workspace admin for access.");
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('suggests a shorter window when the read runs too long', () => {
+    hooks.runtime.mockReturnValue(failure('runtime_read_budget_exceeded'));
+    show();
+    expect(screen.getByRole('alert')).toHaveTextContent('This took too long. Try a shorter window.');
   });
 
   it('renders no retired runtime word', () => {
@@ -106,7 +123,7 @@ describe('FilesReadTable', () => {
 describe('filesReadNotes', () => {
   it('lists only non-zero counts', () => {
     expect(filesReadNotes({ filesRead: { unmanagedReads: 0, droppedReads: 2, unmatchedEntries: 0, malformedLoads: 0 } })).toEqual([
-      '2 reads not listed (more than 64 files in one load)',
+      '2 reads counted but not listed by the app',
     ]);
     expect(filesReadNotes(undefined)).toEqual([]);
   });

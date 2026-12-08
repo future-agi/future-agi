@@ -84,6 +84,7 @@ import {
   SKILL_COL_TYPE,
   isSkillFileValue,
   isUuid,
+  skillPickerBounds,
 } from "./skillFilters";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { useRuntimeFilterValues } from "src/api/skills/runtime";
@@ -406,6 +407,12 @@ export const skillValueOptions = (data, field) => {
  * Renders nothing; reads endpoint 5 for one Skills field while its picker is
  * open, and reports picker options to `onChange`. Mounted only for `SKILL`
  * fields, so no other picker depends on the Skills API.
+ *
+ * `skillPickerWindow` is the `{from, to}` range of the list being filtered.
+ * With it, values come from that range (as much of it as the read allows,
+ * see skillPickerBounds), so a past range lists what was loaded then; the
+ * bounds are fixed when the picker opens. Without it (panels outside
+ * Observe), the read keeps its default window.
  */
 function SkillValueOptionsProbe({
   projectId,
@@ -417,22 +424,41 @@ function SkillValueOptionsProbe({
 }) {
   // Files read are listed for one skill only; without one, list nothing.
   const fileField = field === "skill.file";
+  const rangeFrom = skillPickerWindow?.from;
+  const rangeTo = skillPickerWindow?.to;
+  const bounds = useMemo(
+    () =>
+      rangeFrom && rangeTo
+        ? skillPickerBounds({ from: rangeFrom, to: rangeTo })
+        : undefined,
+    [rangeFrom, rangeTo],
+  );
   const query = useRuntimeFilterValues({
     projectId,
     field,
     q: search || undefined,
-    ...(fileField ? { skillId: skillId || undefined, ...skillPickerWindow } : {}),
-    enabled: !fileField || Boolean(skillId),
+    ...(bounds ? { from: bounds.from, to: bounds.to } : {}),
+    ...(fileField ? { skillId: skillId || undefined } : {}),
+    // null bounds: nothing in the range has happened yet.
+    enabled: bounds !== null && (!fileField || Boolean(skillId)),
   });
   const failed = query.isError;
   const pending = query.isPending && query.fetchStatus !== "idle";
+  const clipped = Boolean(bounds?.clipped);
   const options = useMemo(
     () => (query.data ? skillValueOptions(query.data, field) : []),
     [query.data, field],
   );
+  // The picker's Retry re-reads this query, through a stable callback so the
+  // report below does not change on every render.
+  const refetchRef = useRef(query.refetch);
   useEffect(() => {
-    onChange({ options, loading: pending, error: failed });
-  }, [options, pending, failed, onChange]);
+    refetchRef.current = query.refetch;
+  });
+  const retry = useCallback(() => refetchRef.current?.(), []);
+  useEffect(() => {
+    onChange({ options, loading: pending, error: failed, clipped, retry });
+  }, [options, pending, failed, clipped, retry, onChange]);
   useEffect(() => () => onChange(null), [onChange]);
   return null;
 }
@@ -3515,7 +3541,10 @@ function ValuePicker({
             ? "error"
             : dashboardReadState;
   const readMessage = getFilterValueReadMessage(readState);
-  const refetchOptions = retryDashboardOptions || refetchDashboardOptions;
+  // Skills fields read the runtime values, not the dashboard catalog.
+  const refetchOptions = isSkillField
+    ? skillValues?.retry
+    : retryDashboardOptions || refetchDashboardOptions;
 
   const filtered = useMemo(() => {
     if (customSearchValueTooLong) return [];
@@ -3814,6 +3843,16 @@ function ValuePicker({
               ? "Select a single value"
               : "Select one or more values (multi-select)"}
           </Typography>
+          {isSkillField && skillValues?.clipped && (
+            <Typography
+              variant="s3"
+              color="text.secondary"
+              data-filter-value-range-note
+              sx={{ display: "block", mt: 0.5, px: 0.25 }}
+            >
+              {OBSERVE_SKILL_COPY.pickerRangeClipped}
+            </Typography>
+          )}
         </Box>
         <Divider />
         <Box
@@ -4131,6 +4170,8 @@ function FilterRow({
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
+  const isSkillRow =
+    (selectedProp?.apiColType ?? filter.apiColType) === SKILL_COL_TYPE;
   const normalizedType = normalizeFieldType(filter.fieldType);
   const isNumber = normalizedType === "number";
   const isDate = normalizedType === "date";
@@ -4600,9 +4641,10 @@ function FilterRow({
           (SINGLE_VALUE_OPS.has(safeOperator) && !isArray) ||
           Boolean(selectedProp?.singleValue)
         }
-        {...(filter.field === "skill.file"
-          ? { skillId: skillScopeId, skillPickerWindow }
-          : {})}
+        // Every Skills picker reads values for the list's range; File read
+        // also needs the one skill the panel selects.
+        {...(isSkillRow ? { skillPickerWindow } : {})}
+        {...(filter.field === "skill.file" ? { skillId: skillScopeId } : {})}
         onChange={(newVal, newValueTypes = []) =>
           updateRow(
             { value: newVal, valueTypes: newValueTypes },
