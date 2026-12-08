@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
+import { useConnectAvailability } from "src/api/agents/agentConnect";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
@@ -11,14 +12,16 @@ import ConnectSection from "src/sections/simulate/environments/buildDrawer/Conne
 import BrandLogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
 import GitHubConnectFlow from "./GitHubConnectFlow";
 import PlatformConnectFlow from "./PlatformConnectFlow";
-import SoonFrameworks from "./SoonFrameworks";
+import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
 import UploadDropZone from "./UploadDropZone";
 import {
   AGENT_CONNECT_ITEMS,
+  COMING_SOON_FRAMEWORKS,
   GITHUB_SOURCE,
+  LIVE_FRAMEWORKS,
+  LIVE_FRAMEWORK_IDS,
   PLATFORM_SOURCES,
-  SOON_FRAMEWORKS,
   UPLOAD_SOURCE,
   connectItemOf,
 } from "./connectSources";
@@ -64,6 +67,38 @@ export default function ConnectAgentPage() {
     setParams(withPrefill());
   };
 
+  const {
+    data: availability,
+    isPending: availabilityPending,
+    isError: availabilityError,
+  } = useConnectAvailability();
+  const readingAvailable =
+    !availabilityPending &&
+    !availabilityError &&
+    availability?.readingEnabled === true;
+  const readingNote = availabilityPending
+    ? "Checking whether agent reading is available for code connections…"
+    : availabilityError
+      ? "Code connections are unavailable because agent reading could not be verified."
+      : !readingAvailable
+        ? "Code connections are unavailable because agent reading is turned off."
+        : null;
+  const pageItems = readingAvailable
+    ? AGENT_CONNECT_ITEMS
+    : AGENT_CONNECT_ITEMS.map((item) =>
+        LIVE_FRAMEWORK_IDS.has(item.id)
+          ? { ...item, disabled: true, next: readingNote }
+          : item,
+      );
+  const pickSource = (item) => {
+    if (LIVE_FRAMEWORK_IDS.has(item.id)) {
+      if (!readingAvailable) return;
+      setParams(withPrefill({ source: GITHUB_SOURCE }));
+      return;
+    }
+    setParams(withPrefill({ source: item.id }));
+  };
+
   return (
     <Box sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 4 }}>
       <Helmet>
@@ -84,9 +119,17 @@ export default function ConnectAgentPage() {
       />
       <ConnectSection
         head={false}
-        items={AGENT_CONNECT_ITEMS}
-        onPick={(item) => setParams(withPrefill({ source: item.id }))}
-        sdkSlot={<SoonFrameworks items={SOON_FRAMEWORKS} />}
+        items={pageItems}
+        onPick={pickSource}
+        sdkSlot={
+          <SdkFrameworks
+            liveItems={LIVE_FRAMEWORKS}
+            comingSoonItems={COMING_SOON_FRAMEWORKS}
+            onPick={pickSource}
+            readingAvailable={readingAvailable}
+            readingNote={readingNote}
+          />
+        }
         uploadSlot={
           <UploadDropZone onScanned={openScanned} disabled={drawerOpen} />
         }
