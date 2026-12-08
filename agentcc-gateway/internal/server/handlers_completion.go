@@ -150,19 +150,11 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Enforce provider ACL.
-	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-		allowed := false
-		for _, p := range splitCSV(allowedCSV) {
-			if p == rc.Provider {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-			return
-		}
+	// Enforce the key's provider list. The auth plugin has not run yet, so the
+	// list is read from the key store.
+	if rc.Provider != "" && !h.keyProviderAllowed(rc, rc.Provider) {
+		models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
+		return
 	}
 
 	// Native passthrough: OpenAI-compat providers get the legacy /v1/completions

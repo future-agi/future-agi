@@ -136,7 +136,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		chunk.Choices = []models.StreamChoice{sc}
 	}
 
-	chunk.Usage = resp.UsageMetadata.canonical()
+	chunk.Usage = usageFromMetadata(resp.UsageMetadata)
 
 	return chunk, nil
 }

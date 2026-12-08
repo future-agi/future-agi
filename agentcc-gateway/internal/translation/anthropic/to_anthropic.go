@@ -11,21 +11,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-func responseUsage(u *models.Usage) ResponseUsage {
-	if u == nil {
-		return ResponseUsage{}
-	}
-	reads := min(max(0, u.CachedTokens()), max(0, u.PromptTokens))
-	writes := min(max(0, u.CacheCreationInputTokens), max(0, u.PromptTokens-reads))
-	return ResponseUsage{
-		InputTokens:              u.PromptTokens - reads - writes,
-		OutputTokens:             u.CompletionTokens,
-		CacheReadInputTokens:     reads,
-		CacheCreationInputTokens: writes,
-		CacheCreation:            u.CacheCreation,
-	}
-}
-
 // ─── ResponseFromCanonical ────────────────────────────────────────────────────
 
 // ResponseFromCanonical converts an OpenAI ChatCompletionResponse into an
@@ -399,4 +384,28 @@ func generateMsgID() string {
 // exposed for use in the stream state machine.
 func reverseMapFinishReasonForStream(openaiReason string) string {
 	return reverseMapFinishReason(openaiReason)
+}
+
+// responseUsage turns the gateway's usage into Anthropic's. Anthropic counts
+// tokens read from and written to cache apart from input_tokens, so both move
+// out of the prompt count: input_tokens + cache_read_input_tokens +
+// cache_creation_input_tokens is always the prompt count. A missing,
+// unreadable or negative cached count is zero, and a count above what is left
+// of the prompt is cut to it. A zero read count is left out, not stated.
+func responseUsage(u *models.Usage) ResponseUsage {
+	if u == nil {
+		return ResponseUsage{}
+	}
+	reads := min(max(0, u.CachedTokens()), max(0, u.PromptTokens))
+	writes := min(max(0, u.CacheCreationInputTokens), max(0, u.PromptTokens-reads))
+	usage := ResponseUsage{
+		InputTokens:              u.PromptTokens - reads - writes,
+		OutputTokens:             u.CompletionTokens,
+		CacheCreationInputTokens: writes,
+		CacheCreation:            u.CacheCreation,
+	}
+	if reads > 0 {
+		usage.CacheReadInputTokens = &reads
+	}
+	return usage
 }
