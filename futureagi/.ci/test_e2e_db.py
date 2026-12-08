@@ -2953,13 +2953,17 @@ class WorkflowTest(unittest.TestCase):
     def test_no_job_gained_a_permission_or_a_dependency(self):
         # queue-forks: a merge group's fork answer for the read-only cache
         # login (merge-queue-runners.test.mjs); it reads no database state.
+        # Whitespace-insensitive: a formatter may wrap a long `needs` list.
+        def flat(text):
+            return " ".join(text.split())
+
         self.assertIn(
-            "    needs: [changes, lock-wheels, queue-forks]\n", self.job("e2e")
+            "needs: [changes, lock-wheels, queue-forks]", flat(self.job("e2e"))
         )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "    needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]\n",
-            self.job("skills"),
+            "needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]",
+            flat(self.job("skills")),
         )
         self.assertNotIn("actions: read", self.job("skills"))
 
