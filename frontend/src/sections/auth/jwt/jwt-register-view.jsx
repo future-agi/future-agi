@@ -33,6 +33,7 @@ import SvgColor from "src/components/svg-color";
 import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
 import RightSectionAuth from "./RightSectionAuth";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
@@ -378,13 +379,16 @@ export default function JwtRegisterView() {
   const handleServiceProvider = async (provider) => {
     persistReturnTo();
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axios.get(
         endpoints.auth.service(provider, onboarding_gcp_token),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
       localStorage.setItem("signupProvider", provider);
 

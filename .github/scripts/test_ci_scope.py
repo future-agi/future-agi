@@ -941,14 +941,210 @@ class CandidateScope(unittest.TestCase):
                 "compose",
             ],
         )
-        gate = (
-            "    if: ${{ !cancelled() && (needs.changes.result != 'success'"
-            " || needs.changes.outputs.collector != 'false') }}\n"
+        scope = (
+            "!cancelled() && (needs.changes.result != 'success'"
+            " || needs.changes.outputs.collector != 'false')"
+        )
+        # A draft's run skips the heavy jobs (e2e/scripts/draft-skip.test.mjs);
+        # compose runs on drafts too, so it carries no draft term.
+        not_draft = (
+            " && (github.event_name != 'pull_request'"
+            " || !github.event.pull_request.draft)"
         )
         for job in names[1:]:
             head = workflow_job(text, job).split("    steps:", 1)[0]
+            draft = "" if job == "compose" else not_draft
             self.assertIn("    needs: changes\n", head, job)
-            self.assertIn(gate, head, job)
+            self.assertIn(f"    if: ${{{{ {scope}{draft} }}}}\n", head, job)
+
+    def pull_request(self, *paths, backend_to_queue=True):
+        """plan() for a pull request off the base that writes these paths."""
+        self.git("checkout", "-qB", "work", self.base)
+        for path in paths:
+            self.write(path)
+        head = self.commit()
+        self.git("checkout", "-qB", "candidate", self.base)
+        self.git("merge", "-q", "--no-ff", "work", "-m", "event merge")
+        tested = self.git("rev-parse", "HEAD")
+        return plan(
+            "pull_request",
+            tested,
+            self.base,
+            head,
+            "",
+            backend_to_queue=backend_to_queue,
+        )
+
+    def test_a_pull_request_into_dev_leaves_untouched_backend_to_the_queue(self):
+        for paths in (
+            ("frontend/src/pages/home.jsx",),
+            ("frontend/package.json", "frontend/yarn.lock"),
+            ("docs/guide.md", "e2e/flows/login.spec.ts"),
+            ("CONTRIBUTING.md", ".git-blame-ignore-revs"),
+            ("frontend/src/sections/evals/other.jsx",),
+        ):
+            with self.subTest(paths=paths):
+                result = self.pull_request(*paths)
+                self.assertTrue(result["backend_left_to_queue"])
+                self.assertFalse(result["flags"]["backend"])
+                self.assertFalse(result["flags"]["metrics"])
+                # Only the backend suite moves: every other suite keeps its plan.
+                full = self.pull_request(*paths, backend_to_queue=False)
+                self.assertTrue(full["flags"]["backend"])
+                self.assertFalse(full["backend_left_to_queue"])
+                for key, value in full["flags"].items():
+                    if key not in ("backend", "metrics"):
+                        self.assertEqual(result["flags"][key], value, key)
+        for paths in (
+            # What the backend suite reads from the frontend, e2e and docs trees.
+            ("frontend/src/generated/api-contracts/api.zod.ts",),
+            ("frontend/src/api/skills/client.js",),
+            ("frontend/Dockerfile",),
+            ("e2e/stack/e2e.env",),
+            ("INSTALLATION.md",),
+            ("README.md",),
+            ("docs/readme/README.fr.md",),
+            # Backend code, CI and Markdown outside the repository root.
+            ("frontend/src/pages/home.jsx", "futureagi/tracer/views.py"),
+            ("frontend/src/pages/home.jsx", ".github/workflows/backend-ci.yml"),
+            ("deploy/README.md",),
+            ("futureagi/model_hub/README.md",),
+            ("api_contracts/new.json",),
+        ):
+            with self.subTest(paths=paths):
+                result = self.pull_request(*paths)
+                self.assertFalse(result["backend_left_to_queue"])
+                self.assertTrue(result["flags"]["backend"])
+                self.assertTrue(result["flags"]["metrics"])
+
+    def test_merge_groups_pushes_and_unknown_impact_run_the_backend_suite(self):
+        self.write("frontend/src/pages/home.jsx")
+        head = self.commit()
+        for event, base in (("merge_group", self.base), ("push", head)):
+            with self.subTest(event=event):
+                result = plan(event, head, base, head, "", backend_to_queue=True)
+                self.assertFalse(result["backend_left_to_queue"])
+                self.assertTrue(result["flags"]["backend"])
+
+        def unreadable(base, tip):
+            raise ValueError("unavailable")
+
+        with patch.dict(plan.__globals__, changes=unreadable):
+            result = self.pull_request("frontend/src/pages/home.jsx")
+        self.assertIsNone(result["path_count"])
+        self.assertTrue(result["flags"]["backend"])
+
+    def test_only_backend_ci_into_dev_without_label_or_switch_narrows(self):
+        seen = []
+
+        def fake(*args, **kwargs):
+            # By keyword, so a new positional parameter cannot shift it.
+            seen.append(kwargs["backend_to_queue"])
+            return {"flags": {}}
+
+        narrow = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_SHA": "1" * 40,
+            "BASE_SHA": "2" * 40,
+            "HEAD_SHA": "3" * 40,
+            "GITHUB_BASE_REF": "dev",
+            "CI_FULL_LABEL": "false",
+        }
+        cases = (
+            ({}, True),
+            ({"GITHUB_BASE_REF": "main"}, False),
+            ({"CI_FULL_LABEL": "true"}, False),
+            # E2E CI and Update CI run this policy without reading the label.
+            ({"CI_FULL_LABEL": ""}, False),
+            ({"CI_FULL_LABEL": None}, False),
+            ({"BACKEND_FULL_ON_PULL_REQUESTS": "on"}, False),
+        )
+        with tempfile.NamedTemporaryFile() as output:
+            for change, expected in cases:
+                env = {**narrow, **change, "GITHUB_OUTPUT": output.name}
+                env = {key: value for key, value in env.items() if value is not None}
+                with (
+                    self.subTest(change=change),
+                    patch.dict(os.environ, env, clear=True),
+                    patch.dict(scope["main"].__globals__, plan=fake),
+                    patch("builtins.print"),
+                ):
+                    scope["main"]()
+                    self.assertIs(seen[-1], expected)
+
+    def test_backend_ci_reads_the_label_live_and_reports_what_ran(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        changes = workflow_job(workflow, "changes")
+        self.assertIn(
+            "    permissions:\n      contents: read\n      pull-requests: read", changes
+        )
+        label = changes.split("      - name: Read the ci:full label\n", 1)[1]
+        label = label.split("      - name: ", 1)[0]
+        self.assertIn("        if: github.event_name == 'pull_request'\n", label)
+        script = textwrap.dedent(label.split("        run: |\n", 1)[1])
+        for live, status, expected in (
+            ("dev\nbackend", 0, "full=false"),
+            ("dev\nbackend\nci:full", 0, "full=true"),
+            # Retargeted off dev: main has no merge queue.
+            ("main\nbackend", 0, "full=true"),
+            # A failed read keeps the suite.
+            ("", 1, "full=true"),
+        ):
+            with self.subTest(live=live), tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                gh = tmp / "gh"
+                gh.write_text(
+                    '#!/bin/sh\nprintf "%s\\n" "$FAKE_LIVE"\nexit $FAKE_EXIT\n'
+                )
+                gh.chmod(0o755)
+                env = {
+                    "PATH": f"{tmp}:{os.environ['PATH']}",
+                    "FAKE_LIVE": live,
+                    "FAKE_EXIT": str(status),
+                    "GITHUB_OUTPUT": str(tmp / "out"),
+                    "GITHUB_REPOSITORY": "o/r",
+                    "PR": "7",
+                }
+                subprocess.run(
+                    ["bash", "-ec", script], env=env, capture_output=True, check=True
+                )
+                self.assertEqual((tmp / "out").read_text(), expected + "\n")
+        self.assertIn("CI_FULL_LABEL: ${{ steps.label.outputs.full }}", changes)
+        self.assertIn(
+            "BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}",
+            changes,
+        )
+        # The aggregate's summary, the part of its script before the verdict.
+        script = workflow_job(workflow, "backend-tests").split("        run: |\n")[1]
+        summary = textwrap.dedent(script.split("          jq -e '\n", 1)[0])
+        self.assertTrue(summary.endswith('} >> "$GITHUB_STEP_SUMMARY" || true\n'))
+        for scope_json, backend, expected in (
+            ('{"backend_left_to_queue": true}', "false", "no app ran"),
+            ('{"backend_left_to_queue": false}', "true", "Every app ran"),
+            # A base policy older than this field.
+            ('{"reason": "full control"}', "true", "Every app ran"),
+            ('{"reason": "empty diff"}', "false", "not selected: empty diff."),
+        ):
+            with self.subTest(scope=scope_json), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "summary.md"
+                env = {
+                    "PATH": os.environ["PATH"],
+                    "SCOPE": scope_json,
+                    "BACKEND": backend,
+                }
+                subprocess.run(
+                    ["bash", "-ec", summary],
+                    env={**env, "GITHUB_STEP_SUMMARY": str(out)},
+                    check=True,
+                )
+                self.assertIn(expected, out.read_text())
+        # An unwritable summary never fails the verdict step.
+        subprocess.run(
+            ["bash", "-ec", summary],
+            env={"PATH": os.environ["PATH"], "GITHUB_STEP_SUMMARY": "/nonexistent/x"},
+            capture_output=True,
+            check=True,
+        )
 
     def test_diverged_pr_selects_head_diff_but_records_actual_merge_tree(self):
         self.git("checkout", "-qb", "work")
@@ -1007,18 +1203,44 @@ class CandidateScope(unittest.TestCase):
         # becomes its workflow's newest suite for the head commit, and GitHub
         # then ignores the older suite's required check, so the PR cannot be
         # enqueued (#4332, #4001). These workflows therefore never start on
-        # one, and nothing in them depends on such an event.
-        for workflow, job, check in (
-            ("backend-ci", "backend-tests", "Backend Tests Pass"),
-            ("e2e-ci", "e2e-tests", "E2E Tests Pass"),
-            ("python-lint", "python-lint-pass", "Python Lint Pass"),
+        # one, and nothing in them depends on such an event. Backend CI and
+        # E2E CI also start on ready_for_review: a draft's runs skip their
+        # heavy jobs, and marking it ready starts the full run. Their gate is
+        # never skipped: it runs, and its draft step fails it on a draft's run.
+        draft_step = (
+            "      - name: Fail while the pull request is a draft\n"
+            "        if: ${{ !cancelled() && github.event_name == 'pull_request'"
+            " && github.event.pull_request.draft }}\n"
+        )
+        for workflow, job, check, types, draft in (
+            (
+                "backend-ci",
+                "backend-tests",
+                "Backend Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                True,
+            ),
+            (
+                "e2e-ci",
+                "e2e-tests",
+                "E2E Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                True,
+            ),
+            (
+                "python-lint",
+                "python-lint-pass",
+                "Python Lint Pass",
+                "opened, synchronize, reopened",
+                False,
+            ),
         ):
             text = (SCRIPTS.parent / "workflows" / (workflow + ".yml")).read_text()
             with self.subTest(workflow=workflow):
                 self.assertRegex(
                     text,
                     r"(?m)^  pull_request:\n(?:    #.*\n)*"
-                    r"    types: \[opened, synchronize, reopened\]\n",
+                    rf"    types: \[{re.escape(types)}\]\n",
                 )
                 for expression in (
                     "github.event.action",
@@ -1032,6 +1254,8 @@ class CandidateScope(unittest.TestCase):
                 )[1]
                 self.assertRegex(block, rf"(?m)^    name: {check}( #.*)?$")
                 self.assertIn("    if: ${{ always() }}\n", block)
+                if draft:
+                    self.assertIn(draft_step, block)
                 suffix = (
                     "-candidate"
                     if workflow == "python-lint"
@@ -1085,7 +1309,7 @@ class CandidateScope(unittest.TestCase):
         )
         text = (SCRIPTS.parent / "workflows/update-ci.yml").read_text()
         self.assertIn(
-            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled]",
+            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]",
             text,
         )
         self.assertIn(metadata + " && github.run_id || 'candidate'", text)
@@ -1147,7 +1371,9 @@ class CandidateScope(unittest.TestCase):
                 == 0
             )
 
-        dependencies = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        span = aggregate.split("    needs:", 1)[1].split("    if:", 1)[0]
+        # Job names only: drop YAML comments between the needs list and the condition.
+        dependencies = "\n".join(line.split("#", 1)[0] for line in span.splitlines())
         with self.subTest(case="required dependencies"):
             # queue-pool only picks this job's runner; the verdict never reads it.
             self.assertEqual(
@@ -1236,6 +1462,70 @@ class CandidateScope(unittest.TestCase):
                 self.assertFalse(
                     accepts({**required, "changes": {**changes, "outputs": invalid}})
                 )
+
+    def test_backend_aggregate_passes_a_pull_request_that_left_backend_to_the_queue(self):
+        workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        aggregate = workflow_job(workflow, "backend-tests")
+        verdict = aggregate.split("          jq -e '\n", 1)[1]
+        verdict = verdict.split('          \' <<<"$NEEDS"', 1)[0]
+        skipped = {
+            "changes": {
+                "result": "success",
+                "outputs": {
+                    "backend": "false",
+                    "metrics": "false",
+                    # Update safety still runs for any non-empty diff.
+                    "update_safety": "true",
+                    "executor_base": "false",
+                    "internal": "true",
+                    "shards": json.dumps({"include": []}),
+                },
+            },
+            "policy-self-test": {"result": "success"},
+            "update-safety": {"result": "success"},
+        }
+        for job in (
+            "code-executor-base-pin",
+            "plan",
+            "gce",
+            "test",
+            "gce-result",
+            "gce-rerun",
+            "collection",
+            "terminal-parity",
+            "saml-multiworker",
+            "migrated-database",
+            "agentic-eval",
+            "slim-smoke",
+        ):
+            skipped[job] = {"result": "skipped"}
+
+        def accepts(needs):
+            return (
+                subprocess.run(
+                    ["jq", "-e", verdict],
+                    input=json.dumps(needs),
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                ).returncode
+                == 0
+            )
+
+        self.assertTrue(accepts(skipped))
+        for job in ("test", "plan", "collection", "slim-smoke", "update-safety"):
+            with self.subTest(job=job):
+                wrong = "failure" if job == "update-safety" else "success"
+                self.assertFalse(accepts({**skipped, job: {"result": wrong}}))
+        planned = json.dumps(
+            {"include": [{"suite": "main", "name": "pytest", "group": 1}]}
+        )
+        changes = skipped["changes"]
+        outputs = {**changes["outputs"], "shards": planned}
+        with self.subTest(case="legs planned for a skipped suite"):
+            self.assertFalse(
+                accepts({**skipped, "changes": {**changes, "outputs": outputs}})
+            )
 
     def test_overlay_requires_an_internal_event_in_the_upstream_repository(self):
         workflow = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
@@ -1434,6 +1724,388 @@ class CandidateScope(unittest.TestCase):
         unrelated = self.commit()
         self.git("checkout", "-q", "--detach", merge)
         self.assertIsNone(run(unrelated, head))
+
+
+# Paths outside the backend that its sources name without reading them.
+NAMED_NOT_READ = {
+    # .ci/test_e2e_db.py writes it into a temporary repository.
+    "frontend/package.json",
+    # tracer/tests/test_simulation_managers.py joins the generated contract
+    # files to it; BACKEND_READS lists those files.
+    "frontend/src",
+}
+LITERAL = re.compile(r"""(["'])((?:frontend|e2e|docs)/[^"'\s]+)\1""")
+# ROOT / "frontend" / "src" / "x.js" and parents[3] / "INSTALLATION.md".
+CHAIN = re.compile(
+    r"""[\w)\]]\s*/\s*((?:(["'])[^"'\n]+\2\s*/\s*)*(["'])[^"'\n]+\3)"""
+)
+SEGMENT = re.compile(r"""(["'])([^"'\n]+)\1""")
+
+
+class BackendReads(unittest.TestCase):
+    def test_every_path_the_backend_names_outside_it_starts_the_suite(self):
+        sources = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "futureagi/*.py"]
+        ).split(b"\0")[:-1]
+        self.assertGreater(len(sources), 1000)
+        named = set()
+        for source in sources:
+            text = (ROOT / source.decode()).read_text(errors="replace")
+            named |= {match[2] for match in LITERAL.finditer(text)}
+            for chain in CHAIN.finditer(text):
+                named.add("/".join(m[2] for m in SEGMENT.finditer(chain[1])))
+        seen = set()
+        for path in sorted(named):
+            path = path.rstrip("/")
+            if not path or ".." in path or not (ROOT / path).exists():
+                continue
+            # A folder: whatever the source reads in it.
+            probe = path if (ROOT / path).is_file() else path + "/any"
+            if not scope["backend_untouched"]({probe.encode()}):
+                continue
+            seen.add(path)
+            with self.subTest(path=path):
+                self.assertIn(
+                    path,
+                    NAMED_NOT_READ,
+                    "A backend source names this path. If a backend test reads"
+                    " it, add it to BACKEND_READS in ci_scope.py; if not (a"
+                    " temporary file, say), add it to NAMED_NOT_READ here.",
+                )
+        # Each exception is still named; drop it when its source goes.
+        self.assertEqual(
+            seen, NAMED_NOT_READ, "Remove the entries no source names any more."
+        )
+
+    def test_files_linking_into_the_checked_reference_start_the_suite(self):
+        # tests/test_env_reference.py checks the anchor of every link into the
+        # configuration reference page, in every tracked file.
+        site = runpy.run_path(str(ROOT / "scripts/docs_site.py"))
+        page = (site["SITE"] + site["REFERENCE_PATH"] + "#").encode()
+        tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"])
+        linking = [
+            name
+            for name in tracked.split(b"\0")[:-1]
+            if (ROOT / name.decode()).is_file()
+            and page in (ROOT / name.decode()).read_bytes()
+        ]
+        self.assertIn(b"INSTALLATION.md", linking)
+        for name in linking:
+            with self.subTest(path=name):
+                self.assertFalse(
+                    scope["backend_untouched"]({name}),
+                    "This file links into the configuration reference: add it"
+                    " to BACKEND_READS in ci_scope.py.",
+                )
+        for pattern in scope["BACKEND_READS"]:
+            with self.subTest(pattern=pattern):
+                self.assertTrue(
+                    any(
+                        scope["glob_match"](free, pattern.replace("*", "x"))
+                        for free in scope["BACKEND_FREE"]
+                    )
+                )
+
+
+# A gh stand-in for the label workflow's script: canned API answers from a
+# JSON state file, --jq through the real jq, and every call logged. A list
+# value answers one item per read and then repeats its last item.
+FAKE_GH = r"""
+import json, os, subprocess, sys
+
+args = sys.argv[2:]
+method, expr, path = "GET", ".", None
+while args:
+    arg = args.pop(0)
+    if arg == "-X":
+        method = args.pop(0)
+    elif arg == "--jq":
+        expr = args.pop(0)
+    elif arg != "--paginate":
+        path = arg
+state_file = os.environ["FAKE_STATE"]
+state = json.load(open(state_file))
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(f"{method} {path}\n")
+
+
+def step(key):
+    value = state[key]
+    if not isinstance(value, list):
+        return value
+    item = value.pop(0) if len(value) > 1 else value[0]
+    json.dump(state, open(state_file, "w"))
+    return item
+
+
+if method == "POST":
+    sys.exit(1 if path.endswith("/rerun") and state.get("rerun_fails") else 0)
+if state.get("reads_fail"):
+    sys.exit(1)
+if "/pulls/" in path:
+    body = {"head": {"sha": step("head")}}
+elif "/workflows/backend-ci.yml/runs" in path:
+    runs = state["runs"]
+    if runs and "statuses" in state:
+        runs[-1]["status"] = step("statuses")
+    body = {"workflow_runs": runs}
+else:
+    plan = step("plan")
+    jobs = [{"name": "changes", "status": "completed", "conclusion": "success"}]
+    if plan:
+        status, conclusion = plan.split("/")
+        jobs.append({"name": "plan", "status": status, "conclusion": conclusion or None})
+    body = {"jobs": jobs}
+out = subprocess.run(["jq", "-r", expr], input=json.dumps(body), text=True,
+                     capture_output=True, check=True)
+sys.stdout.write(out.stdout)
+"""
+
+
+class FullLabelRerun(unittest.TestCase):
+    WORKFLOW = SCRIPTS.parent / "workflows/backend-ci-full-label.yml"
+    HEAD = "a" * 40
+
+    def label_script(self, state):
+        """Run the workflow's script against a fake API; return calls, summary."""
+        script = textwrap.dedent(
+            self.WORKFLOW.read_text().split("        run: |\n", 1)[1]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "fake_gh.py").write_text(FAKE_GH)
+            (tmp / "gh").write_text(
+                f'#!/bin/sh\nexec python3 -I {tmp}/fake_gh.py "$@"\n'
+            )
+            (tmp / "sleep").write_text("#!/bin/sh\n")
+            for name in ("gh", "sleep"):
+                (tmp / name).chmod(0o755)
+            (tmp / "state.json").write_text(json.dumps(state))
+            env = {
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "FAKE_STATE": str(tmp / "state.json"),
+                "FAKE_LOG": str(tmp / "calls"),
+                "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
+                "GITHUB_REPOSITORY": "o/r",
+                "PR": "7",
+            }
+            result = subprocess.run(
+                ["bash", "-ec", script],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [
+                line
+                for line in (tmp / "calls").read_text().splitlines()
+                if line.startswith("POST")
+            ]
+            summary = (
+                (tmp / "summary").read_text() if (tmp / "summary").exists() else ""
+            )
+            return calls, summary + result.stdout
+
+    def runs(self, status="completed", **extra):
+        old = {"id": 1, "head_sha": "b" * 40, "created_at": "2026-12-07T09:00:00Z"}
+        new = {"id": 2, "head_sha": self.HEAD, "created_at": "2026-12-07T08:00:00Z"}
+        return [
+            {**old, "status": status},
+            {**new, "status": status, "run_attempt": 1, **extra},
+        ]
+
+    def test_only_ci_full_on_an_internal_pull_request_runs_it(self):
+        workflow = self.WORKFLOW.read_text()
+        self.assertIn("  pull_request:\n    types: [labeled]\n", workflow)
+        self.assertIn("\npermissions: {}\n", workflow)
+        self.assertIn(
+            "    if: github.event.label.name == 'ci:full' &&"
+            " github.event.pull_request.head.repo.full_name == github.repository\n",
+            workflow,
+        )
+        # No action and no checkout: nothing from the pull request runs.
+        self.assertNotIn("uses:", workflow)
+        # The group sits on the ci:full job, so other labels never join it.
+        self.assertNotIn("\nconcurrency:", workflow)
+        self.assertIn(
+            "    concurrency:\n"
+            "      group: backend-ci-full-label-"
+            "${{ github.event.pull_request.number }}\n"
+            "      cancel-in-progress: false\n",
+            workflow_job(workflow, "rerun"),
+        )
+        # Never cancel: a cancelled run fails the required check.
+        self.assertNotIn("/runs/$id/cancel", workflow)
+        # Backend CI itself never starts on a label (its required check).
+        backend = (SCRIPTS.parent / "workflows/backend-ci.yml").read_text()
+        self.assertIn(
+            "    types: [opened, synchronize, reopened, ready_for_review]\n", backend
+        )
+        # The script finds the job named "plan", which runs only when the
+        # changes job selected the backend suite.
+        job = workflow_job(backend, "plan")
+        self.assertNotIn("\n    name:", job)
+        gate = job.split("\n    if: ", 1)[1].split("\n", 1)[0]
+        self.assertIn("needs.changes.outputs.backend == 'true'", gate)
+
+    def test_a_narrowed_run_on_the_current_head_is_re_run(self):
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": self.runs(), "plan": ["completed/skipped"]}
+        )
+        # Run 1 is an older head's: re-running it would cancel the current run.
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+        self.assertIn("Re-ran Backend CI run 2", summary)
+
+    def test_a_run_that_selected_the_suite_is_left_alone(self):
+        for plan in (
+            "completed/success",
+            "in_progress/",
+            "queued/",
+            "completed/failure",
+        ):
+            with self.subTest(plan=plan):
+                calls, summary = self.label_script(
+                    {
+                        "head": self.HEAD,
+                        "runs": self.runs("in_progress"),
+                        "plan": [plan],
+                    }
+                )
+                self.assertEqual(calls, [])
+                self.assertIn("already selected the full backend suite", summary)
+
+    def test_a_running_narrowed_run_is_re_run_once_it_ends_never_cancelled(self):
+        calls, _ = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": self.runs("in_progress"),
+                "statuses": ["in_progress", "in_progress", "completed"],
+                "plan": ["completed/skipped"],
+            }
+        )
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+
+    def test_a_run_whose_plan_was_cancelled_is_re_run(self):
+        calls, _ = self.label_script(
+            {"head": self.HEAD, "runs": self.runs(), "plan": ["completed/cancelled"]}
+        )
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+
+    def test_a_moved_head_stops_the_script_before_any_write(self):
+        moved = "c" * 40
+        for heads, status in (
+            # Moves while the narrowed run is still running.
+            ([self.HEAD, self.HEAD, moved], "in_progress"),
+            # Moves between the last poll and the re-run.
+            ([self.HEAD, self.HEAD, moved], "completed"),
+        ):
+            with self.subTest(status=status):
+                calls, summary = self.label_script(
+                    {
+                        "head": heads,
+                        "runs": self.runs(status),
+                        "plan": ["completed/skipped"],
+                    }
+                )
+                self.assertEqual(calls, [])
+                self.assertIn("The head moved to cccccccccccc", summary)
+
+    def test_a_run_still_planning_reads_the_label_itself(self):
+        # The batch train's own re-run, or a run that started with the label.
+        calls, summary = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": self.runs("in_progress"),
+                "plan": ["", "", "queued/"],
+            }
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("already selected", summary)
+
+    def test_no_run_and_a_refused_re_run_stay_green(self):
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": [], "plan": [""]}
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("No Backend CI run", summary)
+        calls, summary = self.label_script(
+            {
+                "head": self.HEAD,
+                "runs": self.runs(),
+                "plan": ["completed/skipped"],
+                "rerun_fails": True,
+            }
+        )
+        self.assertEqual(calls, ["POST repos/o/r/actions/runs/2/rerun"])
+        self.assertIn("Could not re-run Backend CI run 2", summary)
+        # A run that never plans: a warning after the last poll, no write.
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": self.runs("in_progress"), "plan": [""]}
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("did not end in 40 minutes", summary)
+        # A failed read is a warning, never a red check on the head.
+        calls, summary = self.label_script(
+            {"head": self.HEAD, "runs": [], "plan": [""], "reads_fail": True}
+        )
+        self.assertEqual(calls, [])
+        self.assertIn("Could not read the pull request", summary)
+
+
+class E2eConcurrency(unittest.TestCase):
+    """E2E CI cancels a superseded dev push run, and no merge-queue run."""
+
+    @staticmethod
+    def expressions():
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        block = re.search(r"^concurrency:\n((?:  .*\n|\n)+)", text, re.M).group(1)
+        found = {}
+        for key in ("group", "cancel-in-progress"):
+            raw = re.search(rf"^  {key}: (.*)$", block, re.M).group(1)
+            found[key] = raw
+        return found
+
+    def run_of(self, event, ref, sha="abc"):
+        github = type(
+            "Github",
+            (),
+            dict(event_name=event, ref=ref, sha=sha, workflow="E2E CI", run_id=1),
+        )
+        # Workflow expressions spell Python's and/or as && and ||.
+        def render(match):
+            python = match.group(1).replace("&&", " and ").replace("||", " or ")
+            return str(eval(python, {"github": github}))  # noqa: S307 - repo text
+
+        found = self.expressions()
+        group = re.sub(r"\$\{\{(.*?)\}\}", render, found["group"])
+        cancel = re.fullmatch(r"\$\{\{(.*)\}\}", found["cancel-in-progress"])
+        return group, render(cancel) == "True"
+
+    def test_dev_push_shares_one_group_and_cancels(self):
+        first = self.run_of("push", "refs/heads/dev", sha="a")
+        second = self.run_of("push", "refs/heads/dev", sha="b")
+        self.assertEqual(first[0], second[0])
+        self.assertIs(first[1], True)
+
+    def test_merge_group_never_cancels_and_never_shares(self):
+        ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
+        first = self.run_of("merge_group", ref, sha="a")
+        second = self.run_of("merge_group", ref + "x", sha="b")
+        self.assertIs(first[1], False)
+        self.assertNotEqual(first[0], second[0])
+
+    def test_main_push_keeps_a_run_per_commit(self):
+        first = self.run_of("push", "refs/heads/main", sha="a")
+        second = self.run_of("push", "refs/heads/main", sha="b")
+        self.assertNotEqual(first[0], second[0])
+        self.assertIs(first[1], False)
+
+    def test_pull_request_cancels_per_pr(self):
+        first = self.run_of("pull_request", "refs/pull/7/merge")
+        self.assertIs(first[1], True)
+        self.assertNotEqual(first[0], self.run_of("pull_request", "refs/pull/8/merge")[0])
+        self.assertNotEqual(first[0], self.run_of("push", "refs/heads/dev")[0])
 
 
 if __name__ == "__main__":

@@ -7,6 +7,9 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
 )
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
@@ -51,6 +54,16 @@ class HarnessSuiteOriginsSerializer(serializers.Serializer):
     custom = serializers.IntegerField()
 
 
+class HarnessReleaseLockSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    digest = serializers.CharField()
+    locked_at = serializers.DateTimeField()
+    train = serializers.IntegerField(min_value=0)
+    test = serializers.IntegerField(min_value=0)
+    scorer_digest = serializers.CharField()
+    rl_access = serializers.BooleanField()
+
+
 class HarnessSuiteSummarySerializer(serializers.Serializer):
     id = serializers.UUIDField()
     digest = serializers.CharField()
@@ -58,6 +71,7 @@ class HarnessSuiteSummarySerializer(serializers.Serializer):
     scenario_count = serializers.IntegerField()
     origins = HarnessSuiteOriginsSerializer()
     policy_profile = serializers.JSONField()
+    lock = HarnessReleaseLockSerializer(allow_null=True)
 
 
 class HarnessReleaseProvenanceSerializer(serializers.Serializer):
@@ -120,6 +134,11 @@ class HarnessReleaseSerializer(serializers.Serializer):
     derived_from = HarnessReleaseSourceSerializer(
         allow_null=True,
         help_text="For a private copy, the ready environment it was customized from.",
+    )
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Pinned container image provenance when built from a container image.",
     )
     benchmark_release = serializers.DictField(
         allow_null=True,
@@ -310,9 +329,20 @@ class HarnessReleaseFitAgentSerializer(serializers.Serializer):
     version = serializers.CharField()
 
 
+class HarnessReleaseSplitCountSerializer(serializers.Serializer):
+    runnable = serializers.IntegerField()
+    total = serializers.IntegerField()
+
+
+class HarnessReleaseSplitCoverageSerializer(serializers.Serializer):
+    train = HarnessReleaseSplitCountSerializer()
+    test = HarnessReleaseSplitCountSerializer()
+
+
 class HarnessReleaseFitResponseSerializer(serializers.Serializer):
     """How the agent fits the release before anything is built."""
 
+    split_coverage = HarnessReleaseSplitCoverageSerializer(allow_null=True)
     agent = HarnessReleaseFitAgentSerializer()
     agent_tools = HarnessReleaseFitToolSerializer(many=True)
     rows = HarnessReleaseFitRowSerializer(many=True)
@@ -365,6 +395,15 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
     )
     failure = serializers.JSONField(allow_null=True)
     composition_id = serializers.UUIDField(allow_null=True)
+    recovery = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text="Proof blocker awaiting a user decision; never final approval.",
+    )
+    ready_environment_id = serializers.UUIDField(
+        required=False,
+        help_text="Ready release to use for a fresh adaptation with a revised agent or pairing.",
+    )
     agent = HarnessReleaseFitAgentSerializer()
     world = HarnessAdaptationWorldSerializer()
     suite = serializers.CharField()
