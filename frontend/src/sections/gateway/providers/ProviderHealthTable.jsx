@@ -135,14 +135,18 @@ const ProviderHealthTable = ({ providerHealth, orgConfig }) => {
                 p.circuit_breaker_state ??
                 null;
 
+              // Two providers can share a label, never an ID: the row and its
+              // analytics link go by the ID.
+              const rowId = originalName || displayName;
+
               return (
                 <TableRow
-                  key={displayName}
+                  key={rowId}
                   hover
                   sx={{ cursor: "pointer" }}
                   onClick={() =>
                     navigate(
-                      `/dashboard/gateway/analytics?provider=${encodeURIComponent(displayName)}`,
+                      `/dashboard/gateway/analytics?provider=${encodeURIComponent(rowId)}`,
                     )
                   }
                 >

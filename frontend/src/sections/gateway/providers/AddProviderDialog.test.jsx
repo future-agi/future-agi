@@ -510,7 +510,9 @@ describe("AddProviderDialog validation", () => {
         }),
       ),
     );
+    // A typed key is only listed against a stated base URL.
     renderEditDialog({
+      base_url: "https://api.openai.com/v1",
       default_timeout: 30,
       models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
     });
@@ -1389,6 +1391,7 @@ describe("AddProviderDialog System One presets", () => {
           api_format: "systemone",
           api_key: "key-123",
           models,
+          create_only: true,
         },
       });
     },
@@ -1484,6 +1487,7 @@ describe("AddProviderDialog System One presets", () => {
           base_url: "https://decider.example.com",
           api_format: "systemone",
           models: ["strands-decider"],
+          create_only: true,
         },
       });
       expect(fetchMutate).not.toHaveBeenCalled();
@@ -2004,24 +2008,34 @@ describe("AddProviderDialog provider names", () => {
     expect(payload.config.api_path_prefix).toBe("/v1");
   });
 
-  // The gateway's own presets for these: base URL plus the /v1 path prefix.
+  // The gateway's own presets for these, each listed and saved at the base URL
+  // and path prefix the gateway calls: DeepInfra's OpenAI-compatible API is
+  // under /v1/openai, and Telnyx's under /openai.
   it.each([
-    ["Cerebras", "cerebras", "https://api.cerebras.ai/v1"],
-    ["DeepInfra", "deepinfra", "https://api.deepinfra.com/v1"],
-    ["Hugging Face", "huggingface", "https://router.huggingface.co/v1"],
-    ["Anyscale", "anyscale", "https://api.endpoints.anyscale.com/v1"],
-    ["Replicate", "replicate", "https://api.replicate.com/v1"],
-    ["OpenRouter", "openrouter", "https://openrouter.ai/api/v1"],
-  ])("offers %s on the gateway's preset endpoint", async (label, id, url) => {
+    ["Cerebras", "cerebras", "https://api.cerebras.ai/v1", "/v1"],
+    ["DeepInfra", "deepinfra", "https://api.deepinfra.com", "/v1/openai"],
+    ["Hugging Face", "huggingface", "https://router.huggingface.co/v1", "/v1"],
+    ["Anyscale", "anyscale", "https://api.endpoints.anyscale.com/v1", "/v1"],
+    ["xAI", "xai", "https://api.x.ai/v1", "/v1"],
+    ["OpenRouter", "openrouter", "https://openrouter.ai/api/v1", "/v1"],
+    ["Telnyx", "telnyx", "https://api.telnyx.com/v2/ai/openai", "/openai"],
+  ])("offers %s on the gateway's preset endpoint", async (label, id, url, prefix) => {
     renderWithNames([]);
     await userEvent.click(screen.getByLabelText(/^Provider/));
     await userEvent.click(screen.getByRole("option", { name: label }));
 
     expect(screen.queryByLabelText(/^Name/)).toBeNull();
     expect(screen.getByLabelText(/Base URL/).value).toBe(url);
-    expect(screen.getByLabelText(/API Path Prefix/i).value).toBe("/v1");
+    expect(screen.getByLabelText(/API Path Prefix/i).value).toBe(prefix);
     await userEvent.type(screen.getByLabelText(/API Key/i), "synthetic-key");
     await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    // What discovery lists against, and what the gateway is saved to call.
+    expect(fetchMutate.mock.calls.at(-1)[0]).toEqual({
+      baseUrl: url,
+      apiKey: "synthetic-key",
+      apiFormat: "openai",
+      apiPathPrefix: prefix,
+    });
     await addModel("example-model");
     await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
 
@@ -2030,7 +2044,91 @@ describe("AddProviderDialog provider names", () => {
     expect(payload.name).toBe(id);
     expect(payload.config.api_format).toBe("openai");
     expect(payload.config.base_url).toBe(url);
-    expect(payload.config.api_path_prefix).toBe("/v1");
+    expect(payload.config.api_path_prefix).toBe(prefix);
+  });
+
+  // The gateway's preset IDs (KnownProviders in
+  // agentcc-gateway/internal/config/provider_presets.go), stated here rather
+  // than read from the menu. Replicate is left out on purpose: its API is not
+  // OpenAI-compatible (see PROVIDER_PRESETS).
+  const GATEWAY_PRESET_IDS = [
+    "groq",
+    "mistral",
+    "together",
+    "fireworks",
+    "deepinfra",
+    "perplexity",
+    "cerebras",
+    "xai",
+    "huggingface",
+    "anyscale",
+    "openrouter",
+    "telnyx",
+    "api-route",
+    "azure",
+  ];
+
+  it("offers every provider the gateway presets", async () => {
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    const offered = screen
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("data-value"));
+
+    expect(offered).toEqual(expect.arrayContaining(GATEWAY_PRESET_IDS));
+  });
+
+  it("refuses to add a preset under an ID that is already a provider", async () => {
+    // A custom provider may already be saved as "openrouter"; adding the
+    // preset would replace it and its key.
+    renderWithNames(["openrouter"]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "OpenRouter" }));
+    await userEvent.type(screen.getByLabelText(/API Key/i), "synthetic-key");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(
+      (
+        await screen.findAllByText(
+          /A provider named "openrouter" already exists\. Edit that provider/,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("neither lists nor saves with a preset's base URL cleared", async () => {
+    // A blank URL would list the typed key against a default host, not the
+    // preset's provider.
+    renderWithNames([]);
+    await userEvent.click(screen.getByLabelText(/^Provider/));
+    await userEvent.click(screen.getByRole("option", { name: "Hugging Face" }));
+    fireEvent.change(screen.getByLabelText(/^API Key/), {
+      target: { value: "synthetic-key" },
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(fetchMutate.mock.calls[0][0].baseUrl).toBe(
+      "https://router.huggingface.co/v1",
+    );
+
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "" },
+    });
+    // Longer than the dialog's 600ms model-fetch debounce.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    await addModel("example-model");
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getByLabelText(/^Base URL/).getAttribute("aria-invalid"),
+    ).toBe("true");
+    expect(screen.getByLabelText(/^Base URL/).required).toBe(true);
   });
 
   it("labels each built-in provider as the gateway pages name it", async () => {

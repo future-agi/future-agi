@@ -23,7 +23,9 @@ describe("providerDisplayName", () => {
     ["huggingface", "Hugging Face"],
     ["anyscale", "Anyscale"],
     ["replicate", "Replicate"],
+    ["xai", "xAI"],
     ["openrouter", "OpenRouter"],
+    ["telnyx", "Telnyx"],
   ])("names the %s preset", (id, label) => {
     expect(providerDisplayName({ name: id })).toBe(label);
   });

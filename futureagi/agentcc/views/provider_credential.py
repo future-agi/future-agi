@@ -61,6 +61,8 @@ _SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
+_RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key."
+
 # The listing errors whose text is shown: the URL checks' fixed messages,
 # which carry no part of the URL or key.
 _LISTING_URL_ERRORS = frozenset(
@@ -557,6 +559,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         # user. What was saved is the list.
         if api_format in _SYSTEM_ONE_API_FORMATS:
             return self._gm.success_response({"models": saved_models})
+
+        # A key of the caller's own is only listed where the request, or the
+        # saved row, says. With no base URL the listing would fall back to a
+        # vendor's default host (OpenAI's for the openai format), whatever
+        # provider the key is for.
+        if not uses_saved_key and not base_url:
+            return self._gm.bad_request(_RAW_KEY_NEEDS_BASE_URL)
 
         try:
             models = self._fetch_models_from_provider(

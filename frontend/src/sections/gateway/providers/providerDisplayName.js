@@ -1,5 +1,6 @@
-// Brand names for the provider IDs the Add Provider dialog presets. Keep in
-// step with the labels of PROVIDER_PRESETS in AddProviderDialog.jsx.
+// Brand names for the provider IDs the Add Provider dialog or the gateway
+// presets. Keep in step with the labels of PROVIDER_PRESETS in
+// AddProviderDialog.jsx.
 const PROVIDER_LABELS = Object.freeze({
   openai: "OpenAI",
   anthropic: "Anthropic",
@@ -18,7 +19,9 @@ const PROVIDER_LABELS = Object.freeze({
   huggingface: "Hugging Face",
   anyscale: "Anyscale",
   replicate: "Replicate",
+  xai: "xAI",
   openrouter: "OpenRouter",
+  telnyx: "Telnyx",
   "api-route": "API Route",
   typesafe: "TypeSafe",
   "perplexity-decider": "Perplexity Decider",
