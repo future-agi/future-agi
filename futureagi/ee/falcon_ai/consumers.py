@@ -867,6 +867,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # Replay every event — the frontend handlers (text_delta, tool_call_start, etc.)
         # work identically for replayed events
         for event in events:
+            # A check on another frame can end the user's access mid-replay;
+            # nothing more of the stream is sent after that.
+            if self._access_refused():
+                return
             await self.send_json(event)
 
         logger.info(

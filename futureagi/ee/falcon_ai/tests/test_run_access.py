@@ -907,6 +907,37 @@ def test_reconnect_after_workspace_access_ends_replays_nothing(
     assert consumer._access_refused() is True
 
 
+def test_reconnect_ends_the_replay_once_access_ends(
+    user, organization, workspace
+):
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    events = [
+        {"type": "text_delta", "data": {"text": f"synthetic part {i}"}}
+        for i in range(3)
+    ]
+    sent = []
+
+    async def send_json(frame):
+        sent.append(frame)
+        if frame in events:
+            # A check on another frame ends access after the first event.
+            consumer._workspace_closed = True
+
+    consumer.send_json = send_json
+    buffer = MagicMock()
+    buffer.get_status.return_value = "running"
+    buffer.get_all_events.return_value = events
+    with patch("ee.falcon_ai.consumers.StreamBuffer", return_value=buffer):
+        async_to_sync(consumer._handle_reconnect)(
+            {"type": "reconnect", "conversation_id": str(conversation.id)}
+        )
+
+    status = {"status": "running", "event_count": len(events)}
+    assert sent == [{"type": "reconnect_status", "data": status}, events[0]]
+
+
 @pytest.mark.parametrize("change", WORKSPACE_CHANGES)
 def test_feedback_after_workspace_access_ends_writes_nothing(
     change, user, organization, workspace
