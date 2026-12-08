@@ -131,13 +131,10 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		model = providers.ResolveModelName(upstreamModel)
 	}
 
-	// Collect Google-specific headers to forward (only used on native path).
-	googleHeaders := make(map[string]string)
-	for key := range r.Header {
-		if len(key) > 6 && key[:7] == "X-Goog-" || len(key) > 6 && key[:7] == "x-goog-" {
-			googleHeaders[key] = r.Header.Get(key)
-		}
-	}
+	// Caller headers passed upstream on the native path. Only the allowlisted
+	// ones go: the caller's x-goog-api-key authenticated it to this gateway,
+	// and Google gets the provider's credential instead.
+	googleHeaders := genaifmt.ForwardedHeaders(r.Header)
 
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
