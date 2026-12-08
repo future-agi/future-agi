@@ -131,6 +131,41 @@ class SplitAfterAHalfOpenedDuplicates(unittest.TestCase):
         self.assertIn([1, 2], acts[9008]["halves"])  # #1 and #2 are already in open #9009
 
 
+class UnlabelledRollupIsOrphaned(unittest.TestCase):
+    """B10: open_rollup creates the pull request, then labels it. If the
+    label write fails (5xx, timeout), the exception leaves an open rollup
+    with no devflow:rollup label. rollups_query lists rollups by that label,
+    so no tick sees it again: it is never closed, its CI runs, and its
+    members re-batch into a second rollup (I4)."""
+
+    def test_a_failed_label_write_leaves_the_rollup_open(self):
+        class App(fx.FakeGitHub):
+            def request(self, method, path, body=None, raw=False):
+                self.calls.append((method, path, body))
+                if path.endswith("/merges"):
+                    return 201, {"sha": fx.sha(77), "commit": {"verification": {"verified": True}},
+                                 "committer": {"login": "web-flow"},
+                                 "author": {"login": fx.APP + "[bot]", "type": "Bot"}}
+                if path.endswith("/pulls") and method == "POST":
+                    return 201, {"number": 900, "node_id": "PR_900", "head": {"sha": fx.sha(77)}}
+                if path.endswith("/labels") and method == "POST":
+                    return 502, "bad gateway"
+                if path.endswith("/branches/dev"):
+                    return 200, {"commit": {"sha": fx.DEV}}
+                return (204, None) if method == "DELETE" else (201, {})
+
+        app = App({})
+        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg(train_login=fx.APP))
+        members = [train.member_view(fx.pr_node(n), fx.REQUIRED, fx.APP) for n in (1, 2, 3)]
+        with self.assertRaises(RuntimeError):
+            live.open_rollup(members)
+        writes = [(m, p) for m, p, _ in app.calls]
+        self.assertIn(("POST", "repos/o/r/pulls"), writes)
+        self.assertNotIn(("PATCH", "repos/o/r/pulls/900"), writes)  # never closed
+        # The next tick's rollup query (by label) cannot find #900.
+        self.assertIn('labels: ["devflow:rollup"]', train.rollups_query())
+
+
 class DequeueOfALeftEntryFailsTheTick(unittest.TestCase):
     """B3: Live.close dequeues when the tick read the rollup in the queue.
     If GitHub removed or landed it since, dequeuePullRequest errors and the

@@ -706,11 +706,14 @@ class World:
         return None
 
     def invalidate(self, e: Entry):
-        for rid in e.runs:
-            run = self.runs[rid]
-            if run.status != "completed":
-                self.cancel_run(rid) if not run.ghost else None
+        # Clear first: cancelling re-enters queue_step, which must not read
+        # its own cancels as the entry's failure.
+        runs = e.runs
         e.group, e.base, e.runs, e.passed, e.unmergeable_at = None, None, [], False, None
+        for rid in runs:
+            run = self.runs[rid]
+            if run.status != "completed" and not run.ghost:
+                self.cancel_run(rid)
 
     def remove_entry(self, e: Entry, reason: str, actor=("Bot", "github-merge-queue")):
         if e not in self.queue:
