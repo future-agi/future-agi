@@ -1447,7 +1447,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
   assert.ok(jobs.report.steps.every((entry) => !entry["continue-on-error"]));
   assert.equal(
     jobs.report.if,
-    "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
+    "${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
   );
   assert.deepEqual(jobs["e2e-tests"].needs, [
     "changes",
@@ -1460,6 +1460,8 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
   // Edits and labels start no run: a run would become this workflow's newest
   // suite for the head commit and hide the required check (#4332). So the
   // check's name and condition are fixed, and no job reads such an event.
+  // ready_for_review does start one: a draft's runs skip the suite, and the
+  // gate runs and fails on them (e2e/scripts/draft-skip.test.mjs).
   assert.equal(jobs["e2e-tests"].name, "E2E Tests Pass");
   assert.equal(jobs["e2e-tests"].if, "${{ always() }}");
   // Only !cancelled(): queue-pool (the runner choice) is skipped on every run without the opt-in.
@@ -1468,6 +1470,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     "opened",
     "synchronize",
     "reopened",
+    "ready_for_review",
   ]);
   const text = workflowText();
   for (const expression of [
@@ -1861,7 +1864,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   const receipts = workflow().jobs["skills-receipts"];
   assert.equal(
     receipts.if,
-    "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
+    "${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
   );
   assert.deepEqual(receipts.needs, [
     "changes",

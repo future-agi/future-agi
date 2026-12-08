@@ -499,7 +499,8 @@ def user_signup(request):
                 reason="local environment" if is_local else "oss deployment",
             )
         elif not verify_recaptcha(recaptcha_token, action="signup"):
-            logger.error("recaptcha verification failed")
+            # Client outcome; outages are logged by verify_recaptcha.
+            logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
         else:
             logger.info("recaptcha verification passed")

@@ -169,10 +169,15 @@ class AgentLoop:
         system_prompt_override=None,
         tools_override=None,
         raise_on_stream_error: bool = False,
+        one_time_callback=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
+            one_time_callback: If provided, receives a tool's ``one_time_display``
+                as a ``tool_call_result`` event for the live client only. That
+                text is never added to model input, ``send_callback`` events or
+                the returned tool call log. Without it the text is dropped.
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
             raise_on_stream_error: Evaluation callers propagate failures instead of
@@ -613,6 +618,9 @@ class AgentLoop:
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
                             True,
                         )
+                    exec_info["one_time_display"] = getattr(
+                        result, "one_time_display", None
+                    )
                     return (
                         result.content if result else "No result",
                         result.is_error if result else True,
@@ -668,6 +676,26 @@ class AgentLoop:
                         },
                     }
                 )
+
+                # One-time text (e.g. a new credential) replaces the result
+                # shown for this call on the live client only. It never joins
+                # the model messages, the replayable events or the saved log.
+                one_time_display = exec_info.get("one_time_display")
+                if one_time_display and not is_error and one_time_callback:
+                    await one_time_callback(
+                        {
+                            "type": "tool_call_result",
+                            "data": {
+                                "message_id": assistant_message_id,
+                                "call_id": exec_info["call_id"],
+                                "tool_name": exec_info["tool_name"],
+                                "status": "completed",
+                                "result_summary": result_summary,
+                                "result_full": one_time_display,
+                                "step": exec_info["step"],
+                            },
+                        }
+                    )
 
                 all_tool_calls_log.append(
                     {
