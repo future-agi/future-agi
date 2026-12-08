@@ -5,6 +5,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigationType,
   useParams,
 } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -485,7 +486,12 @@ describe("TopicsOverview", () => {
 // The page's URL search, shown so a test can read what the page wrote.
 function UrlProbe() {
   const { search } = useLocation();
-  return <output data-testid="url">{search}</output>;
+  const navigation = useNavigationType();
+  return (
+    <output data-testid="url" data-navigation={navigation}>
+      {search}
+    </output>
+  );
 }
 
 const urlPage = (search) => (
@@ -654,6 +660,32 @@ describe("TopicsOverview toolbar", () => {
     expect(rowIds()).toEqual(["r"]);
     expect(urlParams().has("q")).toBe(false);
     expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+  });
+
+  it("opens a Find link with matching rows and keeps edits local", () => {
+    renderWithUrl("?lens=want&q=bill&sort=name");
+    const box = screen.getByRole("textbox", { name: FIND });
+    expect(box).toHaveValue("bill");
+    expect(rowIds()).toEqual(["b"]);
+    const url = screen.getByTestId("url");
+    expect(url).toHaveAttribute("data-navigation", "REPLACE");
+    expect(url.textContent).toBe("?lens=want&sort=name");
+
+    fireEvent.change(box, { target: { value: "refund" } });
+    expect(rowIds()).toEqual(["r"]);
+    expect(url.textContent).toBe("?lens=want&sort=name");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(rowIds()).toEqual(["a", "b", "r"]);
+    expect(url.textContent).toBe("?lens=want&sort=name");
+  });
+
+  it("keeps a linked search on the page when switching lenses", () => {
+    renderWithUrl("?lens=want&q=zzz&sort=name");
+    expect(screen.getByText("No topic name contains “zzz”")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    expect(screen.getByText("No topic name contains “zzz”")).toBeVisible();
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("zzz");
+    expect(screen.getByTestId("url").textContent).toBe("?lens=feel&sort=name");
   });
 
   it("clears the search on Escape", () => {
