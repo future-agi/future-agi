@@ -89,7 +89,7 @@ export default function RlTrainingList() {
                           "rl-training",
                         ),
                       ),
-                    { label: `Open RL training for ${r.env.name}` },
+                    { label: `Open training runs for ${r.env.name}` },
                   )}
                   sx={{ cursor: "pointer", ...focusRing }}
                 >

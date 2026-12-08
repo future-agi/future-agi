@@ -4,6 +4,7 @@ import DataTablePagination from "src/components/data-table/DataTablePagination";
 import {
   Box,
   Button,
+  Checkbox,
   Stack,
   Table,
   TableBody,
@@ -16,6 +17,9 @@ import {
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { clickable, focusRing } from "../../components/clickable";
+import { neutralCheckboxSx } from "../../components/primitives";
+import { alpha } from "@mui/material/styles";
+import { textTone } from "../../components/textTone";
 import { RL_WAYS, STARTING_POINT } from "../../_mock/rlRuns";
 import { Sparkline } from "./RlParts";
 import {
@@ -162,6 +166,68 @@ TestCell.propTypes = {
   baseline: PropTypes.object,
 };
 
+/* A run's name the way the simulation runs list writes it: one line, its
+   number badge, the name, then a muted detail. Rows without a number keep
+   the badge's slot, so every name starts in the same place. */
+function RunName({ badge, name, detail }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.25}
+      sx={{ minWidth: 0 }}
+    >
+      <Box
+        sx={{
+          minWidth: 26,
+          height: 22,
+          px: 0.75,
+          borderRadius: "4px",
+          flexShrink: 0,
+          display: "grid",
+          placeItems: "center",
+          typography: "s3",
+          fontWeight: 600,
+          fontVariantNumeric: "tabular-nums",
+          ...(badge && {
+            color: textTone(badge.color),
+            bgcolor: (t) =>
+              alpha(badge.color, t.palette.mode === "dark" ? 0.22 : 0.14),
+          }),
+        }}
+      >
+        {badge?.letter}
+      </Box>
+      <Stack
+        direction="row"
+        alignItems="baseline"
+        spacing={0.75}
+        sx={{ minWidth: 0, overflow: "hidden" }}
+      >
+        <Typography
+          noWrap
+          sx={{ typography: "s2", fontWeight: 600, flexShrink: 0 }}
+        >
+          {name}
+        </Typography>
+        {detail && (
+          <Typography
+            noWrap
+            sx={{ typography: "s3", color: "text.tertiary", minWidth: 0 }}
+          >
+            {detail}
+          </Typography>
+        )}
+      </Stack>
+    </Stack>
+  );
+}
+RunName.propTypes = {
+  badge: PropTypes.shape({ letter: PropTypes.string, color: PropTypes.string }),
+  name: PropTypes.string.isRequired,
+  detail: PropTypes.string,
+};
+
 /* The training runs that came back: one row each, newest first. With
    `tests` (testResultsOf rows) a last column scores each on the test split. */
 export default function RlRunsTable({
@@ -172,7 +238,32 @@ export default function RlRunsTable({
   onScore,
   untagged,
   baseline,
+  selected,
+  onToggle,
+  identity,
 }) {
+  /* Checkboxes pick runs to compare, like the simulation runs list. */
+  const picking = !!onToggle;
+  const pickCell = (r) =>
+    picking && (
+      <TableCell
+        padding="checkbox"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (r) onToggle(r.id);
+        }}
+        sx={{ width: 36 }}
+      >
+        {r && (
+          <Checkbox
+            size="small"
+            checked={(selected || []).includes(r.id)}
+            inputProps={{ "aria-label": `Select ${r.name}` }}
+            sx={{ p: 0.5, pointerEvents: "none", ...neutralCheckboxSx }}
+          />
+        )}
+      </TableCell>
+    );
   const testOf = (id) => (tests || []).find((t) => t.run.id === id) || null;
   /* Ten runs a page, newest first: the page never grows as runs keep coming.
      Untagged attempts sit on the first page; the starting point on the last. */
@@ -199,6 +290,7 @@ export default function RlRunsTable({
       >
         <TableHead>
           <TableRow>
+            {picking && <TableCell padding="checkbox" sx={{ width: 36 }} />}
             <TableCell>Run</TableCell>
             <TableCell>Started</TableCell>
             <TableCell sx={{ textAlign: "right" }}>Attempts</TableCell>
@@ -228,19 +320,12 @@ export default function RlRunsTable({
               })}
               sx={{ cursor: "pointer", ...focusRing }}
             >
+              {pickCell(null)}
               <TableCell sx={{ whiteSpace: "nowrap" }}>
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    fontWeight: 500,
-                    color: "text.primary",
-                  }}
-                >
-                  {untagged.name}
-                </Typography>
-                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  Add run and round to see a curve
-                </Typography>
+                <RunName
+                  name={untagged.name}
+                  detail="add run and round to see a curve"
+                />
               </TableCell>
               <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
                 {dateText(untagged.startedAt)}
@@ -283,23 +368,13 @@ export default function RlRunsTable({
               })}
               sx={{ cursor: "pointer", ...focusRing }}
             >
-              <TableCell sx={{ whiteSpace: "nowrap", maxWidth: 170 }}>
-                <Typography
-                  noWrap
-                  sx={{
-                    typography: "s2",
-                    fontWeight: 500,
-                    color: "text.primary",
-                  }}
-                >
-                  {r.name}
-                </Typography>
-                <Typography
-                  noWrap
-                  sx={{ typography: "s3", color: "text.tertiary" }}
-                >
-                  {RL_WAYS[r.way]}
-                </Typography>
+              {pickCell(r)}
+              <TableCell sx={{ whiteSpace: "nowrap", maxWidth: 260 }}>
+                <RunName
+                  badge={identity?.get(r.id)}
+                  name={r.name}
+                  detail={RL_WAYS[r.way]}
+                />
               </TableCell>
               <Tooltip arrow title={dateTimeText(r.startedAt)}>
                 <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
@@ -347,21 +422,9 @@ export default function RlRunsTable({
           ))}
           {tests && baseline && last && (
             <TableRow>
-              <TableCell
-                sx={{
-                  typography: "s2",
-                  fontWeight: 500,
-                  color: "text.primary",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {STARTING_POINT}
-                <Typography
-                  noWrap
-                  sx={{ typography: "s3", color: "text.tertiary" }}
-                >
-                  Before training
-                </Typography>
+              {pickCell(null)}
+              <TableCell sx={{ whiteSpace: "nowrap" }}>
+                <RunName name={STARTING_POINT} detail="before training" />
               </TableCell>
               <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
                 {dateText(baseline.at)}
@@ -409,4 +472,9 @@ RlRunsTable.propTypes = {
   untagged: PropTypes.object,
   /* The starting score on test (baselineOf): a last row, before training. */
   baseline: PropTypes.object,
+  /* Runs picked to compare, and the toggle; no checkboxes without it. */
+  selected: PropTypes.array,
+  onToggle: PropTypes.func,
+  /* Each run's badge: Map id → { letter, color } (rlRunIdentityOf). */
+  identity: PropTypes.instanceOf(Map),
 };

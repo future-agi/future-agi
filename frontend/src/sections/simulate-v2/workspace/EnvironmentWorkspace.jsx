@@ -203,6 +203,7 @@ import DesignReview from "../environments/DesignReview";
 import { checksStateOf, isRlEnv, runChecksPatch } from "../_mock/release";
 import { rlRunCountOf, rlRunningCountOf } from "../_mock/rlRuns";
 import RlTrainingView from "./rl/RlTrainingView";
+import RlTrainingDrawer from "./rl/RlTrainingDrawer";
 import useReleaseAutoSave from "./useReleaseAutoSave";
 import { useRebuildForAgent } from "./useRebuildForAgent";
 import SaveFirstRelease from "../environments/SaveFirstRelease";
@@ -305,7 +306,12 @@ const TABS = [
     icon: "solar:magic-stick-3-linear",
     badge: "improvements",
   },
-  { id: "rl-training", label: "RL training", icon: "solar:cpu-bolt-linear" },
+  {
+    id: "rl-training",
+    label: "RL training",
+    icon: "solar:cpu-bolt-linear",
+    badge: "rl-training",
+  },
   { id: "history", label: "History", icon: "solar:history-linear" },
   { id: "settings", label: "Settings", icon: "solar:settings-linear" },
 ];
@@ -313,7 +319,7 @@ const TABS = [
 /*
   The rail groups sibling views so it stays short as features land. World
   holds what defines the environment; Runs holds everything that ran against
-  it (simulations, epochs, RL training). A group with more than one view shows
+  it (simulations, epochs, training runs). A group with more than one view shows
   them as a second row. History stays a tab of its own (environment, agent and
   scenario versions). Settings is a gear at the end of the rail. Every view
   keeps its own step in the URL, so old links still land on the same page.
@@ -328,20 +334,13 @@ const TAB_GROUPS = [
     badge: "scenarios",
   },
   { id: "evals", label: "Evaluations", children: ["evals"], badge: "evals" },
+  /* Training runs sit in Runs (Nikhil, 8 Dec): their setup is the RL
+     training drawer the header button opens. Not on voice environments. */
   {
     id: "runs",
     label: "Runs",
-    children: ["runs", "improvements"],
+    children: ["runs", "improvements", "rl-training"],
     badge: "runs",
-  },
-  /* RL training is its own tab: a trainer connects to this environment and
-     we score its attempts — a different job from running your agent. Chat
-     and browser environments only. */
-  {
-    id: "rl-training",
-    label: "RL training",
-    children: ["rl-training"],
-    badge: "rl-training",
   },
   /* Every environment, agent and scenario version, so it isn't tucked under
      the environment's own version pill. */
@@ -349,7 +348,11 @@ const TAB_GROUPS = [
 ];
 /* Inside a group, a view can read differently than its own name, so the
    second row never repeats the group's: World → Tools & data, Runs → Simulations. */
-const SUB_TAB_LABEL = { world: "Tools & data", runs: "Simulations" };
+const SUB_TAB_LABEL = {
+  world: "Tools & data",
+  runs: "Simulations",
+  "rl-training": "Training runs",
+};
 
 const PANEL_IDS = TABS.map((t) => t.id);
 /* Tabs that need a built environment — hidden until the first build finishes. */
@@ -618,8 +621,21 @@ export default function EnvironmentWorkspace() {
      when it mounts) — "Save and connect my agent" after a scratch build. */
   const [connectKey, setConnectKey] = useState(0);
   const missingRate = searchParams.get("price") === "missing";
-  /* The old RL endpoint tab (/rl) is now the RL training tab; a voice,
-     multi-agent or MCP environment has none and lands on Runs. */
+  /* The RL training drawer (?rlSetup=1): the header's RL training button,
+     the release card's RL row and the empty Training runs list open it. */
+  const rlSetupOpen = searchParams.get("rlSetup") === "1";
+  const setRlSetup = (on) =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (on) next.set("rlSetup", "1");
+        else next.delete("rlSetup");
+        return next;
+      },
+      { replace: true },
+    );
+  /* The old RL endpoint tab (/rl) opens Runs › Training runs; a voice
+     environment has none and lands on Simulations. */
   useEffect(() => {
     if (step !== "rl" || !env) return;
     const q = searchParams.toString();
@@ -1558,13 +1574,13 @@ export default function EnvironmentWorkspace() {
      chart or version. Those tabs come back once the build finishes. */
   const firstBuildOpen = !!envState?.versionBuild?.first;
   /* RL is for every environment but voice (the backend refuses voice): a
-     voice one has no RL training tab; its release card says why. */
+     voice one has no RL training button or Training runs; its release card says why. */
   const rlTab = isRlEnv(env);
   /* RL writes: none while viewing an older version, or on a read-only copy
      before it is locked. */
   const rlPatch =
     viewingOlder || (readOnlyEnv && !envState.lockedRelease) ? null : patch;
-  /* The RL training tab's count (training runs) and its live dot. */
+  /* Training runs' count and the live dot (header button + sub-tab). */
   const rlLive = rlTab ? rlRunningCountOf(envState) : 0;
   const visibleTabs = (
     firstBuildOpen
@@ -3556,6 +3572,41 @@ export default function EnvironmentWorkspace() {
               </Tooltip>
               {!runInSelectionBar && (
                 <>
+                  {/* RL training (Nikhil, 8 Dec): the setup steps in a
+                      drawer; the runs are in Runs › Training runs. Not on
+                      voice environments. A green dot while a run is live. */}
+                  {rlTab && !firstBuildOpen && (
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={() => setRlSetup(true)}
+                      startIcon={
+                        <Iconify icon="solar:cpu-bolt-linear" width={16} />
+                      }
+                      endIcon={
+                        rlLive > 0 ? (
+                          <Box
+                            component="span"
+                            aria-label="Training run live"
+                            sx={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: "50%",
+                              bgcolor: "status.success.fg",
+                            }}
+                          />
+                        ) : null
+                      }
+                      sx={{
+                        color: "text.primary",
+                        borderColor: "divider",
+                        whiteSpace: "nowrap",
+                        flexShrink: 0,
+                      }}
+                    >
+                      RL training
+                    </Button>
+                  )}
                   {/* Who the run leaves out is said in the Run tooltip, and
                       Needs input carries the count — the header doesn't
                       grow a caption. */}
@@ -4449,6 +4500,20 @@ export default function EnvironmentWorkspace() {
                   : null
           }
         />
+        {rlTab && (
+          <RlTrainingDrawer
+            open={rlSetupOpen}
+            onClose={() => setRlSetup(false)}
+            env={worldEnv}
+            envState={envState}
+            patch={rlPatch}
+            onGo={go}
+            onSeeRuns={() => {
+              setRlSetup(false);
+              go("rl-training");
+            }}
+          />
+        )}
         <RunFromCodeDrawer
           open={!!codeOpen}
           initialTab={codeOpen || "cli"}
@@ -4985,7 +5050,6 @@ export default function EnvironmentWorkspace() {
                           counts={counts}
                           gaps={g.kids.flatMap((t) => gapsByStep[t.id] || [])}
                           changed={g.kids.some((t) => changedTabs.has(t.id))}
-                          live={g.id === "rl-training" && rlLive > 0}
                         />
                       }
                     />
@@ -5031,6 +5095,7 @@ export default function EnvironmentWorkspace() {
                         counts={counts}
                         gaps={gapsByStep[t.id]}
                         changed={changedTabs.has(t.id)}
+                        live={t.id === "rl-training" && rlLive > 0}
                       />
                     }
                   />
@@ -5140,8 +5205,17 @@ export default function EnvironmentWorkspace() {
                 ) : panel === "runs" ? (
                   <RunsPanel env={worldEnv} envState={envState} onGo={go} />
                 ) : panel === "improvements" ? (
-                  /* The same 16px inset as the other tabs (Runs, Actors). */
+                  /* The same 16px inset as the other tabs (Runs, Actors). One
+                     line says what an Epoch is, so it never reads as a
+                     training run (those improve a model, not your agent). */
                   <Box sx={{ p: 2 }}>
+                    <Typography
+                      noWrap
+                      sx={{ typography: "s2", color: "text.secondary", mb: 2 }}
+                    >
+                      Epochs improve your agent · each one tries fixes for a
+                      run&apos;s failures and checks them on held-back scenarios
+                    </Typography>
                     <ImprovementSourcesList
                       env={{ envId: env.id, label: env.name }}
                     />
@@ -5153,6 +5227,7 @@ export default function EnvironmentWorkspace() {
                     envState={envState}
                     patch={rlPatch}
                     onGo={go}
+                    onSetup={() => setRlSetup(true)}
                   />
                 ) : panel === "world" ? (
                   <WorldPanel

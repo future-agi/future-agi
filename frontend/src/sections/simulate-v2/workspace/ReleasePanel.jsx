@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -49,6 +50,7 @@ export default function ReleasePanel({
   onGo,
   own = false,
 }) {
+  const [, setParams] = useSearchParams();
   const st = checksStateOf(env, envState);
   const locked = envState?.lockedRelease || null;
   const copied = envState?.copiedFromLocked || null;
@@ -339,14 +341,27 @@ export default function ReleasePanel({
         )}
       </Stack>
 
-      {/* ── RL training: one line; its tab holds the rest. An
-          environment without one says why here, and only here. ── */}
+      {/* ── RL training: one line; it opens the RL training drawer
+          (?rlSetup=1). An environment without one says why here, and only
+          here. ── */}
       {isRlEnv(env) ? (
         <RlAccessRow
           env={env}
           envState={envState}
           unsaved={unsaved}
-          onOpen={onGo ? () => onGo("rl-training") : null}
+          onOpen={
+            onGo
+              ? () =>
+                  setParams(
+                    (prev) => {
+                      const next = new URLSearchParams(prev);
+                      next.set("rlSetup", "1");
+                      return next;
+                    },
+                    { replace: true },
+                  )
+              : null
+          }
         />
       ) : (
         <RlAccessRow
@@ -388,8 +403,8 @@ ReleasePanel.propTypes = {
 };
 
 /* The release's RL training, one line: locked → open, with its runs (the
-   same list the RL training tab shows); not locked → what it needs first.
-   Both open the RL training tab. `unavailable` = this kind of
+   same list Runs › Training runs shows); not locked → what it needs first.
+   Both open the RL training drawer. `unavailable` = this kind of
    environment has none: the reason, no button. */
 function RlAccessRow({ env, envState, unsaved, onOpen, unavailable }) {
   const locked = unavailable ? null : envState.lockedRelease;
@@ -416,16 +431,16 @@ function RlAccessRow({ env, envState, unsaved, onOpen, unavailable }) {
       >
         {unavailable ||
           (locked
-          ? [
-              `Open on ${envLabelOf(env, envState, locked.version)}`,
-              runs.length ? plural(runs.length, "run") : null,
-              running ? `${running} running` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : unsaved
-            ? "Save this release, then lock it, so rewards stay comparable."
-            : "Lock this release first, so rewards stay comparable.")}
+            ? [
+                `Open on ${envLabelOf(env, envState, locked.version)}`,
+                runs.length ? plural(runs.length, "run") : null,
+                running ? `${running} running` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : unsaved
+              ? "Save this release, then lock it, so rewards stay comparable."
+              : "Lock this release first, so rewards stay comparable.")}
       </Typography>
       {onOpen && (
         <Button

@@ -1,5 +1,6 @@
 /* Small text helpers for the RL access tab. Components live in .jsx files. */
 import { envLabelOf } from "../../_mock/envVersionKinds";
+import { RUN_COLORS } from "../../_mock/comparison";
 
 export const pctText = (rate) =>
   rate == null ? "—" : `${Math.round(rate * 100)}%`;
@@ -81,3 +82,18 @@ export const permReasonsOf = (gates) => ({
   key: gates.canEdit ? "" : RL_PERM.key,
   revoke: gates.isAdmin ? "" : RL_PERM.revoke,
 });
+
+/* Each training run's badge — a number by start order (1 = the earliest) and
+   a colour, the same scheme simulation runs use — so the list, the chips and
+   the comparison columns show one identity per run. */
+export const rlRunIdentityOf = (runs) => {
+  const byStart = [...(runs || [])].sort(
+    (a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt),
+  );
+  return new Map(
+    byStart.map((r, i) => [
+      r.id,
+      { letter: String(i + 1), color: RUN_COLORS[i % RUN_COLORS.length] },
+    ]),
+  );
+};

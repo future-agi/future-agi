@@ -19,7 +19,7 @@ const GROUPS = [
 ];
 
 /*
-  Review split, without leaving the RL training tab: the scenarios grouped
+  Review split, without leaving RL training: the scenarios grouped
   into Train and Test, each with one move. Moves are allowed until the lock;
   a locked split is read-only. The Scenarios tab still has the full table.
 */

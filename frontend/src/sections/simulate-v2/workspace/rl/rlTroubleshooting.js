@@ -1,4 +1,4 @@
-/* Troubleshooting for the RL training tab: problem, then what to do. */
+/* Troubleshooting for RL training: problem, then what to do. */
 export const TROUBLE_ROWS = [
   {
     problem: "Session refused (no capacity)",

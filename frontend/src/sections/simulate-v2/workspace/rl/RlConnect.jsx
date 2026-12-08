@@ -282,7 +282,11 @@ export default function RlConnect({
                         >
                           <Box
                             component="span"
-                            sx={{ color: "text.tertiary", ml: 1, cursor: "help" }}
+                            sx={{
+                              color: "text.tertiary",
+                              ml: 1,
+                              cursor: "help",
+                            }}
                           >
                             · 1 more way
                           </Box>
@@ -429,7 +433,7 @@ export default function RlConnect({
           message={[
             `Can you connect our trainer to the "${env.name}" RL environment on Future AGI?`,
             "",
-            `1. Open ${typeof window !== "undefined" ? window.location.origin : ""}${paths.dashboard.simulate.environmentStep(env.id, "rl-training")}`,
+            `1. Open ${typeof window !== "undefined" ? window.location.origin : ""}${paths.dashboard.simulate.environmentStep(env.id, "rl-training")}?rlSetup=1`,
             "2. Create a trainer key there (it is shown once).",
             "3. In a terminal where the trainer runs, with the key in place of …:",
             "",
