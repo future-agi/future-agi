@@ -78,6 +78,10 @@ class HarnessSuiteRelease(BaseModel):
     manifest = models.JSONField()
     # The scenario records the platform creates for a composition (`provision.json`).
     personas = models.JSONField(default=list)
+    # A ready (system, root) suite's fixed train/test split, scenario key to split: its
+    # `splits.json`, or for one sealed before ALK wrote that file, what the rule decides
+    # for it. Read once, then kept, so every organization's lock gets the same split.
+    splits = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_suite_release"
@@ -192,3 +196,22 @@ class HarnessDesignDocument(BaseModel):
     class Meta:
         db_table = "simulate_harness_design_document"
         ordering = ("-created_at",)
+
+
+class HarnessReleaseLock(BaseModel):
+    """Verified catalogue release pair and its immutable task/split/scorer snapshot.
+
+    Kept separate from workspace locks: publishing a benchmark never creates a
+    private job, agent, credentials or default pointers in any tenant.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    suite = models.OneToOneField(
+        HarnessSuiteRelease, on_delete=models.PROTECT, related_name="release_lock"
+    )
+    digest = models.CharField(max_length=71, unique=True)
+    document = models.JSONField()
+    locked_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "simulate_harness_release_lock"
