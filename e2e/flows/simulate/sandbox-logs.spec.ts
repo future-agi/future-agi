@@ -36,7 +36,7 @@ const versionLogsPath = (agentId: string, versionId: string) =>
 const BUILD_LOG_SUBTITLE = 'The last build of this environment';
 const BUILD_LOG_HINT = 'What the last build ran';
 const NO_SANDBOX_COPY = 'This run did not use a sandbox.';
-const LOAD_ERROR_COPY = 'Could not load sandbox logs. Try again.';
+const LOAD_ERROR_COPY = "Couldn't load the sandbox logs.";
 const VAPI_RUN_HOST_COPY =
   'Your agent runs on Vapi. Its own logs stay there; this covers the worlds and every call to it.';
 const VAPI_TRIAL_HOST_COPY = 'Its own logs stay in Vapi.';

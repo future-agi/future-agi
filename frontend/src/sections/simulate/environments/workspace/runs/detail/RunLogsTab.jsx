@@ -232,6 +232,8 @@ export default function RunLogsTab({
         log={shown}
         loading={isLoading}
         error={error}
+        onRetry={logQuery?.refetch}
+        retrying={Boolean(logQuery?.isFetching)}
         fill
         emptyText={emptyText}
         onDownload={handleDownload}

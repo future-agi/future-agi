@@ -16,6 +16,7 @@ import {
   Typography,
   useMediaQuery,
 } from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
@@ -505,6 +506,8 @@ export default function LogViewer({
   onDownload = null,
   onLoadMore = null,
   loadingMore = false,
+  onRetry = null,
+  retrying = false,
 }) {
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("all");
@@ -679,12 +682,33 @@ export default function LogViewer({
 
   if (!skeleton && error && !log) {
     return (
-      <Typography
+      // Where the log would be, like the environments list's error.
+      <Stack
         role="alert"
-        sx={{ typography: "s2", color: "status.danger.fg" }}
+        spacing={0.5}
+        alignItems="center"
+        justifyContent="center"
+        sx={{ py: 8, textAlign: "center", ...(fill && { flex: 1 }) }}
       >
-        Could not load sandbox logs. Try again.
-      </Typography>
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          Couldn&apos;t load the sandbox logs.
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+          Something went wrong.
+        </Typography>
+        {onRetry && (
+          <Box sx={{ pt: 1 }}>
+            <LoadingButton
+              variant="outlined"
+              size="small"
+              loading={retrying}
+              onClick={() => onRetry()}
+            >
+              Try again
+            </LoadingButton>
+          </Box>
+        )}
+      </Stack>
     );
   }
 
@@ -1217,4 +1241,6 @@ LogViewer.propTypes = {
   onDownload: PropTypes.func,
   onLoadMore: PropTypes.func,
   loadingMore: PropTypes.bool,
+  onRetry: PropTypes.func,
+  retrying: PropTypes.bool,
 };

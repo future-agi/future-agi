@@ -615,12 +615,20 @@ describe("LogViewer", () => {
     );
     expect(screen.getByPlaceholderText("Search the log")).toBeDisabled();
 
+    const onRetry = vi.fn();
     rerender(
-      <LogViewer log={null} error={new Error("Internal stack trace")} />,
+      <LogViewer
+        log={null}
+        error={new Error("Internal stack trace")}
+        onRetry={onRetry}
+      />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Could not load sandbox logs. Try again.",
+      "Couldn't load the sandbox logs.",
     );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Internal");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalled();
 
     rerender(<LogViewer log={null} />);
     expect(screen.getByText("No log for this yet.")).toBeInTheDocument();
