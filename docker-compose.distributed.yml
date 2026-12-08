@@ -32,6 +32,7 @@ x-backend-env: &backend-env
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
   SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
   # throwaway INTEGRATION_ENCRYPTION_KEY) activate for docker-compose installs.
   ENV_TYPE: ${ENV_TYPE:-local}

@@ -1,6 +1,7 @@
 import structlog
 from django.apps import AppConfig
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 
 
 class SdkConfig(AppConfig):
@@ -63,6 +64,11 @@ class SdkConfig(AppConfig):
 
         register_deletion_hooks()
 
+        if not settings.ID_TOKEN_SECRET and settings.FI_REQUIRE_ID_TOKEN_SECRET:
+            raise ImproperlyConfigured(
+                "ID_TOKEN_SECRET is required (FI_REQUIRE_ID_TOKEN_SECRET is true) "
+                "but is empty."
+            )
         if not settings.ID_TOKEN_SECRET and not self._warned_unset_id_token_secret:
             structlog.get_logger(__name__).warning(
                 "ID_TOKEN_SECRET is unset; plain entity tokens will be used."

@@ -156,6 +156,12 @@ and `CH_PASSWORD` once in use: their rows say what breaks.
     text = "Span-row id redaction key shared by the backend and collector. Empty uses plain entity tokens; span identities that would change are not stored."
 
     [[part.section.row]]
+    keys = ["FI_REQUIRE_ID_TOKEN_SECRET"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` makes every backend process (API, workers, bootstrap jobs) refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning. Not a secret: the installer does not generate it."
+
+    [[part.section.row]]
     keys = ["PG_PASSWORD"]
     default = "`futureagi`"
     setups = ["S", "D", "H"]

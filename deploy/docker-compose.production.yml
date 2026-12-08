@@ -12,6 +12,7 @@ x-production-backend-env: &production-backend-env
   FI_SKIP_CH25_MIGRATION: "1"
   SECRET_KEY: ${SECRET_KEY:?must be set for production}
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
