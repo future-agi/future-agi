@@ -1832,7 +1832,7 @@ def _custom_model_pricing(organization_id, workspace, model) -> Optional[dict]:
     cache_key = f"custom_model_pricing:v2:{organization_id}:{workspace.pk}:{model}"
     try:
         custom_pricing = cache.get(cache_key)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
         logger.warning("custom_model_pricing_cache_read_failed", error=str(e))
         custom_pricing = None
     if custom_pricing is None:
@@ -1856,7 +1856,7 @@ def _custom_model_pricing(organization_id, workspace, model) -> Optional[dict]:
             custom_pricing = {"not_found": True}
         try:
             cache.set(cache_key, custom_pricing, 86400)  # 24 hours
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
             logger.warning("custom_model_pricing_cache_write_failed", error=str(e))
     if custom_pricing.get("not_found"):
         return None
