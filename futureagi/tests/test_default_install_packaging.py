@@ -349,8 +349,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--workers 1" in api["command"] and "--reload" not in api["command"]
     assert 'FI_EMBEDDED_TEMPORAL_WORKER="true"' in api["environment"]
     assert int(api["stopwaitsecs"]) < 60
+    # The collector starts without the backend SECRET_KEY in its environment.
     assert programs["collector"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap "
+        "/usr/bin/env -u SECRET_KEY /opt/futureagi/bin/after-bootstrap "
     )
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
