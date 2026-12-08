@@ -22,7 +22,6 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import requests
 import structlog
-import urllib3
 from google.protobuf import json_format
 
 from agentcc.services.url_safety import (
@@ -30,7 +29,13 @@ from agentcc.services.url_safety import (
     private_provider_urls_allowed,
 )
 from tfc.utils.lazy_extras import load_extra
-from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public, safe_fetch
+from tfc.utils.ssrf_guard import (
+    BodyTooLarge,
+    HostNotResolved,
+    SsrfBlocked,
+    assert_url_host_public,
+    safe_fetch,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -42,7 +47,6 @@ LIVEKIT_AGENT_POLL_SECONDS = 1
 LIVEKIT_ALIASES = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 LIVEKIT_PROBE_BUDGET_SECONDS = 40
 LIVEKIT_MAX_RESPONSE_BYTES = 1024 * 1024
-LIVEKIT_READ_CHUNK_BYTES = 64 * 1024
 LIVEKIT_TOKEN_TTL = timedelta(seconds=60)
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
@@ -91,6 +95,9 @@ class ProviderProbe:
     # probe (e.g. a restricted key can get 403 on GET /models while chat completions still works,
     # whereas 403 on the fallback chat call itself refuses the key).
     fallback_rejected_statuses: frozenset[int] | None = None
+    # The URL is on the agent's own server (its host checked as the URL is built):
+    # the request goes to the address checked as it connects, with no proxy.
+    own_server: bool = False
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -250,35 +257,6 @@ def _livekit_base_url(url: str) -> str:
     return base
 
 
-def _stop_at_redirect(response: requests.Response, *args: Any, **kwargs: Any) -> None:
-    # requests reads a redirect's whole body before returning it, even when the
-    # redirect is not followed; stop on the status line instead.
-    if 300 <= response.status_code < 400:
-        response.close()
-        raise requests.HTTPError(
-            f"LiveKit redirected (HTTP {response.status_code})", response=response
-        )
-
-
-def _livekit_body(raw: Any, deadline: float) -> bytes:
-    """The answer's body, read in small pieces until it ends, passes the size
-    cap or the deadline passes. A failed read is a connection error."""
-    body = bytearray()
-    try:
-        while len(body) <= LIVEKIT_MAX_RESPONSE_BYTES:
-            if time.perf_counter() >= deadline:
-                raise requests.Timeout("the LiveKit check ran out of time")
-            chunk = raw.read1(LIVEKIT_READ_CHUNK_BYTES, decode_content=True)
-            if not chunk:
-                break
-            body.extend(chunk)
-    except urllib3.exceptions.HTTPError as exc:
-        raise requests.ConnectionError(
-            f"reading the LiveKit answer failed ({type(exc).__name__})"
-        ) from exc
-    return bytes(body)
-
-
 def _livekit_call(
     base: str,
     headers: Mapping[str, str],
@@ -290,30 +268,46 @@ def _livekit_call(
     remaining = deadline - time.perf_counter()
     if remaining <= 0:
         raise requests.Timeout("the LiveKit check ran out of time")
-    response = requests.post(
-        f"{base}/twirp/livekit.{service}/{method}",
-        headers=dict(headers),
-        json=dict(body),
-        timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
-        allow_redirects=False,
-        stream=True,
-        hooks={"response": _stop_at_redirect},
-    )
     try:
-        if 300 <= response.status_code < 400:
-            raise requests.HTTPError(
-                f"LiveKit redirected (HTTP {response.status_code})", response=response
-            )
-        response.raise_for_status()
-        content = _livekit_body(response.raw, deadline)
-        if len(content) > LIVEKIT_MAX_RESPONSE_BYTES:
-            raise LiveKitUnreadable("the response is larger than 1 MiB")
-        listing = json.loads(content) if content else {}
-        if not isinstance(listing, dict):
-            raise LiveKitUnreadable("the response is not a JSON object")
-        return listing
-    finally:
-        response.close()
+        # The connection goes to the address checked as it is made, with no proxy
+        # from the environment; a redirect comes back as it is, never followed,
+        # and only a 2xx body is read. The lookup, the connection and every read
+        # of the answer end by the deadline.
+        response = safe_fetch(
+            f"{base}/twirp/livekit.{service}/{method}",
+            method="POST",
+            timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
+            total_timeout=remaining,
+            max_bytes=LIVEKIT_MAX_RESPONSE_BYTES,
+            headers=dict(headers),
+            body=json.dumps(dict(body)).encode(),
+            follow_redirects=False,
+        )
+    except BodyTooLarge:
+        raise LiveKitUnreadable("the response is larger than 1 MiB") from None
+    except TimeoutError:
+        raise requests.Timeout("the LiveKit check ran out of time") from None
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
+    except SsrfBlocked:
+        raise
+    except ValueError as exc:
+        # The connection or a read of the answer failed (``safe_fetch`` reports
+        # it so).
+        raise requests.ConnectionError(str(exc)) from None
+    if response.status_code >= 300:
+        # Callers read the status from the error, as from requests' own.
+        answered = requests.Response()
+        answered.status_code = response.status_code
+        what = "redirected" if response.status_code < 400 else "returned an error"
+        raise requests.HTTPError(
+            f"LiveKit {what} (HTTP {response.status_code})", response=answered
+        )
+    content = response.content
+    listing = json.loads(content) if content else {}
+    if not isinstance(listing, dict):
+        raise LiveKitUnreadable("the response is not a JSON object")
+    return listing
 
 
 def _livekit_token(livekit_api: Any, values: Mapping[str, str]) -> Any:
@@ -342,7 +336,10 @@ def _livekit(values: Mapping[str, str]) -> ProbeRequest:
 # model/speech vendors an agent commonly needs at runtime.
 PROVIDER_PROBES: dict[str, ProviderProbe] = {
     "livekit": ProviderProbe(
-        "LiveKit", ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"), _livekit
+        "LiveKit",
+        ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+        _livekit,
+        own_server=True,
     ),
     "vapi": ProviderProbe(
         "Vapi",
@@ -459,13 +456,20 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
 
 
 def _request(
-    method: str, url: str, *, base_name: str, timeout: float, **kwargs: Any
+    method: str,
+    url: str,
+    *,
+    base_name: str,
+    timeout: float,
+    own_server: bool = False,
+    **kwargs: Any,
 ) -> Any:
-    """Send one probe. A URL under a base the agent set (``base_name``) is resolved
-    again on the same rules and the connection goes to that checked address, the
-    host kept for TLS and ``Host``, never redirected. Without a base, the provider's
-    own URL is sent as is."""
-    if not base_name:
+    """Send one probe. A URL under a base the agent set (``base_name``), or on the
+    agent's own server (``own_server``), is resolved again on the same rules and the
+    connection goes to that checked address with no proxy, the host kept for TLS
+    and ``Host``, never redirected. Otherwise the provider's own URL is sent as is.
+    An own-server address refused here raises ``SsrfBlocked``."""
+    if not base_name and not own_server:
         return requests.request(method, url, timeout=timeout, **kwargs)
     try:
         headers = dict(kwargs.get("headers") or {})
@@ -484,10 +488,15 @@ def _request(
             timeout=timeout,
             headers=headers,
             follow_redirects=False,
-            allow_private=private_provider_urls_allowed(),
+            # The opt-in covers configured provider bases, not the agent's server.
+            allow_private=bool(base_name) and private_provider_urls_allowed(),
             body=body,
         )
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
     except SsrfBlocked:
+        if not base_name:
+            raise
         raise BaseUrlRefused(
             f"{base_name} does not resolve to an address this check may call"
         ) from None
@@ -603,6 +612,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             request.method,
             request.url,
             base_name=base_name,
+            own_server=spec.own_server,
             headers=dict(request.headers),
             json={} if request.method == "POST" else None,
             timeout=PROBE_TIMEOUT_SECONDS,
@@ -969,6 +979,8 @@ def probe_livekit_agent(
             retryable=_is_transient_status(status),
             reason_code="provider_error",
         )
+    except SsrfBlocked as exc:
+        return result(False, f"LiveKit URL refused: {exc}")
     except (ValueError, json_format.ParseError) as exc:
         logger.warning("livekit_agent_probe_bad_response", exc_info=True)
         return ProbeResult(
@@ -1225,6 +1237,8 @@ def probe_livekit_phone_routing(
             f"LiveKit returned HTTP {status} while checking {phone_number}",
             _is_transient_status(status),
         )
+    except SsrfBlocked as exc:
+        return result(False, f"LiveKit URL refused: {exc}")
     except (ValueError, json_format.ParseError) as exc:
         logger.warning("livekit_routing_probe_bad_response", exc_info=True)
         return result(

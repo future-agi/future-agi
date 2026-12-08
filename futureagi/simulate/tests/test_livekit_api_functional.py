@@ -12,7 +12,6 @@ import pytest
 import urllib3
 from asgiref.sync import async_to_sync
 from django.test import override_settings
-from requests.adapters import HTTPAdapter
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -52,31 +51,40 @@ def fake_dns():
 
 
 @pytest.fixture
-def livekit_server():
-    """A LiveKit server faked under requests' transport.
+def livekit_server(fake_dns):
+    """A LiveKit server faked under the pinned fetch's connection pool.
 
-    Every request that would go on the wire is recorded in ``sent``. A Twirp
-    method answers 200 with ``{}`` unless ``answers`` names a status and
-    headers for it, or ``bodies`` a body; redirect handling stays with
-    requests itself.
+    The real lookup, address check and pinned pool run; only the pool's
+    request is faked, so nothing goes on the wire. Every request is recorded
+    in ``sent`` with the address its pool connects to and its URL as the
+    ``Host`` header names it. A Twirp method answers 200 with ``{}`` unless
+    ``answers`` names a status and headers for it, or ``bodies`` a body;
+    redirect handling and body reads stay with the pinned fetch itself.
     """
     server = SimpleNamespace(sent=[], answers={}, bodies={})
 
-    def send(adapter, request, **kwargs):
-        server.sent.append(request)
-        method = request.url.rsplit("/", 1)[-1]
-        status, headers = server.answers.get(
-            method, (200, {"Content-Type": "application/json"})
+    def request(pool, method, path, **kwargs):
+        headers = kwargs["headers"]
+        server.sent.append(
+            SimpleNamespace(
+                address=(pool.host, pool.port),
+                url=f"{pool.scheme}://{headers['Host']}{path}",
+                headers=headers,
+                body=kwargs.get("body"),
+            )
         )
-        raw = urllib3.HTTPResponse(
+        twirp_method = path.rsplit("/", 1)[-1]
+        status, answer_headers = server.answers.get(
+            twirp_method, (200, {"Content-Type": "application/json"})
+        )
+        return urllib3.HTTPResponse(
             status=status,
-            headers=headers,
-            body=server.bodies.get(method) or io.BytesIO(b"{}"),
+            headers=answer_headers,
+            body=server.bodies.get(twirp_method) or io.BytesIO(b"{}"),
             preload_content=False,
         )
-        return adapter.build_response(request, raw)
 
-    with patch.object(HTTPAdapter, "send", send):
+    with patch.object(urllib3.HTTPConnectionPool, "request", request):
         yield server
 
 
@@ -708,6 +716,7 @@ class TestListenerTokenWorkspaceScope:
 class TestValidateCredentials:
     URL = "/simulate/api/livekit/validate-credentials/"
     CHECKED_BASE = "https://customer.example.livekit.cloud"
+    CHECKED_ADDRESS = (_FAKE_ADDRESSES["customer.example.livekit.cloud"], 443)
 
     def _payload(self, **overrides):
         base = {
@@ -732,9 +741,11 @@ class TestValidateCredentials:
         assert self._result(response) == {"valid": True}
         assert _sent_methods(livekit_server) == ["CreateRoom", "DeleteRoom"]
         create, delete = livekit_server.sent
-        # The wss URL is called over https at the same host.
+        # The wss URL is called over https at the same host, and the connection
+        # goes to the address checked for that host.
         create_url = f"{self.CHECKED_BASE}/twirp/livekit.RoomService/CreateRoom"
         assert create.url == create_url
+        assert create.address == self.CHECKED_ADDRESS
         # The token carries the customer's key and is signed with their secret.
         token = create.headers["Authorization"].removeprefix("Bearer ")
         claims = jwt.decode(
