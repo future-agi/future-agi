@@ -50,6 +50,7 @@ from simulate.selectors.agent_fix import (
     engine_brief,
     epoch_environments,
     inventory,
+    judged_sub_goals,
 )
 from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
@@ -1750,6 +1751,86 @@ class TestUserApi:
 
         assert response.status_code == 200, response.content
         assert response.json()["blocked"]["code"] == "environment_not_built"
+
+    def test_launch_options_prefers_eval_only_failures_on_mixed_eval_failed_and_errored_run(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="mixed-eval-and-errored")
+        _receipts(run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}})
+        template = EvalTemplate.objects.create(
+            name="Mixed Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        task_eval = SimulateEvalConfig.objects.create(
+            name="Task completion",
+            eval_template=template,
+            run_test=run.run_test,
+        )
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            if key == KEYS[0]:
+                call.eval_outputs = {
+                    str(task_eval.id): {"status": "Completed", "output": "Failed"}
+                }
+                call.save(update_fields=["eval_outputs"])
+            else:
+                call.status = "failed"
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "harness_outcome_status": "errored",
+                    "hosted_harness_receipt": {
+                        "scenario_key": key,
+                        "status": "errored",
+                        "sub_goals": [{"name": "refunded", "held": True}],
+                    },
+                }
+                call.save(update_fields=["status", "call_metadata"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[0]]["passed"] is False
+        assert by_key[KEYS[1]]["passed"] is None
+        assert body["suggested"]["protected_scenario_keys"] == []
+        assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+        assert "errored" in body["blocked"]["message"]
+
+    @pytest.mark.parametrize("failure", [None, "missing"])
+    def test_judged_sub_goals_treats_errored_receipt_without_failure_dict_as_unjudged(
+        self, failure
+    ):
+        receipt = {
+            "status": "errored",
+            "sub_goals": [{"name": "refunded", "held": True}],
+        }
+        if failure is None:
+            receipt["failure"] = None
+
+        assert judged_sub_goals(receipt) == {}
+
+    def test_launch_options_blocks_failed_build_environment_as_environment_build_failed(
+        self, auth_client, environment, source_run
+    ):
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            environment_version=None,
+            state=HostedHarnessJob.State.FAILED,
+        )
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["blocked"]["code"] == "environment_build_failed"
 
     @pytest.mark.parametrize(
         ("source_kind", "installation", "commit", "ship"),

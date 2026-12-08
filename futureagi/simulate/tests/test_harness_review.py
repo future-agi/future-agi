@@ -11,6 +11,7 @@ from simulate.services.harness_versioning.review_compose import (
     review_digest,
 )
 from simulate.services.harness_versioning.review_items import (
+    _folder_key,
     compute_changes,
     index_in_step,
     index_key,
@@ -1281,6 +1282,20 @@ def test_evidence_draft_with_name_differing_from_scenario_key_reviews_without_mi
         )
     )
     assert index_mismatch(orphan[f"scenario:{scenario_key}"].value) == ["_index"]
+
+
+@pytest.mark.parametrize(
+    "bad_folder",
+    ["..", "scenarios/..", "scenarios/../escape", "scenario/../other"],
+)
+def test_folder_key_rejects_parent_directory_traversal(bad_folder):
+    assert _folder_key(bad_folder) == ""
+    assert (
+        index_key(
+            {"name": "safe_name", "scenario_key": "safe-key", "folder": bad_folder}
+        )
+        == "safe_name"
+    )
 
 
 def test_an_actor_and_a_sub_actor_sharing_an_id_are_reviewed_as_their_files():

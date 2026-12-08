@@ -146,13 +146,14 @@ def piece_files(
             piece,
         )
     except (S3Error, HostedHarnessError) as exc:
+        primary_missing = isinstance(exc, S3Error) and _is_missing_archive_error(exc)
         if fallback and fallback != archive_key:
             try:
                 return piece_side(
                     archives.read_archive(archives.get_archive(fallback)), piece
                 )
             except S3Error as fallback_exc:
-                if _is_missing_archive_error(fallback_exc):
+                if primary_missing and _is_missing_archive_error(fallback_exc):
                     raise _missing_archive_error(
                         environment,
                         piece,
@@ -160,8 +161,8 @@ def piece_files(
                         fallback_exc,
                         fallback_key=fallback,
                     ) from fallback_exc
-                raise
-        if isinstance(exc, S3Error) and _is_missing_archive_error(exc):
+                raise exc from fallback_exc
+        if primary_missing:
             raise _missing_archive_error(environment, piece, archive_key, exc) from exc
         raise
 

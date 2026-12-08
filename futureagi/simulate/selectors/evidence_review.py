@@ -48,7 +48,7 @@ from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from tracer.models.project import Project
 from tracer.selectors.observe_evidence import SourceKind, observe_evidence
-from tracer.utils.pii_scrubber import _FINDABLE_ENTITIES, _TOKEN_NAMES
+from tracer.utils.pii_scrubber import REDACTION_TOKENS
 
 # The turns a peek shows; the rest are counted.
 PEEK_TURNS = 6
@@ -66,16 +66,9 @@ ENTITY_GROUPS = {
     "US_BANK_NUMBER": "account_numbers",
     "US_SSN": "account_numbers",
 }
-_REDACTION_TOKEN_ENTITIES: dict[str, str] = {
-    **{
-        _TOKEN_NAMES.get(entity, f"<{entity}>"): entity for entity in _FINDABLE_ENTITIES
-    },
-    "<ADDRESS>": "ADDRESS",
-}
 _REDACTION_TOKEN_RE = re.compile(
     "|".join(
-        re.escape(token)
-        for token in sorted(_REDACTION_TOKEN_ENTITIES, key=len, reverse=True)
+        re.escape(token) for token in sorted(REDACTION_TOKENS, key=len, reverse=True)
     )
 )
 # What the drafting view says once drafting stopped, by why it stopped.
@@ -426,7 +419,7 @@ def _stored_redaction_counts(
     for text in texts:
         for match in _REDACTION_TOKEN_RE.finditer(text or ""):
             token = match.group(0)
-            group = ENTITY_GROUPS.get(_REDACTION_TOKEN_ENTITIES[token], "other")
+            group = ENTITY_GROUPS.get(REDACTION_TOKENS[token], "other")
             counts[group] += 1
             examples.setdefault(group, token)
     if counts:

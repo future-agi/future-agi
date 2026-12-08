@@ -2179,3 +2179,63 @@ def test_piece_files_and_sources_endpoint_handle_missing_minio_archive_key(
         == environment.environment_version.archive_object_key
         for entry in summary_logs
     )
+
+
+def _s3_error(code: str, resource: str = "/bucket/archive.tar.gz"):
+    return S3Error(
+        code=code,
+        message=f"S3 error: {code}",
+        resource=resource,
+        request_id="req-2",
+        host_id="host-2",
+        response=SimpleNamespace(status=403 if code == "AccessDenied" else 404),
+    )
+
+
+@pytest.mark.django_db
+def test_piece_files_preserves_non_missing_s3_error_when_fallback_is_missing(
+    user, workspace, request, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "denied-archive")
+    primary_key = environment.environment_version.archive_object_key
+    fallback_key = "fallback/authoring.tar.gz"
+    monkeypatch.setattr(archives, "own_authoring_key", lambda env: fallback_key)
+
+    def _get(key):
+        if key == primary_key:
+            raise _s3_error("AccessDenied", key)
+        raise _no_such_key(key)
+
+    monkeypatch.setattr(archives, "get_archive", _get)
+
+    with pytest.raises(S3Error) as exc_info:
+        piece_files(environment, "environment", environment.environment_version)
+    assert exc_info.value.code == "AccessDenied"
+
+    with pytest.raises(S3Error) as summary_exc:
+        harness_sources.source_summary(environment)
+    assert summary_exc.value.code == "AccessDenied"
+
+
+@pytest.mark.django_db
+def test_piece_files_falls_back_when_primary_missing_and_fallback_exists(
+    user, workspace, request, monkeypatch
+):
+    request.getfixturevalue("_storage_fixture")
+    environment = _built(user, workspace, "fallback-archive")
+    primary_key = environment.environment_version.archive_object_key
+    real_get = archives.get_archive
+    fallback_bytes = real_get(primary_key)
+    fallback_key = "fallback/authoring.tar.gz"
+    monkeypatch.setattr(archives, "own_authoring_key", lambda env: fallback_key)
+
+    def _get(key):
+        if key == primary_key:
+            raise _no_such_key(key)
+        return fallback_bytes
+
+    monkeypatch.setattr(archives, "get_archive", _get)
+
+    files = piece_files(environment, "environment", environment.environment_version)
+    assert "contract.json" in files

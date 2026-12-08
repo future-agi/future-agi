@@ -353,7 +353,7 @@ def _folder_key(folder: Any) -> str:
         for part in PurePosixPath(folder.strip()).parts
         if part not in ("", ".", "/")
     ]
-    if not parts:
+    if not parts or ".." in parts:
         return ""
     if parts[0] in hashing.SCENARIO_ROOTS:
         return parts[1] if len(parts) >= 2 else ""

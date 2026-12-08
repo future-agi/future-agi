@@ -927,12 +927,27 @@ def _source_run_result_blocker(
     scenarios: Sequence[LaunchScenario], *, has_errored: bool
 ) -> HostedHarnessError | None:
     """When a finished run has no failing scenario checks to target, explain why if
-    scenarios errored, failed only on platform evals, or went unjudged; None when every
+    scenarios failed only on platform evals, errored, or went unjudged; None when every
     scenario genuinely passed (or the run had no scenarios)."""
     if not scenarios or any(one.failing_sub_goals for one in scenarios):
         return None
     if all(one.passed is True for one in scenarios):
         return None
+    if any(one.passed is False for one in scenarios):
+        message = (
+            "Scenarios in this run failed only on platform evals (and some errored"
+            " before grading), not scenario checks, so an epoch has no failing checks"
+            " to fix. Add or tighten scenario checks and run again."
+            if has_errored
+            else "Scenarios in this run failed only on platform evals, not scenario"
+            " checks, so an epoch has no failing checks to fix. Add or tighten scenario"
+            " checks and run again."
+        )
+        return HostedHarnessError(
+            "fix_source_eval_only_failures",
+            message,
+            status_code=422,
+        )
     if has_errored:
         message = (
             "Every scenario in this run errored before it could be graded, so there"
@@ -942,14 +957,6 @@ def _source_run_result_blocker(
             " be graded. Check the run's errors and run it again."
         )
         return HostedHarnessError("fix_source_errored", message, status_code=422)
-    if any(one.passed is False for one in scenarios):
-        return HostedHarnessError(
-            "fix_source_eval_only_failures",
-            "Scenarios in this run failed only on platform evals, not scenario checks,"
-            " so an epoch has no failing checks to fix. Add or tighten scenario checks"
-            " and run again.",
-            status_code=422,
-        )
     return HostedHarnessError(
         "fix_source_unjudged",
         "No scenarios in this run were graded with a pass or fail, so there are no"

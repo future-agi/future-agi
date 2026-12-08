@@ -5,14 +5,12 @@ import re
 from typing import Any
 
 import structlog
-from minio.error import S3Error
 
 from simulate.models import HarnessSourceReview
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
-_MISSING_ARCHIVE_CODES = frozenset({"NoSuchKey", "NoSuchBucket"})
 
 
 def resolve_legacy_filenames(rows, scope):
@@ -140,17 +138,6 @@ def _safe_environment_files(environment, version) -> dict[str, bytes]:
             environment_id=str(environment.id),
             archive_object_key=getattr(version, "archive_object_key", ""),
             fallback_object_key=archives.own_authoring_key(environment),
-        )
-        return {}
-    except S3Error as exc:
-        if exc.code not in _MISSING_ARCHIVE_CODES:
-            raise
-        logger.warning(
-            "harness_source_summary_archive_missing",
-            environment_id=str(environment.id),
-            archive_object_key=getattr(version, "archive_object_key", ""),
-            fallback_object_key=archives.own_authoring_key(environment),
-            error_code=exc.code,
         )
         return {}
 
