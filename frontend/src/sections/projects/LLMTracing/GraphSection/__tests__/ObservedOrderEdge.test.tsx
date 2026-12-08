@@ -240,8 +240,9 @@ describe("observedOrderEdgePath constants", () => {
   it("takes the node box and the room past a rank from the Agent Graph layout", () => {
     expect(OBSERVED_NODE_WIDTH).toBe(AGENT_NODE_WIDTH);
     expect(OBSERVED_NODE_HEIGHT).toBe(AGENT_NODE_HEIGHT);
-    // Stop is centred one ranksep past the last rank, then placed by the
-    // corner of an AgentNode box centred there.
+    // The gap an earlier corner-based placement left before Stop. Stop is now
+    // drawn centred, a full ranksep past the last rank, so this is a lower
+    // bound that keeps the arcs' shape.
     expect(STOP_GAP_TB).toBe(
       LAYOUT_RANKSEP_TB + SENTINEL_HEIGHT / 2 - AGENT_NODE_HEIGHT / 2,
     );
