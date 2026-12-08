@@ -15,6 +15,13 @@ import { UI_ONLY_FEATURES } from "../../../uiOnlyFeatures";
 import RunSimulationMenu from "../RunSimulationMenu";
 import { cliSteps, nodeBlocks, pythonBlocks } from "../runFromCode";
 
+// A wrapped command is split into runs (a flag with its value) inside its
+// <pre>, so it is found by the whole block's text.
+const getCommand = (panel: HTMLElement, command: string) =>
+  within(panel).getByText(
+    (_, el) => el?.tagName === "PRE" && el.textContent === command,
+  );
+
 const capability = vi.hoisted(() => ({ allowed: true }));
 const policyState = vi.hoisted(() => ({
   data: {
@@ -133,7 +140,8 @@ describe("Run from code", () => {
     renderMenu();
     const { panel } = await openPanel();
     expect(
-      within(panel).getByText(
+      getCommand(
+        panel,
         "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --dry-run",
       ),
     ).toBeVisible();
@@ -143,7 +151,8 @@ describe("Run from code", () => {
       ),
     ).toBeVisible();
     expect(
-      within(panel).getByText(
+      getCommand(
+        panel,
         "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --max-credits 1300 --wait",
       ),
     ).toBeVisible();
@@ -233,7 +242,7 @@ describe("Run from code", () => {
     const { user, panel } = await openPanel();
     await user.click(within(panel).getByRole("button", { name: "Improve" }));
     expect(
-      within(panel).getByText("fagi epoch run <run-id> --dry-run"),
+      getCommand(panel, "fagi epoch run <run-id> --dry-run"),
     ).toBeVisible();
     expect(
       within(panel).getByText(
