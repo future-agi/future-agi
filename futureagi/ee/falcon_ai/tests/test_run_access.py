@@ -10,6 +10,7 @@ billed. A check that cannot complete stops only the run that asked.
 
 import asyncio
 import uuid
+from contextlib import nullcontext
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -157,7 +158,7 @@ def _run_turn(
 
     async def run():
         await consumer._start_agent_run(
-            consumer._run_agent(str(conversation.id), "synthetic question", None)
+            consumer._run_agent(str(conversation.id), "synthetic question", "general")
         )
         if after_run is not None:
             await after_run()
@@ -166,24 +167,32 @@ def _run_turn(
     with (
         patch("ee.falcon_ai.consumers.check_usage", return_value=allowed),
         patch("ee.falcon_ai.consumers.StreamBuffer") as stream_buffer,
-        patch("ee.falcon_ai.consumers.AgentLoop") as agent_loop,
+        (
+            patch("ee.falcon_ai.consumers.AgentLoop")
+            if agent_run is not None
+            else nullcontext()
+        ) as agent_loop,
         patch(
             "channels.generic.websocket.AsyncJsonWebsocketConsumer.send_json",
             delivered,
         ),
     ):
-        agent = agent_loop.return_value
-        agent.run = agent_run
-        # What a stopped run would save as its partial answer.
-        agent.partial_content = partial
-        agent.assistant_message_id = str(uuid.uuid4())
-        agent.partial_tool_calls = []
-        agent.mode = "general"
-        # The tokens a stopped run would bill.
-        agent.total_input_tokens, agent.total_output_tokens = tokens
-        agent.llm_client = SimpleNamespace(_gateway_cost=0)
+        if agent_loop is not None:
+            agent = agent_loop.return_value
+            agent.run = agent_run
+            agent.partial_content = partial
+            agent.model_used = "synthetic-model"
+            agent.assistant_message_id = str(uuid.uuid4())
+            agent.partial_tool_calls = []
+            agent.mode = "general"
+            agent.total_input_tokens, agent.total_output_tokens = tokens
+            agent.llm_client = SimpleNamespace(_gateway_cost=0)
         asyncio.run(run())
-    sent = [call.args[0]["type"] for call in delivered.await_args_list]
+    frames = [call.args[0] for call in delivered.await_args_list]
+    for frame in frames:
+        if frame["type"] == "cancelled":
+            assert frame["data"] == {"conversation_id": str(conversation.id)}
+    sent = [frame["type"] for frame in frames]
     statuses = [
         call.args[0] for call in stream_buffer.return_value.set_status.call_args_list
     ]
@@ -259,7 +268,8 @@ def test_step_starts_only_after_a_fresh_workspace_check(
 
     sent, ran, statuses = _tool_turn(consumer, conversation, step_frame=step_frame)
 
-    assert sent == ["text_delta"]
+    expected = ["text_delta", "cancelled"] if check == "unavailable" else ["text_delta"]
+    assert sent == expected
     assert ran == []
     assert statuses[-1] == "cancelled"
     # The text streamed before the refused step is not saved either.
@@ -271,6 +281,22 @@ def test_step_starts_only_after_a_fresh_workspace_check(
         # Nothing was refused, so the socket stays open.
         consumer.close.assert_not_called()
         assert consumer._access_refused() is False
+
+
+def test_check_outage_closes_socket_if_terminal_frame_cannot_be_sent(
+    organization, workspace
+):
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    conversation = _conversation(member, organization, workspace)
+    with patch(
+        "sockets.membership.organization_membership_is_active",
+        side_effect=OperationalError,
+    ):
+        sent, ran, statuses = _tool_turn(consumer, conversation)
+    assert not ran and "done" not in sent
+    assert statuses[-1] == "cancelled"
+    consumer.close.assert_awaited_once_with(code=1013)
 
 
 def _second_run(consumer, other_runs):
@@ -321,11 +347,11 @@ def test_open_saml_socket_checks_the_sign_in_before_each_step(
 
 
 @pytest.mark.parametrize("step_frame", ["tool_call_start", "rca_step_start"])
+@pytest.mark.parametrize("change", ["member_removed", "account_deactivated"])
 def test_open_socket_checks_the_membership_before_each_step(
-    step_frame, settings, user, organization, workspace
+    step_frame, change, user, organization, workspace
 ):
-    # No recent result is reused, so each frame reads the membership again.
-    settings.SOCKET_MEMBERSHIP_REVALIDATE_SECONDS = 0
+    # Keep the production cache interval: only the step requires a fresh read.
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
     consumer = _open_socket(member)
@@ -336,9 +362,7 @@ def test_open_socket_checks_the_membership_before_each_step(
         await another_run_starts()
         # Removed without a notification, after the text was delivered: the
         # step's check is the first to find it.
-        await sync_to_async(_end_access)(
-            "member_removed", member, organization, workspace
-        )
+        await sync_to_async(_end_access)(change, member, organization, workspace)
 
     sent, ran, statuses = _tool_turn(
         consumer,
@@ -532,15 +556,25 @@ def test_a_check_that_cannot_complete_stops_only_the_run_that_asked(
         ("during_the_answer_check", True, ANSWER),
     ],
 )
-def test_explicit_stop_still_saves_what_the_run_wrote(
-    when, ran_step, saved, user, organization, workspace
+@pytest.mark.parametrize("access", ["allowed", "removed", "unavailable"])
+def test_explicit_stop_checks_before_saving_what_the_run_wrote(
+    when, ran_step, saved, access, user, organization, workspace
 ):
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
     consumer = _open_socket(member)
     stops = []
+    consumer._emit_chat_usage = MagicMock()
 
     async def user_stops():
+        if access == "removed":
+            await sync_to_async(_end_access)(
+                "workspace_access_removed", member, organization, workspace
+            )
+        elif access == "unavailable":
+            consumer._detached_access_allowed_now = MagicMock(
+                side_effect=OperationalError
+            )
         stops.append(asyncio.ensure_future(consumer._handle_stop()))
         await asyncio.Event().wait()
 
@@ -566,12 +600,16 @@ def test_explicit_stop_still_saves_what_the_run_wrote(
         before_step=before_step,
         after_step=after_step,
         after_run=stop_was_answered,
+        tokens=(21, 8),
+        answer={"id": str(uuid.uuid4()), "content": ANSWER, "input_tokens": 21},
     )
 
     assert "stopped" in sent
     assert ran == (["synthetic_tool"] if ran_step else [])
     assert statuses[-1] == "cancelled"
-    assert _saved_answers(conversation) == [saved]
+    assert _saved_answers(conversation) == ([saved] if access == "allowed" else [])
+    consumer._emit_chat_usage.assert_called_once()
+    assert consumer._emit_chat_usage.call_args.args[0] == 21
     assert consumer._access_refused() is False
     consumer.close.assert_not_called()
 
@@ -616,7 +654,7 @@ def test_withheld_answer_is_billed_but_not_saved(user, organization, workspace):
     consumer = _open_socket(member)
     billed = []
 
-    def bill_from_cost(cost_usd, model_used, source_id):
+    def bill_from_cost(cost_usd, model_used, source_id, *, event_id):
         billed.append((cost_usd, model_used, source_id))
 
     consumer._emit_chat_usage_from_cost = bill_from_cost
@@ -663,6 +701,8 @@ def test_refused_run_bills_the_tokens_it_used_and_saves_nothing(
         model_used,
         source_id,
         gateway_cost_usd=0,
+        *,
+        event_id,
     ):
         billed.append((input_tokens, output_tokens, source_id))
 
@@ -740,9 +780,8 @@ def test_worker_reads_access_afresh_once_the_socket_closed(
     if change is not None:
         _end_access(change, member, organization, workspace)
 
-    # While the socket is open, the worker reads what the socket's own checks
-    # recorded; those checks find the change at the run's next step.
-    assert consumer._worker_access_refused() is False
+    # The worker checks even when the socket has not seen a notification.
+    assert consumer._worker_access_refused() is (change is not None)
 
     async_to_sync(consumer.disconnect)(1000)
     assert consumer._worker_access_refused() is (change is not None)
@@ -782,6 +821,170 @@ def test_worker_counts_a_read_that_cannot_complete_as_a_refusal(
         assert consumer._worker_access_refused() is True
     assert consumer._worker_access_refused() is False
     assert consumer._access_refused() is False
+
+
+@pytest.mark.parametrize("demote", [False, True])
+def test_detached_global_run_uses_current_legacy_role(demote, organization, workspace):
+    member = User.objects.create_user(
+        email=f"legacy-{uuid.uuid4().hex}@example.invalid",
+        name="Legacy account",
+        organization=organization,
+        organization_role="Admin",
+    )
+    consumer = _open_socket(member)
+    assert consumer.workspace is None
+    conversation = _conversation(member, organization, workspace)
+
+    async def disconnect():
+        await consumer.disconnect(1000)
+        if demote:
+            await sync_to_async(User.objects.filter(pk=member.pk).update)(
+                organization_role="Member"
+            )
+
+    _, ran, _ = _tool_turn(consumer, conversation, before_step=disconnect)
+    assert ran == ([] if demote else ["synthetic_tool"])
+    assert _saved_answers(conversation) == ([] if demote else [ANSWER])
+
+
+@pytest.mark.parametrize("stage", ["title", "compaction"])
+@pytest.mark.parametrize("remove", [True, False])
+def test_generated_fields_commit_with_the_answer(
+    stage, remove, organization, workspace
+):
+    from ee.falcon_ai.llm_client import FalconLLMClient
+
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    conversation = _conversation(member, organization, workspace)
+    if stage == "title":
+        conversation.title = "New conversation"
+        conversation.save(update_fields=["title"])
+    else:
+        for n in range(20):
+            Message.no_workspace_objects.create(
+                conversation=conversation, role="user", content=f"Question {n}"
+            )
+    original = (
+        conversation.title,
+        conversation.context_summary,
+        conversation.total_tokens,
+    )
+    generated = []
+
+    async def generate(*args):
+        generated.append(stage)
+        if remove:
+            await sync_to_async(_end_access)(
+                "workspace_access_removed", member, organization, workspace
+            )
+        return "Generated text"
+
+    async def stream(client, messages, tools=None, **kwargs):
+        is_title = "Generate a short title" in messages[0]["content"]
+        text = await generate() if is_title else ANSWER
+        yield {"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}
+
+    with (
+        patch.object(FalconLLMClient, "stream_with_retry", stream),
+        patch.object(FalconLLMClient, "generate_summary", generate),
+    ):
+        sent, _ = _run_turn(consumer, conversation, None)
+
+    assert generated == [stage]
+    conversation.refresh_from_db()
+    if remove:
+        assert _saved_answers(conversation) == []
+        assert conversation.title == original[0]
+        assert conversation.context_summary == original[1]
+        assert conversation.total_tokens == original[2]
+        assert "title_generated" not in sent
+    else:
+        assert _saved_answers(conversation) == [ANSWER]
+        if stage == "title":
+            assert conversation.title == "Generated text"
+            assert sent.index("title_generated") < sent.index("done")
+        else:
+            assert conversation.context_summary == "Generated text"
+            assert conversation.total_tokens > 0
+
+
+@pytest.mark.parametrize("gateway_only", [True, False])
+def test_refused_chat_bills_the_model_stream(gateway_only, organization, workspace):
+    from ee.falcon_ai.llm_client import FalconLLMClient
+
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    conversation = _conversation(member, organization, workspace)
+    model = "gpt-4o-mini"
+
+    async def stream(client, *args, **kwargs):
+        if gateway_only:
+            client._gateway_cost = 0.25
+        yield {
+            "model": model,
+            "usage": {} if gateway_only else {"prompt_tokens": 100},
+            "choices": [{"delta": {"content": ANSWER}, "finish_reason": "stop"}],
+        }
+
+    async def end_run_on_text(frame):
+        if frame["type"] == "text_delta":
+            await sync_to_async(_end_access)(
+                "workspace_access_removed", member, organization, workspace
+            )
+            await consumer._ensure_workspace()
+
+    def price(name, usage):
+        return {"total_cost": 0.1 if name == model else 0.01}
+
+    with (
+        patch.object(FalconLLMClient, "stream_with_retry", stream),
+        patch("ee.falcon_ai.consumers.emit") as emit,
+        patch("ee.falcon_ai.consumers.BillingConfig.get") as config,
+        patch(
+            "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
+            side_effect=price,
+        ),
+    ):
+        config.return_value.calculate_ai_credits.side_effect = lambda cost: 100 * cost
+        _, statuses = _run_turn(consumer, conversation, None, on_frame=end_run_on_text)
+
+    assert statuses[-1] == "cancelled"
+    assert _saved_answers(conversation) == []
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.properties["model_used"] == model
+    assert event.amount == (25 if gateway_only else 10)
+
+
+def test_late_chat_refusal_emits_one_turn_event(organization, workspace):
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    conversation = _conversation(member, organization, workspace)
+    turn_id = str(uuid.uuid4())
+    answer = {"id": turn_id, "content": ANSWER, "input_tokens": 12}
+    update_tokens = consumer._update_conversation_tokens
+
+    async def after_billing(*args):
+        await update_tokens(*args)
+        await sync_to_async(_end_access)(
+            "workspace_access_removed", member, organization, workspace
+        )
+        await consumer._ensure_workspace()
+
+    consumer._update_conversation_tokens = after_billing
+    with (
+        patch("ee.falcon_ai.consumers.emit") as emit,
+        patch("ee.falcon_ai.consumers.BillingConfig.get") as config,
+    ):
+        config.return_value.calculate_ai_credits.return_value = 1
+        sent, _, statuses = _tool_turn(
+            consumer, conversation, tokens=(12, 0), answer=answer
+        )
+    assert statuses[-1] == "cancelled"
+    assert "done" not in sent
+    emit.assert_called_once()
+    assert emit.call_args.args[0].event_id == turn_id
 
 
 def _cluster(organization, workspace):
@@ -842,6 +1045,7 @@ def _cluster_analysis_turn(
     last_turn,
     *,
     on_frame=None,
+    after_run=None,
     worker_bills=None,
 ):
     """Run a cluster-analysis turn through the consumer, the real bridge and
@@ -884,7 +1088,7 @@ def _cluster_analysis_turn(
         worker_bills.append((cost_usd, details))
 
     # The consumer's own usage paths; like them, nothing is billed for zero.
-    def bill_from_cost(cost_usd, *args):
+    def bill_from_cost(cost_usd, *args, event_id):
         if cost_usd > 0:
             consumer_bills.append(cost_usd)
 
@@ -894,6 +1098,8 @@ def _cluster_analysis_turn(
         model_used,
         source_id,
         gateway_cost_usd=0,
+        *,
+        event_id,
     ):
         if input_tokens or output_tokens or gateway_cost_usd:
             consumer_bills.append((input_tokens, output_tokens))
@@ -902,7 +1108,11 @@ def _cluster_analysis_turn(
     consumer._emit_chat_usage = bill_tokens
 
     with (
-        patch("ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent", StandInAnalysis),
+        (
+            patch("ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent", StandInAnalysis)
+            if last_turn is not None
+            else nullcontext()
+        ),
         patch.object(falcon_bridge, "_bill_cost_from_thread", worker_bills_cost),
         patch(
             "tracer.utils.feed.post_rca_comment_to_linked_issue",
@@ -910,7 +1120,9 @@ def _cluster_analysis_turn(
         ),
     ):
         # asyncio.run waits for the worker thread before it returns.
-        sent, statuses = _run_turn(consumer, conversation, analyse, on_frame=on_frame)
+        sent, statuses = _run_turn(
+            consumer, conversation, analyse, on_frame=on_frame, after_run=after_run
+        )
     return sent, statuses, worker_bills, consumer_bills, posted
 
 
@@ -958,31 +1170,46 @@ def test_cluster_analysis_step_runs_once_its_frame_is_checked_and_sent(
     assert consumer_bills == []
 
 
-def test_refused_last_cluster_analysis_step_stores_nothing_and_bills_once(
-    user, organization, workspace
+@pytest.mark.parametrize("forced", [False, True])
+def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
+    forced, user, organization, workspace
 ):
-    """The last step's check is answered before the step runs, although the
-    stand-in returns its result right after the step, with no model turn in
-    between."""
+    from ee.agenthub.cluster_rca import agent as rca
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
     cluster = _cluster(organization, workspace)
     before_at = cluster.rca_at
     consumer = _open_socket(member)
     _end_access("workspace_access_removed", member, organization, workspace)
-    stopped_when_the_step_ran = []
+    reply = MagicMock(cost_usd=0.25)
+    choice = reply.response.choices[0]
+    choice.finish_reason = "tool_calls"
+    choice.message.tool_calls = [
+        SimpleNamespace(
+            id="call-1",
+            function=SimpleNamespace(name="submit_synthesis", arguments="{}"),
+        )
+    ]
+    stop = MagicMock(cost_usd=0.0)
+    stop.response.choices[0].finish_reason = "stop"
+    replies = [stop, reply] if forced else [reply]
+    for response in replies:
+        message = response.response.choices[0].message
+        message.model_dump.return_value = {}
+        message.reasoning_content = message.content = None
+    with (
+        patch.object(rca, "get_gateway_client"),
+        patch.object(rca, "build_project_schema_context", return_value=""),
+        patch.object(rca.ClusterAnalysisAgent, "_initial_messages", return_value=[]),
+        patch.object(rca.ClusterAnalysisAgent, "_execute_tool") as dispatch,
+        patch.object(rca, "call_llm_raw", side_effect=replies) as model,
+    ):
+        sent, statuses, worker_bills, consumer_bills, posted = _cluster_analysis_turn(
+            consumer, conversation, cluster, None
+        )
 
-    def last_turn(kwargs):
-        _conclude(kwargs)
-        stopped_when_the_step_ran.append(kwargs["stop_event"].is_set())
-        return _analysis_result(cluster)
-
-    sent, statuses, worker_bills, consumer_bills, posted = _cluster_analysis_turn(
-        consumer, conversation, cluster, last_turn
-    )
-
-    # The refusal had stopped the run before its step went on.
-    assert stopped_when_the_step_ran == [True]
+    dispatch.assert_not_called()
+    assert model.call_count == len(replies)
     assert "rca_step_start" not in sent
     assert statuses[-1] == "cancelled"
     consumer.close.assert_called_once_with(code=4003)
@@ -1052,8 +1279,128 @@ def test_refusal_after_the_worker_finished_still_bills_the_run_once(
     assert consumer_bills == []
 
 
-def _detached_cluster_analysis(
-    consumer, conversation, cluster, access_changes, *, stored
+def test_worker_holds_workspace_membership_through_diagnosis_update(
+    organization, workspace
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import connection, connections, transaction
+    from django.db.models import QuerySet
+
+    if not connection.features.has_select_for_update_nowait:
+        pytest.skip("requires independent, nonblocking row locks")
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    cluster = _cluster(organization, workspace)
+    conversation = _conversation(member, organization, workspace)
+    locked = []
+    update = QuerySet.update
+
+    def row_is_locked():
+        try:
+            with transaction.atomic():
+                WorkspaceMembership.no_workspace_objects.select_for_update(
+                    nowait=True
+                ).get(user=member, workspace=workspace)
+        except OperationalError as exc:
+            # Postgres lock_not_available, not a connection or query failure.
+            cause = exc.__cause__
+            return (getattr(cause, "sqlstate", None) or cause.pgcode) == "55P03"
+        finally:
+            connections.close_all()
+        return False
+
+    def update_with_competing_reader(qs, **fields):
+        if qs.model is type(cluster) and "rca_synthesis" in fields:
+            with ThreadPoolExecutor(max_workers=1) as other:
+                locked.append(other.submit(row_is_locked).result(timeout=10))
+        return update(qs, **fields)
+
+    def conclude(kwargs):
+        _conclude(kwargs)
+        return _analysis_result(cluster)
+
+    with patch.object(QuerySet, "update", update_with_competing_reader):
+        sent, *_ = _cluster_analysis_turn(consumer, conversation, cluster, conclude)
+    assert locked == [True]
+    assert "done" in sent
+    with ThreadPoolExecutor(max_workers=1) as other:
+        assert not other.submit(row_is_locked).result(timeout=10)
+
+
+def test_worker_check_outage_withholds_answer_even_if_socket_is_healthy(
+    organization, workspace
+):
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    cluster = _cluster(organization, workspace)
+    conversation = _conversation(member, organization, workspace)
+
+    def last_turn(kwargs):
+        _conclude(kwargs)
+        return _analysis_result(cluster)
+
+    # The worker's pre-write read alone fails. A later socket check would pass.
+    with patch.object(
+        consumer, "_detached_access_allowed_now", side_effect=OperationalError
+    ) as read:
+        sent, statuses, bills, other_bills, posted = _cluster_analysis_turn(
+            consumer, conversation, cluster, last_turn
+        )
+    read.assert_called_once()
+    assert sent == ["rca_step_start", "cancelled"]
+    assert statuses[-1] == "cancelled"
+    cluster.refresh_from_db()
+    assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+    assert not posted and not _saved_answers(conversation)
+    assert [cost for cost, _ in bills] == [0.25] and not other_bills
+
+
+def test_open_socket_stop_rechecks_worker_write_after_last_step(
+    organization, workspace
+):
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    cluster = _cluster(organization, workspace)
+    conversation = _conversation(member, organization, workspace)
+    loops = []
+    stopped = asyncio.Event()
+
+    async def stop():
+        await consumer._handle_stop()
+        stopped.set()
+
+    async def wait_for_stop():
+        await asyncio.wait_for(stopped.wait(), timeout=10)
+
+    async def remember_loop(frame):
+        if frame["type"] == "rca_step_start":
+            loops.append(asyncio.get_running_loop())
+
+    def last_turn(kwargs):
+        _conclude(kwargs)
+        _end_access("workspace_access_removed", member, organization, workspace)
+        # Stop completes while the worker still holds a finished diagnosis.
+        asyncio.run_coroutine_threadsafe(stop(), loops[0]).result(10)
+        return _analysis_result(cluster)
+
+    sent, statuses, bills, other_bills, posted = _cluster_analysis_turn(
+        consumer,
+        conversation,
+        cluster,
+        last_turn,
+        on_frame=remember_loop,
+        after_run=wait_for_stop,
+    )
+    assert "stopped" in sent and statuses[-1] == "cancelled"
+    cluster.refresh_from_db()
+    assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+    assert not posted and not _saved_answers(conversation)
+    assert [cost for cost, _ in bills] == [0.25] and not other_bills
+
+
+def _checked_cluster_analysis(
+    consumer, conversation, cluster, access_changes, *, stored, disconnect=True
 ):
     """Run a cluster-analysis turn on ``consumer`` and check what it stored.
 
@@ -1069,7 +1416,8 @@ def _detached_cluster_analysis(
     async def client_leaves_then_access_changes(frame):
         if frame["type"] != "rca_step_start":
             return
-        await consumer.disconnect(1000)
+        if disconnect:
+            await consumer.disconnect(1000)
         await sync_to_async(access_changes)()
 
     def last_turn(kwargs):
@@ -1102,13 +1450,15 @@ def _detached_cluster_analysis(
         # The run's check before its answer finds the change as well.
         assert saved == []
         assert statuses[-1] == "cancelled"
-    # The worker bills before the run's answer is checked, and its read stops
-    # nothing, so the run it billed had not been stopped.
-    details = {"source_id": str(conversation.id), "stopped": False}
+    # The worker reports a refusal even before the answer gets to the socket.
+    details = {"source_id": str(conversation.id), "stopped": not stored}
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
-    # Only reads found the change; nothing closed the socket.
-    consumer.close.assert_not_called()
+    if disconnect or stored:
+        consumer.close.assert_not_called()
+    else:
+        # The open socket confirms the worker's refusal and closes as usual.
+        consumer.close.assert_awaited_once()
 
 
 @pytest.mark.parametrize("revoked", [True, False])
@@ -1127,7 +1477,7 @@ def test_detached_cluster_analysis_reads_the_sign_in_afresh_before_it_stores(
         # move it.
         _update_credential(token, last_used_at=last_used_at, is_active=not revoked)
 
-    _detached_cluster_analysis(
+    _checked_cluster_analysis(
         consumer, conversation, cluster, sign_in_changes, stored=not revoked
     )
 
@@ -1137,8 +1487,9 @@ def test_detached_cluster_analysis_reads_the_sign_in_afresh_before_it_stores(
 
 
 @pytest.mark.parametrize("change", [None, *ACCESS_CHANGES])
-def test_detached_cluster_analysis_reads_access_afresh_before_it_stores(
-    change, user, organization, workspace
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_cluster_analysis_reads_access_afresh_before_it_stores(
+    change, disconnect, user, organization, workspace
 ):
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
@@ -1149,6 +1500,11 @@ def test_detached_cluster_analysis_reads_access_afresh_before_it_stores(
         if change is not None:
             _end_access(change, member, organization, workspace)
 
-    _detached_cluster_analysis(
-        consumer, conversation, cluster, access_changes, stored=change is None
+    _checked_cluster_analysis(
+        consumer,
+        conversation,
+        cluster,
+        access_changes,
+        stored=change is None,
+        disconnect=disconnect,
     )

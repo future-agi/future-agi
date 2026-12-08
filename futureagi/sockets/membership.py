@@ -124,8 +124,10 @@ class MembershipSocketGuard:
     def mark_validated(self, at: float | None = None) -> None:
         self._last_validated_at = time.monotonic() if at is None else at
 
-    async def ensure_member(self, *, force: bool = False) -> bool:
-        """Return whether the socket may deliver, closing it when it may not."""
+    async def ensure_member(self, *, force: bool = False, fresh: bool = False) -> bool:
+        """Check access. A fresh read skips the cache; a change notification
+        (force) also invalidates checks that were already running.
+        """
 
         if self.closed:
             return False
@@ -135,11 +137,12 @@ class MembershipSocketGuard:
             return False
 
         now = time.monotonic()
-        if force:
-            # Cleared only by a successful check, so an interrupted or failed
-            # check cannot fall back to a cached result.
+        if force or fresh:
+            # A fresh run boundary must read even while delivery may reuse a
+            # positive. Concurrent boundaries do not invalidate one another.
             self._revalidation_pending = True
-            self._generation += 1
+            if force:
+                self._generation += 1
         elif not self._revalidation_pending and self._can_reuse_validation(now):
             return True
 

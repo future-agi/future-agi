@@ -22,7 +22,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 import structlog
 from asgiref.sync import sync_to_async
-from django.db import close_old_connections
+from django.db import DatabaseError, close_old_connections, transaction
 
 from ee.agenthub.cluster_rca.types import (
     RcaErrorEvent,
@@ -88,18 +88,21 @@ def _access_has_ended(
     not be confirmed (``access_ended``), or once ``access_refused`` reports a
     refusal: one the consumer has recorded for the socket, also after an
     explicit Stop ended the run's task and before the refusal stopped the run,
-    or, once the socket has closed, one found by reading access afresh. A
-    check that fails counts as a refusal.
+    or one found by reading access afresh. A check that fails counts as a
+    refusal and is retained for the coroutine even if a later read succeeds.
     """
     if access_ended is not None and access_ended.is_set():
         return True
     if access_refused is None:
         return False
     try:
-        return bool(access_refused())
+        refused = access_refused()
     except Exception:
         logger.exception("cluster_rca_bridge_access_check_failed")
-        return True
+        refused = True
+    if refused and access_ended is not None:
+        access_ended.set()
+    return refused
 
 
 def _persist_synthesis(
@@ -123,18 +126,25 @@ def _persist_synthesis(
 
     from tracer.models.trace_error_analysis import TraceErrorGroup
 
-    if _access_has_ended(access_ended, access_refused):
-        logger.info("cluster_rca_bridge_access_ended_run", cluster_id=cluster_uuid)
-        return False
-    TraceErrorGroup.objects.filter(id=cluster_uuid).update(
-        rca_synthesis=synthesis.synthesis,
-        rca_fix=synthesis.fix,
-        rca_confidence=getattr(synthesis.confidence, "value", synthesis.confidence),
-        rca_evidence_trace_ids=list(synthesis.evidence_trace_ids or []),
-        rca_at=timezone.now(),
-        rca_failures_at_run=error_count_at_run,
-        rca_trace=trace or None,
-    )
+    try:
+        with transaction.atomic():
+            if _access_has_ended(access_ended, access_refused):
+                return False
+            confidence = getattr(synthesis.confidence, "value", synthesis.confidence)
+            TraceErrorGroup.objects.filter(id=cluster_uuid).update(
+                rca_synthesis=synthesis.synthesis,
+                rca_fix=synthesis.fix,
+                rca_confidence=confidence,
+                rca_evidence_trace_ids=list(synthesis.evidence_trace_ids or []),
+                rca_at=timezone.now(),
+                rca_failures_at_run=error_count_at_run,
+                rca_trace=trace or None,
+            )
+    except DatabaseError:
+        # This includes failing to open the transaction for the checked write.
+        if access_ended is not None and access_refused is not None:
+            access_ended.set()
+        raise
 
     # A Linear ticket filed before this run would stay bare forever — post
     # the fresh RCA as a comment on it (no-op when nothing is linked).
@@ -403,27 +413,17 @@ async def run_cluster_rca(
     # for a check that will not come.
     stream_ended = threading.Event()
 
-    def _await_step_check(step_checked: threading.Event) -> None:
-        """Hold the worker until its step's start frame is checked and sent.
-
-        Called from the worker thread. Returns at once when the frame has been
-        sent. A run that was stopped (an explicit Stop, or access that ended
-        or could not be confirmed) goes on as a stopped run does. A step whose
-        check can no longer come, because the stream ended or the event loop
-        stopped without the run being stopped, could not be confirmed: this
-        run stops and stores nothing.
-        """
-        while True:
-            if step_checked.is_set() or stop_event.is_set():
-                return
+    def _await_step_check(step_checked: threading.Event) -> bool:
+        """Only an acknowledged start frame releases a step for dispatch."""
+        while not stop_event.is_set():
+            if step_checked.is_set():
+                return True
             if stream_ended.is_set() or loop.is_closed() or not loop.is_running():
-                # Read again: the check may have passed just before the end.
-                if step_checked.is_set():
-                    return
                 access_ended.set()
                 stop_event.set()
-                return
+                break
             step_checked.wait(_STEP_CHECK_POLL_SECONDS)
+        return False
 
     # Ordered investigation trail, persisted to rca_trace so the Analyze tab can
     # replay the full run (reasoning + steps + synthesis) on reload. Reasoning is
@@ -438,7 +438,7 @@ async def run_cluster_rca(
     call_counter = 0
     open_call_id: Optional[str] = None
 
-    def on_event(event_type: str, payload: dict) -> None:
+    def on_event(event_type: str, payload: dict) -> bool | None:
         # Called from the worker thread. Record the trail here, assign call
         # ids, then hop onto the loop thread-safely for live streaming. A step
         # (``tool_call``) then waits for its start frame's check.
@@ -488,7 +488,8 @@ async def run_cluster_rca(
             )
         loop.call_soon_threadsafe(events_q.put_nowait, (event_type, payload))
         if step_checked is not None:
-            _await_step_check(step_checked)
+            return _await_step_check(step_checked)
+        return None
 
     def run_agent() -> Any:
         from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
@@ -655,6 +656,8 @@ async def run_cluster_rca(
 
     # Persistence already happened in the worker thread (run_agent) — the
     # coroutine only formats the chat message and closes the stream.
+    if access_ended.is_set():
+        raise asyncio.CancelledError
     synthesis_obj = result.synthesis
     content = ""
     if synthesis_obj is not None:

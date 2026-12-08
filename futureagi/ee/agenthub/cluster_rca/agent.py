@@ -83,7 +83,8 @@ from tracer.services.clickhouse.span_attribute_lookups import (
 
 # Type alias for the streaming-events callback the caller can pass in.
 # Callable[(event_type: str, payload: dict)] → None
-EventCallback = Callable[[str, dict], None]
+# A tool_call callback may return False to decline dispatch of that step.
+EventCallback = Callable[[str, dict], bool | None]
 
 
 # Default model — Vertex Gemini 3.6 Flash, routed through agentcc-gateway.
@@ -781,6 +782,15 @@ class ClusterAnalysisAgent:
     # PUBLIC ENTRY
     # ------------------------------------------------------------------------
 
+    def _stop_requested(self) -> bool:
+        return self._stop_event is not None and self._stop_event.is_set()
+
+    def _step_allowed(self, tool: str, args: dict, turn: int) -> bool:
+        if self._stop_requested():
+            return False
+        checked = self.on_event("tool_call", {"tool": tool, "args": args, "turn": turn})
+        return checked is not False and not self._stop_requested()
+
     def run(self) -> ClusterAnalysisResult:
         """Run the agentic investigation loop and return the aggregated result."""
         logger.info(
@@ -931,14 +941,9 @@ class ClusterAnalysisAgent:
                     except json.JSONDecodeError:
                         tool_args = {}
 
-                    self.on_event(
-                        "tool_call",
-                        {
-                            "tool": tool_name,
-                            "args": tool_args,
-                            "turn": turn + 1,
-                        },
-                    )
+                    if not self._step_allowed(tool_name, tool_args, turn + 1):
+                        terminated_reason = "stopped"
+                        break
                     result = self._execute_tool(tool_name, tool_args)
                     self.on_event(
                         "tool_result",
@@ -950,6 +955,8 @@ class ClusterAnalysisAgent:
                     )
                     messages.append(_tool_message(tool_call.id, tool_name, result))
 
+                if terminated_reason == "stopped":
+                    break
                 self._compact_old_tool_results(messages)
 
                 if self._investigation_complete:
@@ -999,17 +1006,19 @@ class ClusterAnalysisAgent:
         # Resource-class termination backstop: a run must never end on dead-air.
         # If the loop exhausted its budget (or the model stopped) without a
         # synthesis, force one so the stream always closes on an answer.
-        if self.synthesis is None and terminated_reason in (
+        if self._stop_requested():
+            terminated_reason = "stopped"
+        elif self.synthesis is None and terminated_reason in (
             "max_turns",
             "stop",
             "converged",
             "error",
             "cost_ceiling",
         ):
-            self._force_synthesis(messages, turn + 1)
-            # Keep terminated_reason="error" even when synthesis was salvaged, so
-            # consumers still see the run failed mid-investigation.
-            if self.synthesis is not None and terminated_reason != "error":
+            if self._force_synthesis(messages, turn + 1) is False:
+                terminated_reason = "stopped"
+            # Keep the error reason even when synthesis was salvaged.
+            elif self.synthesis is not None and terminated_reason != "error":
                 terminated_reason = "synthesis_forced"
 
         self.on_event(
@@ -1035,7 +1044,7 @@ class ClusterAnalysisAgent:
             synthesis_is_last_resort=self._synthesis_is_last_resort,
         )
 
-    def _force_synthesis(self, messages: list[dict], turn: int) -> None:
+    def _force_synthesis(self, messages: list[dict], turn: int) -> bool:
         """Force a terminal synthesis when the loop ended without one.
 
         The Gemini path does not honor tool_choice, so we force the close by
@@ -1076,6 +1085,8 @@ class ClusterAnalysisAgent:
             )
             if self.thinking_budget:
                 create_kwargs["extra_body"] = {"thinking_budget": self.thinking_budget}
+            if self._stop_requested():
+                return False
             _result = call_llm_raw(self._gateway_client, **create_kwargs)
             self.total_cost_usd += _result.cost_usd
             response = _result.response
@@ -1087,10 +1098,8 @@ class ClusterAnalysisAgent:
                     tool_args = json.loads(tool_call.function.arguments)
                 except json.JSONDecodeError:
                     tool_args = {}
-                self.on_event(
-                    "tool_call",
-                    {"tool": TERMINAL_TOOL_NAME, "args": tool_args, "turn": turn},
-                )
+                if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
+                    return False
                 result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
                 self.on_event(
                     "tool_result",
@@ -1102,8 +1111,11 @@ class ClusterAnalysisAgent:
                 "cluster_rca_force_synthesis_failed", cluster_id=self.cluster_id
             )
 
+        if self._stop_requested():
+            return False
         if self.synthesis is None:
             self._fallback_synthesis()
+        return True
 
     def _fallback_synthesis(self) -> None:
         """Deterministic last resort: synthesize from findings without an LLM

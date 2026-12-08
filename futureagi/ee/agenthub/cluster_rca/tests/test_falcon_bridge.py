@@ -355,6 +355,14 @@ EARLIER_DIAGNOSIS = "Earlier completed root cause."
 NEW_DIAGNOSIS = "Auth pool exhaustion causes the timeout."
 
 
+def _member_socket(cluster):
+    from ee.falcon_ai.tests.test_run_access import _open_socket
+    from ee.falcon_ai.tests.test_workspace_memories import _member
+
+    workspace = cluster.project.workspace
+    return _open_socket(_member(cluster.project.organization, [workspace]))
+
+
 def _authored_result():
     return ClusterAnalysisResult(
         cluster_id="E-x",
@@ -408,7 +416,6 @@ class TestRunWhoseAccessEndedStoresNothing:
         from unittest.mock import AsyncMock
 
         from ee.agenthub.cluster_rca import falcon_bridge as _fb
-        from ee.falcon_ai.consumers import FalconAIConsumer
 
         cluster = self._worker._cluster()
         before_at = cluster.rca_at
@@ -416,7 +423,7 @@ class TestRunWhoseAccessEndedStoresNothing:
         billed: list[tuple] = []
         applied: list[str] = []
         running: dict = {}
-        consumer = FalconAIConsumer()
+        consumer = _member_socket(cluster)
         consumer.close = AsyncMock()
 
         async def wait_for(task):
@@ -463,7 +470,7 @@ class TestRunWhoseAccessEndedStoresNothing:
         async def mark_stopping_run(task):
             task.cancel()
             assert consumer._request_agent_cancel(task, access_ended=True)
-            assert not task._rca_stop_event.is_set()
+            assert task._rca_stop_event.is_set()
             await wait_for(task)
 
         def last_turn():
@@ -552,8 +559,8 @@ class TestRunWhoseAccessEndedStoresNothing:
             ("access_ended", True),
             ("explicit_then_refused", True),
             ("refused_while_stopping", True),
-            # The worker reaches the bill before the run is asked to stop.
-            ("refused_before_stop", False),
+            # The worker records its own refusal before billing.
+            ("refused_before_stop", True),
             ("already_stopping", True),
         ],
     )
@@ -659,7 +666,6 @@ class TestEachStepWaitsForItsCheck:
         from types import SimpleNamespace as _NS
 
         from ee.agenthub.cluster_rca import falcon_bridge as _fb
-        from ee.falcon_ai.consumers import FalconAIConsumer
 
         cluster = self._worker._cluster()
         result = _authored_result()
@@ -668,14 +674,17 @@ class TestEachStepWaitsForItsCheck:
         sent: list[str] = []
         sent_when_the_step_ran: list[list[str]] = []
         running: dict = {}
-        consumer = FalconAIConsumer()
+        consumer = _member_socket(cluster)
 
         def last_turn():
             # Runs in the worker thread, as the agent's concluding step.
-            result.kwargs["on_event"](
+            allowed = result.kwargs["on_event"](
                 "tool_call", {"tool": "submit_synthesis", "args": {}}
             )
-            sent_when_the_step_ran.append(list(sent))
+            if allowed:
+                sent_when_the_step_ran.append(list(sent))
+            else:
+                result.synthesis = None
 
         async def send_callback(frame):
             if frame["type"] != "rca_step_start":
@@ -744,21 +753,19 @@ class TestEachStepWaitsForItsCheck:
         assert billed == [(0.25, False)]
 
     @pytest.mark.django_db(transaction=True)
-    def test_explicit_stop_during_the_step_check_still_stores_the_diagnosis(self):
+    def test_explicit_stop_during_the_step_check_skips_that_step(self):
         cluster, posted, billed, sent_when_the_step_ran = self._drive("explicit_stop")
 
-        # The worker went on once the run was stopped; it did not wait for a
-        # check the Stop ended.
-        assert sent_when_the_step_ran == [[]]
-        assert cluster.rca_synthesis == NEW_DIAGNOSIS
-        assert posted == [str(cluster.id)]
+        assert sent_when_the_step_ran == []
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert posted == []
         assert billed == [(0.25, True)]
 
     @pytest.mark.django_db(transaction=True)
     def test_step_whose_check_never_comes_stores_nothing(self):
         cluster, posted, billed, sent_when_the_step_ran = self._drive("stream_failed")
 
-        assert sent_when_the_step_ran == [[]]
+        assert sent_when_the_step_ran == []
         assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
         assert posted == []
         assert billed == [(0.25, True)]
