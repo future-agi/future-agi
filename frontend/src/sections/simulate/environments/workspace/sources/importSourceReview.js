@@ -1,5 +1,25 @@
 import { paths } from "src/routes/paths";
 
+export const SOURCE_DIAGNOSTIC_MESSAGES = {
+  source_parse_failed:
+    "Some data could not be read. Check the file format and the rows shown above.",
+  source_no_extractable_text:
+    "This document has no readable text. Upload a text-based copy.",
+  source_parser_dependency_missing: "The document reader is unavailable.",
+  source_too_large: "This file exceeds the supported size.",
+  source_unsupported_type: "This file format is unsupported.",
+  source_content_flagged:
+    "Content review blocked this file. Check its contents before uploading again.",
+  source_privacy_unresolved:
+    "Personal data needs review before this file can be used.",
+  source_schema_ambiguous: "Choose the table to use for these records.",
+  source_schema_needs_repair: "Review the column types and row identifier.",
+};
+
+export const sourceAcceptanceErrorMessage = (code) =>
+  SOURCE_DIAGNOSTIC_MESSAGES[code] ||
+  "The sources could not be added. Try again.";
+
 export function readableField(name) {
   const short = String(name ?? "")
     .split("/")
@@ -214,6 +234,13 @@ export function reviewItems(preview, { testedAgent } = {}) {
     ...(preview?.proposals?.field_mappings || [])
       .filter(({ mapping }) => mapping?.personal_data)
       .map(({ source_id }) => source_id),
+    ...sources
+      .filter(
+        ({ pin, fields }) =>
+          pin?.role === "seed_records" &&
+          fields?.some((field) => field.personal_data_suspected),
+      )
+      .map(({ pin }) => pin.source_id),
     ...(preview?.diagnostics || [])
       .filter(
         (d) =>
