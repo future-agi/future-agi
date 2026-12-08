@@ -6,7 +6,7 @@ import inspect
 import json
 from dataclasses import dataclass
 from typing import Any, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -84,6 +84,7 @@ class APIExecutionError(RuntimeError):
     def __init__(self, message: str, *, status_code: int = 500, data: Any = None):
         super().__init__(message)
         self.status_code = status_code
+        self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
 
 
@@ -206,6 +207,12 @@ class DjangoAPIExecutor:
             raise APIExecutionError(
                 f"Generated API route no longer resolves: {method} {path}"
             ) from exc
+        # Match encoded segments first, then give the view their original text.
+        # A slash in a value is data, not a separator selecting another route.
+        match.kwargs = {
+            name: unquote(value) if isinstance(value, str) else value
+            for name, value in match.kwargs.items()
+        }
         request.resolver_match = match
         request.mcp_response = True
         # The tool groups an OAuth token was granted (None for any other credential):

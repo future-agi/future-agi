@@ -12473,6 +12473,56 @@ export interface GroundTruthUploadResponseApi {
   result: GroundTruthUploadResponseResultApi;
 }
 
+export interface JudgeAgreementSkippedApi {
+  no_cell: number;
+  errored_cell: number;
+  unparseable: number;
+  post: number;
+}
+
+export interface JudgeAgreementOverallApi {
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+  categories: string[];
+  confusion: number[][];
+}
+
+export interface JudgeAgreementSliceApi {
+  /** @minLength 1 */
+  key: string;
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+}
+
+export interface JudgeAgreementSlicesApi {
+  by_metric: JudgeAgreementSliceApi[];
+  by_source: JudgeAgreementSliceApi[];
+  by_timing: JudgeAgreementSliceApi[];
+}
+
+export interface JudgeAgreementResultApi {
+  /** @minLength 1 */
+  template_id: string;
+  /** @minLength 1 */
+  output_type: string;
+  comparable: boolean;
+  /** @minLength 1 */
+  reason_if_not: string;
+  n_feedback: number;
+  n_pairs: number;
+  n_skipped: JudgeAgreementSkippedApi;
+  truncated: boolean;
+  overall: JudgeAgreementOverallApi;
+  slices: JudgeAgreementSlicesApi;
+}
+
+export interface JudgeAgreementResponseApi {
+  status: boolean;
+  result: JudgeAgreementResultApi;
+}
+
 export type EvalTemplateUpdateV2RequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -41875,6 +41925,8 @@ export interface LiveKitPhoneResolutionResponseApi {
   provider_call_data: LiveKitPhoneResolutionResponseApiProviderCallData;
   /** @minLength 1 */
   status: string;
+  /** @minLength 1 */
+  call_token?: string;
 }
 
 export interface LiveKitTemporalSignalRequestApi {
@@ -60391,6 +60443,86 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhyChangePointsRequestApiBaseline =
+  (typeof WhyChangePointsRequestApiBaseline)[keyof typeof WhyChangePointsRequestApiBaseline];
+
+export const WhyChangePointsRequestApiBaseline = {
+  same_weekday_4w: "same_weekday_4w",
+} as const;
+
+export interface WhyPointApi {
+  t: string;
+  /**
+   * @minimum -1000000000000
+   * @maximum 1000000000000
+   */
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface WhyChangePointsRequestApi {
+  points: WhyPointApi[];
+  /** @minimum 0 */
+  min_effect?: number;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  max_breaks?: number;
+  baseline?: WhyChangePointsRequestApiBaseline;
+}
+
+export type WhyOnsetApiDirection =
+  (typeof WhyOnsetApiDirection)[keyof typeof WhyOnsetApiDirection];
+
+export const WhyOnsetApiDirection = {
+  up: "up",
+  down: "down",
+} as const;
+
+export interface WhyOnsetApi {
+  t: string;
+  direction: WhyOnsetApiDirection;
+  delta: number;
+  p: number;
+}
+
+export interface WhySegmentApi {
+  start: string;
+  end: string;
+  mean: number;
+  ci_lo: number;
+  ci_hi: number;
+}
+
+export type WhyBandApiMethod =
+  (typeof WhyBandApiMethod)[keyof typeof WhyBandApiMethod];
+
+export const WhyBandApiMethod = {
+  same_weekday_4w: "same_weekday_4w",
+  before_change: "before_change",
+  none: "none",
+} as const;
+
+export interface WhyBandApi {
+  lo: number;
+  hi: number;
+  method: WhyBandApiMethod;
+}
+
+export interface WhyChangePointsResultApi {
+  onset: WhyOnsetApi;
+  segments: WhySegmentApi[];
+  normal_band: WhyBandApi;
+  is_noise: boolean;
+}
+
+export interface WhyChangePointsResponseApi {
+  status?: boolean;
+  result: WhyChangePointsResultApi;
+}
+
 export type WhySourceApiSource =
   (typeof WhySourceApiSource)[keyof typeof WhySourceApiSource];
 
@@ -60463,6 +60595,50 @@ export interface WhyEventsResultApi {
 export interface WhyEventsResponseApi {
   status?: boolean;
   result: WhyEventsResultApi;
+}
+
+export type WhySeriesRequestApiBucket =
+  (typeof WhySeriesRequestApiBucket)[keyof typeof WhySeriesRequestApiBucket];
+
+export const WhySeriesRequestApiBucket = {
+  hour: "hour",
+  day: "day",
+} as const;
+
+export type WhyMetricApiType =
+  (typeof WhyMetricApiType)[keyof typeof WhyMetricApiType];
+
+export const WhyMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+} as const;
+
+export interface WhyMetricApi {
+  type: WhyMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id: string;
+}
+
+export interface WhySeriesRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  start: string;
+  end: string;
+  bucket?: WhySeriesRequestApiBucket;
+}
+
+export interface WhySeriesResultApi {
+  points: WhyPointApi[];
+  /** @minLength 1 */
+  unit: string;
+}
+
+export interface WhySeriesResponseApi {
+  status?: boolean;
+  result: WhySeriesResultApi;
 }
 
 export type AdminCustomPlanResponseApiResult = { [key: string]: string };
@@ -63278,6 +63454,25 @@ export type ModelHubEvalGroupsList200 = {
 export type ModelHubEvalGroupsReadParams = {
   name?: string;
 };
+
+export type ModelHubEvalTemplatesJudgeAgreementListParams = {
+  user_eval_metric_id?: string;
+  source?: ModelHubEvalTemplatesJudgeAgreementListSource;
+  include_post?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+};
+
+export type ModelHubEvalTemplatesJudgeAgreementListSource =
+  (typeof ModelHubEvalTemplatesJudgeAgreementListSource)[keyof typeof ModelHubEvalTemplatesJudgeAgreementListSource];
+
+export const ModelHubEvalTemplatesJudgeAgreementListSource = {
+  dataset: "dataset",
+  experiment: "experiment",
+} as const;
 
 export type ModelHubEvalTemplatesUsageListParams = {
   /**
