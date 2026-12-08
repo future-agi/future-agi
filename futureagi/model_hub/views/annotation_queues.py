@@ -977,13 +977,14 @@ def _discussion_notification_recipient_ids(item, comment, thread):
     return recipient_ids
 
 
-def _send_annotation_discussion_email(*, item, comment, thread, recipient_emails):
-    if not recipient_emails:
-        return
-    actor_name = comment.reviewer.name if comment.reviewer else "Someone"
-    queue_name = item.queue.name if item.queue_id else "an annotation queue"
-    subject = f"{actor_name} {_notification_event_label(comment)} in {queue_name}"
+def _send_annotation_discussion_email(*, item, comment, thread, recipient_ids):
     try:
+        recipient_emails = _discussion_recipient_emails(item.queue, recipient_ids)
+        if not recipient_emails:
+            return
+        actor_name = comment.reviewer.name if comment.reviewer else "Someone"
+        queue_name = item.queue.name if item.queue_id else "an annotation queue"
+        subject = f"{actor_name} {_notification_event_label(comment)} in {queue_name}"
         email_helper(
             subject,
             "annotation_discussion_notification.html",
@@ -1133,12 +1134,10 @@ def _notify_annotation_discussion(item, comment, thread=None):
         candidate_count=len(recipient_ids),
         async_delivery=_discussion_notifications_are_async(),
     )
+
     _run_annotation_discussion_notification_after_commit(
         lambda: _send_annotation_discussion_email(
-            item=item,
-            comment=comment,
-            thread=thread,
-            recipient_emails=_discussion_recipient_emails(item.queue, recipient_ids),
+            item=item, comment=comment, thread=thread, recipient_ids=recipient_ids
         ),
         name=f"annotation-discussion-email-{comment.id}",
     )
@@ -2630,6 +2629,28 @@ def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
 
 
+def _can_remove_other_queue_members(queue, request):
+    """Org/workspace admins, or queue managers who can write to the workspace.
+
+    Editing the annotator list needs workspace write access too. Default
+    queues give every active requester a manager row, so the role alone would
+    let a workspace viewer remove other members.
+    """
+    user = request.user
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        return user.has_global_workspace_access(queue.organization)
+    if not user.can_write_to_workspace(workspace):
+        return False
+    if (
+        queue.workspace_id
+        and queue.workspace_id != workspace.pk
+        and not user.can_write_to_workspace(queue.workspace)
+    ):
+        return False
+    return _is_queue_manager(queue, user)
+
+
 def _has_queue_role(queue_id, user, *roles):
     normalized_roles = set(roles)
     if not normalized_roles:
@@ -3139,8 +3160,13 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         the request scope here (the same scope ``list?archived=true`` uses).
         """
         request = getattr(self, "request", None)
+        org = getattr(request, "organization", None)
+        if org is None:
+            return queryset.none()
         workspace = getattr(request, "workspace", None)
         if workspace:
+            if workspace.organization_id != org.pk:
+                return queryset.none()
             if getattr(workspace, "is_default", False):
                 queryset = queryset.filter(
                     Q(workspace=workspace)
@@ -3155,15 +3181,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             else:
                 queryset = queryset.filter(workspace=workspace)
+        elif not (
+            self._no_workspace_read_allowed(request)
+            and request.user.can_access_organization(org)
+        ):
+            # A legacy role on User is not an active organization membership.
+            return queryset.none()
 
-        org = getattr(request, "organization", None) or getattr(
-            getattr(request, "user", None),
-            "organization",
-            None,
-        )
-        if org:
-            queryset = queryset.filter(organization=org)
-        return queryset
+        return queryset.filter(organization=org)
 
     def get_queryset(self):
         is_list_action = getattr(self, "action", None) == "list"
@@ -4365,33 +4390,26 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         Works on active and archived queues: the queue is resolved through
         ``all_objects`` scoped to the request's workspace and organization,
-        not ``get_object()`` (which only sees active queues). Queue managers
-        (including org/workspace admins) may remove any member; any member
-        may remove their own membership.
+        not ``get_object()`` (which only sees active queues). Any member may
+        remove their own membership. Removing someone else takes org or
+        workspace admin access, or the queue manager role plus write access
+        to the workspace.
 
         The membership is soft-deleted (``deleted`` + ``deleted_at``). Item
-        assignments to the removed user are left as they are. Score writes,
-        get-or-create-default and item assignment on a default queue add the
-        writer back as a manager.
+        assignments to the removed user are left as they are, and a manager
+        can still unassign them. Score writes that resolve the default queue
+        (no explicit queue item), get-or-create-default and item assignment
+        on a default queue add the writer back as a manager.
         """
         try:
             queue_pk = uuid.UUID(str(pk))
         except (TypeError, ValueError):
             return self._gm.not_found("Queue not found.")
 
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
-        )
-        if not organization:
-            return self._gm.not_found("Queue not found.")
-
-        # Lock the common parent before reading either membership: a competing
-        # removal may revoke this caller's manager role while it waits.
+        # Serialize remove-member requests before checking the caller's role.
         queue = (
             self._scope_all_objects_to_request(
-                AnnotationQueue.all_objects.filter(
-                    pk=queue_pk, organization=organization
-                )
+                AnnotationQueue.all_objects.filter(pk=queue_pk)
             )
             .select_related("organization", "workspace")
             .select_for_update(of=("self",))
@@ -4407,11 +4425,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if member is None:
             return self._gm.not_found("Member not found in this queue.")
 
-        if member.user_id != request.user.id and not _is_queue_manager(
-            queue, request.user
+        if member.user_id != request.user.id and not _can_remove_other_queue_members(
+            queue, request
         ):
             return self._gm.forbidden_response(
-                "Only queue managers can remove other members."
+                "Only queue managers with write access can remove other members."
             )
 
         removed_count = AnnotationQueueAnnotator.objects.filter(
@@ -6805,29 +6823,36 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         ):
             _ensure_default_queue_member_can_manage(queue, request.user)
 
-        # Adding or setting assignees needs a member who is still active in
-        # the queue's organization (and workspace). Removing accepts any queue
-        # row, so a manager can still unassign someone who has since left.
-        queue_members = AnnotationQueueAnnotator.objects.filter(
-            queue_id=queue_id, deleted=False
-        )
-        if action != "remove":
-            queue_members = active_queue_annotators(queue, queue_members)
-        queue_member_ids = set(queue_members.values_list("user_id", flat=True))
-        for uid in user_ids:
-            if uid not in queue_member_ids and str(uid) not in {
-                str(mid) for mid in queue_member_ids
-            }:
-                return self._gm.bad_request(
-                    f"User {uid} is not an annotator in this queue."
-                )
-
         items = QueueItem.objects.filter(
             id__in=item_ids,
             queue_id=queue_id,
             organization=request.organization,
             deleted=False,
         )
+        queue_members = AnnotationQueueAnnotator.objects.filter(
+            queue=queue, user_id__in=user_ids, deleted=False
+        )
+        if action != "remove":
+            queue_members = active_queue_annotators(queue, queue_members)
+        eligible_ids = set(queue_members.values_list("user_id", flat=True))
+        if action == "remove" and (former_ids := set(user_ids) - eligible_ids):
+            # A former member can be removed only from work in this selection.
+            eligible_ids.update(
+                QueueItemAssignment.objects.filter(
+                    queue_item__in=items, user_id__in=former_ids, deleted=False
+                ).values_list("user_id", flat=True)
+            )
+            eligible_ids.update(
+                items.filter(assigned_to_id__in=former_ids).values_list(
+                    "assigned_to_id", flat=True
+                )
+            )
+        for uid in user_ids:
+            if uid not in eligible_ids:
+                return self._gm.bad_request(
+                    f"User {uid} is not an annotator in this queue."
+                )
+
         item_pks = list(items.values_list("pk", flat=True))
 
         if action == "set":
@@ -6893,7 +6918,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         for item_pk in item_pks:
             pks_by_assignee.setdefault(first_by_item.get(item_pk), []).append(item_pk)
         for user_id, assignee_pks in pks_by_assignee.items():
-            QueueItem.objects.filter(pk__in=assignee_pks).update(assigned_to_id=user_id)
+            batch = QueueItem.objects.filter(pk__in=assignee_pks)
+            if action == "remove" and user_id is None:
+                # A legacy-only assignment to someone else is not being removed.
+                batch = batch.filter(assigned_to_id__in=user_ids)
+            batch.update(assigned_to_id=user_id)
 
         return self._gm.success_response({"assigned": len(item_pks) * len(user_ids)})
 

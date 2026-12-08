@@ -544,8 +544,9 @@ class APIKeyAuthentication(BaseAuthentication):
             elif request.method == "POST" and re.fullmatch(
                 r"/model-hub/annotation-queues/[^/]+/remove-member/?", request.path
             ):
-                # Workspace access was verified above. The action enforces
-                # manager-or-self; a queue membership alone cannot get here.
+                # Workspace access was verified above. Any member may remove
+                # their own queue membership; the action checks workspace
+                # write access before removing anyone else.
                 can_write = True
             else:
                 can_write = self._can_write_to_workspace(user, workspace)

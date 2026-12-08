@@ -14,15 +14,16 @@ These tests pin down the contract:
     exact id, on active and archived queues.
 """
 
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.urls import resolve
 from django.utils import timezone
 from rest_framework import status
@@ -42,6 +43,7 @@ from model_hub.models.choices import (
     QueueItemStatus,
 )
 from model_hub.tests.annotation_queue_auth import (
+    create_workspace_member,
     create_workspace_viewer,
     jwt_workspace_client,
 )
@@ -85,15 +87,15 @@ def _add_membership(queue_id, member, role):
     )
 
 
-def _remove_in_workspace(member, actor, workspace):
-    """Dispatch with a request workspace, without the client's ambient scope."""
+def _remove_in_workspace(member, actor, workspace, organization=None):
+    """Exercise view scoping with explicit request attributes, not client headers."""
     request = APIRequestFactory().post(
         _remove_member_url(member.queue_id),
         {"member_id": str(member.pk)},
         format="json",
     )
     request.workspace = workspace
-    request.organization = workspace.organization
+    request.organization = organization or getattr(workspace, "organization", None)
     force_authenticate(request, user=actor)
     match = resolve(request.path)
     return match.func(request, **match.kwargs)
@@ -452,6 +454,64 @@ def test_remove_member_rejects_foreign_queue_or_member(
     assert other_membership.deleted is False
     assert foreign_membership.deleted is False
 
+    # Control: the same client and route remove a membership of this queue.
+    own_membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=user, deleted=False
+    )
+    resp = auth_client.post(
+        _remove_member_url(qid), {"member_id": str(own_membership.pk)}, format="json"
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    own_membership.refresh_from_db()
+    assert own_membership.deleted is True
+
+    # An org admin with no resolved workspace: only the organization scopes the
+    # lookup. The foreign row is the admin's own, so a missing organization
+    # filter would let this self-removal through.
+    local_membership = _add_membership(
+        qid,
+        create_workspace_viewer(organization, workspace, email_prefix="local"),
+        AnnotatorRole.ANNOTATOR.value,
+    )
+    set_workspace_context(workspace=None)
+    resp = _remove_in_workspace(foreign_membership, user, None, organization)
+    assert resp.status_code == status.HTTP_404_NOT_FOUND, resp.data
+    foreign_membership.refresh_from_db()
+    assert foreign_membership.deleted is False
+
+    resp = _remove_in_workspace(local_membership, user, None, organization)
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    local_membership.refresh_from_db()
+    assert local_membership.deleted is True
+
+
+@pytest.mark.django_db
+def test_archived_list_without_workspace_requires_request_org_admin(
+    organization, workspace, user
+):
+    viewer = create_workspace_viewer(organization, workspace, email_prefix="archived")
+    queue = AnnotationQueue.no_workspace_objects.create(
+        name="Archived list",
+        organization=organization,
+        workspace=workspace,
+        deleted=True,
+    )
+    set_workspace_context(workspace=None)
+
+    def archived_ids(actor, org):
+        request = APIRequestFactory().get(QUEUE_URL, {"archived": "true"})
+        request.workspace = None
+        request.organization = org
+        force_authenticate(request, user=actor)
+        match = resolve(request.path)
+        response = match.func(request, **match.kwargs)
+        assert response.status_code == status.HTTP_200_OK, response.data
+        return {str(row["id"]) for row in response.data["results"]}
+
+    assert archived_ids(user, organization) == {str(queue.pk)}
+    assert not archived_ids(viewer, organization)
+    assert not archived_ids(user, None)
+
 
 @pytest.mark.django_db
 def test_remove_archived_member_uses_request_workspace(organization, workspace, user):
@@ -482,36 +542,62 @@ def test_remove_archived_member_uses_request_workspace(organization, workspace, 
 
 
 @pytest.mark.django_db(transaction=True)
-def test_reciprocal_manager_removals_are_serialized(organization, workspace):
-    if not connection.features.has_select_for_update_of:
-        pytest.skip("requires queue row locking")
-    queue = AnnotationQueue.objects.create(
-        name="Reciprocal removals", organization=organization, workspace=workspace
+def test_remove_member_waits_for_queue_lock_and_rechecks_manager(
+    organization, workspace
+):
+    if connection.vendor != "postgresql":
+        pytest.skip("requires PostgreSQL lock inspection")
+    set_workspace_context(workspace=None)
+    queue = AnnotationQueue.no_workspace_objects.create(
+        name="Locked removals", organization=organization, workspace=workspace
     )
-    managers = [
+    # Non-admin managers who can write to the workspace, so only the manager
+    # role read after the lock decides the outcome.
+    target, actor = [
         _add_membership(
             queue.pk,
-            create_workspace_viewer(organization, workspace, email_prefix=prefix),
+            create_workspace_member(organization, workspace, email_prefix=prefix),
             AnnotatorRole.MANAGER.value,
         )
-        for prefix in ("manager-a", "manager-b")
+        for prefix in ("manager-target", "manager-actor")
     ]
-    start = Barrier(2, timeout=10)
 
-    def remove_other(actor, target):
+    worker_pid = Queue()
+
+    def remove_target():
         try:
-            start.wait()
-            return _remove_in_workspace(target, actor, workspace).status_code
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                worker_pid.put(cursor.fetchone()[0])
+                return _remove_in_workspace(target, actor.user, workspace).status_code
         finally:
             connections.close_all()
 
-    a, b = managers
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(remove_other, a.user, b)
-        second = pool.submit(remove_other, b.user, a)
-        results = [first.result(timeout=20), second.result(timeout=20)]
-    assert sorted(results) == [status.HTTP_200_OK, status.HTTP_403_FORBIDDEN]
-    assert AnnotationQueueAnnotator.objects.filter(queue=queue).count() == 1
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            AnnotationQueue.all_objects.select_for_update(of=("self",)).get(pk=queue.pk)
+            removing = pool.submit(remove_target)
+            pid = worker_pid.get(timeout=15)
+            deadline = time.monotonic() + 15
+            with connection.cursor() as cursor:
+                while True:
+                    assert not removing.done(), "removal did not wait for the queue"
+                    cursor.execute(
+                        "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid]
+                    )
+                    if cursor.fetchone()[0]:
+                        break
+                    assert time.monotonic() < deadline, "removal never reached the lock"
+                    time.sleep(0.02)
+            response = _remove_in_workspace(actor, target.user, workspace)
+            assert response.status_code == status.HTTP_200_OK, response.data
+        status_code = removing.result(timeout=15)
+
+    assert status_code == status.HTTP_403_FORBIDDEN
+    actor.refresh_from_db()
+    target.refresh_from_db()
+    assert actor.deleted is True
+    assert target.deleted is False
 
 
 @pytest.mark.django_db
@@ -525,12 +611,14 @@ def test_workspace_viewer_remove_member_requires_manager_or_self(
         )
     qid = resp.data["result"]["queue"]["id"]
 
-    annotator_a, annotator_b, manager = [
+    annotator_a, annotator_b, viewer_manager = [
         create_workspace_viewer(organization, workspace, email_prefix=prefix)
-        for prefix in ("annotator-a", "annotator-b", "manager")
+        for prefix in ("annotator-a", "annotator-b", "viewer-manager")
     ]
+    manager = create_workspace_member(organization, workspace, email_prefix="manager")
     membership_a = _add_membership(qid, annotator_a, AnnotatorRole.ANNOTATOR.value)
     membership_b = _add_membership(qid, annotator_b, AnnotatorRole.ANNOTATOR.value)
+    _add_membership(qid, viewer_manager, AnnotatorRole.MANAGER.value)
     _add_membership(qid, manager, AnnotatorRole.MANAGER.value)
 
     auth_client.delete(f"{QUEUE_URL}{qid}/")  # archive
@@ -545,7 +633,7 @@ def test_workspace_viewer_remove_member_requires_manager_or_self(
         _remove_member_url(qid), {"member_id": str(membership_b.pk)}, format="json"
     )
     assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
-    assert "Only queue managers can remove other members" in str(resp.data)
+    assert "can remove other members" in str(resp.data)
     membership_b.refresh_from_db()
     assert membership_b.deleted is False
 
@@ -574,7 +662,18 @@ def test_workspace_viewer_remove_member_requires_manager_or_self(
     assert membership_a.deleted is True
     assert membership_a.deleted_at is not None
 
-    # A queue manager (not an org/workspace admin) may remove another member.
+    # A queue manager who is a workspace viewer cannot remove another member:
+    # that needs workspace write access, as editing the annotator list does.
+    client = jwt_workspace_client(viewer_manager, organization, workspace)
+    resp = client.post(
+        _remove_member_url(qid), {"member_id": str(membership_b.pk)}, format="json"
+    )
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    membership_b.refresh_from_db()
+    assert membership_b.deleted is False
+
+    # A queue manager with workspace write access (not an org/workspace admin)
+    # may remove another member.
     client = jwt_workspace_client(manager, organization, workspace)
     resp = client.post(
         _remove_member_url(qid), {"member_id": str(membership_b.pk)}, format="json"
@@ -582,3 +681,54 @@ def test_workspace_viewer_remove_member_requires_manager_or_self(
     assert resp.status_code == status.HTTP_200_OK, resp.data
     membership_b = AnnotationQueueAnnotator.all_objects.get(pk=membership_b.pk)
     assert membership_b.deleted is True
+
+
+@pytest.mark.django_db
+def test_viewer_made_default_queue_manager_cannot_remove_others(
+    auth_client, organization, workspace, user
+):
+    project = _create_project(organization, workspace, name="Remove Member Promotion")
+    with _no_quota():
+        resp = auth_client.post(
+            _default_url(), {"project_id": str(project.id)}, format="json"
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qid = resp.data["result"]["queue"]["id"]
+    owner_membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=user, deleted=False
+    )
+    viewer = create_workspace_viewer(organization, workspace, email_prefix="promoted")
+
+    auth_client.stop_workspace_injection()
+    client = jwt_workspace_client(viewer, organization, workspace)
+
+    # Item assignment on an active default queue makes any requester a manager.
+    resp = client.post(
+        f"{QUEUE_URL}{qid}/items/assign/",
+        {"item_ids": [str(uuid.uuid4())]},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    viewer_membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=viewer, deleted=False
+    )
+    assert viewer_membership.role == AnnotatorRole.MANAGER.value
+
+    resp = client.post(
+        _remove_member_url(qid),
+        {"member_id": str(owner_membership.pk)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+    owner_membership.refresh_from_db()
+    assert owner_membership.deleted is False
+
+    # The viewer may still leave the queue.
+    resp = client.post(
+        _remove_member_url(qid),
+        {"member_id": str(viewer_membership.pk)},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    viewer_membership.refresh_from_db()
+    assert viewer_membership.deleted is True

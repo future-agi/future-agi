@@ -26,6 +26,7 @@ from model_hub.models.annotation_queues import (
 from model_hub.models.choices import (
     AnnotationQueueStatusChoices,
     AnnotationTypeChoices,
+    AnnotatorRole,
     QueueItemSourceType,
     QueueItemStatus,
 )
@@ -423,13 +424,56 @@ class TestScoreWriteDefaultQueueMembership:
         ).exists()
         assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
 
-        # Existing behaviour: a later score write on the same scope restores
-        # the archived default queue and adds the writer back as manager.
+        # Existing behaviour: a later score write that resolves the default
+        # queue (no queue item) restores it and adds the writer back as manager.
         payload["value"] = {"rating": 5}
         resp = auth_client.post(SCORE_URL, payload, format="json")
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
-        assert AnnotationQueueAnnotator.objects.filter(
+        restored = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=user, deleted=False
+        )
+        assert restored.role == AnnotatorRole.MANAGER.value
+        assert AnnotatorRole.MANAGER.value in restored.normalized_roles
+
+    def test_score_write_on_explicit_item_leaves_removed_membership_removed(
+        self, auth_client, user, observation_span, star_label
+    ):
+        payload = {
+            "source_type": "observation_span",
+            "source_id": observation_span.id,
+            "label_id": str(star_label.id),
+            "value": {"rating": 4},
+        }
+        resp = auth_client.post(SCORE_URL, payload, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        queue = AnnotationQueue.objects.get(
+            project=observation_span.project, is_default=True, deleted=False
+        )
+        item_id = Score.objects.get(label=star_label, annotator=user).queue_item_id
+        membership = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=user, deleted=False
+        )
+
+        resp = auth_client.post(
+            f"/model-hub/annotation-queues/{queue.pk}/remove-member/",
+            {"member_id": str(membership.pk)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        # A score on an explicit queue item does not resolve the default
+        # queue, so it does not add the writer back.
+        resp = auth_client.post(
+            SCORE_URL,
+            {**payload, "value": {"rating": 5}, "queue_item_id": str(item_id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = Score.objects.get(label=star_label, annotator=user)
+        assert score.value == {"rating": 5}
+        assert str(score.queue_item_id) == str(item_id)
+        assert not AnnotationQueueAnnotator.objects.filter(
             queue=queue, user=user, deleted=False
         ).exists()
 
