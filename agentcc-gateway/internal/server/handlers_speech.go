@@ -140,7 +140,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 		}
 		if rc.Model != "" {
-			if err := h.speechModelAllowed(rc, rc.Model); err != nil {
+			if err := h.keyModelAllowed(rc, rc.Model); err != nil {
 				return err
 			}
 		}
@@ -193,7 +193,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 
 	// Cartesia synthesis names its model in each request, so it is checked as it arrives.
 	session.AdmitModel = func(model string) error {
-		err := h.speechModelAllowed(rc, model)
+		err := h.keyModelAllowed(rc, model)
 		if err != nil {
 			rc.AddError(err)
 		}
@@ -237,10 +237,10 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 
-// speechModelAllowed applies the key's model restrictions (its own model list and its access
-// groups) to a speech model. The auth plugin checks only a model known when the request
-// arrives, which a Cartesia synthesis connection never has.
-func (h *Handlers) speechModelAllowed(rc *models.RequestContext, model string) error {
+// keyModelAllowed applies the key's model restrictions (its own model list and its access
+// groups) to a model. The auth plugin checks only a model known when the request arrives,
+// which a Cartesia synthesis connection never has, and never a model fallback.
+func (h *Handlers) keyModelAllowed(rc *models.RequestContext, model string) error {
 	if key := h.lookupRequestKey(rc); key != nil && !key.CanAccessModel(model) {
 		return models.ErrForbidden("API key does not have access to model: " + model)
 	}
