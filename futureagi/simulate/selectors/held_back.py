@@ -241,9 +241,9 @@ CAUSE_WORDS = {
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     "unknown": (
-        "We couldn't run this agent version in its environment, and the run recorded no cause. "
-        "Run it again; if it repeats, start the agent on your own machine and check that it "
-        "comes up."
+        "We couldn't run this agent version in its environment. "
+        "Run it again; if it repeats, start the agent on your own machine and check "
+        "that it comes up."
     ),
 }
 

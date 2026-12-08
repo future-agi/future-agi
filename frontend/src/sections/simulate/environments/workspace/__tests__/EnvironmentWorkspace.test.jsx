@@ -1377,6 +1377,7 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText("Building")).toBeNull();
     expect(strip).toHaveTextContent(BUILD_STOPPED_COPY.sentence.ours);
     expect(strip).toHaveTextContent("Stopped at Understanding agent");
+    expect(screen.queryByText("Environment is still being built")).toBeNull();
   });
 
   it("keeps the build strip through the release checks", async () => {
