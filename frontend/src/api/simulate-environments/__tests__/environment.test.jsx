@@ -994,3 +994,59 @@ describe("jobRefetchInterval", () => {
     expect(jobRefetchInterval(completed(undefined), 0)).toBe(false);
   });
 });
+
+describe("building environment scenario counts", () => {
+  it("carries job.scenario_count onto env.counts before the contract lands", () => {
+    const { env } = harnessJobToEnvironment({
+      job: {
+        job_id: "job-build-30",
+        scenario_count: 30,
+        metadata: { name: "oss-e2e-react-agent environment" },
+      },
+      status: { stage: "understanding_agent" },
+      stage_outputs: [],
+    });
+    expect(env.counts).toEqual({ scenarios: 30 });
+  });
+
+  it("preserves detail overview.scenario_count in useEnvironment before contract is ready", async () => {
+    getHarnessJob.mockResolvedValue({
+      job: {
+        job_id: "job-early-30",
+        scenario_count: 30,
+        metadata: { name: "oss-e2e-react-agent environment" },
+      },
+      status: { stage: "understanding_agent" },
+      stage_outputs: [],
+    });
+    getHarnessEnvironment.mockResolvedValue({
+      id: "job-early-30",
+      overview: {
+        id: "job-early-30",
+        name: "oss-e2e-react-agent environment",
+        status: "building",
+        stage: "understanding_agent",
+        scenario_count: 30,
+        agent: {
+          id: "agent-1",
+          name: "oss-e2e-react-agent",
+          active_version: "v1",
+        },
+      },
+      contract: null,
+      world: null,
+      scenarios: [],
+      evaluations: { selected: [], suggested: [], results: [] },
+      settings: {},
+    });
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useEnvironment("job-early-30"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(result.current.env?.testSubject?.name).toBe("oss-e2e-react-agent"),
+    );
+    expect(result.current.detailReady).toBe(false);
+    expect(result.current.env?.counts?.scenarios).toBe(30);
+  });
+});

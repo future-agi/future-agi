@@ -314,6 +314,9 @@ export function harnessJobToEnvironment(item) {
     seed: world.seed,
     description: world.description,
     evalPreset: world.evalPreset,
+    ...(job.scenario_count != null
+      ? { counts: { scenarios: job.scenario_count } }
+      : {}),
     ...(item?.benchmark_release
       ? { benchmarkRelease: benchmarkReleaseFromApi(item.benchmark_release) }
       : {}),
@@ -351,6 +354,7 @@ const EARLY_DETAIL_FIELDS = [
   "source",
   "agentMode",
   "connector",
+  "counts",
   "benchmarkRelease",
   "upstreamUpdate",
 ];
