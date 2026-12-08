@@ -1690,7 +1690,7 @@ class ResendInviteAPIView(APIView):
                     email_context,
                     [target_user.email],
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - any mail error fails the resend
                 # Mail exceptions can contain credentials or invite links.
                 logger.warning(
                     "invite_resend_email_failed",
