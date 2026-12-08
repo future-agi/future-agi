@@ -1054,16 +1054,16 @@ jobs:
 
       - name: Upload impact data (dev pushes only)
         # The timings job merges these into test-impact-map only when every
-        # leg passed and uploaded one. Never fails the shard.
+        # leg passed and uploaded one. A shard whose recorder wrote nothing
+        # uploads nothing (ignore); the map then waits for the next push.
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: impact-data-${{ matrix.suite }}-${{ matrix.group }}
           path: ${{ runner.temp }}/impact-data/impact.json
           retention-days: 3
           overwrite: true
-          if-no-files-found: warn
+          if-no-files-found: ignore
 
       - name: Dump service logs on failure
         if: failure()
@@ -1874,7 +1874,7 @@ jobs:
     # alone. Ordinary pull requests into dev from this repository only.
     name: Impact log (no effect on checks)
     needs: [changes, test]
-    if: ${{ !cancelled() && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true

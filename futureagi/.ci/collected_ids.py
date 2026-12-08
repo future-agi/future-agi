@@ -418,8 +418,10 @@ class ImpactRecorder:
     PY_START). Module and class bodies are left out (no CO_NEWLOCALS), so
     imports do not add every module they load. read: every repository file
     that is not Python, from the "open" audit event. listed: every repository
-    directory listed (os.listdir, os.scandir, glob.glob). opaque: the tests
-    started a Python process or forked; code in a child is not seen.
+    directory that repository code listed (os.listdir, os.scandir, glob.glob,
+    pathlib); a listing by the import system, pytest's collection or another
+    installed package is left out. opaque: the tests started a Python
+    process or forked; code in a child is not seen.
 
     The key is the test file of the item being run, and stays so until the
     next item starts: module fixtures finalize in the last item of their
@@ -437,7 +439,14 @@ class ImpactRecorder:
     """
 
     TOOL_IDS = (3, 4)
-    IGNORED_PARTS = {".venv", "site-packages", "__pycache__", ".git", "node_modules"}
+    IGNORED_PARTS = {
+        ".venv",
+        "site-packages",
+        "__pycache__",
+        ".git",
+        ".pytest_cache",
+        "node_modules",
+    }
     AUDITED = frozenset(
         {
             "open",
@@ -455,6 +464,7 @@ class ImpactRecorder:
     def __init__(self, path, root):
         self.path = path
         self.root = os.path.abspath(root) + os.sep
+        self.stdlib = os.path.dirname(os.__file__) + os.sep
         self.names = {}
         self.records = {}
         self.key = ""
@@ -505,9 +515,11 @@ class ImpactRecorder:
         try:
             found = self.names.get(name)
             if found is None:
-                full = os.path.abspath(os.fsdecode(name))
+                text = os.fsdecode(name)
+                full = os.path.abspath(text)
                 found = ""
-                if full.startswith(self.root):
+                # "<frozen os>", "<string>": code with no file of its own.
+                if not text.startswith("<") and full.startswith(self.root):
                     parts = full[len(self.root) :].split(os.sep)
                     if not self.IGNORED_PARTS.intersection(parts):
                         found = "/".join(parts)
@@ -538,9 +550,11 @@ class ImpactRecorder:
             elif event in ("os.listdir", "os.scandir"):
                 target = "." if args[0] is None else args[0]
                 if isinstance(target, (str, bytes, os.PathLike)):
-                    if path := self.relative(target):
+                    if (path := self.relative(target)) and self._listed_by_repo():
                         record["listed"].add(path)
             elif event == "glob.glob":
+                if not self._listed_by_repo():
+                    return
                 pattern = os.fsdecode(args[0])
                 magic = [at for at in map(pattern.find, "*?[") if at >= 0]
                 static = os.path.dirname(pattern[: min(magic, default=len(pattern))])
@@ -552,12 +566,29 @@ class ImpactRecorder:
                 text = " ".join(
                     os.fsdecode(word) for word in [executable or "", *words]
                 )
-                if "python" in text or "pytest" in text or " uv " in f" {text} ":
+                first = os.path.basename(os.fsdecode(executable or words[0]))
+                if "python" in text or "pytest" in text or first == "uv":
                     record["opaque"] = True
             else:
                 record["opaque"] = True
         except Exception:  # noqa: BLE001 - never raise into the test
             pass
+
+    def _listed_by_repo(self):
+        """Whether the nearest caller outside the standard library is repository code.
+
+        Frame 0 is this method and 1 is _audit; the listing call is above.
+        The import system's own listings (FileFinder) never count.
+        """
+        frame = sys._getframe(2)
+        while frame is not None:
+            name = frame.f_code.co_filename
+            if name.startswith("<frozen importlib"):
+                return False
+            if not (name.startswith("<") or name.startswith(self.stdlib)):
+                return bool(self.relative(name))
+            frame = frame.f_back
+        return False
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_protocol(self, item, nextitem):
