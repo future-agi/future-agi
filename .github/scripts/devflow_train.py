@@ -2400,6 +2400,10 @@ def plan(
 
     actions, reserved, evicted, held, solo = [], {}, {}, {}, []
     on_dev = dev_claims(data)
+    # Rollups whose split halves are open: execute opens the halves, then
+    # closes the parent, so a failure in between (or a second loop) left
+    # the parent open; splitting it again would open each half twice.
+    split_parents = {r["manifest"].get("parent") for r in rollups} - {None}
     for rollup in rollups:
         number = rollup["number"]
         act = rollup_action(
@@ -2407,6 +2411,9 @@ def plan(
             no_queue or wrong_method, now, (data.get("nonrequired_red") or {}).get(number),
             (dev_red_then or {}).get(number),
         )
+        if act["action"] == "split" and rollup["manifest"].get("id") in split_parents:
+            act = {"action": "rebuild", "drop": [], "signal": act.get("signal"),
+                   "why": "its split halves are open already: closed, the members not in them re-batch"}
         if act["action"] == "enqueue":
             # Dev may have landed a migration with a member's number since the
             # rollup was built: two leaves fail `migrate` in the queue. The
