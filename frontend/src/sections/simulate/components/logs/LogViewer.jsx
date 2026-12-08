@@ -226,7 +226,8 @@ const Bar = ({ width, height = 12 }) => (
     variant="rounded"
     width={width}
     height={height}
-    sx={{ bgcolor: "divider" }}
+    // A fixed width is a design width, not a minimum: it shrinks in a narrow drawer.
+    sx={{ bgcolor: "divider", maxWidth: "100%" }}
   />
 );
 Bar.propTypes = {
