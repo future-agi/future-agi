@@ -53,6 +53,12 @@ from simulate.services.live_listen_cache import (
 
 pytestmark = pytest.mark.django_db
 
+
+@pytest.fixture(autouse=True)
+def _enable_live_view_for_ingestion_tests(settings):
+    settings.SIMULATE_LIVE_VIEW_ENABLED = True
+
+
 _ATTEMPTS_BASE = "/simulate/api/harness/attempts"
 _SECRET_LISTEN_TOKEN = "SUPER_SECRET_VAPI_CAPABILITY_TOKEN_9f8e7d6c"
 _SECRET_LISTEN_URL = (
@@ -2137,13 +2143,49 @@ def test_is_valid_listen_url_enforces_wss_and_vapi_host_suffix_in_production() -
         assert _is_valid_listen_url(r"wss://attacker.example\@vapi.ai/listen") is False
         assert _is_valid_listen_url("wss://bad_host.vapi.ai/listen") is False
 
+    # DEBUG=True alone without TESTING/ALLOW_FAKE_HARNESS_GUEST must NOT allow insecure ws://
     with override_settings(
+        ENV_TYPE="local",
         DEBUG=True,
         TESTING=False,
+        TEST=False,
         ALLOW_FAKE_HARNESS_GUEST=False,
         LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES=(".vapi.ai", "localhost"),
     ):
+        assert _is_valid_listen_url("ws://localhost:8080/listen") is False
+        assert (
+            _is_valid_listen_url("ws://phone-call-websocket.us-west-2.vapi.ai/listen")
+            is False
+        )
+        assert _is_valid_listen_url("wss://localhost:8080/listen") is True
+
+    # Production ENV_TYPE must reject fake-guest ws:// and synthetic suffixes even if ALLOW_FAKE_HARNESS_GUEST=True
+    with override_settings(
+        ENV_TYPE="production",
+        DEBUG=True,
+        TESTING=False,
+        TEST=False,
+        ALLOW_FAKE_HARNESS_GUEST=True,
+        LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES=(".vapi.ai",),
+    ):
+        assert _is_valid_listen_url("ws://localhost:8080/listen") is False
+        assert _is_valid_listen_url("wss://monitor.vapi.example/listen") is False
+        assert (
+            _is_valid_listen_url("ws://phone-call-websocket.us-west-2.vapi.ai/listen")
+            is False
+        )
+
+    # Local/test ENV_TYPE with ALLOW_FAKE_HARNESS_GUEST=True permits fake-guest ws:// and synthetic suffixes
+    with override_settings(
+        ENV_TYPE="local",
+        DEBUG=False,
+        TESTING=False,
+        TEST=False,
+        ALLOW_FAKE_HARNESS_GUEST=True,
+        LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES=(".vapi.ai",),
+    ):
         assert _is_valid_listen_url("ws://localhost:8080/listen") is True
+        assert _is_valid_listen_url("wss://monitor.vapi.example/listen") is True
         assert (
             _is_valid_listen_url("ws://phone-call-websocket.us-west-2.vapi.ai/listen")
             is True
@@ -2271,6 +2313,28 @@ def test_ingest_event_batch_invalidates_snapshot_only_when_projected_state_chang
 
         res_rej = ingest_event_batch(attempt, [invalid_event])
         assert len(res_rej["rejected"]) == 1
+        mock_invalidate.assert_not_called()
+
+        turn_event = _build_event(
+            capability,
+            sequence=4,
+            event_type=AlkV14EventType.SCENARIO_TURN.value,
+            payload={
+                "scenario_key": "cancel-subscription__t1",
+                "turn": 1,
+                "role": "caller",
+                "participant": "Caller",
+                "start_ms": 0,
+                "end_ms": 500,
+                "text": "Hello",
+                "truncated": False,
+                "interrupted": False,
+                "tool_calls": [],
+                "handoff": None,
+            },
+        )
+        res_turn = ingest_event_batch(attempt, [turn_event])
+        assert res_turn["rejected"] == []
         mock_invalidate.assert_not_called()
 
 
@@ -2438,3 +2502,102 @@ def test_retried_call_monitor_gets_fresh_ttl_when_attempt_1_started_over_480s_ag
     )
     assert resolved["available"] is True
     assert resolved["url"] == retry_url
+
+
+def test_ingest_event_batch_dark_launch_flag_off_skips_live_view_work_but_redacts_listen_url(
+    organization,
+) -> None:
+    """When SIMULATE_LIVE_VIEW_ENABLED=False, skip job lock, live_seq, liveness, epoch bump, and publish."""
+    from django.db import connection
+    from django.test import override_settings
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.live_listen_cache import get_listen_url
+
+    job, capability = _setup_running_attempt(
+        organization, idempotency_key="p1-4-dark-launch-off"
+    )
+    attempt = capability.attempt
+    secret_url = (
+        "wss://monitor.vapi.example/calls/dark-launch/listen?sig=TOP_SECRET_999"
+    )
+    future_expiry = (timezone.now() + timedelta(minutes=5)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+    batch = [
+        _build_event(
+            capability,
+            sequence=1,
+            event_type="stage_changed",
+            stage="running",
+            payload={"from": "booting", "to": "running"},
+        ),
+        _build_event(
+            capability,
+            sequence=2,
+            event_type="scenario_started",
+            stage="running",
+            payload={"scenario_key": "cancel-subscription__t1"},
+        ),
+        _build_event(
+            capability,
+            sequence=3,
+            event_type=AlkV14EventType.CALL_MONITOR.value,
+            stage="running",
+            payload={
+                "scenario_key": "cancel-subscription__t1",
+                "provider": CallMonitorProvider.VAPI.value,
+                "listen_url": secret_url,
+                "expires_at": future_expiry,
+            },
+        ),
+    ]
+
+    with (
+        override_settings(
+            SIMULATE_LIVE_VIEW_ENABLED=False,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+        ),
+        patch(
+            "simulate.selectors.live_run.invalidate_live_run_snapshot"
+        ) as mock_invalidate,
+        patch("simulate.selectors.live_run.update_live_run_liveness") as mock_liveness,
+        patch(
+            "simulate.services.hosted_harness_ingestion.publish_live_run_events"
+        ) as mock_publish,
+        CaptureQueriesContext(connection) as queries,
+    ):
+        result = ingest_event_batch(attempt, batch)
+
+    assert result["rejected"] == []
+    mock_invalidate.assert_not_called()
+    mock_liveness.assert_not_called()
+    mock_publish.assert_not_called()
+
+    job_lock_queries = [
+        q["sql"]
+        for q in queries
+        if "simulate_hostedharnessjob" in q["sql"].lower()
+        and "for update" in q["sql"].lower()
+    ]
+    assert job_lock_queries == []
+
+    job.refresh_from_db()
+    assert job.live_event_seq == 0
+    stored_events = list(
+        HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt).order_by(
+            "sequence"
+        )
+    )
+    assert len(stored_events) == 3
+    assert all(ev.live_seq is None for ev in stored_events)
+    monitor_row = stored_events[2]
+    assert "listen_url" not in (monitor_row.payload or {})
+    assert secret_url not in str(monitor_row.payload)
+    assert (
+        get_listen_url(
+            execution_id=job.test_execution_id,
+            scenario_key="cancel-subscription__t1",
+        )
+        is None
+    )

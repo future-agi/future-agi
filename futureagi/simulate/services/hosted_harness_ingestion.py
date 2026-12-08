@@ -81,6 +81,7 @@ from simulate.services.live_run_realtime import (
     publish_live_run_events,
     publish_live_run_resync,
 )
+from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.public_benchmark_runtime.grading import (
     _sanitize_verdict_value,
     sanitize_benchmark_verdict_payload,
@@ -163,7 +164,6 @@ _SNAPSHOT_MUTATING_EVENT_TYPES = frozenset(
         "scenario_started",
         "scenario_retried",
         "call_connected",
-        AlkV14EventType.SCENARIO_TURN,
         AlkV14EventType.SCENARIO_GRADING,
         AlkV14EventType.PROVIDER_PAUSED,
         AlkV14EventType.PROVIDER_RESUMED,
@@ -329,11 +329,16 @@ def ingest_event_batch(
         )
         _assert_current_attempt(attempt)
         from simulate.selectors.live_run import (
+            clear_live_run_turn_overlay,
             invalidate_live_run_snapshot,
+            record_live_run_turn_overlay,
             update_live_run_liveness,
         )
 
-        if any(event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events):
+        live_view_active = live_view_enabled(org=attempt.job.organization_id)
+        if live_view_active and any(
+            event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events
+        ):
             # Lock the job after the attempt (same order as artifact/manifest ingestion)
             # so platform-assigned live_seq stays strictly contiguous across attempts.
             attempt.job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -373,7 +378,11 @@ def ingest_event_batch(
                 rejected.append(rejection)
             else:
                 any_accepted = True
-                if is_new_event and event["type"] in _SNAPSHOT_MUTATING_EVENT_TYPES:
+                if (
+                    live_view_active
+                    and is_new_event
+                    and event["type"] in _SNAPSHOT_MUTATING_EVENT_TYPES
+                ):
                     projected_state_changed = True
             listen_op = _store_event(
                 attempt,
@@ -389,6 +398,7 @@ def ingest_event_batch(
                 canonical_payload_bytes=canonical_payload_bytes,
                 payload_is_json_primitive=payload_is_json_primitive
                 and not payload_changed,
+                live_view_active=live_view_active,
             )
             if listen_op is not None:
                 pending_listen_ops.append(listen_op)
@@ -434,16 +444,42 @@ def ingest_event_batch(
             HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
                 **{field: getattr(attempt.job, field) for field in job_update_fields}
             )
-        if projected_state_changed:
-            invalidate_live_run_snapshot(attempt.job.test_execution_id)
-        elif live_delivery and any_accepted:
-            update_live_run_liveness(
-                attempt.job.test_execution_id,
-                last_event_at=attempt.last_guest_event_at,
-                cursor=attempt.job.live_event_seq,
-            )
-        if pending_live_events and attempt.job.test_execution_id is not None:
-            publish_live_run_events(attempt.job.test_execution_id, pending_live_events)
+        if live_view_active:
+            turn_overlay_events = [
+                (seq, item)
+                for seq, item in pending_live_events
+                if item.get("type") == AlkV14EventType.SCENARIO_TURN
+            ]
+            retried_overlay_keys = [
+                str(item["scenario_key"])
+                for _seq, item in pending_live_events
+                if item.get("type") == LiveViewEventType.SCENARIO_RETRIED
+                and isinstance(item.get("scenario_key"), str)
+                and item.get("scenario_key")
+            ]
+            if retried_overlay_keys:
+                clear_live_run_turn_overlay(
+                    attempt.job.test_execution_id,
+                    scenario_keys=retried_overlay_keys,
+                )
+            if turn_overlay_events:
+                record_live_run_turn_overlay(
+                    attempt.job.test_execution_id,
+                    attempt_number=attempt.attempt_number,
+                    turn_events=turn_overlay_events,
+                )
+            if projected_state_changed:
+                invalidate_live_run_snapshot(attempt.job.test_execution_id)
+            elif live_delivery and any_accepted:
+                update_live_run_liveness(
+                    attempt.job.test_execution_id,
+                    last_event_at=attempt.last_guest_event_at,
+                    cursor=attempt.job.live_event_seq,
+                )
+            if pending_live_events and attempt.job.test_execution_id is not None:
+                publish_live_run_events(
+                    attempt.job.test_execution_id, pending_live_events
+                )
         result = {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -451,13 +487,14 @@ def ingest_event_batch(
         attempt_id = attempt.id
         job_id = attempt.job_id
         execution_id = attempt.job.test_execution_id
-    _apply_pending_listen_ops(
-        attempt_id=attempt_id,
-        job_id=job_id,
-        execution_id=execution_id,
-        ops=pending_listen_ops,
-        allow_store=live_delivery,
-    )
+    if live_view_active:
+        _apply_pending_listen_ops(
+            attempt_id=attempt_id,
+            job_id=job_id,
+            execution_id=execution_id,
+            ops=pending_listen_ops,
+            allow_store=live_delivery,
+        )
     return result
 
 
@@ -615,14 +652,16 @@ def ingest_result_receipt(
             attempt=attempt,
         )
         update_execution_counts(attempt.job)
-        from simulate.selectors.live_run import invalidate_live_run_snapshot
+        live_view_active = live_view_enabled(org=attempt.job.organization_id)
+        if live_view_active:
+            from simulate.selectors.live_run import invalidate_live_run_snapshot
 
-        invalidate_live_run_snapshot(attempt.job.test_execution_id)
-        if not duplicate_receipt and execution_id is not None:
-            publish_live_run_resync(execution_id)
+            invalidate_live_run_snapshot(attempt.job.test_execution_id)
+            if not duplicate_receipt and execution_id is not None:
+                publish_live_run_resync(execution_id)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
-    if execution_id is not None:
+    if live_view_active and execution_id is not None:
         clear_trial_listen_url(
             execution_id=execution_id,
             scenario_key=body["scenario_key"],
@@ -1719,6 +1758,7 @@ def _store_event(
     cleaned_payload: Any = _UNSET,
     canonical_payload_bytes: bytes | None = None,
     payload_is_json_primitive: bool = False,
+    live_view_active: bool | None = None,
 ) -> tuple[str, str | None, dict[str, Any] | None] | None:
     if existing_by_id is not None:
         if event["event_id"] in existing_by_id:
@@ -1752,8 +1792,14 @@ def _store_event(
             stored_payload = _strip_sensitive_listen_fields(
                 _json_ready(event["payload"])
             )
+    if live_view_active is None:
+        live_view_active = live_view_enabled(org=attempt.job.organization_id)
     live_seq: int | None = None
-    if rejection is None and event["type"] in _LIVE_VIEW_EVENT_TYPES:
+    if (
+        live_view_active
+        and rejection is None
+        and event["type"] in _LIVE_VIEW_EVENT_TYPES
+    ):
         attempt.job.live_event_seq += 1
         live_seq = attempt.job.live_event_seq
     row = HostedHarnessEvent(
@@ -2064,10 +2110,9 @@ def _allowed_listen_host_suffixes() -> tuple[str, ...]:
         suffixes = tuple(
             str(part).strip().lower() for part in raw_suffixes if str(part).strip()
         )
-    if (
-        getattr(settings, "TESTING", False)
-        or getattr(settings, "ALLOW_FAKE_HARNESS_GUEST", False)
-    ) and suffixes == (".vapi.ai",):
+    from simulate.testing.fake_guest.driver import is_fake_guest_allowed
+
+    if is_fake_guest_allowed() and suffixes == (".vapi.ai",):
         suffixes = (*suffixes, ".vapi.example", "localhost", "127.0.0.1")
     return suffixes
 
@@ -2123,11 +2168,9 @@ def _is_valid_listen_url(value: object) -> bool:
         normalized_host
     ):
         return False
-    allow_insecure_ws = bool(
-        getattr(settings, "DEBUG", False)
-        or getattr(settings, "TESTING", False)
-        or getattr(settings, "ALLOW_FAKE_HARNESS_GUEST", False)
-    )
+    from simulate.testing.fake_guest.driver import is_fake_guest_allowed
+
+    allow_insecure_ws = is_fake_guest_allowed()
     allowed_schemes = {"wss", "ws"} if allow_insecure_ws else {"wss"}
     if parsed.scheme not in allowed_schemes:
         return False

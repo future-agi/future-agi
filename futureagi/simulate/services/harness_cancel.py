@@ -518,6 +518,9 @@ def _cleanup_retry_exhausted_for(
     if elapsed < CLEANUP_RETRY_WINDOW:
         return False
     record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
+    from simulate.services.hosted_harness import settle_cleanup_exhausted_job
+
+    settle_cleanup_exhausted_job(job.id, attempt_id=attempt_id)
     logger.warning(
         "hosted_harness_cleanup_retry_exhausted",
         alert=True,

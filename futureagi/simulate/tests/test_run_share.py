@@ -1753,3 +1753,67 @@ def test_non_hosted_dataset_scenario_preserves_human_name_in_shared_report(
 
     results_rows, _ = build_call_rows(execution, [call])
     assert results_rows[0]["scenario"] == "Classic Voice Billing Refund"
+
+
+@pytest.mark.django_db
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_shared_run_report_view_caches_valid_report_invalidates_on_revoke_and_throttles(
+    auth_client, api_client, user, workspace
+):
+    """SharedRunReportView caches per token (15s TTL), evicts on revoke/rotate, and enforces rate limit."""
+    from django.core.cache import cache
+
+    from simulate.selectors import run_share as run_share_selectors
+    from simulate.views.run_live import SharedRunReportThrottle
+
+    cache.clear()
+    execution = _create_classic_execution(
+        organization=user.organization,
+        workspace=workspace,
+        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    share_url = f"/simulate/v3/test-executions/{execution.id}/share/"
+    create_resp = auth_client.post(share_url, {}, format="json")
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    token_1 = create_resp.json()["token"]
+    public_url_1 = f"/simulate/v3/shared-runs/{token_1}/"
+
+    with patch(
+        "simulate.views.run_live.build_shared_run_report",
+        wraps=run_share_selectors.build_shared_run_report,
+    ) as build_spy:
+        first = api_client.get(public_url_1)
+        second = api_client.get(public_url_1)
+
+    assert first.status_code == status.HTTP_200_OK
+    assert second.status_code == status.HTTP_200_OK
+    assert first.json() == second.json()
+    assert build_spy.call_count == 1
+
+    # Rotate link -> old token evicted immediately (instant 404), new token works
+    rotate_resp = auth_client.post(share_url, {}, format="json")
+    assert rotate_resp.status_code == status.HTTP_201_CREATED
+    token_2 = rotate_resp.json()["token"]
+    assert token_2 != token_1
+    assert api_client.get(public_url_1).status_code == status.HTTP_404_NOT_FOUND
+
+    public_url_2 = f"/simulate/v3/shared-runs/{token_2}/"
+    assert api_client.get(public_url_2).status_code == status.HTTP_200_OK
+
+    # Revoke link -> instant 404 even while within 15s cache window
+    assert auth_client.delete(share_url).status_code == status.HTTP_204_NO_CONTENT
+    assert api_client.get(public_url_2).status_code == status.HTTP_404_NOT_FOUND
+
+    # Enforce AnonRateThrottle (429 when rate exceeded)
+    recreate_resp = auth_client.post(share_url, {}, format="json")
+    token_3 = recreate_resp.json()["token"]
+    public_url_3 = f"/simulate/v3/shared-runs/{token_3}/"
+    cache.clear()
+    with patch.object(SharedRunReportThrottle, "rate", "2/min"):
+        r1 = api_client.get(public_url_3)
+        r2 = api_client.get(public_url_3)
+        r3 = api_client.get(public_url_3)
+    assert (r1.status_code, r2.status_code, r3.status_code) == (200, 200, 429)

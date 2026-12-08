@@ -701,7 +701,12 @@ class TestThresholdsAndBoundedCleanupT11:
                 )
             )
 
-        assert final == HostedHarnessPollOutput(done=True, state="cleaning_up")
+        assert final == HostedHarnessPollOutput(
+            done=True, state=HostedHarnessJob.State.CANCELED
+        )
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.CANCELED
+        assert job.cancel_confirmed_by == Confirmation.CLEANUP_FAILED
         assert any(
             entry.get("event") == "hosted_harness_cleanup_retry_exhausted"
             and entry.get("alert") is True
@@ -1645,7 +1650,7 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         with structlog.testing.capture_logs() as captured_logs:
             result = asyncio.run(_drive())
 
-        assert result.state == HostedHarnessJob.State.CLEANING_UP
+        assert result.state == HostedHarnessJob.State.CANCELED
         # Must keep retrying well past the old 6-attempt / 7m45s ceiling through 30m.
         assert attempts >= 100
         assert status_at_8m == RunStopRecord.Status.REQUESTED
@@ -1728,7 +1733,7 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         with structlog.testing.capture_logs() as captured_logs:
             result = asyncio.run(_drive())
 
-        assert result.state == HostedHarnessJob.State.CLEANING_UP
+        assert result.state == HostedHarnessJob.State.CANCELED
         assert len(attempt_times) >= 35
         workflow_duration = attempt_times[-1] - attempt_times[0]
         # Exhausts after ~10m of workflow time (30m from cancel_requested_at), not 30m from start!
@@ -2587,3 +2592,289 @@ def test_source_acquisition_db_cancel_handled_cleanly_by_launch_activity(
         "launch cancel cleanup pending" in record.getMessage()
         for record in caplog.records
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_launch_activity_cancelled_error_only_sets_cancel_event_when_user_requested_stop(
+    organization, workspace, monkeypatch
+):
+    """Temporal-initiated activity cancel (heartbeat/worker shutdown) must NOT mark job canceled."""
+    from django.utils import timezone
+
+    from simulate.temporal.activities import hosted_harness_gateway as gw_activities
+    from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
+        HostedHarnessGatewayInput,
+    )
+
+    async def _noop_heartbeat(*args, **kwargs):
+        await asyncio.sleep(60)
+
+    async def _noop_watch(*args, **kwargs):
+        await asyncio.sleep(60)
+        return False
+
+    monkeypatch.setattr(gw_activities, "_heartbeat_launch", _noop_heartbeat)
+    monkeypatch.setattr(gw_activities, "_watch_launch_cancel", _noop_watch)
+
+    # Case 1: worker shutdown / heartbeat timeout while cancel_requested_at is None
+    job_shutdown, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"p1-2-worker-shutdown-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    entered_shutdown = threading.Event()
+    release_shutdown = threading.Event()
+    observed_shutdown_events: list[threading.Event] = []
+
+    from simulate.services.hosted_harness_gateway import _LAUNCH_CANCEL_EVENT
+
+    class _ShutdownGateway:
+        def launch(self, _job, *, endpoint_base_url):
+            cancel_event = _LAUNCH_CANCEL_EVENT.get()
+            assert cancel_event is not None
+            observed_shutdown_events.append(cancel_event)
+            entered_shutdown.set()
+            release_shutdown.wait(timeout=5)
+            if cancel_event.is_set():
+                raise LaunchCancelledError("unexpected cancel")
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                state=HostedHarnessAttempt.State.RUNNING,
+                job=_job,
+            )
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedHarnessGateway",
+        lambda *args, **kwargs: _ShutdownGateway(),
+    )
+
+    async def _run_cancel(
+        job_id: str,
+        entered_evt: threading.Event,
+        release_evt: threading.Event,
+    ):
+        task = asyncio.create_task(
+            gw_activities.launch_hosted_harness_job(
+                HostedHarnessGatewayInput(
+                    job_id=job_id,
+                    endpoint_base_url="https://example.test",
+                    max_infrastructure_attempts=2,
+                    initial_backoff_seconds=1,
+                    max_backoff_seconds=2,
+                )
+            )
+        )
+        try:
+            while not entered_evt.is_set():
+                if task.done():
+                    task.result()
+                await asyncio.sleep(0.01)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            release_evt.set()
+
+    asyncio.run(_run_cancel(str(job_shutdown.id), entered_shutdown, release_shutdown))
+
+    assert len(observed_shutdown_events) == 1
+    assert observed_shutdown_events[0].is_set() is False
+    job_shutdown.refresh_from_db()
+    assert job_shutdown.cancel_requested_at is None
+    assert job_shutdown.state != HostedHarnessJob.State.CANCELED
+
+    # Case 2: user stop IS recorded in DB (cancel_requested_at set) -> cancel_event IS set
+    job_user_stop, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"p1-2-user-stop-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job_user_stop.id).update(
+        cancel_requested_at=timezone.now(),
+        cancel_reason="user_canceled",
+    )
+    entered_user = threading.Event()
+    release_user = threading.Event()
+    observed_user_events: list[threading.Event] = []
+
+    class _UserStopGateway:
+        def launch(self, _job, *, endpoint_base_url):
+            cancel_event = _LAUNCH_CANCEL_EVENT.get()
+            assert cancel_event is not None
+            observed_user_events.append(cancel_event)
+            entered_user.set()
+            release_user.wait(timeout=5)
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                state=HostedHarnessAttempt.State.RUNNING,
+                job=_job,
+            )
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.HostedHarnessGateway",
+        lambda *args, **kwargs: _UserStopGateway(),
+    )
+
+    asyncio.run(_run_cancel(str(job_user_stop.id), entered_user, release_user))
+
+    assert len(observed_user_events) == 1
+    assert observed_user_events[0].is_set() is True
+
+
+@pytest.mark.django_db
+def test_temporal_down_direct_cancel_fallback_in_run_test_and_delete_environment(
+    organization, workspace, monkeypatch
+):
+    """When schedule_deferred_harness_cancel returns False, restore dev direct gateway fallback."""
+    from simulate.views.run_test import TestExecutionCancelView
+
+    # Call site 1: TestExecutionCancelView._cancel_hosted_harness_job
+    run = RunTest.objects.create(
+        name="Temporal down stop fallback",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run,
+        status=TestExecution.ExecutionStatus.RUNNING,
+    )
+    job, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"p1-3-stop-fallback-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        test_execution=execution,
+        state=HostedHarnessJob.State.RUNNING,
+    )
+    job.refresh_from_db()
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda _job_id: (_ for _ in ()).throw(RuntimeError("temporal down")),
+    )
+    with (
+        patch(
+            "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+            return_value=False,
+        ) as defer_stop,
+        patch.object(HostedHarnessGateway, "cancel") as direct_stop,
+    ):
+        result = TestExecutionCancelView()._cancel_hosted_harness_job(execution, job)
+
+    assert result["success"] is True
+    assert result["message"] == "Cancellation signal sent to hosted simulation"
+    defer_stop.assert_called_once_with(str(job.id), reason="user_canceled")
+    direct_stop.assert_called_once()
+    assert direct_stop.call_args.kwargs == {"reason": "user_canceled"}
+
+    # Call site 2: delete_environment
+    env_job, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"p1-3-delete-fallback-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_job.id).update(
+        state=HostedHarnessJob.State.RUNNING,
+    )
+    env_job.refresh_from_db()
+
+    with (
+        patch(
+            "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+            return_value=False,
+        ) as defer_del,
+        patch.object(HostedHarnessGateway, "cancel") as direct_del,
+    ):
+        delete_environment(env_job)
+
+    defer_del.assert_called_once_with(str(env_job.id), reason="environment_deleted")
+    direct_del.assert_called_once()
+    assert direct_del.call_args.args[0].id == env_job.id
+    assert direct_del.call_args.kwargs == {"reason": "environment_deleted"}
+
+    # Call site 2b: if direct gateway cancel ALSO raises on delete, parent is still soft-deleted.
+    env_job_err, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"p1-3-delete-fallback-err-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=env_job_err.id).update(
+        state=HostedHarnessJob.State.RUNNING,
+    )
+    env_job_err.refresh_from_db()
+
+    with (
+        patch(
+            "simulate.tasks.hosted_harness_cancel.schedule_deferred_harness_cancel",
+            return_value=False,
+        ),
+        patch.object(
+            HostedHarnessGateway,
+            "cancel",
+            side_effect=RuntimeError("sandbox provider unreachable"),
+        ),
+    ):
+        delete_environment(env_job_err)
+
+    env_job_err.refresh_from_db()
+    assert env_job_err.deleted is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cleanup_exhaustion_settles_job_and_test_execution_out_of_cancelling(
+    organization, workspace
+):
+    """Exhausting cleanup retries settles job to CANCELED and TestExecution out of CANCELLING."""
+    from simulate.constants.live_view import LiveRunStatus
+    from simulate.selectors.live_run_status import derive_canceled_live_run_status
+    from simulate.services.harness_cancel import cleanup_retry_exhausted_for_job
+
+    run = RunTest.objects.create(
+        name="Exhausted cleanup settle",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run,
+        status=TestExecution.ExecutionStatus.CANCELLING,
+    )
+    job, _ = create_hosted_job(
+        organization,
+        hosted_job_payload(),
+        idempotency_key=f"p2-7-settle-exhausted-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://example.test",
+        provider_ref="sbx-exhausted",
+    ).attempt
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        test_execution=execution,
+        state=HostedHarnessJob.State.CLEANING_UP,
+        cancel_requested_at=_T0,
+        cancel_reason="user_canceled",
+    )
+
+    with patch(
+        "django.utils.timezone.now",
+        return_value=_T0 + timedelta(minutes=30),
+    ):
+        assert cleanup_retry_exhausted_for_job(job.id) is True
+
+    job.refresh_from_db()
+    attempt.refresh_from_db()
+    execution.refresh_from_db()
+
+    assert job.state == HostedHarnessJob.State.CANCELED
+    assert job.cancel_confirmed_by == Confirmation.CLEANUP_FAILED
+    assert job.terminal_at is not None
+    assert attempt.state == HostedHarnessAttempt.State.CANCELED
+    assert execution.status == TestExecution.ExecutionStatus.CANCELLED
+    assert derive_canceled_live_run_status(job) == LiveRunStatus.CLEANUP_FAILED

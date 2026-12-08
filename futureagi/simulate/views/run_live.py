@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import cast
 
 from django.conf import settings
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from accounts.models.workspace import Workspace
 from simulate.models import TestExecution
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.live_events import (
@@ -36,7 +34,9 @@ from simulate.selectors.run_cost import (
 from simulate.selectors.run_resume import ResumeRefused, resume_plan
 from simulate.selectors.run_share import (
     build_shared_run_report,
+    cache_shared_run_report,
     get_active_run_share_link,
+    get_cached_shared_run_report,
     resolve_public_run_share_link,
     scoped_test_execution_for_share,
 )
@@ -71,6 +71,7 @@ from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 _LIVE_VIEW_ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
@@ -96,17 +97,6 @@ def _live_view_disabled_response() -> Response:
     )
 
 
-def _not_implemented_response() -> Response:
-    return Response(
-        build_error_envelope(
-            "Simulation live view runtime handler is pending implementation.",
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            code="not_implemented",
-        ),
-        status=status.HTTP_501_NOT_IMPLEMENTED,
-    )
-
-
 def _not_found_response(detail: str) -> Response:
     return Response(
         build_error_envelope(
@@ -123,34 +113,6 @@ def _check_live_view_gate(request, *, check_org: bool = True) -> Response | None
     if not live_view_enabled(org=organization):
         return _live_view_disabled_response()
     return None
-
-
-def _request_workspace(request):
-    workspace = getattr(request, "workspace", None)
-    if workspace is not None:
-        return workspace
-    workspace_id = request.headers.get("X-Workspace-Id")
-    if not workspace_id:
-        return None
-    try:
-        parsed_workspace_id = uuid.UUID(str(workspace_id))
-    except (ValueError, TypeError):
-        raise PermissionDenied("Access denied to this workspace") from None
-    organization = _request_organization(request)
-    if organization is None:
-        raise PermissionDenied("Access denied to this workspace")
-    workspace = (
-        Workspace.no_workspace_objects.select_related("organization")
-        .filter(
-            id=parsed_workspace_id,
-            organization=organization,
-            is_active=True,
-        )
-        .first()
-    )
-    if workspace is None or not request.user.can_access_workspace(workspace):
-        raise PermissionDenied("Access denied to this workspace")
-    return workspace
 
 
 def _execution_not_found_response() -> Response:
@@ -242,7 +204,7 @@ class RunLiveEventsView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        workspace = _request_workspace(request)
+        workspace = request_workspace(request)
         execution = scoped_live_events_execution(
             test_execution_id=test_execution_id,
             organization=_request_organization(request),
@@ -282,7 +244,7 @@ class RunLiveTrialView(APIView):
             execution = scoped_live_execution(
                 test_execution_id=test_execution_id,
                 organization=_request_organization(request),
-                workspace=getattr(request, "workspace", None),
+                workspace=request_workspace(request),
             )
             if execution is None:
                 return _execution_not_found_response()
@@ -461,11 +423,22 @@ class RunShareView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class SharedRunReportThrottle(AnonRateThrottle):
+    scope = "shared_run_report"
+    rate = "60/min"
+
+    def get_ident(self, request):
+        if trusted_proxies_configured():
+            return get_client_ip(request)[0]
+        return request.META.get("REMOTE_ADDR")
+
+
 class SharedRunReportView(APIView):
     """GET: public read-only report for a shared finished run (no listen URLs or actions)."""
 
     authentication_classes: list[type[BaseAuthentication]] = []
     permission_classes = [AllowAny]
+    throttle_classes = [SharedRunReportThrottle]
 
     @validated_request(
         responses={
@@ -481,6 +454,11 @@ class SharedRunReportView(APIView):
             settings, "SIMULATE_LIVE_VIEW_ORG_IDS", frozenset()
         ):
             return _live_view_disabled_response()
+        cached_data = get_cached_shared_run_report(token)
+        if cached_data is not None:
+            response = Response(cached_data, status=status.HTTP_200_OK)
+            response["Cache-Control"] = "no-store"
+            return response
         link = resolve_public_run_share_link(token)
         if link is None or not live_view_enabled(
             org=link.test_execution.run_test.organization
@@ -489,10 +467,15 @@ class SharedRunReportView(APIView):
         report = build_shared_run_report(link)
         if report is None:
             return _not_found_response("Shared run not found.")
-        response = Response(
-            SharedRunReportResponseSerializer(report).data,
-            status=status.HTTP_200_OK,
+        serialized_data = SharedRunReportResponseSerializer(report).data
+        cache_shared_run_report(
+            token,
+            data=serialized_data,
+            organization_id=link.test_execution.run_test.organization_id,
+            test_execution_id=link.test_execution_id,
+            expires_at=link.expires_at,
         )
+        response = Response(serialized_data, status=status.HTTP_200_OK)
         response["Cache-Control"] = "no-store"
         return response
 

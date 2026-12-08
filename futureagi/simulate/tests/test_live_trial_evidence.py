@@ -3927,3 +3927,8 @@ def test_consistent_live_trial_read_uses_repeatable_read_only_in_autocommit(
 
     assert atomic_entered["count"] == 1
     assert executed_sql == ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"]
+
+
+@pytest.fixture(autouse=True)
+def _enable_live_view_flag(settings):
+    settings.SIMULATE_LIVE_VIEW_ENABLED = True

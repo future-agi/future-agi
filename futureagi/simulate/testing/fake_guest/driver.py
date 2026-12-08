@@ -75,6 +75,15 @@ def ensure_fake_guest_allowed(*, require_explicit_test_flag: bool = True) -> Non
         )
 
 
+def is_fake_guest_allowed(*, require_explicit_test_flag: bool = True) -> bool:
+    """Return whether the fake harness guest is permitted in the active environment."""
+    try:
+        ensure_fake_guest_allowed(require_explicit_test_flag=require_explicit_test_flag)
+    except FakeGuestDriverForbiddenError:
+        return False
+    return True
+
+
 def is_fake_guest_driver_active() -> bool:
     if configured_guest_driver() != GuestDriver.FAKE:
         return False

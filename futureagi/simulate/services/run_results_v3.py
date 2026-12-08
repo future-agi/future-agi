@@ -52,6 +52,7 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     sub_goal_result,
 )
+from simulate.services.live_view_flag import live_view_enabled
 from simulate.services.run_results_v3_expressions import NUMERIC_JSON_PATTERN
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
@@ -459,15 +460,27 @@ def _harness_scenarios(
         HostedHarnessExecution.all_objects.filter(call_execution_id__in=call_ids)
         .order_by()
         .select_related("source_scenario")
-        .annotate(job_attempt_number=F("job__current_attempt_number"))
+        .annotate(
+            job_attempt_number=F("job__current_attempt_number"),
+            job_organization_id=F("job__organization_id"),
+        )
     )
+    org_ids_by_call: dict[str, Any] = {}
     for execution in executions:
-        scenarios[str(execution.call_execution_id)] = execution.source_scenario
+        call_key = str(execution.call_execution_id)
+        execution.source_scenario._job_organization_id = execution.job_organization_id  # type: ignore[attr-defined]
+        scenarios[call_key] = execution.source_scenario
+        org_ids_by_call[call_key] = execution.job_organization_id
     _attach_harness_attempt_numbers(calls, executions)
-    for scenario in HostedHarnessScenario.all_objects.filter(
-        call_execution_id__in=call_ids
-    ).order_by():
-        scenarios.setdefault(str(scenario.call_execution_id), scenario)
+    for scenario in (
+        HostedHarnessScenario.all_objects.filter(call_execution_id__in=call_ids)
+        .annotate(job_organization_id=F("job__organization_id"))
+        .order_by()
+    ):
+        call_key = str(scenario.call_execution_id)
+        scenario._job_organization_id = scenario.job_organization_id  # type: ignore[attr-defined]
+        scenarios.setdefault(call_key, scenario)
+        org_ids_by_call.setdefault(call_key, scenario.job_organization_id)
     # A pinned run shows its suite version's content, as its grouping does.
     keys = {}
     for call in calls:
@@ -477,11 +490,17 @@ def _harness_scenarios(
     pinned = pinned_scenarios(
         calls, {call.id: scenarios.get(str(call.id)) for call in calls}, keys
     )
-    return {
-        str(call_id): scenario
-        for call_id, scenario in pinned.items()
-        if scenario is not None
-    }
+    resolved: dict[str, HostedHarnessScenario] = {}
+    for call_id, scenario in pinned.items():
+        if scenario is not None:
+            call_key = str(call_id)
+            if (
+                getattr(scenario, "_job_organization_id", None) is None
+                and call_key in org_ids_by_call
+            ):
+                scenario._job_organization_id = org_ids_by_call[call_key]  # type: ignore[attr-defined]
+            resolved[call_key] = scenario
+    return resolved
 
 
 ROW_DIMENSION_COLUMNS = (
@@ -620,7 +639,9 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
     )
     harness_scenario = sources.harness_scenario
     scenario_name = call.scenario.name
-    if harness_scenario is not None:
+    if harness_scenario is not None and live_view_enabled(
+        org=getattr(harness_scenario, "_job_organization_id", None)
+    ):
         suite_doc = getattr(harness_scenario, "_suite_doc", None) or row_data or None
         scenario_name = resolve_call_scenario_name(
             source_scenario_name=harness_scenario.name or None,

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import math
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any, TypedDict, cast
 
+from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -67,6 +71,18 @@ from tfc.middleware.workspace_context import (
 _HARNESS_FAILURE_DOMAIN_SET = frozenset(HARNESS_FAILURE_DOMAINS)
 _INTERRUPTED_FAILURE_DOMAINS = frozenset(
     set(PLATFORM_FAILURE_DOMAINS) | {"environment", "simulator"}
+)
+
+logger = logging.getLogger(__name__)
+
+SHARED_RUN_REPORT_CACHE_TTL_SECONDS = 15
+_SHARED_RUN_REPORT_CACHE_VERSION = "v1"
+_TERMINAL_JOB_STATES = frozenset(
+    {
+        HostedHarnessJob.State.COMPLETED,
+        HostedHarnessJob.State.FAILED,
+        HostedHarnessJob.State.CANCELED,
+    }
 )
 
 _SETTLED_EXECUTION_STATUSES = frozenset(
@@ -324,6 +340,135 @@ def get_active_run_share_link(
         .order_by("-created_at")
         .first(),
     )
+
+
+def shared_run_report_cache_key(token: str) -> str:
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return f"simulate:shared-run:report:{_SHARED_RUN_REPORT_CACHE_VERSION}:{digest}"
+
+
+def _delete_shared_run_report_cache_keys(tokens: tuple[str, ...]) -> None:
+    if not tokens:
+        return
+    keys = [shared_run_report_cache_key(token) for token in tokens if token]
+    if not keys:
+        return
+    try:
+        cache.delete_many(keys)
+    except Exception:
+        logger.warning(
+            "shared_run_report_cache_delete_failed",
+            extra={"token_count": len(keys)},
+            exc_info=True,
+        )
+
+
+def invalidate_shared_run_report_cache(tokens: Iterable[str]) -> None:
+    """Evict cached public shared-run payloads immediately and again on transaction commit."""
+    token_tuple = tuple(dict.fromkeys(token for token in tokens if token))
+    if not token_tuple:
+        return
+    _delete_shared_run_report_cache_keys(token_tuple)
+    transaction.on_commit(
+        lambda: _delete_shared_run_report_cache_keys(token_tuple),
+        robust=True,
+    )
+
+
+def get_cached_shared_run_report(
+    token: str, *, now: datetime | None = None
+) -> dict[str, Any] | None:
+    """Return cached serialized public report if still enabled, unexpired, and terminal."""
+    if not token or len(token) > 64:
+        return None
+    cache_key = shared_run_report_cache_key(token)
+    try:
+        cached = cache.get(cache_key)
+    except Exception:
+        logger.warning("shared_run_report_cache_read_failed", exc_info=True)
+        return None
+    if not isinstance(cached, dict):
+        return None
+    data = cached.get("data")
+    org_id = cached.get("org_id")
+    execution_id = cached.get("execution_id")
+    if not isinstance(data, dict) or not org_id or not execution_id:
+        return None
+    from simulate.services.live_view_flag import live_view_enabled
+
+    if not live_view_enabled(org=org_id):
+        return None
+    current_time = now or timezone.now()
+    raw_expires = cached.get("expires_at")
+    if isinstance(raw_expires, str) and raw_expires:
+        expires_at = parse_datetime(raw_expires)
+        if expires_at is None or expires_at <= current_time:
+            _delete_shared_run_report_cache_keys((token,))
+            return None
+    status_row = (
+        TestExecution.no_workspace_objects.filter(
+            id=execution_id,
+            deleted=False,
+            run_test__deleted=False,
+        )
+        .values_list(
+            "status",
+            "hosted_harness_job__state",
+            "hosted_harness_job__cancel_confirmed_by",
+        )
+        .first()
+    )
+    if status_row is None:
+        _delete_shared_run_report_cache_keys((token,))
+        return None
+    exec_status, job_state, cancel_confirmed_by = status_row
+    is_cleanup_failed = (
+        job_state is not None
+        and job_state != HostedHarnessJob.State.COMPLETED
+        and cancel_confirmed_by == HostedHarnessJob.CancelConfirmation.CLEANUP_FAILED
+    )
+    if job_state is not None:
+        if not is_cleanup_failed and (
+            job_state not in _TERMINAL_JOB_STATES
+            or exec_status not in _SETTLED_EXECUTION_STATUSES
+        ):
+            _delete_shared_run_report_cache_keys((token,))
+            return None
+    elif exec_status not in _SETTLED_EXECUTION_STATUSES:
+        _delete_shared_run_report_cache_keys((token,))
+        return None
+    return data
+
+
+def cache_shared_run_report(
+    token: str,
+    *,
+    data: dict[str, Any],
+    organization_id: Any,
+    test_execution_id: Any,
+    expires_at: datetime | None,
+    now: datetime | None = None,
+) -> None:
+    """Store serialized public report in Redis with a short bounded TTL."""
+    if not token or len(token) > 64:
+        return
+    ttl_seconds = SHARED_RUN_REPORT_CACHE_TTL_SECONDS
+    if expires_at is not None:
+        current_time = now or timezone.now()
+        remaining = int((expires_at - current_time).total_seconds())
+        if remaining <= 0:
+            return
+        ttl_seconds = min(ttl_seconds, remaining)
+    envelope = {
+        "data": data,
+        "org_id": str(organization_id),
+        "execution_id": str(test_execution_id),
+        "expires_at": expires_at.isoformat() if expires_at is not None else None,
+    }
+    try:
+        cache.set(shared_run_report_cache_key(token), envelope, timeout=ttl_seconds)
+    except Exception:
+        logger.warning("shared_run_report_cache_write_failed", exc_info=True)
 
 
 def resolve_public_run_share_link(

@@ -2352,3 +2352,78 @@ def test_live_snapshot_returns_none_for_soft_deleted_or_cross_org_run_group(
     )
     assert scoped_cross_org is not None
     assert build_live_run_snapshot(scoped_cross_org)["run"]["group"] is None
+
+
+def test_run_group_enforces_workspace_max_run_credits_policy_and_refuses_paused_telephony(
+    auth_client, organization, workspace
+):
+    """Run-group members enforce apply_policy=True (workspace ceiling) and _refuse_paused_run."""
+    from simulate.models import SimulationRunPolicy
+
+    env_policy = _make_environment(
+        organization, workspace, key="f1-policy-env", name="Policy Env"
+    )
+    SimulationRunPolicy.no_workspace_objects.update_or_create(
+        organization=organization,
+        workspace=workspace,
+        defaults={"max_run_credits": 250},
+    )
+
+    from decimal import Decimal
+
+    with (
+        patch(
+            "simulate.services.harness_usage.is_cloud_billing_active",
+            return_value=True,
+        ),
+        patch(
+            "simulate.services.harness_usage.dimension_unit_usd",
+            return_value=Decimal("0.01"),
+        ),
+        patch("simulate.services.run_groups.start_hosted_harness_gateway_workflow"),
+    ):
+        resp = auth_client.post(
+            RUN_GROUPS_URL,
+            {"environment_ids": [str(env_policy.id)], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-f1-workspace-policy",
+        )
+    assert resp.status_code == status.HTTP_202_ACCEPTED, resp.content
+    member_payload = resp.json()["runs"][0]
+    assert member_payload["status"] == RunGroupMemberStatus.QUEUED.value, member_payload
+    child_exec_id = member_payload["test_execution_id"]
+    assert child_exec_id is not None
+    child_job = HostedHarnessJob.no_workspace_objects.get(
+        test_execution_id=child_exec_id
+    )
+    assert child_job.environment_id == env_policy.id
+    assert child_job.max_credits == 250
+
+    env_paused = _make_environment(
+        organization, workspace, key="f1-paused-env", name="Paused Env"
+    )
+    with (
+        patch(
+            "simulate.services.harness_provider._refuse_paused_run",
+            side_effect=HostedHarnessError(
+                "telephony_paused",
+                "Voice calling is paused for this environment.",
+                status_code=409,
+            ),
+        ),
+        patch(
+            "simulate.services.run_groups.start_hosted_harness_gateway_workflow"
+        ) as mock_dispatch,
+    ):
+        paused_resp = auth_client.post(
+            RUN_GROUPS_URL,
+            {"environment_ids": [str(env_paused.id)], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="idem-f1-paused-telephony",
+        )
+    assert paused_resp.status_code == status.HTTP_202_ACCEPTED, paused_resp.content
+    paused_member = paused_resp.json()["runs"][0]
+    assert paused_member["test_execution_id"] is None
+    assert paused_member["status"] == "failed"
+    assert paused_member["error"]["code"] == "telephony_paused"
+    mock_dispatch.assert_not_called()

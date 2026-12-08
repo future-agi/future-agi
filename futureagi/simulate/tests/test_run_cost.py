@@ -703,6 +703,9 @@ def test_ledger_entries_deduplicate_attempt_usage_and_merge_grading_and_analysis
     exec_one, _, _ = _add_trial(execution, job, attempt, scenario_key="ledger-trial")
     record_id = str(uuid.uuid4())
     t1 = datetime(2026, 12, 4, 11, 0, 0, tzinfo=UTC)
+    TestExecution.no_workspace_objects.filter(id=execution.id).update(created_at=t1)
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(created_at=t1)
+    execution.refresh_from_db()
     attempt.usage_report = {
         "schema_version": "futureagi.harness-usage.v1",
         "records": [
@@ -1290,6 +1293,9 @@ def test_real_evaluation_emitter_grading_charges_appear_in_run_cost(
         assert non_jev_event.properties["call_execution_id"] == str(call_one.id)
         assert non_jev_event.amount > 0
 
+    TestExecution.no_workspace_objects.filter(id=execution.id).update(created_at=t0)
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(created_at=t0)
+    execution.refresh_from_db()
     # Persist each emitted UsageEvent verbatim without manual property edits.
     expected_grading_credits = Decimal("0")
     for idx, event in enumerate(emitted_events):
@@ -1756,6 +1762,8 @@ def test_unresolved_pricing_keeps_sealed_run_provisional_until_charge_settles(
         assert provisional_data["state"] == RunCostState.PROVISIONAL.value
         assert "pricing" in provisional_data["final_reason"].lower()
 
+        TestExecution.no_workspace_objects.filter(id=execution.id).update(created_at=t0)
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(created_at=t0)
         # Once the billing consumer persists the authoritative charge amount, cost finalizes.
         UsageEventLog.objects.create(
             event_id=uuid.uuid5(attempt.id, record_id),
@@ -2419,6 +2427,9 @@ def test_equal_timestamp_persisted_and_interleaved_usage_do_not_reuse_free_allow
         ],
     }
     attempt_b.save(update_fields=["usage_report", "updated_at"])
+    TestExecution.no_workspace_objects.filter(id=exec_b.id).update(created_at=t0)
+    HostedHarnessJob.no_workspace_objects.filter(id=job_b.id).update(created_at=t0)
+    exec_b.refresh_from_db()
     # Row 1 (smaller PK, Run A): 10 min at t0 (free, 0 -> 10).
     UsageEventLog.objects.create(
         event_id=uuid.uuid5(attempt_b.id, run_a_persisted_id),
@@ -2627,3 +2638,73 @@ def test_external_provider_cost_copy_omits_sandbox_cleanup(organization, workspa
     assert sealed["state"] == RunCostState.FINAL.value
     assert "sandbox" not in (sealed["final_reason"] or "").lower()
     assert "sealed" in (sealed["final_reason"] or "").lower()
+
+
+@pytest.mark.django_db
+def test_usage_ledger_query_applies_timestamp_gte_bound(organization, workspace):
+    """usage_ledger_entries_for_run and get_run_cost bound UsageEventLog by timestamp__gte."""
+    from ee.usage.models.usage import UsageEventLog
+    from simulate import ee_boundary
+
+    execution, job, _attempt = _create_hosted_run(
+        organization,
+        workspace,
+        job_state=HostedHarnessJob.State.COMPLETED,
+        execution_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    run_created_at = timezone.now().replace(microsecond=0)
+    TestExecution.no_workspace_objects.filter(id=execution.id).update(
+        created_at=run_created_at
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        created_at=run_created_at
+    )
+    execution.refresh_from_db()
+
+    stale_event_id = uuid.uuid4()
+    fresh_event_id = uuid.uuid4()
+    UsageEventLog.objects.create(
+        event_id=stale_event_id,
+        organization=organization,
+        workspace=workspace,
+        event_type="jev_evaluator",
+        dimension="ai_credits",
+        amount_raw=Decimal("10"),
+        amount_display=Decimal("10"),
+        period=run_created_at.strftime("%Y-%m"),
+        timestamp=run_created_at - timedelta(days=2),
+        properties={"test_execution_id": str(execution.id)},
+        status="success",
+        cost_estimate=Decimal("0.1000"),
+    )
+    UsageEventLog.objects.create(
+        event_id=fresh_event_id,
+        organization=organization,
+        workspace=workspace,
+        event_type="jev_evaluator",
+        dimension="ai_credits",
+        amount_raw=Decimal("4"),
+        amount_display=Decimal("4"),
+        period=run_created_at.strftime("%Y-%m"),
+        timestamp=run_created_at + timedelta(seconds=5),
+        properties={"test_execution_id": str(execution.id)},
+        status="success",
+        cost_estimate=Decimal("0.0400"),
+    )
+
+    entries = ee_boundary.usage_ledger_entries_for_run(
+        organization.id,
+        test_execution_id=execution.id,
+        harness_job_id=job.id,
+        since=run_created_at,
+    )
+    assert [entry.event_id for entry in entries] == [str(fresh_event_id)]
+
+    with patch(
+        "simulate.ee_boundary.usage_ledger_entries_for_run",
+        wraps=ee_boundary.usage_ledger_entries_for_run,
+    ) as spy_ledger:
+        get_run_cost(execution)
+
+    spy_ledger.assert_called_once()
+    assert spy_ledger.call_args.kwargs["since"] == run_created_at

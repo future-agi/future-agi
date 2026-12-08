@@ -53,6 +53,12 @@ from simulate.services.hosted_harness_ingestion import ingest_event_batch
 
 pytestmark = pytest.mark.django_db
 
+
+@pytest.fixture(autouse=True)
+def _enable_live_view_flag(settings):
+    settings.SIMULATE_LIVE_VIEW_ENABLED = True
+
+
 _SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _SECRET_LISTEN_TOKEN = "SECRET_LIVE_EVENTS_CAPABILITY_TOKEN_a1b2c3d4"
 _SECRET_LISTEN_URL = (

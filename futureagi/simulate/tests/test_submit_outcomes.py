@@ -716,7 +716,10 @@ def test_sweeper_redispatches_queued_orphan_after_two_minutes_and_skips_fresh_or
     # Just before the 2-minute threshold: nothing is swept and Temporal is untouched.
     before_cutoff = frozen_start + ORPHAN_QUEUED_RUN_GRACE - timedelta(seconds=1)
     with (
-        override_settings(HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL),
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=True,
+        ),
         patch("django.utils.timezone.now", return_value=before_cutoff),
         patch(
             "simulate.temporal.client.hosted_harness_gateway_workflow_running"
@@ -751,7 +754,10 @@ def test_sweeper_redispatches_queued_orphan_after_two_minutes_and_skips_fresh_or
         }
     )
     with (
-        override_settings(HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL),
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=True,
+        ),
         patch("django.utils.timezone.now", return_value=after_cutoff),
         patch(
             "tfc.temporal.common.client.get_client",
@@ -832,7 +838,10 @@ def test_sweeper_isolates_per_job_errors_and_handles_missing_public_base_url(
         }
     )
     with (
-        override_settings(HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL),
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=True,
+        ),
         patch("django.utils.timezone.now", return_value=after_cutoff),
         patch(
             "tfc.temporal.common.client.get_client",
@@ -971,3 +980,124 @@ def test_flag_on_unrecognized_dispatch_error_includes_committed_run_ids(
         "test_execution_id": str(run.test_execution_id),
     }
     assert RunSubmitUnconfirmedSerializer(data=body).is_valid()
+
+
+@pytest.mark.django_db
+def test_sweep_orphaned_queued_runs_dark_launch_gated_by_flag_and_org_allowlist(
+    organization, workspace, user
+):
+    """Orphaned-run sweep returns early with 0 dispatches when flag is off, and respects org allowlist."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from django.utils import timezone
+
+    from tfc.middleware.workspace_context import workspace_context
+
+    other_org = Organization.objects.create(
+        name="Sweep Other Org", display_name="Sweep Other Org"
+    )
+    other_ws = Workspace.objects.create(
+        name="Sweep Other WS", organization=other_org, created_by=user
+    )
+    frozen_start = timezone.now() - ORPHAN_QUEUED_RUN_GRACE - timedelta(minutes=2)
+    with workspace_context(workspace, organization=organization):
+        env_a = _ready_environment(organization, workspace)
+        with patch("django.utils.timezone.now", return_value=frozen_start):
+            run_a, _ = create_selected_harness_run(
+                env_a,
+                scenario_keys=["scenario-a"],
+                trials=1,
+                idempotency_key=f"f2-orphan-a-{uuid4().hex}",
+                apply_policy=False,
+            )
+    with workspace_context(other_ws, organization=other_org):
+        env_b = _ready_environment(other_org, other_ws)
+        with patch("django.utils.timezone.now", return_value=frozen_start):
+            run_b, _ = create_selected_harness_run(
+                env_b,
+                scenario_keys=["scenario-a"],
+                trials=1,
+                idempotency_key=f"f2-orphan-b-{uuid4().hex}",
+                apply_policy=False,
+            )
+    HostedHarnessJob.no_workspace_objects.filter(id__in=[run_a.id, run_b.id]).update(
+        updated_at=frozen_start
+    )
+
+    # Flag completely OFF -> 0 queries, 0 dispatches
+    with (
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=False,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_off,
+        CaptureQueriesContext(connection) as off_queries,
+    ):
+        counts_off = sweep_orphaned_queued_runs()
+
+    assert counts_off == {
+        "checked": 0,
+        "dispatched": 0,
+        "already_running": 0,
+        "skipped": 0,
+        "errors": 0,
+    }
+    assert len(off_queries) == 0
+    start_off.assert_not_called()
+
+    # Org allowlist enables ONLY organization (run_a), leaving other_org (run_b) untouched
+    with (
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=False,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset({str(organization.id)}),
+        ),
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_allowlist,
+    ):
+        counts_allow = sweep_orphaned_queued_runs()
+
+    assert counts_allow["checked"] == 1
+    assert counts_allow["dispatched"] == 1
+    start_allowlist.assert_called_once()
+    assert start_allowlist.call_args.args[0] == str(run_a.id)
+
+
+@pytest.mark.django_db
+def test_create_selected_harness_run_unexpected_error_returns_503_when_live_view_flag_off(
+    user, workspace
+):
+    """Preserve origin/dev catch-all 503 when SIMULATE_LIVE_VIEW_ENABLED is OFF."""
+    environment = _ready_environment(user.organization, workspace)
+    client = _authenticated_client(user)
+    idempotency_key = f"f3-flag-off-503-{uuid4().hex}"
+
+    with (
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=False,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+        ),
+        patch(
+            "simulate.services.hosted_harness.create_selected_harness_run",
+            side_effect=RuntimeError("unexpected creation error"),
+        ),
+    ):
+        response = client.post(
+            f"/simulate/api/harness-environments/{environment.id}/run/",
+            {"scenario_ids": ["scenario-a"], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=idempotency_key,
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Hosted harness scheduler is unavailable"}

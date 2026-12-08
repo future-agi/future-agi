@@ -751,10 +751,16 @@ def request_workspace(request):
 
     from accounts.models.workspace import Workspace
 
+    try:
+        parsed_workspace_id = uuid.UUID(str(workspace_id))
+    except (ValueError, TypeError):
+        raise PermissionDenied("Access denied to this workspace") from None
     organization = request_organization(request)
+    if organization is None:
+        raise PermissionDenied("Access denied to this workspace")
     workspace = (
         Workspace.no_workspace_objects.select_related("organization")
-        .filter(id=workspace_id, organization=organization, is_active=True)
+        .filter(id=parsed_workspace_id, organization=organization, is_active=True)
         .first()
     )
     if workspace is None or not request.user.can_access_workspace(workspace):
@@ -3822,6 +3828,32 @@ class HostedHarnessProvider:
 
         except HostedHarnessError as exc:
             return Response(refusal_body(exc, request), status=exc.status_code)
+        except Exception:
+            if live_view_enabled(org=environment.organization):
+                raise
+            logger.exception(
+                "selected harness Run dispatch failed environment=%s", environment.id
+            )
+            if "child" in locals():
+                if fail_unscheduled_run(child):
+                    return Response(
+                        {"detail": "Hosted harness scheduler is unavailable"},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+                child.refresh_from_db()
+                if (
+                    child.state == HostedHarnessJob.State.FAILED
+                    and (child.failure or {}).get("code") == "scheduler_unavailable"
+                ):
+                    return Response(
+                        {"detail": "Hosted harness scheduler is unavailable"},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+            else:
+                return Response(
+                    {"detail": "Hosted harness scheduler is unavailable"},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
 
         if created or retry_dispatch:
             retry_cfg = child.payload["retry"]

@@ -1313,11 +1313,21 @@ def get_run_cost(execution: TestExecution) -> RunCostPayload:
     call_by_id = {call.id: call for call in calls}
 
     ee_billing_available = ee_boundary.has_usage_billing()
+    ledger_since_candidates = [
+        ts
+        for ts in (
+            getattr(execution, "created_at", None),
+            getattr(job, "created_at", None) if job is not None else None,
+        )
+        if ts is not None
+    ]
+    ledger_since = min(ledger_since_candidates) if ledger_since_candidates else None
     ledger_entries = ee_boundary.usage_ledger_entries_for_run(
         organization_id,
         test_execution_id=execution.id,
         harness_job_id=job.id if job is not None else None,
         call_execution_ids=[call.id for call in calls],
+        since=ledger_since,
     )
     ledger_by_id = {entry.event_id: entry for entry in ledger_entries}
 

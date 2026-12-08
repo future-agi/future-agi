@@ -1628,7 +1628,15 @@ class TestExecutionCancelView(APIView):
                 schedule_deferred_harness_cancel,
             )
 
-            schedule_deferred_harness_cancel(str(hosted_job.id), reason=reason)
+            if not schedule_deferred_harness_cancel(str(hosted_job.id), reason=reason):
+                from simulate.services.hosted_harness_gateway import (
+                    HostedHarnessGateway,
+                )
+
+                HostedHarnessGateway(require_provider=False).cancel(
+                    hosted_job, reason=reason
+                )
+                signal_sent = True
         return {
             "success": True,
             "message": (

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -100,6 +102,9 @@ LIVE_RUN_SNAPSHOT_CACHE_VERSION = "v1"
 LIVE_RUN_SNAPSHOT_ACTIVE_TTL_SECONDS = 30
 LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS = 300
 LIVE_RUN_SNAPSHOT_EPOCH_TTL_SECONDS = 86400
+LIVE_RUN_SNAPSHOT_LOCK_TTL_SECONDS = 10
+_SNAPSHOT_LOCK_WAIT_BUDGET_SECONDS = 2.0
+_SNAPSHOT_LOCK_POLL_INTERVAL_SECONDS = 0.05
 _DEFAULT_SNAPSHOT_EPOCH = "0"
 
 _LIVE_VIEW_EVENT_TYPES: frozenset[str] = frozenset(LiveViewEventType.values)
@@ -370,6 +375,23 @@ def live_run_liveness_cache_key(test_execution_id: uuid.UUID | str) -> str:
     )
 
 
+def live_run_turns_cache_key(test_execution_id: uuid.UUID | str) -> str:
+    return (
+        f"simulate:live-run:turns:{LIVE_RUN_SNAPSHOT_CACHE_VERSION}:{test_execution_id}"
+    )
+
+
+def live_run_snapshot_lock_key(
+    test_execution_id: uuid.UUID | str,
+    *,
+    epoch: str = _DEFAULT_SNAPSHOT_EPOCH,
+) -> str:
+    return (
+        f"simulate:live-run:snapshot-lock:{LIVE_RUN_SNAPSHOT_CACHE_VERSION}"
+        f":{test_execution_id}:{epoch}"
+    )
+
+
 def _read_snapshot_epoch(test_execution_id: str) -> str:
     epoch_key = live_run_snapshot_epoch_cache_key(test_execution_id)
     try:
@@ -601,6 +623,383 @@ def update_live_run_liveness(
     )
 
 
+_TURN_OVERLAY_META_FIELD = "__meta__"
+_TURN_OVERLAY_SCENARIO_PREFIX = "s:"
+_SNAPSHOT_LOCK_LOCAL_LOCK = threading.Lock()
+_SNAPSHOT_LOCK_RELEASE_LUA = """
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0
+"""
+_TURN_OVERLAY_MERGE_LUA = """
+local key = KEYS[1]
+local ttl = tonumber(ARGV[1]) or 300
+local meta_multi_seq = tonumber(ARGV[2]) or 0
+if meta_multi_seq > 0 then
+    local raw_meta = redis.call("HGET", key, "__meta__")
+    local meta = {}
+    if raw_meta and raw_meta ~= "" then
+        local ok, parsed = pcall(cjson.decode, raw_meta)
+        if ok and type(parsed) == "table" then
+            meta = parsed
+        end
+    end
+    local existing_seq = tonumber(meta["multi_agent_seq"]) or 0
+    if existing_seq == 0 or meta_multi_seq < existing_seq then
+        meta["multi_agent_seq"] = meta_multi_seq
+        redis.call("HSET", key, "__meta__", cjson.encode(meta))
+    end
+end
+for i = 3, #ARGV, 2 do
+    local field = ARGV[i]
+    local incoming = cjson.decode(ARGV[i + 1])
+    local raw_existing = redis.call("HGET", key, field)
+    local current = nil
+    if raw_existing and raw_existing ~= "" then
+        local ok, parsed = pcall(cjson.decode, raw_existing)
+        if ok and type(parsed) == "table" then
+            current = parsed
+        end
+    end
+    if current == nil or (tonumber(current["a"]) or 0) < (tonumber(incoming["a"]) or 0) then
+        current = incoming
+    elseif (tonumber(current["a"]) or 0) == (tonumber(incoming["a"]) or 0) then
+        if (tonumber(incoming["max_seq"]) or 0) > (tonumber(current["max_seq"]) or 0) then
+            current["max_seq"] = incoming["max_seq"]
+        end
+        if (not current["started_at"] or current["started_at"] == cjson.null or current["started_at"] == "") and incoming["started_at"] and incoming["started_at"] ~= cjson.null then
+            current["started_at"] = incoming["started_at"]
+        end
+        local turns = current["t"]
+        if type(turns) ~= "table" then
+            turns = {}
+            current["t"] = turns
+        end
+        for turn_key, pair in pairs(incoming["t"]) do
+            local existing_pair = turns[turn_key]
+            if type(existing_pair) ~= "table" then
+                turns[turn_key] = pair
+            else
+                local any_seq = tonumber(existing_pair[1]) or 0
+                local in_any = tonumber(pair[1]) or 0
+                if in_any > 0 and (any_seq == 0 or in_any < any_seq) then
+                    existing_pair[1] = in_any
+                end
+                local agent_seq = tonumber(existing_pair[2]) or 0
+                local in_agent = tonumber(pair[2]) or 0
+                if in_agent > 0 and (agent_seq == 0 or in_agent < agent_seq) then
+                    existing_pair[2] = in_agent
+                end
+            end
+        end
+    end
+    redis.call("HSET", key, field, cjson.encode(current))
+end
+redis.call("EXPIRE", key, ttl)
+return 1
+"""
+
+
+def _merge_turn_overlay_entry(
+    existing: dict[str, Any] | None, incoming: dict[str, Any]
+) -> dict[str, Any]:
+    if existing is None or int(existing.get("a", 0)) < int(incoming["a"]):
+        return {
+            "a": int(incoming["a"]),
+            "started_at": incoming.get("started_at"),
+            "max_seq": int(incoming["max_seq"]),
+            "t": {k: [int(v[0]), int(v[1])] for k, v in incoming["t"].items()},
+        }
+    if int(existing.get("a", 0)) > int(incoming["a"]):
+        return existing
+    merged_turns: dict[str, list[int]] = {
+        k: [int(v[0]), int(v[1])]
+        for k, v in (existing.get("t") or {}).items()
+        if isinstance(v, (list, tuple)) and len(v) == 2
+    }
+    for turn_key, pair in incoming["t"].items():
+        in_any, in_agent = int(pair[0]), int(pair[1])
+        cur = merged_turns.get(turn_key)
+        if cur is None:
+            merged_turns[turn_key] = [in_any, in_agent]
+        else:
+            if in_any > 0 and (cur[0] == 0 or in_any < cur[0]):
+                cur[0] = in_any
+            if in_agent > 0 and (cur[1] == 0 or in_agent < cur[1]):
+                cur[1] = in_agent
+    return {
+        "a": int(existing["a"]),
+        "started_at": existing.get("started_at") or incoming.get("started_at"),
+        "max_seq": max(int(existing.get("max_seq", 0)), int(incoming["max_seq"])),
+        "t": merged_turns,
+    }
+
+
+def _write_turn_overlay_cache(
+    test_execution_id: str,
+    *,
+    attempt_number: int,
+    scenario_entries: dict[str, dict[str, Any]],
+    multi_agent_seq: int,
+) -> None:
+    if not scenario_entries and multi_agent_seq <= 0:
+        return
+    turns_key = live_run_turns_cache_key(test_execution_id)
+    try:
+        redis_client = _get_liveness_redis_client(write=True)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(turns_key)
+            args: list[str] = [
+                str(LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS),
+                str(multi_agent_seq),
+            ]
+            for scenario_key, entry in scenario_entries.items():
+                args.append(f"{_TURN_OVERLAY_SCENARIO_PREFIX}{scenario_key}")
+                args.append(json.dumps(entry, separators=(",", ":")))
+            redis_client.eval(_TURN_OVERLAY_MERGE_LUA, 1, raw_key, *args)
+            return
+
+        with _LIVENESS_LOCAL_LOCK:
+            raw_existing = cache.get(turns_key)
+            stored: dict[str, Any] = (
+                dict(raw_existing) if isinstance(raw_existing, dict) else {}
+            )
+            if multi_agent_seq > 0:
+                meta = (
+                    dict(stored.get(_TURN_OVERLAY_META_FIELD) or {})
+                    if isinstance(stored.get(_TURN_OVERLAY_META_FIELD), dict)
+                    else {}
+                )
+                prev_multi = int(meta.get("multi_agent_seq") or 0)
+                if prev_multi == 0 or multi_agent_seq < prev_multi:
+                    meta["multi_agent_seq"] = multi_agent_seq
+                    stored[_TURN_OVERLAY_META_FIELD] = meta
+            for scenario_key, incoming in scenario_entries.items():
+                field_name = f"{_TURN_OVERLAY_SCENARIO_PREFIX}{scenario_key}"
+                cur = stored.get(field_name)
+                stored[field_name] = _merge_turn_overlay_entry(
+                    cur if isinstance(cur, dict) else None,
+                    incoming,
+                )
+            cache.set(turns_key, stored, timeout=LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS)
+    except Exception:
+        logger.warning(
+            "live_run_turn_overlay_write_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": turns_key},
+            exc_info=True,
+        )
+
+
+def _delete_turn_overlay_keys(
+    test_execution_id: str, scenario_keys: Sequence[str]
+) -> None:
+    if not scenario_keys:
+        return
+    turns_key = live_run_turns_cache_key(test_execution_id)
+    fields = [f"{_TURN_OVERLAY_SCENARIO_PREFIX}{key}" for key in scenario_keys]
+    try:
+        redis_client = _get_liveness_redis_client(write=True)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(turns_key)
+            redis_client.hdel(raw_key, *fields)
+            return
+        with _LIVENESS_LOCAL_LOCK:
+            raw_existing = cache.get(turns_key)
+            if isinstance(raw_existing, dict):
+                updated = {k: v for k, v in raw_existing.items() if k not in fields}
+                cache.set(
+                    turns_key, updated, timeout=LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS
+                )
+    except Exception:
+        logger.warning(
+            "live_run_turn_overlay_delete_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": turns_key},
+            exc_info=True,
+        )
+
+
+def _read_turn_overlay_cache(test_execution_id: str) -> dict[str, Any] | None:
+    turns_key = live_run_turns_cache_key(test_execution_id)
+    try:
+        redis_client = _get_liveness_redis_client(write=False)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(turns_key)
+            raw_map = redis_client.hgetall(raw_key)
+            if not raw_map:
+                return None
+            parsed: dict[str, Any] = {}
+            for raw_field, raw_val in raw_map.items():
+                field_name = _decode_redis_str(raw_field)
+                val_text = _decode_redis_str(raw_val)
+                if not field_name or not val_text:
+                    continue
+                try:
+                    entry = json.loads(val_text)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    parsed[field_name] = entry
+            return parsed or None
+        raw = cache.get(turns_key)
+    except Exception:
+        logger.warning(
+            "live_run_turn_overlay_read_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": turns_key},
+            exc_info=True,
+        )
+        return None
+    return raw if isinstance(raw, dict) and raw else None
+
+
+def record_live_run_turn_overlay(
+    test_execution_id: uuid.UUID | str | None,
+    *,
+    attempt_number: int,
+    turn_events: Sequence[tuple[int, Mapping[str, Any]]],
+) -> None:
+    """Record scenario_turn metadata in Redis so cached snapshots stay fresh without invalidating."""
+    if test_execution_id is None or not turn_events:
+        return
+    scenario_entries: dict[str, dict[str, Any]] = {}
+    multi_agent_seq = 0
+    for seq, item in turn_events:
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq <= 0:
+            continue
+        payload = item.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        raw_role = payload.get("role")
+        normalized_role = raw_role.strip().lower() if isinstance(raw_role, str) else ""
+        if (
+            payload.get("handoff") is not None
+            or normalized_role == LiveTurnRole.WORKER.value
+        ):
+            if multi_agent_seq == 0 or seq < multi_agent_seq:
+                multi_agent_seq = seq
+        scenario_key = item.get("scenario_key") or payload.get("scenario_key")
+        if not isinstance(scenario_key, str) or not scenario_key:
+            continue
+        raw_turn = payload.get("turn")
+        if (
+            isinstance(raw_turn, int)
+            and not isinstance(raw_turn, bool)
+            and raw_turn >= 0
+        ):
+            turn_key = str(raw_turn)
+        elif isinstance(raw_turn, str) and raw_turn.isascii() and raw_turn.isdigit():
+            turn_key = str(int(raw_turn))
+        else:
+            turn_key = f"f:{seq}"
+        is_voice_agent = normalized_role in VOICE_AGENT_TURN_ROLES
+        at_iso = item.get("at") if isinstance(item.get("at"), str) else None
+        entry = scenario_entries.get(scenario_key)
+        if entry is None:
+            entry = {
+                "a": max(1, int(attempt_number or 1)),
+                "started_at": at_iso,
+                "max_seq": seq,
+                "t": {},
+            }
+            scenario_entries[scenario_key] = entry
+        else:
+            if seq > entry["max_seq"]:
+                entry["max_seq"] = seq
+            if entry["started_at"] is None and at_iso is not None:
+                entry["started_at"] = at_iso
+        agent_seq = seq if is_voice_agent else 0
+        existing_pair = entry["t"].get(turn_key)
+        if existing_pair is None:
+            entry["t"][turn_key] = [seq, agent_seq]
+        else:
+            if seq < existing_pair[0]:
+                existing_pair[0] = seq
+            if agent_seq > 0 and (
+                existing_pair[1] == 0 or agent_seq < existing_pair[1]
+            ):
+                existing_pair[1] = agent_seq
+    if not scenario_entries and multi_agent_seq <= 0:
+        return
+    execution_id_text = str(test_execution_id)
+    normalized_attempt = max(1, int(attempt_number or 1))
+    transaction.on_commit(
+        lambda: _write_turn_overlay_cache(
+            execution_id_text,
+            attempt_number=normalized_attempt,
+            scenario_entries=scenario_entries,
+            multi_agent_seq=multi_agent_seq,
+        ),
+        robust=True,
+    )
+
+
+def clear_live_run_turn_overlay(
+    test_execution_id: uuid.UUID | str | None,
+    *,
+    scenario_keys: Sequence[str],
+) -> None:
+    """Drop per-scenario turn overlay entries when a trial is retried."""
+    if test_execution_id is None or not scenario_keys:
+        return
+    execution_id_text = str(test_execution_id)
+    keys_tuple = tuple(dict.fromkeys(scenario_keys))
+    transaction.on_commit(
+        lambda: _delete_turn_overlay_keys(execution_id_text, keys_tuple),
+        robust=True,
+    )
+
+
+def _acquire_snapshot_lock(
+    lock_key: str, lock_token: str, test_execution_id: str
+) -> bool | None:
+    try:
+        redis_client = _get_liveness_redis_client(write=True)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(lock_key)
+            return bool(
+                redis_client.set(
+                    raw_key,
+                    lock_token,
+                    nx=True,
+                    ex=LIVE_RUN_SNAPSHOT_LOCK_TTL_SECONDS,
+                )
+            )
+        return bool(
+            cache.add(
+                lock_key,
+                lock_token,
+                timeout=LIVE_RUN_SNAPSHOT_LOCK_TTL_SECONDS,
+            )
+        )
+    except Exception:
+        logger.warning(
+            "live_run_snapshot_lock_acquire_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": lock_key},
+            exc_info=True,
+        )
+        return None
+
+
+def _release_snapshot_lock(
+    lock_key: str, lock_token: str, test_execution_id: str
+) -> None:
+    try:
+        redis_client = _get_liveness_redis_client(write=True)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(lock_key)
+            redis_client.eval(_SNAPSHOT_LOCK_RELEASE_LUA, 1, raw_key, lock_token)
+            return
+        with _SNAPSHOT_LOCK_LOCAL_LOCK:
+            if cache.get(lock_key) == lock_token:
+                cache.delete(lock_key)
+    except Exception:
+        logger.warning(
+            "live_run_snapshot_lock_release_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": lock_key},
+            exc_info=True,
+        )
+
+
 def _overlay_cached_liveness(
     cached: LiveRunSnapshot,
     test_execution_id: str,
@@ -608,9 +1007,14 @@ def _overlay_cached_liveness(
     server_now: datetime,
 ) -> LiveRunSnapshot:
     cursor = cached["cursor"]
+    cached_cursor_int = (
+        int(cursor) if isinstance(cursor, str) and cursor.isdigit() else 0
+    )
     run_summary: LiveRunSummary = dict(cached["run"])  # type: ignore[assignment]
+    trials = cached["trials"]
     if run_summary.get("status") not in TERMINAL_LIVE_RUN_STATUSES:
         liveness = _read_liveness_cache(test_execution_id)
+        fresh_cursor_int = cached_cursor_int
         if liveness is not None:
             fresh_last_event_at = liveness.get("last_event_at")
             if isinstance(fresh_last_event_at, str) and fresh_last_event_at:
@@ -624,18 +1028,90 @@ def _overlay_cached_liveness(
             if (
                 isinstance(fresh_cursor, int)
                 and not isinstance(fresh_cursor, bool)
-                and fresh_cursor > 0
+                and fresh_cursor > cached_cursor_int
             ):
-                cached_cursor_int = (
-                    int(cursor) if isinstance(cursor, str) and cursor.isdigit() else 0
+                fresh_cursor_int = fresh_cursor
+                cursor = str(fresh_cursor)
+        if fresh_cursor_int > cached_cursor_int:
+            turn_overlay = _read_turn_overlay_cache(test_execution_id)
+            if turn_overlay is not None:
+                meta = turn_overlay.get(_TURN_OVERLAY_META_FIELD)
+                if isinstance(meta, Mapping):
+                    multi_seq = meta.get("multi_agent_seq")
+                    if (
+                        isinstance(multi_seq, int)
+                        and multi_seq > cached_cursor_int
+                        and not run_summary["agent"].get("multi_agent")
+                    ):
+                        run_summary["agent"] = {
+                            **run_summary["agent"],
+                            "multi_agent": True,
+                        }
+                is_voice = (
+                    run_summary.get("agent", {}).get("type_stage")
+                    == LiveStageType.CALL.value
                 )
-                if fresh_cursor > cached_cursor_int:
-                    cursor = str(fresh_cursor)
+                active_states = {
+                    LiveTrialState.QUEUED.value,
+                    LiveTrialState.RUNNING.value,
+                    LiveTrialState.GRADING.value,
+                }
+                updated_trials: list[LiveTrialRow] | None = None
+                counts_copy: LiveRunCounts | None = None
+                for idx, trial in enumerate(trials):
+                    if trial.get("state") not in active_states:
+                        continue
+                    entry = turn_overlay.get(
+                        f"{_TURN_OVERLAY_SCENARIO_PREFIX}{trial['scenario_key']}"
+                    )
+                    if not isinstance(entry, Mapping):
+                        continue
+                    max_seq = entry.get("max_seq")
+                    if not isinstance(max_seq, int) or max_seq <= cached_cursor_int:
+                        continue
+                    if int(entry.get("a") or 1) != int(
+                        trial.get("attempt_number") or 1
+                    ):
+                        continue
+                    turns_map = entry.get("t")
+                    delta = 0
+                    if isinstance(turns_map, Mapping):
+                        seq_index = 1 if is_voice else 0
+                        for pair in turns_map.values():
+                            if (
+                                isinstance(pair, (list, tuple))
+                                and len(pair) == 2
+                                and isinstance(pair[seq_index], int)
+                                and pair[seq_index] > cached_cursor_int
+                            ):
+                                delta += 1
+                    promote_running = trial["state"] == LiveTrialState.QUEUED.value
+                    if delta == 0 and not promote_running:
+                        continue
+                    if updated_trials is None:
+                        updated_trials = list(trials)
+                    trial_copy: LiveTrialRow = dict(trial)  # type: ignore[assignment]
+                    trial_copy["turn_count"] = max(0, int(trial["turn_count"]) + delta)
+                    if promote_running:
+                        trial_copy["state"] = LiveTrialState.RUNNING.value
+                        if trial_copy["started_at"] is None and isinstance(
+                            entry.get("started_at"), str
+                        ):
+                            trial_copy["started_at"] = entry["started_at"]
+                        if counts_copy is None:
+                            counts_copy = dict(run_summary["counts"])  # type: ignore[assignment]
+                        counts_copy["queued"] = max(0, counts_copy["queued"] - 1)
+                        counts_copy["running"] = counts_copy["running"] + 1
+                    updated_trials[idx] = trial_copy
+                if updated_trials is not None:
+                    trials = updated_trials
+                if counts_copy is not None:
+                    run_summary["counts"] = counts_copy
     return {
         "cursor": cursor,
         "server_now": _format_timestamp(server_now),
         "run": run_summary,
-        "trials": cached["trials"],
+        "trials": trials,
     }
 
 
@@ -839,42 +1315,86 @@ def get_live_run_snapshot(
 ) -> LiveRunSnapshot:
     """Return the live run snapshot, serving from per-run cache with a fresh server_now clock."""
     now = server_now or timezone.now()
-    execution_id_text = str(execution.id)
-    cache_key: str | None = None
-    projection_execution = execution
+    if not use_cache:
+        snapshot, _ = _build_live_run_snapshot_with_expiry(execution, server_now=now)
+        return snapshot
 
-    if use_cache:
-        epoch = _read_snapshot_epoch(execution_id_text)
-        cache_key = live_run_snapshot_cache_key(execution_id_text, epoch=epoch)
-        cached = _read_snapshot_cache(cache_key, execution_id_text, server_now=now)
-        if cached is not None:
-            return _overlay_cached_liveness(cached, execution_id_text, server_now=now)
+    execution_id_text = str(execution.id)
+    epoch = _read_snapshot_epoch(execution_id_text)
+    cache_key: str | None = live_run_snapshot_cache_key(execution_id_text, epoch=epoch)
+    cached = _read_snapshot_cache(cache_key, execution_id_text, server_now=now)
+    if cached is not None:
+        return _overlay_cached_liveness(cached, execution_id_text, server_now=now)
+
+    lock_key = live_run_snapshot_lock_key(execution_id_text, epoch=epoch)
+    lock_token = uuid.uuid4().hex
+    lock_status = _acquire_snapshot_lock(lock_key, lock_token, execution_id_text)
+    if lock_status is False:
+        deadline = time.monotonic() + _SNAPSHOT_LOCK_WAIT_BUDGET_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(_SNAPSHOT_LOCK_POLL_INTERVAL_SECONDS)
+            current_epoch = _read_snapshot_epoch(execution_id_text)
+            current_cache_key = live_run_snapshot_cache_key(
+                execution_id_text, epoch=current_epoch
+            )
+            cached = _read_snapshot_cache(
+                current_cache_key, execution_id_text, server_now=now
+            )
+            if cached is not None:
+                return _overlay_cached_liveness(
+                    cached, execution_id_text, server_now=now
+                )
+            if current_epoch != epoch:
+                epoch = current_epoch
+                cache_key = current_cache_key
+                lock_key = live_run_snapshot_lock_key(execution_id_text, epoch=epoch)
+            retry_status = _acquire_snapshot_lock(
+                lock_key, lock_token, execution_id_text
+            )
+            if retry_status is True:
+                lock_status = True
+                break
+            if retry_status is None:
+                lock_status = None
+                break
+
+    try:
+        if lock_status is True and cache_key is not None:
+            cached = _read_snapshot_cache(cache_key, execution_id_text, server_now=now)
+            if cached is not None:
+                return _overlay_cached_liveness(
+                    cached, execution_id_text, server_now=now
+                )
         # Reload projection inputs after capturing the cache epoch so a commit between
         # caller scope lookup and epoch read cannot cache pre-commit state under the new epoch.
         fresh_execution = _load_projection_execution(execution.id)
         if fresh_execution is not None:
             projection_execution = fresh_execution
         else:
+            projection_execution = execution
             cache_key = None
 
-    snapshot, listen_expires_at = _build_live_run_snapshot_with_expiry(
-        projection_execution, server_now=now
-    )
-    if use_cache and cache_key is not None:
-        run_status = snapshot["run"]["status"]
-        ttl_seconds = (
-            LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS
-            if run_status in TERMINAL_LIVE_RUN_STATUSES
-            else LIVE_RUN_SNAPSHOT_ACTIVE_TTL_SECONDS
+        snapshot, listen_expires_at = _build_live_run_snapshot_with_expiry(
+            projection_execution, server_now=now
         )
-        _write_snapshot_cache(
-            cache_key,
-            execution_id_text,
-            snapshot,
-            ttl_seconds,
-            listen_expires_at=listen_expires_at,
-        )
-    return snapshot
+        if cache_key is not None:
+            run_status = snapshot["run"]["status"]
+            ttl_seconds = (
+                LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS
+                if run_status in TERMINAL_LIVE_RUN_STATUSES
+                else LIVE_RUN_SNAPSHOT_ACTIVE_TTL_SECONDS
+            )
+            _write_snapshot_cache(
+                cache_key,
+                execution_id_text,
+                snapshot,
+                ttl_seconds,
+                listen_expires_at=listen_expires_at,
+            )
+        return _overlay_cached_liveness(snapshot, execution_id_text, server_now=now)
+    finally:
+        if lock_status is True:
+            _release_snapshot_lock(lock_key, lock_token, execution_id_text)
 
 
 def build_live_run_snapshot(

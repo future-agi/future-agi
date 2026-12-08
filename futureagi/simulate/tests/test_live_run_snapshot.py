@@ -2005,6 +2005,7 @@ def test_load_trial_sources_caps_at_max_live_view_trials(organization, workspace
     assert len(sources) == MAX_LIVE_VIEW_TRIALS
 
 
+@override_settings(SIMULATE_LIVE_VIEW_ENABLED=True)
 def test_cached_snapshot_overlays_fresh_heartbeat_liveness_without_invalidating_cache(
     organization, workspace, django_capture_on_commit_callbacks
 ):
@@ -2827,6 +2828,7 @@ def test_retried_count_matches_between_live_snapshot_and_resume_state(
 
 
 @pytest.mark.django_db
+@override_settings(SIMULATE_LIVE_VIEW_ENABLED=True)
 def test_results_table_exposes_human_scenario_name_and_attempt_number(
     organization, workspace
 ):
@@ -2951,3 +2953,263 @@ def test_non_hosted_dataset_scenario_preserves_human_name_in_live_view(
 
     results_rows, _ = build_call_rows(execution, [call])
     assert results_rows[0]["scenario"] == "Classic Billing Refund Inquiry"
+
+
+@pytest.mark.django_db
+def test_results_table_preserves_dev_scenario_name_when_live_view_flag_off(
+    organization, workspace
+):
+    """When SIMULATE_LIVE_VIEW_ENABLED=False, build_call_rows preserves call.scenario.name."""
+    from simulate.models import HostedHarnessScenario
+    from simulate.services.run_results_v3 import build_call_rows
+
+    script = load_script("sandbox_stop_cleanup_ok")
+    run_job = _create_run_for_script(
+        organization, workspace, script, key_prefix="p1-4-results-flag-off"
+    )
+    execution_row = (
+        HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+        .select_related("source_scenario", "call_execution", "call_execution__scenario")
+        .order_by("execution_key")
+        .first()
+    )
+    assert execution_row is not None
+    HostedHarnessScenario.no_workspace_objects.filter(
+        id=execution_row.source_scenario_id
+    ).update(name="Resolved Human Title")
+    test_execution = TestExecution.no_workspace_objects.get(
+        id=run_job.test_execution_id
+    )
+    calls = list(
+        CallExecution.no_workspace_objects.filter(
+            id=execution_row.call_execution_id
+        ).select_related("scenario")
+    )
+    original_name = calls[0].scenario.name
+
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+    ):
+        rows_off, _ = build_call_rows(test_execution, calls)
+    assert rows_off[0]["scenario"] == original_name
+
+    with override_settings(
+        SIMULATE_LIVE_VIEW_ENABLED=False,
+        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset({str(organization.id)}),
+    ):
+        rows_org_on, _ = build_call_rows(test_execution, calls)
+    assert rows_org_on[0]["scenario"] == "Resolved Human Title"
+
+
+@pytest.mark.django_db
+@override_settings(SIMULATE_LIVE_VIEW_ENABLED=True)
+def test_cached_snapshot_overlays_scenario_turns_without_invalidating_cache_chat_and_voice(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    """scenario_turn updates cached snapshot turn_count & cursor via overlay without DB rebuild."""
+    from simulate.constants.live_view import AlkV14EventType
+    from simulate.selectors.live_run import get_live_run_snapshot
+    from simulate.services.hosted_harness import register_attempt
+    from simulate.services.hosted_harness_ingestion import (
+        canonical_digest,
+        ingest_event_batch,
+    )
+
+    for script_name, expected_delta in (
+        ("chat_code_agent_happy", 2),
+        ("voice_vapi_happy", 1),
+    ):
+        job = _create_run_for_script(
+            organization,
+            workspace,
+            load_script(script_name),
+            key_prefix=f"p2-8-turn-overlay-{script_name}",
+        )
+        capability = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            provider_ref=f"sbx-overlay-{script_name}",
+        )
+        execution = job.test_execution
+        assert execution is not None
+        registered_key = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=job)
+            .values_list("execution_key", flat=True)
+            .first()
+        )
+        assert isinstance(registered_key, str) and registered_key
+        t0 = timezone.now()
+
+        start_event = {
+            "event_id": f"evt-{uuid.uuid4().hex}",
+            "job_id": str(job.id),
+            "attempt_id": str(capability.attempt.id),
+            "attempt_number": capability.attempt.attempt_number,
+            "sequence": 1,
+            "emitted_at": t0.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "stage": "running",
+            "type": LiveViewEventType.SCENARIO_STARTED.value,
+            "payload": {"scenario_key": registered_key},
+            "digest": canonical_digest({"scenario_key": registered_key}),
+        }
+        with django_capture_on_commit_callbacks(execute=True):
+            assert (
+                ingest_event_batch(capability.attempt, [start_event])["rejected"] == []
+            )
+
+        warm = get_live_run_snapshot(execution, use_cache=True, server_now=t0)
+        assert warm["cursor"] == "1"
+        warm_trial = next(
+            t for t in warm["trials"] if t["scenario_key"] == registered_key
+        )
+        assert warm_trial["turn_count"] == 0
+
+        t1 = t0 + timedelta(seconds=3)
+        caller_payload = {
+            "scenario_key": registered_key,
+            "turn": 1,
+            "role": "caller",
+            "participant": "Caller",
+            "start_ms": 0,
+            "end_ms": 500,
+            "text": "Hi there",
+            "truncated": False,
+            "interrupted": False,
+            "tool_calls": [],
+            "handoff": None,
+        }
+        agent_payload = {
+            "scenario_key": registered_key,
+            "turn": 2,
+            "role": "agent",
+            "participant": "Agent",
+            "start_ms": 600,
+            "end_ms": 1200,
+            "text": "How can I help?",
+            "truncated": False,
+            "interrupted": False,
+            "tool_calls": [],
+            "handoff": None,
+        }
+        turn_batch = [
+            {
+                "event_id": f"evt-{uuid.uuid4().hex}",
+                "job_id": str(job.id),
+                "attempt_id": str(capability.attempt.id),
+                "attempt_number": capability.attempt.attempt_number,
+                "sequence": 2,
+                "emitted_at": t1.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                "stage": "running",
+                "type": AlkV14EventType.SCENARIO_TURN.value,
+                "payload": caller_payload,
+                "digest": canonical_digest(caller_payload),
+            },
+            {
+                "event_id": f"evt-{uuid.uuid4().hex}",
+                "job_id": str(job.id),
+                "attempt_id": str(capability.attempt.id),
+                "attempt_number": capability.attempt.attempt_number,
+                "sequence": 3,
+                "emitted_at": (t1 + timedelta(seconds=1)).strftime(
+                    "%Y-%m-%dT%H:%M:%S.000Z"
+                ),
+                "stage": "running",
+                "type": AlkV14EventType.SCENARIO_TURN.value,
+                "payload": agent_payload,
+                "digest": canonical_digest(agent_payload),
+            },
+        ]
+        with django_capture_on_commit_callbacks(execute=True):
+            assert ingest_event_batch(capability.attempt, turn_batch)["rejected"] == []
+
+        with patch(
+            "simulate.selectors.live_run._build_live_run_snapshot_with_expiry",
+            side_effect=AssertionError(
+                "scenario_turn must NOT invalidate snapshot cache"
+            ),
+        ):
+            overlaid = get_live_run_snapshot(
+                execution, use_cache=True, server_now=t1 + timedelta(seconds=2)
+            )
+
+        assert overlaid["cursor"] == "3"
+        overlaid_trial = next(
+            t for t in overlaid["trials"] if t["scenario_key"] == registered_key
+        )
+        assert overlaid_trial["turn_count"] == expected_delta
+
+        # Parity check against a cold DB rebuild
+        cold = get_live_run_snapshot(
+            execution, use_cache=False, server_now=t1 + timedelta(seconds=2)
+        )
+        cold_trial = next(
+            t for t in cold["trials"] if t["scenario_key"] == registered_key
+        )
+        assert overlaid_trial["turn_count"] == cold_trial["turn_count"]
+
+
+@pytest.mark.django_db
+def test_get_live_run_snapshot_single_flight_lock_prevents_cold_stampede(
+    organization, workspace
+):
+    """Concurrent cold snapshot requests coalesce via Redis/cache single-flight lock."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from simulate.selectors import live_run as live_run_module
+
+    job = _create_run_for_script(
+        organization,
+        workspace,
+        load_script("chat_code_agent_happy"),
+        key_prefix="p2-8-single-flight",
+    )
+    execution = job.test_execution
+    assert execution is not None
+    invalidate_live_run_snapshot(execution.id)
+
+    now = timezone.now()
+    precomputed_snapshot, precomputed_expiry = (
+        live_run_module._build_live_run_snapshot_with_expiry(execution, server_now=now)
+    )
+    build_calls = 0
+    build_lock = threading.Lock()
+    build_started = threading.Event()
+    allow_finish = threading.Event()
+
+    def _slow_build(_exec, *, server_now=None):
+        nonlocal build_calls
+        with build_lock:
+            build_calls += 1
+        build_started.set()
+        allow_finish.wait(timeout=2.0)
+        return precomputed_snapshot, precomputed_expiry
+
+    with (
+        patch.object(
+            live_run_module, "_load_projection_execution", return_value=execution
+        ),
+        patch.object(
+            live_run_module,
+            "_build_live_run_snapshot_with_expiry",
+            side_effect=_slow_build,
+        ),
+    ):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [
+                pool.submit(
+                    live_run_module.get_live_run_snapshot,
+                    execution,
+                    use_cache=True,
+                    server_now=now,
+                )
+                for _ in range(8)
+            ]
+            assert build_started.wait(timeout=2.0)
+            allow_finish.set()
+            results = [f.result(timeout=5.0) for f in futures]
+
+    assert build_calls == 1
+    assert len(results) == 8
+    assert all(res["run"]["test_execution_id"] == str(execution.id) for res in results)

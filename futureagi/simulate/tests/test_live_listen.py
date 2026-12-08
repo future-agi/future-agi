@@ -81,6 +81,12 @@ from tfc.middleware.workspace_context import workspace_context
 
 pytestmark = pytest.mark.django_db
 
+
+@pytest.fixture(autouse=True)
+def _enable_live_view_flag(settings):
+    settings.SIMULATE_LIVE_VIEW_ENABLED = True
+
+
 _SECRET_VAPI_TOKEN = "vapi_cap_secret_9f8e7d6c5b"
 _SECRET_VAPI_URL = (
     f"wss://monitor.vapi.example/calls/call-42/listen?sig={_SECRET_VAPI_TOKEN}"

@@ -145,8 +145,11 @@ def sweep_orphaned_queued_runs(
     batch_limit: int = ORPHAN_SWEEP_BATCH_LIMIT,
 ) -> dict[str, int]:
     """Re-dispatch queued simulation runs older than 2 minutes without a workflow."""
+    from django.conf import settings
+
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_ingress import _public_base_url
+    from simulate.services.live_view_flag import live_view_enabled
     from simulate.temporal.client import (
         hosted_harness_gateway_workflow_running,
         start_hosted_harness_gateway_workflow,
@@ -159,18 +162,28 @@ def sweep_orphaned_queued_runs(
         "skipped": 0,
         "errors": 0,
     }
+    global_enabled = bool(getattr(settings, "SIMULATE_LIVE_VIEW_ENABLED", False))
+    allowed_org_ids: frozenset[str] = getattr(
+        settings, "SIMULATE_LIVE_VIEW_ORG_IDS", frozenset()
+    )
+    if not global_enabled and not allowed_org_ids:
+        return counts
+
     current_time = now if now is not None else timezone.now()
     cutoff = current_time - ORPHAN_QUEUED_RUN_GRACE
+    candidate_qs = HostedHarnessJob.no_workspace_objects.filter(
+        state=HostedHarnessJob.State.QUEUED,
+        environment_id__isnull=False,
+        test_execution_id__isnull=False,
+        cancel_requested_at__isnull=True,
+        updated_at__lte=cutoff,
+    )
+    if not global_enabled:
+        candidate_qs = candidate_qs.filter(organization_id__in=allowed_org_ids)
     candidate_ids = list(
-        HostedHarnessJob.no_workspace_objects.filter(
-            state=HostedHarnessJob.State.QUEUED,
-            environment_id__isnull=False,
-            test_execution_id__isnull=False,
-            cancel_requested_at__isnull=True,
-            updated_at__lte=cutoff,
-        )
-        .order_by("updated_at", "id")
-        .values_list("id", flat=True)[:batch_limit]
+        candidate_qs.order_by("updated_at", "id").values_list("id", flat=True)[
+            :batch_limit
+        ]
     )
     if not candidate_ids:
         return counts
@@ -207,7 +220,7 @@ def sweep_orphaned_queued_runs(
                     )
                     .first()
                 )
-                if locked is not None:
+                if locked is not None and live_view_enabled(org=locked.organization_id):
                     payload_retry = (locked.payload or {}).get("retry")
                     if isinstance(payload_retry, dict):
                         retry_cfg = dict(payload_retry)

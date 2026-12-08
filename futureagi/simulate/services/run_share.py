@@ -12,7 +12,10 @@ from django.utils import timezone
 
 from simulate.constants.live_view import TERMINAL_LIVE_RUN_STATUSES, LiveRunStatus
 from simulate.models import HostedHarnessJob, SimulationRunShareLink, TestExecution
-from simulate.selectors.run_share import derive_run_status
+from simulate.selectors.run_share import (
+    derive_run_status,
+    invalidate_shared_run_report_cache,
+)
 
 
 class RunShareNotFinishedError(Exception):
@@ -86,6 +89,12 @@ def create_or_refresh_run_share_link(
             raise RunShareNotFinishedError(run_status)
 
         current_time = now or timezone.now()
+        prior_tokens = list(
+            SimulationRunShareLink.no_workspace_objects.filter(
+                test_execution=locked_execution,
+                is_active=True,
+            ).values_list("token", flat=True)
+        )
         SimulationRunShareLink.no_workspace_objects.filter(
             test_execution=locked_execution,
             is_active=True,
@@ -95,6 +104,7 @@ def create_or_refresh_run_share_link(
             revoked_by=actor,
             updated_at=current_time,
         )
+        invalidate_shared_run_report_cache(prior_tokens)
 
         expires_at = (
             current_time + timedelta(days=expires_in_days)
@@ -124,7 +134,13 @@ def revoke_run_share_link(
     actor = user if getattr(user, "is_authenticated", False) else None
     current_time = now or timezone.now()
     with transaction.atomic():
-        return int(
+        active_tokens = list(
+            SimulationRunShareLink.no_workspace_objects.filter(
+                test_execution=test_execution,
+                is_active=True,
+            ).values_list("token", flat=True)
+        )
+        revoked = int(
             SimulationRunShareLink.no_workspace_objects.filter(
                 test_execution=test_execution,
                 is_active=True,
@@ -135,6 +151,8 @@ def revoke_run_share_link(
                 updated_at=current_time,
             )
         )
+        invalidate_shared_run_report_cache(active_tokens)
+        return revoked
 
 
 __all__ = [

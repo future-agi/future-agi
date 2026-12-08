@@ -283,9 +283,32 @@ async def launch_hosted_harness_job(
             )
             return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
     except asyncio.CancelledError:
-        cancel_event.set()
         if not launch_task.done():
             launch_task.add_done_callback(_consume_background_launch_exception)
+        if not cancel_event.is_set():
+            cancel_requested = False
+            poll_future = _start_cancel_poll(input.job_id)
+            try:
+                cancel_requested = bool(
+                    await asyncio.wait_for(
+                        asyncio.shield(poll_future),
+                        timeout=_LAUNCH_CANCEL_UNWIND_SECONDS,
+                    )
+                )
+            except Exception:  # noqa: BLE001 - best-effort cancel check on activity cancellation
+                if not poll_future.done():
+                    poll_future.add_done_callback(_consume_background_poll_exception)
+                activity.logger.warning(
+                    "hosted harness launch cancel check failed on activity cancel; job_id=%s",
+                    input.job_id,
+                    exc_info=True,
+                )
+            except asyncio.CancelledError:
+                if not poll_future.done():
+                    poll_future.add_done_callback(_consume_background_poll_exception)
+                raise
+            if cancel_requested:
+                cancel_event.set()
         raise
     except HostedHarnessError as exc:
         # A refusal no retry can change (a missing repository or ref, an unreadable
@@ -489,7 +512,11 @@ async def cancel_hosted_harness_attempt(
             )
         return HostedHarnessPollOutput(
             done=exhausted,
-            state="cleaning_up",
+            state=(
+                HostedHarnessJob.State.CANCELED
+                if exhausted
+                else HostedHarnessJob.State.CLEANING_UP
+            ),
         )
     done = state in {
         HostedHarnessJob.State.CANCELED,

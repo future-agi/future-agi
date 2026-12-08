@@ -371,7 +371,10 @@ async def test_cancel_loop_rollover_preserves_cleanup_retry_window(
 
     assert result == HostedHarnessGatewayOutput("job-long", "pending")
     assert acts.launches == 1
-    assert len(acts.turns) == 121
+    # Temporal's time-skipping server also advances real wall-clock time across
+    # 120 gRPC roundtrips + rollovers (~15-30s on Linux runners), so the 30m
+    # cutoff can fire at turn 119-121 instead of an exact 121.
+    assert 118 <= len(acts.turns) <= 121
     assert all(
         action == "cancel" and attempt == "attempt-1"
         for action, attempt, _ in acts.turns
@@ -410,9 +413,10 @@ async def test_mid_poll_cancel_signal_rolls_over_and_counts_retry_window_from_fi
     assert acts.turns[:5] == poll_turns
     assert acts.turns[5:] == cancel_turns
     assert len(poll_turns) == 5
-    # Full 30-minute cleanup retry window (120 * 15s intervals = 121 cancel turns)
-    # measured from the first cancel turn rather than workflow start.
-    assert len(cancel_turns) == 121
+    # Full 30-minute cleanup retry window measured from the first cancel turn
+    # rather than workflow start (measuring from start would stop at <= 116 turns
+    # after 5 * 15s poll turns; allow 118..121 for test-server wall-clock drift).
+    assert 118 <= len(cancel_turns) <= 121
     assert all(attempt == "attempt-1" for _, attempt, _ in acts.turns)
     assert len({run_id for _, _, run_id in cancel_turns}) > 1
 

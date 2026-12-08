@@ -302,6 +302,7 @@ def usage_ledger_entries_for_run(
     test_execution_id: Any,
     harness_job_id: Any | None = None,
     call_execution_ids: Sequence[Any] = (),
+    since: datetime | None = None,
 ) -> list[RunUsageLedgerEntry]:
     """Succeeded billing ledger rows for one simulation run, or [] where billing is absent."""
     usage_models = _ee("ee.usage.models.usage")
@@ -326,11 +327,17 @@ def usage_ledger_entries_for_run(
                 properties__source_id__in=call_id_texts
             )
 
+    base_filters: dict[str, Any] = {
+        "organization_id": organization_id,
+        "status": "success",
+    }
+    if since is not None:
+        base_filters["timestamp__gte"] = since
+
     rows = (
         usage_models.UsageEventLog.objects.filter(
             run_filter,
-            organization_id=organization_id,
-            status="success",
+            **base_filters,
         )
         .order_by("timestamp", "id")
         .values(

@@ -133,7 +133,11 @@ def run_deferred_cancel_hosted_harness_job(
         exhausted = cleanup_retry_exhausted_for_job(job_id)
         return {
             "job_id": job_id,
-            "state": HostedHarnessJob.State.CLEANING_UP,
+            "state": (
+                HostedHarnessJob.State.CANCELED
+                if exhausted
+                else HostedHarnessJob.State.CLEANING_UP
+            ),
             "signaled": False,
             "done": exhausted,
             "exhausted": exhausted,

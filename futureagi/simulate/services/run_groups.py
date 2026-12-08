@@ -682,6 +682,10 @@ def _launch_and_persist_group_member(
             if coding_agent_key is not None:
                 require_default_suite(environment, picks.suite_version_id)
 
+            from simulate.services.harness_provider import _refuse_paused_run
+
+            _refuse_paused_run(environment, picks=picks)
+
             if scenario_ids is not None:
                 scenario_keys = list(scenario_ids)
             elif split is not None:
@@ -707,6 +711,7 @@ def _launch_and_persist_group_member(
                 coding_agent_key_id=(
                     str(coding_agent_key.id) if coding_agent_key is not None else None
                 ),
+                apply_policy=True,
                 before_create_lock=_lock_and_verify_fence,
                 on_child_created=_bind_created_child_in_tx,
             )
