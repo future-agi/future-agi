@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 )
 
 // An org's own ip_acl applies whether or not the global ip_acl is enabled.
@@ -262,9 +264,12 @@ func startOrgIPACLGateway(t *testing.T, extraYAML, orgsJSON, spendJSON string, p
 			fmt.Fprint(w, `{"status":true,"result":[]}`)
 		case "/agentcc/spend-summary/":
 			// Exercise seeding an already loaded budget, without a timing sleep.
+			// The gateway restores only a summary of the current window.
 			select {
 			case <-orgsLoaded:
-				fmt.Fprint(w, `{"status":true,"result":{"period":"monthly","orgs":`+spendJSON+`}}`)
+				start := budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339)
+				fmt.Fprint(w, `{"status":true,"result":{"period":"monthly",`+
+					`"period_start":"`+start+`","orgs":`+spendJSON+`}}`)
 			case <-r.Context().Done():
 			}
 		default:

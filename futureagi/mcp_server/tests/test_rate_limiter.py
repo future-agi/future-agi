@@ -14,7 +14,11 @@ from django.core.cache import cache
 from mcp_server.exceptions import RateLimitExceededError
 from mcp_server.constants import RATE_LIMITS
 from mcp_server import rate_limiter
-from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
+from mcp_server.rate_limiter import (
+    TIER_MAPPING,
+    check_rate_limit,
+    get_rate_limit_tier,
+)
 
 
 @pytest.mark.requires_ee
@@ -34,8 +38,8 @@ class TestGetRateLimitTier:
         assert get_rate_limit_tier(org) == "free"
 
     @patch("ee.usage.models.usage.OrganizationSubscription")
-    def test_returns_pro_for_basic_tier(self, _mock_cls):
-        """Maps 'basic' subscription tier to 'pro' rate limit tier."""
+    def test_returns_basic_for_basic_tier(self, _mock_cls):
+        """Maps 'basic' subscription tier to 'basic' rate limit tier."""
         try:
             from ee.usage.models.usage import OrganizationSubscription
         except ImportError:
@@ -45,11 +49,11 @@ class TestGetRateLimitTier:
         mock_sub.subscription_tier.name = "basic"
         OrganizationSubscription.objects.select_related.return_value.get.return_value = mock_sub
         org = MagicMock()
-        assert get_rate_limit_tier(org) == "pro"
+        assert get_rate_limit_tier(org) == "basic"
 
     @patch("ee.usage.models.usage.OrganizationSubscription")
-    def test_returns_pro_for_basic_yearly_tier(self, _mock_cls):
-        """Maps 'basic_yearly' subscription tier to 'pro' rate limit tier."""
+    def test_returns_basic_for_basic_yearly_tier(self, _mock_cls):
+        """Maps 'basic_yearly' subscription tier to 'basic' rate limit tier."""
         try:
             from ee.usage.models.usage import OrganizationSubscription
         except ImportError:
@@ -59,7 +63,7 @@ class TestGetRateLimitTier:
         mock_sub.subscription_tier.name = "basic_yearly"
         OrganizationSubscription.objects.select_related.return_value.get.return_value = mock_sub
         org = MagicMock()
-        assert get_rate_limit_tier(org) == "pro"
+        assert get_rate_limit_tier(org) == "basic"
 
     @patch("ee.usage.models.usage.OrganizationSubscription")
     def test_returns_enterprise_for_custom_tier(self, _mock_cls):
@@ -195,23 +199,6 @@ class TestCheckRateLimit:
         assert "day" in day_call[0][0]
 
     @patch("mcp_server.rate_limiter.cache")
-    def test_pro_tier_has_higher_limits(self, mock_cache):
-        """Pro tier should allow 100 calls/minute (not just 20)."""
-        now = time.time()
-        # 50 timestamps (above free limit but below pro limit)
-        timestamps = [now - i * 0.5 for i in range(50)]
-
-        def side_effect(key, default=None):
-            if "min" in key:
-                return timestamps
-            return 0
-
-        mock_cache.get.side_effect = side_effect
-
-        # Should not raise for pro tier (50 < 100)
-        check_rate_limit("org-123", "pro")
-
-    @patch("mcp_server.rate_limiter.cache")
     def test_expired_timestamps_are_pruned(self, mock_cache):
         """Timestamps older than 60 seconds should be pruned from the window."""
         now = time.time()
@@ -244,6 +231,79 @@ class TestCheckRateLimit:
         # "unknown" tier falls back to free, so a full free window should raise
         with pytest.raises(RateLimitExceededError):
             check_rate_limit("org-123", "unknown")
+
+
+def _mock_windows(mock_cache, minute_calls, day_count=0):
+    """Serve `minute_calls` recent timestamps and a fixed day count."""
+    now = time.time()
+    timestamps = [now - i * 0.1 for i in range(minute_calls)]
+
+    def side_effect(key, default=None):
+        if "min" in key:
+            return list(timestamps)
+        return day_count
+
+    mock_cache.get.side_effect = side_effect
+
+
+@pytest.mark.parametrize("plan", ["basic", "basic_yearly"])
+class TestBasicPlanParity:
+    """Basic and Basic Yearly get the same per-minute allowance as Free."""
+
+    def test_minute_allowance_matches_free(self, plan):
+        tier = TIER_MAPPING[plan]
+        free_per_minute = RATE_LIMITS["free"]["per_minute"]
+        assert RATE_LIMITS[tier]["per_minute"] == free_per_minute == 200
+
+    @patch("mcp_server.rate_limiter.cache")
+    def test_admits_the_last_call_free_admits(self, mock_cache, plan):
+        """From identical windows one call short of Free's limit, both admit."""
+        free_per_minute = RATE_LIMITS["free"]["per_minute"]
+        _mock_windows(mock_cache, free_per_minute - 1)
+
+        check_rate_limit("org-free", "free")
+        check_rate_limit("org-basic", TIER_MAPPING[plan])
+
+    @patch("mcp_server.rate_limiter.cache")
+    def test_rejects_once_the_free_limit_is_reached(self, mock_cache, plan):
+        _mock_windows(mock_cache, RATE_LIMITS["free"]["per_minute"])
+
+        with pytest.raises(RateLimitExceededError) as exc_info:
+            check_rate_limit("org-basic", TIER_MAPPING[plan])
+
+        assert "200 calls/minute" in str(exc_info.value)
+
+    @patch("mcp_server.rate_limiter.cache")
+    def test_daily_limit_stays_at_ten_thousand(self, mock_cache, plan):
+        tier = TIER_MAPPING[plan]
+        assert RATE_LIMITS[tier]["per_day"] == 10_000
+
+        _mock_windows(mock_cache, 0, day_count=9_999)
+        check_rate_limit("org-basic", tier)
+
+        _mock_windows(mock_cache, 0, day_count=10_000)
+        with pytest.raises(RateLimitExceededError, match="10000 calls/day"):
+            check_rate_limit("org-basic", tier)
+
+
+def test_other_plan_limits_are_unchanged():
+    assert RATE_LIMITS["free"] == {
+        "per_minute": 200,
+        "per_day": 5000,
+        "concurrent_sessions": 5,
+    }
+    assert RATE_LIMITS["pro"] == {
+        "per_minute": 100,
+        "per_day": 10_000,
+        "concurrent_sessions": 5,
+    }
+    assert RATE_LIMITS["enterprise"] == {
+        "per_minute": 500,
+        "per_day": 100_000,
+        "concurrent_sessions": None,
+    }
+    assert TIER_MAPPING["free"] == "free"
+    assert TIER_MAPPING["custom"] == "enterprise"
 
 
 LIMIT = 10

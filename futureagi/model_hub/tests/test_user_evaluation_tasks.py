@@ -54,6 +54,10 @@ class TestProcessSingleEvaluation:
         mock_eval_metric.template.name = "Test Template"
         mock_eval_metric.template.id = "template-123"
         mock_eval_metric.organization = MagicMock()
+        mock_eval_metric.pinned_version_id = "ver-123"
+        mock_eval_metric.pinned_version.id = "ver-123"
+        mock_eval_metric.pinned_version.version_number = 1
+        mock_eval_metric.pinned_version.deleted = False
 
         mock_runner = MagicMock()
         mock_runner._get_all_column_ids_being_used.return_value = []
@@ -90,6 +94,10 @@ class TestProcessSingleEvaluation:
         mock_eval_metric.template.name = "Test Template"
         mock_eval_metric.template.id = "template-123"
         mock_eval_metric.organization = MagicMock()
+        mock_eval_metric.pinned_version_id = "ver-123"
+        mock_eval_metric.pinned_version.id = "ver-123"
+        mock_eval_metric.pinned_version.version_number = 1
+        mock_eval_metric.pinned_version.deleted = False
 
         with patch("model_hub.tasks.user_evaluation.EvaluationRunner"):
             with patch("model_hub.tasks.user_evaluation.Column"):
@@ -127,6 +135,10 @@ class TestProcessSingleEvaluation:
         mock_eval_metric.template.name = "Test Template"
         mock_eval_metric.template.id = "template-123"
         mock_eval_metric.organization = MagicMock()
+        mock_eval_metric.pinned_version_id = "ver-123"
+        mock_eval_metric.pinned_version.id = "ver-123"
+        mock_eval_metric.pinned_version.version_number = 1
+        mock_eval_metric.pinned_version.deleted = False
 
         mock_runner = MagicMock()
         mock_runner._get_all_column_ids_being_used.return_value = []
@@ -172,6 +184,10 @@ class TestProcessSingleEvaluation:
         mock_eval_metric.template.name = "Test Template"
         mock_eval_metric.template.id = "template-123"
         mock_eval_metric.organization = MagicMock()
+        mock_eval_metric.pinned_version_id = "ver-123"
+        mock_eval_metric.pinned_version.id = "ver-123"
+        mock_eval_metric.pinned_version.version_number = 1
+        mock_eval_metric.pinned_version.deleted = False
 
         # Create a column that depends on a running prompt
         mock_col = MagicMock()

@@ -125,6 +125,8 @@ func startGateway(t *testing.T, shutdownTimeout time.Duration, hangWebhook bool)
 
 	port := freePort(t)
 	cfgPath := filepath.Join(t.TempDir(), "gateway.yaml")
+	// The shutdown and log-delivery fixture sends requests with no API key,
+	// so it turns request authentication off itself.
 	cfg := fmt.Sprintf(`server:
   host: 127.0.0.1
   port: %d
@@ -140,6 +142,8 @@ control_plane:
 logging:
   request_logging:
     enabled: true
+auth:
+  enabled: false
 `, port, shutdownTimeout, provider.URL, backend.URL)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)

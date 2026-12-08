@@ -67,6 +67,7 @@ class ToolEvalAgent:
             self.llm = llm
         else:
             self.llm = LLM(
+                is_judge=True,
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
