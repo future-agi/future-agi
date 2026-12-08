@@ -623,8 +623,8 @@ async def test_streamable_http_hands_the_api_key_to_the_executor(
 async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivated(
     protocol_client, user, workspace
 ):
-    """A key scoped to a workspace that gets deactivated must fail with 403
-    instead of silently executing in the organization's default workspace."""
+    """A key scoped to a workspace that gets deactivated is refused with 403
+    before any tool runs."""
     from accounts.models.workspace import Workspace
     from model_hub.models.develop_dataset import Dataset
 
@@ -645,18 +645,35 @@ async def test_streamable_http_denies_tools_once_the_key_workspace_is_deactivate
         )
         assert created.workspace_id == other.id
 
-        other.is_active = False
-        await sync_to_async(other.save)(update_fields=["is_active"])
-
-        after = await client.call_tool(
-            "create_dataset", {"new_dataset_name": "keyed after deactivation"}
+    other.is_active = False
+    await sync_to_async(other.save)(update_fields=["is_active"])
+    key = await sync_to_async(OrgApiKey.no_workspace_objects.get)(workspace=other)
+    mcp_app.get_mcp_streamable_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mcp_app.mcp_streamable_with_auth),
+        base_url="http://localhost",
+    ) as http_client:
+        after = await http_client.post(
+            "/mcp",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "X-Api-Key": key.api_key,
+                "X-Secret-Key": key.secret_key,
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_dataset",
+                    "arguments": {"new_dataset_name": "keyed after deactivation"},
+                },
+            },
         )
-        listed = await client.call_tool("list_datasets", {})
 
-    assert after.isError is True
-    assert after.structuredContent["error"]["code"] == "HTTP_403"
-    assert listed.isError is True
-    assert listed.structuredContent["error"]["code"] == "HTTP_403"
+    assert after.status_code == 403
+    assert after.json()["error"] == "access_denied"
     assert not await sync_to_async(
         Dataset.no_workspace_objects.filter(name="keyed after deactivation").exists
     )()

@@ -82,7 +82,7 @@ class APIKeyExpired(Exception):
 
 
 class WorkspaceDenied(Exception):
-    """An unbound key named a workspace it may not use."""
+    """A key may not act in the workspace it is bound to or names."""
 
 
 def _authenticate_and_set_context(
@@ -95,7 +95,7 @@ def _authenticate_and_set_context(
     """
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
-    from accounts.services.api_key_user import api_key_user
+    from accounts.services.api_key_user import api_key_user, bound_key_workspace
 
     try:
         # Use .all() to skip BaseModelManager workspace filtering. Not
@@ -167,7 +167,15 @@ def _authenticate_and_set_context(
         )
         return None
 
-    workspace = org_api_key.workspace
+    workspace: Workspace | None = None
+    if org_api_key.workspace_id is not None:
+        # A key bound to a workspace acts in that workspace while it is active, in
+        # the key's organization and open to the acting user. The organization's
+        # system key otherwise chooses one as an unbound key does.
+        workspace = bound_key_workspace(org_api_key, user)
+        if workspace is None and org_api_key.type != "system":
+            logger.warning("mcp_auth_workspace_denied", org=str(organization))
+            raise WorkspaceDenied
     if workspace is None and workspace_id:
         # An unbound key may name its target workspace, as on the REST API. The
         # workspace must be active, in the key's organization and open to the
