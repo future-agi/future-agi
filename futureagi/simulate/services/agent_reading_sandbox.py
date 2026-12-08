@@ -1155,15 +1155,25 @@ def scan_source(scan_id: UUID | str) -> None:
             scan, AgentScan.Status.FAILED, report=failed_report, failure=failure
         )
         return
+    from simulate.services.scan_required_env import enrich_scan_agents_required_env
+
     status = {
         "found": AgentScan.Status.FOUND,
         "none": AgentScan.Status.NONE,
         "error": AgentScan.Status.ERROR,
     }[str(report["status"])]
-    stored_report = (
-        {**report, "_diagnostics": diagnostics_meta}
-        if diagnostics_meta is not None
+    enriched_report = (
+        {
+            **report,
+            "agents": enrich_scan_agents_required_env(source_archive, report["agents"]),
+        }
+        if report.get("agents")
         else report
+    )
+    stored_report = (
+        {**enriched_report, "_diagnostics": diagnostics_meta}
+        if diagnostics_meta is not None
+        else enriched_report
     )
     _finish_scan(scan, status, report=stored_report)
 

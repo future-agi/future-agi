@@ -9,7 +9,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../../drawerStyles";
 import { Field, HintLine, MONO } from "../formBits";
 import SampleTag from "./SampleTag";
@@ -65,6 +64,7 @@ export default function EnvValueRows({
   files,
   onFiles,
   expectedNames = [],
+  requiredNames = [],
   egress,
   onEgress,
   sample = false,
@@ -78,8 +78,15 @@ export default function EnvValueRows({
   const envFileRef = useRef(null);
 
   const byName = new Map(values.map((v) => [v.name, v]));
+  const requiredSet = new Set(requiredNames);
+  const baseExpected = [...new Set([...requiredNames, ...expectedNames])];
   const names = [
-    ...new Set([...expectedNames, ...values.map((v) => v.name), ...extraNames]),
+    ...new Set([
+      ...baseExpected.filter((n) => requiredSet.has(n)),
+      ...baseExpected.filter((n) => !requiredSet.has(n)),
+      ...values.map((v) => v.name),
+      ...extraNames,
+    ]),
   ];
   const missing = names.filter((n) => !byName.get(n)?.value);
 
@@ -293,7 +300,8 @@ export default function EnvValueRows({
           {names.map((name, i) => {
             const v = byName.get(name);
             const secret = isSecretName(name);
-            const expected = expectedNames.includes(name);
+            const expected = baseExpected.includes(name);
+            const required = requiredSet.has(name);
             return (
               <Stack
                 key={name}
@@ -310,7 +318,7 @@ export default function EnvValueRows({
                 <Stack
                   direction="row"
                   alignItems="center"
-                  spacing={0.75}
+                  spacing={0.5}
                   sx={{ width: KEY_W, flexShrink: 0, minWidth: 0 }}
                 >
                   <Typography
@@ -319,19 +327,18 @@ export default function EnvValueRows({
                   >
                     {name}
                   </Typography>
-                  {secret && (
-                    <CustomTooltip
-                      show
-                      arrow
-                      size="small"
-                      title="A secret: stored encrypted, never shown again"
+                  {required && (
+                    <Box
+                      component="span"
+                      aria-label="Required"
+                      sx={{
+                        color: "status.danger.fg",
+                        typography: "s2",
+                        flexShrink: 0,
+                      }}
                     >
-                      <Iconify
-                        icon="solar:lock-keyhole-minimalistic-linear"
-                        width={14}
-                        sx={{ color: "text.secondary", flexShrink: 0 }}
-                      />
-                    </CustomTooltip>
+                      *
+                    </Box>
                   )}
                 </Stack>
                 <Box flex={1} minWidth={0}>
@@ -482,6 +489,7 @@ EnvValueRows.propTypes = {
     .isRequired,
   onFiles: PropTypes.func.isRequired,
   expectedNames: PropTypes.arrayOf(PropTypes.string),
+  requiredNames: PropTypes.arrayOf(PropTypes.string),
   egress: PropTypes.string,
   onEgress: PropTypes.func.isRequired,
   sample: PropTypes.bool,

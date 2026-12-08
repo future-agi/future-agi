@@ -5,7 +5,10 @@ import { Box, Link, Typography } from "@mui/material";
 import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
-import { shownEnvValues } from "src/sections/agent-playground/connect/connectDraft";
+import {
+  preflightRequiredNames,
+  shownEnvValues,
+} from "src/sections/agent-playground/connect/connectDraft";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import usePanelBuild from "../../hooks/usePanelBuild";
 import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
@@ -18,17 +21,17 @@ import TextLink from "./shared/TextLink";
 const connectedAgentOf = (kind, picked) =>
   kind === "github" ? picked?.connectedAgentId || null : null;
 
-const draftFor = (kind, picked, form) => {
+const draftFor = (kind, picked, form, requiredNames = []) => {
   const connected = !!connectedAgentOf(kind, picked);
   const shared = {
     scannedEntry: picked.scannedEntry,
     displayName: form.name.trim(),
     envValues: connected
       ? {}
-      : shownEnvValues(
-          { values: form.values, extra: form.extra },
-          picked.envNames || [],
-        ),
+      : shownEnvValues({ values: form.values, extra: form.extra }, [
+          ...(picked.envNames || []),
+          ...requiredNames,
+        ]),
     egress: connected ? null : form.egress.trim() || null,
     secretFiles: connected ? [] : form.secretFiles,
     scenarioCount: Number(form.scenarioCount) || undefined,
@@ -84,9 +87,16 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
   const [saved] = useState(() => readBuildDraft(formKey));
   const [picked, setPicked] = useState(saved?.picked || null);
   const [form, setForm] = useState(() => restoredForm(saved));
+  const [preflightRequired, setPreflightRequired] = useState([]);
   const build = usePanelBuild();
   const { search } = useLocation();
   const outcome = new URLSearchParams(search).get("github") || undefined;
+
+  useEffect(() => {
+    const found = preflightRequiredNames(build.result);
+    if (!found.length) return;
+    setPreflightRequired((prev) => [...new Set([...prev, ...found])]);
+  }, [build.result]);
 
   useEffect(() => {
     if (!picked || !form) {
@@ -105,6 +115,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         outcome={outcome}
         onComplete={(next) => {
           build.resetPreflight();
+          setPreflightRequired([]);
           setPicked(next);
           setForm(formFor(next));
         }}
@@ -114,6 +125,13 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
 
   const selectionError = codeSelectionError(picked);
   const connectedAgentId = connectedAgentOf(kind, picked);
+  const requiredNames = [
+    ...new Set([
+      ...(picked.requiredEnvNames || []),
+      ...preflightRequired,
+      ...preflightRequiredNames(build.result),
+    ]),
+  ];
   const set = (field) => (value) => {
     setForm((f) => ({
       ...f,
@@ -137,7 +155,9 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         selectionError ||
         "Name the agent, then preflight checks it and its values."
       }
-      onRun={() => build.runPreflight(draftFor(kind, picked, form))}
+      onRun={() =>
+        build.runPreflight(draftFor(kind, picked, form, requiredNames))
+      }
       onBusyChange={onBusyChange}
     >
       <Typography component="div" sx={{ ...T12, color: "text.secondary" }}>
@@ -147,6 +167,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         {" · "}
         <TextLink
           onClick={() => {
+            setPreflightRequired([]);
             setPicked(null);
             setForm(null);
           }}
@@ -178,6 +199,7 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
       ) : (
         <CodeEnvValues
           names={picked.envNames || []}
+          requiredNames={requiredNames}
           values={form.values}
           onValues={set("values")}
           extra={form.extra}

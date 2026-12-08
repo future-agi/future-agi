@@ -58735,6 +58735,9 @@ export const SimulateAgentsScanReadParams = zod.object({
   scan_id: zod.string(),
 });
 
+export const simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault =
+  [];
+
 export const SimulateAgentsScanReadResponse = zod.object({
   id: zod.string().uuid().optional(),
   status: zod
@@ -58760,6 +58763,11 @@ export const SimulateAgentsScanReadResponse = zod.object({
         confidence: zod.enum(["high", "medium", "low"]).optional(),
         evidence: zod.array(zod.string().min(1)).optional(),
         env_names: zod.array(zod.string().min(1)).optional(),
+        required_env_names: zod
+          .array(zod.string().min(1))
+          .default(
+            simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault,
+          ),
         estimates: zod
           .object({
             tools: zod.number().optional(),

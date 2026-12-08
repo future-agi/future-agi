@@ -45,6 +45,7 @@ import {
   clearConnectDraft,
   credentialsOf,
   draftHasProgress,
+  preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
   selectionKey,
@@ -491,6 +492,10 @@ export default function GitHubConnectFlow({
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
+  const [preflightRequired, setPreflightRequired] = useState({
+    key: "",
+    names: [],
+  });
   const [scanFailed, setScanFailed] = useState(null);
   const scannedKey = useRef(resumable ? JSON.stringify(draft.scanSource) : "");
   const [tracingProject, setTracingProject] = useState(() =>
@@ -627,6 +632,7 @@ export default function GitHubConnectFlow({
   const chosenFolder = manual ? subfolder.trim() : picked?.subfolder || "";
   const chosenEntry = manual ? "" : picked?.entry || "";
   const envNames = manual ? [] : picked?.envNames || [];
+  const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
   const selection = selectionKey(
     scanSource,
     scanId,
@@ -634,6 +640,26 @@ export default function GitHubConnectFlow({
     chosenEntry,
     manual,
   );
+  useEffect(() => {
+    const found = preflightRequiredNames(check.result);
+    if (!found.length) return;
+    setPreflightRequired((prev) => ({
+      key: selection,
+      names: [
+        ...new Set([...(prev.key === selection ? prev.names : []), ...found]),
+      ],
+    }));
+  }, [check.result, selection]);
+  const rememberedRequired =
+    preflightRequired.key === selection ? preflightRequired.names : [];
+  const requiredEnvNames = [
+    ...new Set([
+      ...scanRequiredEnvNames,
+      ...rememberedRequired,
+      ...preflightRequiredNames(check.result),
+    ]),
+  ];
+  const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
   const credentials = credentialsOf(held, selection);
   const checkedInputs = JSON.stringify([
     selection,
@@ -663,7 +689,7 @@ export default function GitHubConnectFlow({
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
-    envValues: shownEnvValues(credentials, envNames),
+    envValues: shownEnvValues(credentials, allEnvNames),
   });
 
   const toDetails = () => {
@@ -677,6 +703,7 @@ export default function GitHubConnectFlow({
         entry: chosenEntry,
         ...(manual ? {} : { scannedEntry }),
         envNames,
+        requiredEnvNames: scanRequiredEnvNames,
         connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(manual ? null : picked, scanSource),
       });
@@ -706,7 +733,7 @@ export default function GitHubConnectFlow({
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         ...(scan.data?.commitSha ? { commit_sha: scan.data.commitSha } : {}),
         name: name.trim(),
-        env_values: shownEnvValues(credentials, envNames),
+        env_values: shownEnvValues(credentials, allEnvNames),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
@@ -943,6 +970,7 @@ export default function GitHubConnectFlow({
           name={name}
           onName={setName}
           envNames={envNames}
+          requiredEnvNames={requiredEnvNames}
           values={credentials.values}
           onValue={(envName, value) =>
             setHeld((prev) => {

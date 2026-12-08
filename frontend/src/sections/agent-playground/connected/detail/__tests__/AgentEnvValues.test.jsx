@@ -57,12 +57,19 @@ beforeEach(() => {
 });
 
 describe("AgentEnvValues", () => {
-  it("lists the production version's names and marks the required one", () => {
-    show();
+  it("lists the production version's names and marks the required one with * instead of a lock icon", () => {
+    const { container } = show();
 
     expect(state.asked).toEqual(["agent-1", "v2"]);
     const row = screen.getByTestId(`agent-env-row-${KEY}`);
-    expect(within(row).getByLabelText("Required")).toBeInTheDocument();
+    expect(within(row).getByLabelText("Required")).toHaveTextContent("*");
+    expect(
+      container.querySelector('[data-icon*="lock"], [icon*="lock"]'),
+    ).toBeNull();
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveAttribute(
+      "type",
+      "password",
+    );
     expect(
       within(screen.getByTestId("agent-env-row-DB_URL")).queryByLabelText(
         "Required",

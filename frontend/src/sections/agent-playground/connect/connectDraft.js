@@ -59,6 +59,13 @@ export const shownEnvValues = (credentials, envNames) => {
   );
 };
 
+export const preflightRequiredNames = (result) =>
+  (result?.credentials?.requirements || [])
+    .filter(
+      (item) => item?.required && item.kind !== "file" && item.environment_name,
+    )
+    .map((item) => item.environment_name);
+
 export const draftHasProgress = (draft) =>
   draft.stage === "details" ||
   !!draft.scanId ||

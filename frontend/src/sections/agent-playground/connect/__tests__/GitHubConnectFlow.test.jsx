@@ -549,4 +549,85 @@ describe("GitHubConnectFlow", () => {
       within(hardBlock).queryByRole("button", { name: "Move project here" }),
     ).toBeNull();
   });
+
+  it("marks scanned and preflight-required env values with * and submits them on connect", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "resilient",
+          subfolder: "",
+          entry: "agent.py",
+          envNames: ["LOG_LEVEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+          requiredEnvNames: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        },
+      ],
+    };
+    checkState.result = {
+      ready_to_submit: true,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "DEEPGRAM_API_KEY",
+            required: true,
+            status: "missing",
+          },
+          {
+            environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+            kind: "file",
+            required: true,
+            status: "missing",
+          },
+        ],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-req",
+      scanSource: SCANNED,
+      picked: scanState.data.agents[0],
+      name: "resilient",
+      named: JSON.stringify([SCANNED, "scan-req", "", "agent.py", false]),
+    });
+
+    expect(
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByLabelText(
+        "Required",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByLabelText(
+        "Required",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-DEEPGRAM_API_KEY")).getByLabelText(
+        "Required",
+      ),
+    ).toHaveTextContent("*");
+    expect(
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByLabelText(
+        "Required",
+      ),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("env-row-GOOGLE_APPLICATION_CREDENTIALS_JSON"),
+    ).toBeNull();
+
+    // Typing clears preflight in real usage; the remembered preflight-required row stays and submits.
+    fireEvent.change(screen.getByTestId("env-value-DEEPGRAM_API_KEY"), {
+      target: { value: "dg-123" },
+    });
+    fireEvent.change(screen.getByTestId("env-value-ANTHROPIC_API_KEY"), {
+      target: { value: "sk-ant-1" },
+    });
+
+    expect(connectBody().env_values).toEqual({
+      DEEPGRAM_API_KEY: "dg-123",
+      ANTHROPIC_API_KEY: "sk-ant-1",
+    });
+  });
 });

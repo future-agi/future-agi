@@ -1,0 +1,641 @@
+"""Static detection of required environment variable names during an agent scan.
+
+An agent scan (``POST /agents/scan/``) finds candidate agents and lists the env
+names their code or templates mention, before the agent is connected or read by
+an LLM. This module enriches each scanned agent with ``required_env_names``
+using the source archive the backend already acquired for the scan:
+
+1. Strict code reads that fail at runtime if unset: unguarded Python
+   ``os.environ["NAME"]`` (AST), Docker Compose ``${NAME:?...}`` / ``${NAME?...}``,
+   and unguarded JS/TS ``process.env.NAME`` / ``process.env["NAME"]``.
+2. Voice connector credential families detected in the agent's scope (matching
+   preflight's ``detect_source_credentials``).
+3. All LLM / model provider credentials referenced by the agent — both via
+   implicit SDK client constructors (without a literal ``api_key=``) and via
+   known provider API key names in ``env_names`` — so primary and fallback
+   providers are both covered.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import tarfile
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from typing import Any
+
+from simulate.serializers.harness_job import (
+    CONNECTOR_ALIASES,
+    RUNNER_RESERVED_ENVIRONMENT,
+)
+from simulate.services.harness_credential_probes import PROVIDER_PROBES
+from simulate.services.hosted_harness_gateway import (
+    _code_only,
+    _source_texts,
+    detect_source_credentials,
+)
+
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MAX_ENV_NAME_LENGTH = 128
+_MAX_ENV_NAMES = 200
+
+_CREDENTIAL_FILE_ENV_NAMES = frozenset(
+    {
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+    }
+)
+
+_NON_USER_ENV_NAMES = frozenset(
+    {
+        "CI",
+        "ENVIRONMENT",
+        "HOST",
+        "LANG",
+        "LC_ALL",
+        "LOG_LEVEL",
+        "NODE_ENV",
+        "PORT",
+        "PWD",
+        "SHELL",
+        "TERM",
+        "TMPDIR",
+        "TZ",
+        "USER",
+        "VIRTUAL_ENV",
+    }
+)
+
+_BASE_LLM_PROVIDER_CREDENTIAL_NAMES = frozenset(
+    {
+        # LLM providers
+        "OPENAI_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "MISTRAL_API_KEY",
+        "CO_API_KEY",
+        "COHERE_API_KEY",
+        "GROQ_API_KEY",
+        "XAI_API_KEY",
+        "TOGETHER_API_KEY",
+        "FIREWORKS_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENROUTER_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "CEREBRAS_API_KEY",
+        "SAMBANOVA_API_KEY",
+        "BEDROCK_API_KEY",
+        "HUGGINGFACEHUB_API_TOKEN",
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
+        "AGENTCC_API_KEY",
+        # Voice / speech / realtime model providers
+        "DEEPGRAM_API_KEY",
+        "CARTESIA_API_KEY",
+        "ELEVENLABS_API_KEY",
+        "ELEVEN_API_KEY",
+        "ASSEMBLYAI_API_KEY",
+        "GLADIA_API_KEY",
+        "SONIOX_API_KEY",
+        "RIME_API_KEY",
+        "PLAYHT_API_KEY",
+        # Voice agent platforms
+        "LIVEKIT_URL",
+        "LIVEKIT_API_KEY",
+        "LIVEKIT_API_SECRET",
+        "VAPI_API_KEY",
+        "RETELL_API_KEY",
+        # Search / agent tool keys
+        "TAVILY_API_KEY",
+    }
+)
+
+LLM_PROVIDER_CREDENTIAL_NAMES: frozenset[str] = (
+    _BASE_LLM_PROVIDER_CREDENTIAL_NAMES
+    | frozenset(
+        alias for probe in PROVIDER_PROBES.values() for alias in probe.aliases
+    )
+    | frozenset(
+        alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
+    )
+)
+
+_SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_COMPOSE_FILENAMES = frozenset(
+    {
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "compose.yml",
+        "compose.yaml",
+    }
+)
+
+_PYTHON_STRICT_ENV_FALLBACK_RE = re.compile(
+    r"""\bos\.environ\s*\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]"""
+)
+_COMPOSE_REQUIRED_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?\?[^}]*\}")
+_JS_PROCESS_ENV_RE = re.compile(
+    r"""(?<![\w$.])process\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*(?:"([A-Za-z_][A-Za-z0-9_]*)"|'([A-Za-z_][A-Za-z0-9_]*)'|`([A-Za-z_][A-Za-z0-9_]*)`)\s*\])"""
+)
+_JS_FALLBACK_AFTER_RE = re.compile(r"^\s*(?:\|\||\?\?|\?(?!\.))")
+_JS_GUARD_BEFORE_RE = re.compile(
+    r"(?:typeof\s+|!\s*|\bif\s*\(\s*|\bBoolean\s*\(\s*)$"
+)
+
+# Python SDK constructors -> (default env names, alternative env names already acceptable).
+_PYTHON_SDK_CONSTRUCTORS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "openai.OpenAI": (("OPENAI_API_KEY",), ()),
+    "openai.AsyncOpenAI": (("OPENAI_API_KEY",), ()),
+    "openai.AzureOpenAI": (("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"), ()),
+    "openai.AsyncAzureOpenAI": (
+        ("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"),
+        (),
+    ),
+    "langchain_openai.ChatOpenAI": (("OPENAI_API_KEY",), ()),
+    "langchain_openai.OpenAI": (("OPENAI_API_KEY",), ()),
+    "langchain_openai.AzureChatOpenAI": (
+        ("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"),
+        (),
+    ),
+    "anthropic.Anthropic": (("ANTHROPIC_API_KEY",), ("ANTHROPIC_AUTH_TOKEN",)),
+    "anthropic.AsyncAnthropic": (("ANTHROPIC_API_KEY",), ("ANTHROPIC_AUTH_TOKEN",)),
+    "langchain_anthropic.ChatAnthropic": (
+        ("ANTHROPIC_API_KEY",),
+        ("ANTHROPIC_AUTH_TOKEN",),
+    ),
+    "google.genai.Client": (("GEMINI_API_KEY",), ("GOOGLE_API_KEY",)),
+    "langchain_google_genai.ChatGoogleGenerativeAI": (
+        ("GOOGLE_API_KEY",),
+        ("GEMINI_API_KEY",),
+    ),
+    "mistralai.Mistral": (("MISTRAL_API_KEY",), ()),
+    "langchain_mistralai.ChatMistralAI": (("MISTRAL_API_KEY",), ()),
+    "groq.Groq": (("GROQ_API_KEY",), ()),
+    "groq.AsyncGroq": (("GROQ_API_KEY",), ()),
+    "langchain_groq.ChatGroq": (("GROQ_API_KEY",), ()),
+    "cohere.Client": (("CO_API_KEY",), ("COHERE_API_KEY",)),
+    "cohere.ClientV2": (("CO_API_KEY",), ("COHERE_API_KEY",)),
+    "langchain_cohere.ChatCohere": (("COHERE_API_KEY",), ("CO_API_KEY",)),
+}
+
+_LIVEKIT_PLUGIN_ENV: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "deepgram": (("DEEPGRAM_API_KEY",), ()),
+    "cartesia": (("CARTESIA_API_KEY",), ()),
+    "elevenlabs": (("ELEVEN_API_KEY",), ("ELEVENLABS_API_KEY",)),
+    "openai": (("OPENAI_API_KEY",), ()),
+}
+_LIVEKIT_PLUGIN_CONSTRUCTORS = frozenset({"LLM", "STT", "TTS", "RealtimeModel"})
+
+# JS/TS SDK imports + instantiation signals -> (default env names, alternative names).
+_JS_SDK_SIGNALS: tuple[
+    tuple[re.Pattern[str], re.Pattern[str], tuple[str, ...], tuple[str, ...]], ...
+] = (
+    (
+        re.compile(
+            r"""['"](?:openai|@openai/agents|@langchain/openai|@ai-sdk/openai)['"]"""
+        ),
+        re.compile(r"\b(?:new\s+(?:Azure)?OpenAI|new\s+ChatOpenAI|openai)\s*\("),
+        ("OPENAI_API_KEY",),
+        ("AZURE_OPENAI_API_KEY",),
+    ),
+    (
+        re.compile(
+            r"""['"](?:@anthropic-ai/sdk|@langchain/anthropic|@ai-sdk/anthropic)['"]"""
+        ),
+        re.compile(r"\b(?:new\s+Anthropic|new\s+ChatAnthropic|anthropic)\s*\("),
+        ("ANTHROPIC_API_KEY",),
+        ("ANTHROPIC_AUTH_TOKEN",),
+    ),
+    (
+        re.compile(
+            r"""['"](?:@google/genai|@google/generative-ai|@langchain/google-genai|@ai-sdk/google)['"]"""
+        ),
+        re.compile(
+            r"\b(?:new\s+GoogleGenAI|new\s+GoogleGenerativeAI|new\s+ChatGoogleGenerativeAI|google)\s*\("
+        ),
+        ("GEMINI_API_KEY",),
+        ("GOOGLE_API_KEY",),
+    ),
+    (
+        re.compile(
+            r"""['"](?:@mistralai/mistralai|@langchain/mistralai|@ai-sdk/mistral)['"]"""
+        ),
+        re.compile(r"\b(?:new\s+Mistral|new\s+ChatMistralAI|mistral)\s*\("),
+        ("MISTRAL_API_KEY",),
+        (),
+    ),
+    (
+        re.compile(r"""['"](?:groq-sdk|@langchain/groq|@ai-sdk/groq)['"]"""),
+        re.compile(r"\b(?:new\s+Groq|new\s+ChatGroq|groq)\s*\("),
+        ("GROQ_API_KEY",),
+        (),
+    ),
+    (
+        re.compile(r"""['"](?:cohere-ai|@langchain/cohere|@ai-sdk/cohere)['"]"""),
+        re.compile(r"\b(?:new\s+CohereClient(?:V2)?|new\s+ChatCohere|cohere)\s*\("),
+        ("CO_API_KEY",),
+        ("COHERE_API_KEY",),
+    ),
+)
+
+
+@dataclass(frozen=True)
+class _FolderSignals:
+    direct_names: frozenset[str]
+    sdk_specs: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]
+
+
+def _is_user_env_name(name: str, *, allow_file_name: bool = False) -> bool:
+    if (
+        not isinstance(name, str)
+        or not name
+        or len(name) > _MAX_ENV_NAME_LENGTH
+        or _ENV_NAME_RE.fullmatch(name) is None
+    ):
+        return False
+    if name in RUNNER_RESERVED_ENVIRONMENT or name in _NON_USER_ENV_NAMES:
+        return False
+    if name.startswith(("SIMULATOR_", "ALK_")):
+        return False
+    if not allow_file_name and name in _CREDENTIAL_FILE_ENV_NAMES:
+        return False
+    return True
+
+
+def _dotted_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        prefix = _dotted_name(node.value)
+        return f"{prefix}.{node.attr}" if prefix else node.attr
+    return ""
+
+
+def _catches_key_error(handler: ast.ExceptHandler, *, small_try: bool) -> bool:
+    if handler.type is None:
+        return small_try
+    names: list[str] = []
+    if isinstance(handler.type, ast.Tuple):
+        names.extend(_dotted_name(item) for item in handler.type.elts)
+    else:
+        names.append(_dotted_name(handler.type))
+    return any(name in {"KeyError", "LookupError"} for name in names)
+
+
+def _key_error_guarded_nodes(tree: ast.AST) -> set[ast.AST]:
+    guarded: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try):
+            small_try = len(node.body) <= 2
+            if any(
+                _catches_key_error(handler, small_try=small_try)
+                for handler in node.handlers
+            ):
+                for stmt in node.body:
+                    guarded.update(ast.walk(stmt))
+    return guarded
+
+
+def _python_strict_env_reads(text: str) -> set[str]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        code = _code_only("source.py", text)
+        return {
+            match.group(1)
+            for match in _PYTHON_STRICT_ENV_FALLBACK_RE.finditer(code)
+            if _is_user_env_name(match.group(1))
+        }
+
+    nodes = list(ast.walk(tree))
+    environ_names = {"os.environ"}
+    getenv_names = {"os.getenv", "os.environ.get"}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module == "os":
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if alias.name == "environ":
+                    environ_names.add(local)
+                    getenv_names.add(f"{local}.get")
+                elif alias.name == "getenv":
+                    getenv_names.add(local)
+
+    augmented_targets = {
+        node.target for node in nodes if isinstance(node, ast.AugAssign)
+    }
+    key_error_guarded = _key_error_guarded_nodes(tree)
+
+    nullable_reads: set[tuple[int, str]] = set()
+    for node in nodes:
+        if (
+            isinstance(node, ast.Call)
+            and _dotted_name(node.func) in getenv_names
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            nullable_reads.add((node.lineno, node.args[0].value))
+        elif (
+            isinstance(node, ast.Compare)
+            and len(node.ops) == 1
+            and isinstance(node.ops[0], (ast.In, ast.NotIn))
+            and isinstance(node.left, ast.Constant)
+            and isinstance(node.left.value, str)
+            and len(node.comparators) == 1
+            and _dotted_name(node.comparators[0]) in environ_names
+        ):
+            nullable_reads.add((node.lineno, node.left.value))
+
+    found: set[str] = set()
+    for node in nodes:
+        if (
+            isinstance(node, ast.Subscript)
+            and (isinstance(node.ctx, ast.Load) or node in augmented_targets)
+            and node not in key_error_guarded
+            and _dotted_name(node.value) in environ_names
+            and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, str)
+        ):
+            name = node.slice.value
+            if (node.lineno, name) not in nullable_reads and _is_user_env_name(name):
+                found.add(name)
+    return found
+
+
+def _env_name_from_expr(expr: ast.AST) -> str | None:
+    if (
+        isinstance(expr, ast.Subscript)
+        and _dotted_name(expr.value) == "os.environ"
+        and isinstance(expr.slice, ast.Constant)
+        and isinstance(expr.slice.value, str)
+    ):
+        return expr.slice.value
+    if (
+        isinstance(expr, ast.Call)
+        and _dotted_name(expr.func) in {"os.getenv", "os.environ.get"}
+        and expr.args
+        and isinstance(expr.args[0], ast.Constant)
+        and isinstance(expr.args[0].value, str)
+    ):
+        return expr.args[0].value
+    return None
+
+
+def _api_key_override(call: ast.Call) -> tuple[bool, str | None]:
+    """Inspect ``api_key=...`` on a constructor call.
+
+    Returns ``(handled, explicit_env_name)``:
+    - ``(True, None)`` when a non-empty literal key is hardcoded inline.
+    - ``(True, NAME)`` when ``api_key=os.getenv("NAME")`` / ``os.environ["NAME"]``.
+    - ``(False, None)`` when no ``api_key=`` is given or it cannot be resolved statically.
+    """
+    for keyword in call.keywords:
+        if keyword.arg != "api_key":
+            continue
+        value = keyword.value
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            if value.value.strip():
+                return True, None
+            return False, None
+        env_name = _env_name_from_expr(value)
+        if env_name and _is_user_env_name(env_name):
+            return True, env_name
+        return False, None
+    return False, None
+
+
+def _has_vertex_enabled(call: ast.Call) -> bool:
+    for keyword in call.keywords:
+        if (
+            keyword.arg == "vertexai"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is True
+        ):
+            return True
+    return False
+
+
+def _choose_provider_names(
+    primary: tuple[str, ...],
+    alternatives: tuple[str, ...],
+    existing: AbstractSet[str],
+) -> set[str]:
+    matched_alt = [name for name in alternatives if name in existing]
+    if matched_alt:
+        return set(matched_alt)
+    return set(primary)
+
+
+def _python_sdk_signals(
+    text: str,
+) -> tuple[set[str], list[tuple[tuple[str, ...], tuple[str, ...]]]]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set(), []
+
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".", 1)[0]
+                aliases[local] = alias.name if alias.asname else local
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local = alias.asname or alias.name
+                aliases[local] = f"{module}.{alias.name}" if module else alias.name
+
+    direct: set[str] = set()
+    specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        dotted = _dotted_name(node.func)
+        if not dotted:
+            continue
+        head, _, tail = dotted.partition(".")
+        resolved = (
+            f"{aliases[head]}.{tail}"
+            if head in aliases and tail
+            else aliases.get(head, dotted)
+        )
+
+        spec: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+        if resolved in _PYTHON_SDK_CONSTRUCTORS:
+            if resolved in {
+                "google.genai.Client",
+                "langchain_google_genai.ChatGoogleGenerativeAI",
+            } and _has_vertex_enabled(node):
+                continue
+            spec = _PYTHON_SDK_CONSTRUCTORS[resolved]
+        elif resolved.startswith("livekit.plugins."):
+            parts = resolved.split(".")
+            if (
+                len(parts) >= 4
+                and parts[2] in _LIVEKIT_PLUGIN_ENV
+                and parts[-1] in _LIVEKIT_PLUGIN_CONSTRUCTORS
+            ):
+                spec = _LIVEKIT_PLUGIN_ENV[parts[2]]
+
+        if spec is None:
+            continue
+
+        handled, explicit_env = _api_key_override(node)
+        if handled:
+            if explicit_env:
+                direct.add(explicit_env)
+            continue
+        specs.append(spec)
+
+    return direct, specs
+
+
+def _script_strict_env_reads(code: str) -> set[str]:
+    found: set[str] = set()
+    for match in _JS_PROCESS_ENV_RE.finditer(code):
+        name = next((group for group in match.groups() if group), None)
+        if not name or not _is_user_env_name(name):
+            continue
+        before = code[max(0, match.start() - 32) : match.start()]
+        after = code[match.end() : match.end() + 16]
+        if _JS_GUARD_BEFORE_RE.search(before) or _JS_FALLBACK_AFTER_RE.match(after):
+            continue
+        found.add(name)
+    return found
+
+
+def _script_sdk_signals(
+    code: str,
+) -> list[tuple[tuple[str, ...], tuple[str, ...]]]:
+    specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    for import_re, call_re, primary, alternatives in _JS_SDK_SIGNALS:
+        if import_re.search(code) and call_re.search(code):
+            specs.append((primary, alternatives))
+    return specs
+
+
+def _compose_strict_env_reads(name: str, text: str) -> set[str]:
+    if name.lower() not in _COMPOSE_FILENAMES:
+        return set()
+    code = _code_only(name, text)
+    return {
+        match.group(1)
+        for match in _COMPOSE_REQUIRED_RE.finditer(code)
+        if _is_user_env_name(match.group(1))
+    }
+
+
+def _scan_folder_signals(archive: bytes, subfolder: str | None) -> _FolderSignals:
+    direct: set[str] = set()
+    specs: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    if not archive:
+        return _FolderSignals(direct_names=frozenset(), sdk_specs=())
+
+    detected_connectors, _required_files, _scanned = detect_source_credentials(
+        archive, subfolder=subfolder
+    )
+    for connector in detected_connectors:
+        for alias in CONNECTOR_ALIASES.get(connector, ()):
+            if _is_user_env_name(alias):
+                direct.add(alias)
+
+    try:
+        for name, text in _source_texts(archive, subfolder):
+            lower = name.lower()
+            if lower.endswith(".py"):
+                direct.update(_python_strict_env_reads(text))
+                sdk_direct, sdk_specs = _python_sdk_signals(text)
+                direct.update(sdk_direct)
+                specs.extend(sdk_specs)
+            elif lower.endswith(_SCRIPT_SUFFIXES):
+                code = _code_only(name, text)
+                direct.update(_script_strict_env_reads(code))
+                specs.extend(_script_sdk_signals(code))
+            elif lower in _COMPOSE_FILENAMES:
+                direct.update(_compose_strict_env_reads(name, text))
+    except (tarfile.TarError, OSError, EOFError):
+        pass
+
+    return _FolderSignals(
+        direct_names=frozenset(name for name in direct if _is_user_env_name(name)),
+        sdk_specs=tuple(dict.fromkeys(specs)),
+    )
+
+
+def _resolve_required_names(
+    signals: _FolderSignals, existing_names: AbstractSet[str]
+) -> list[str]:
+    required: set[str] = set(signals.direct_names)
+    for name in existing_names:
+        if name in LLM_PROVIDER_CREDENTIAL_NAMES and _is_user_env_name(name):
+            required.add(name)
+    for primary, alternatives in signals.sdk_specs:
+        for name in _choose_provider_names(primary, alternatives, existing_names):
+            if _is_user_env_name(name):
+                required.add(name)
+    return sorted(required)[:_MAX_ENV_NAMES]
+
+
+def detect_scan_required_env_names(
+    archive: bytes,
+    *,
+    subfolder: str | None = None,
+    env_names: Iterable[str] = (),
+) -> list[str]:
+    """Infer required environment variable names for one scanned agent."""
+    existing = {str(name) for name in env_names if name}
+    signals = _scan_folder_signals(archive, subfolder)
+    return _resolve_required_names(signals, existing)
+
+
+def enrich_scan_agents_required_env(
+    archive: bytes, agents: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Attach ``required_env_names`` to each scanned agent and ensure every
+    required name also appears in ``env_names`` (within the serializer cap)."""
+    by_folder: dict[str, _FolderSignals] = {}
+    enriched: list[dict[str, Any]] = []
+
+    for agent in agents:
+        subfolder = str(agent.get("subfolder") or "")
+        existing_list = [str(n) for n in (agent.get("env_names") or []) if n]
+        existing_set = set(existing_list)
+        preset_required = {
+            str(n)
+            for n in (agent.get("required_env_names") or [])
+            if _is_user_env_name(str(n), allow_file_name=True)
+        }
+
+        signals = by_folder.get(subfolder)
+        if signals is None:
+            signals = _scan_folder_signals(archive, subfolder or None)
+            by_folder[subfolder] = signals
+
+        required_set = preset_required | set(
+            _resolve_required_names(signals, existing_set)
+        )
+
+        merged_env = list(existing_list)
+        for name in sorted(required_set):
+            if name not in existing_set and len(merged_env) < _MAX_ENV_NAMES:
+                merged_env.append(name)
+                existing_set.add(name)
+
+        required_names = sorted(name for name in required_set if name in existing_set)
+        enriched.append(
+            {
+                **agent,
+                "env_names": merged_env,
+                "required_env_names": required_names,
+            }
+        )
+
+    return enriched

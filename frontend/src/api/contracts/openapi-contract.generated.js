@@ -128000,6 +128000,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           readOnly: true,
         },
+        required_env_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+          default: [],
+        },
         estimates: {
           $ref: "#/definitions/FoundAgentEstimates",
         },

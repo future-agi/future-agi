@@ -22,6 +22,7 @@ import {
   clearConnectDraft,
   credentialsOf,
   draftHasProgress,
+  preflightRequiredNames,
   readConnectDraft,
   saveConnectDraft,
   selectionKey,
@@ -82,6 +83,10 @@ export default function UploadConnectFlow({
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
+  const [preflightRequired, setPreflightRequired] = useState({
+    key: "",
+    names: [],
+  });
   const [scanFailed, setScanFailed] = useState(null);
   const scannedFor = useRef(draft.scanId ? draft.folder?.sourceId : null);
   const [tracingProject, setTracingProject] = useState(() =>
@@ -185,8 +190,29 @@ export default function UploadConnectFlow({
   }, [stage, sourceId, uploading, canConnect]);
 
   const envNames = manual ? [] : picked?.envNames || [];
+  const scanRequiredEnvNames = manual ? [] : picked?.requiredEnvNames || [];
   const chosenEntry = manual ? "" : picked?.entry || "";
   const selection = selectionKey(source, scanId, chosenEntry, manual);
+  useEffect(() => {
+    const found = preflightRequiredNames(check.result);
+    if (!found.length) return;
+    setPreflightRequired((prev) => ({
+      key: selection,
+      names: [
+        ...new Set([...(prev.key === selection ? prev.names : []), ...found]),
+      ],
+    }));
+  }, [check.result, selection]);
+  const rememberedRequired =
+    preflightRequired.key === selection ? preflightRequired.names : [];
+  const requiredEnvNames = [
+    ...new Set([
+      ...scanRequiredEnvNames,
+      ...rememberedRequired,
+      ...preflightRequiredNames(check.result),
+    ]),
+  ];
+  const allEnvNames = [...new Set([...envNames, ...requiredEnvNames])];
   const credentials = credentialsOf(held, selection);
   const checkedInputs = JSON.stringify([
     selection,
@@ -211,7 +237,7 @@ export default function UploadConnectFlow({
     standalone: !onComplete,
     archive_artifact_id: folder?.sourceId,
     displayName: name.trim(),
-    envValues: shownEnvValues(credentials, envNames),
+    envValues: shownEnvValues(credentials, allEnvNames),
   });
 
   const toDetails = () => {
@@ -222,6 +248,7 @@ export default function UploadConnectFlow({
         entry: chosenEntry,
         ...(manual ? {} : { scannedEntry }),
         envNames,
+        requiredEnvNames: scanRequiredEnvNames,
         name: defaultName(manual ? null : picked, folder),
       });
       return;
@@ -245,7 +272,7 @@ export default function UploadConnectFlow({
         ...source,
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         name: name.trim(),
-        env_values: shownEnvValues(credentials, envNames),
+        env_values: shownEnvValues(credentials, allEnvNames),
         ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
@@ -391,6 +418,7 @@ export default function UploadConnectFlow({
           name={name}
           onName={setName}
           envNames={envNames}
+          requiredEnvNames={requiredEnvNames}
           values={credentials.values}
           onValue={(envName, value) =>
             setHeld((prev) => {

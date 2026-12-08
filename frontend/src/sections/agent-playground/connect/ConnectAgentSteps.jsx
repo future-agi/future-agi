@@ -297,6 +297,7 @@ export function AgentDetails({
   name,
   onName,
   envNames,
+  requiredEnvNames = [],
   values,
   onValue,
   extra,
@@ -321,6 +322,7 @@ export function AgentDetails({
       />
       <CodeEnvValues
         names={envNames}
+        requiredNames={requiredEnvNames}
         values={values}
         onValues={onValues}
         extra={extra}
@@ -333,6 +335,7 @@ AgentDetails.propTypes = {
   name: PropTypes.string.isRequired,
   onName: PropTypes.func.isRequired,
   envNames: PropTypes.arrayOf(PropTypes.string).isRequired,
+  requiredEnvNames: PropTypes.arrayOf(PropTypes.string),
   values: PropTypes.object.isRequired,
   onValue: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,

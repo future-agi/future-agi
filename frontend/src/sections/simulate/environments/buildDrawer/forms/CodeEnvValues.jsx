@@ -9,7 +9,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
@@ -35,6 +34,7 @@ const monoInputSx = {
 
 export default function CodeEnvValues({
   names,
+  requiredNames = [],
   values,
   onValues,
   extra,
@@ -50,8 +50,22 @@ export default function CodeEnvValues({
   const [note, setNote] = useState(null);
   const envFileRef = useRef(null);
 
-  const rows = [...names, ...extra.filter((n) => !names.includes(n))];
+  const requiredSet = new Set(requiredNames);
+  const baseNames = [
+    ...names,
+    ...requiredNames.filter((n) => !names.includes(n)),
+  ];
+  const scannedSet = new Set(baseNames);
+  const rows = [
+    ...baseNames.filter((n) => requiredSet.has(n)),
+    ...baseNames.filter((n) => !requiredSet.has(n)),
+    ...extra.filter((n) => !scannedSet.has(n)),
+  ];
   const filled = rows.filter((n) => String(values[n] ?? "").trim()).length;
+  const requiredRows = rows.filter((n) => requiredSet.has(n));
+  const requiredFilled = requiredRows.filter((n) =>
+    String(values[n] ?? "").trim(),
+  ).length;
 
   const takeEnv = (raw) => {
     let parsed;
@@ -106,9 +120,10 @@ export default function CodeEnvValues({
       <Stack direction="row" alignItems="center" spacing={0.5}>
         <Typography sx={{ ...T12, fontWeight: 600, flex: 1, minWidth: 0 }}>
           Environment values
-          {rows.length > 0 && (
+          {requiredRows.length > 0 ? (
             <Box
               component="span"
+              data-testid="env-required-count"
               sx={{
                 fontWeight: 400,
                 color: "text.secondary",
@@ -116,8 +131,22 @@ export default function CodeEnvValues({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {`${filled} of ${rows.length} set`}
+              {`${requiredFilled} of ${requiredRows.length} required set`}
             </Box>
+          ) : (
+            rows.length > 0 && (
+              <Box
+                component="span"
+                sx={{
+                  fontWeight: 400,
+                  color: "text.secondary",
+                  ml: 0.75,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {`${filled} of ${rows.length} set`}
+              </Box>
+            )
           )}
         </Typography>
         <Button
@@ -155,7 +184,7 @@ export default function CodeEnvValues({
       >
         <HintLine
           text={
-            names.length
+            baseNames.length
               ? "What this agent's code reads. Test credentials only, never a production key."
               : "Test credentials and settings our sandbox runs your code with. Never a production key."
           }
@@ -234,10 +263,12 @@ export default function CodeEnvValues({
         >
           {rows.map((name, i) => {
             const secret = SECRET_NAME.test(name);
-            const scanned = names.includes(name);
+            const scanned = scannedSet.has(name);
+            const required = requiredSet.has(name);
             return (
               <Stack
                 key={name}
+                data-testid={`env-row-${name}`}
                 direction={{ xs: "column", sm: "row" }}
                 alignItems={{ sm: "center" }}
                 spacing={{ xs: 0.5, sm: 1.5 }}
@@ -251,7 +282,7 @@ export default function CodeEnvValues({
                 <Stack
                   direction="row"
                   alignItems="center"
-                  spacing={0.75}
+                  spacing={0.5}
                   sx={{ width: { sm: KEY_W }, flexShrink: 0, minWidth: 0 }}
                 >
                   <Typography
@@ -265,19 +296,18 @@ export default function CodeEnvValues({
                   >
                     {name}
                   </Typography>
-                  {secret && (
-                    <CustomTooltip
-                      show
-                      arrow
-                      size="small"
-                      title="A secret: sent write-only and never shown again"
+                  {required && (
+                    <Box
+                      component="span"
+                      aria-label="Required"
+                      sx={{
+                        color: "status.danger.fg",
+                        typography: "s2",
+                        flexShrink: 0,
+                      }}
                     >
-                      <Iconify
-                        icon="solar:lock-keyhole-minimalistic-linear"
-                        width={14}
-                        sx={{ color: "text.secondary", flexShrink: 0 }}
-                      />
-                    </CustomTooltip>
+                      *
+                    </Box>
                   )}
                 </Stack>
                 <Box flex={1} minWidth={0}>
@@ -375,6 +405,7 @@ export default function CodeEnvValues({
 
 CodeEnvValues.propTypes = {
   names: PropTypes.arrayOf(PropTypes.string).isRequired,
+  requiredNames: PropTypes.arrayOf(PropTypes.string),
   values: PropTypes.object.isRequired,
   onValues: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,

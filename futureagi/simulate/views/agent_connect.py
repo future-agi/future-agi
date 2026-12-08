@@ -89,6 +89,7 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
     return [
         {
             **found,
+            "required_env_names": found.get("required_env_names") or [],
             "connected_agent_id": (connected[0].id if connected is not None else None),
         }
         for found, connected in zip(agents, matches, strict=True)

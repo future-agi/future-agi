@@ -27209,6 +27209,7 @@ export interface FoundAgentApi {
   readonly confidence?: FoundAgentApiConfidence;
   readonly evidence?: readonly string[];
   readonly env_names?: readonly string[];
+  readonly required_env_names?: readonly string[];
   estimates?: FoundAgentEstimatesApi;
   readonly connected_agent_id?: string;
 }

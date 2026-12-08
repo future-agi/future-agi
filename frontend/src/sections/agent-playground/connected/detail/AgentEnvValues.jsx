@@ -13,7 +13,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
   pollWhileChecking,
@@ -175,24 +174,10 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
             <Box
               component="span"
               aria-label="Required"
-              sx={{ color: "status.danger.fg", typography: "s2" }}
+              sx={{ color: "status.danger.fg", typography: "s2", flexShrink: 0 }}
             >
               *
             </Box>
-          )}
-          {isSecretName(row.name) && (
-            <CustomTooltip
-              show
-              arrow
-              size="small"
-              title="A secret: stored encrypted and never shown again"
-            >
-              <Iconify
-                icon="solar:lock-keyhole-minimalistic-linear"
-                width={14}
-                sx={{ color: "text.secondary", flexShrink: 0, ml: 0.25 }}
-              />
-            </CustomTooltip>
           )}
         </Stack>
         <Box flex={1} minWidth={0}>
