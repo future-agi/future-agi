@@ -157,9 +157,19 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     )
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from evaluations.engine import EvalRequest, run_eval
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import template_as_of_version
     from tfc.constants.api_calls import APICallTypeChoices
 
-    eval_type_id = eval_template.config.get("eval_type_id")
+    user_org = getattr(user, "organization", None)
+    if build_from_version_enabled():
+        resolved_version = eval_instance_module.resolve_version(
+            eval_template, organization=user_org
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
     if not eval_type_id:
         raise ValueError(
             f"eval_type_id not found in EvalTemplate config for {eval_template.name}"
@@ -213,7 +223,6 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     gt_inputs = dict(inputs) if inputs else {}
     from model_hub.services.ground_truth_service import GroundTruthService
 
-    user_org = getattr(user, "organization", None)
     GroundTruthService.inject_context(
         gt_inputs,
         eval_template,
@@ -432,10 +441,14 @@ def _create_evaluation(
     span_id,
     *,
     workspace=None,
+    on_created=None,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
     This result can be retrieved later for analysis.
+
+    ``on_created`` is called with the row as soon as it exists (the
+    Idempotency-Key claim records the id before anything later can fail).
     """
     from tfc.middleware.workspace_context import get_current_organization
 
@@ -468,6 +481,8 @@ def _create_evaluation(
             else None
         ),
     )
+    if on_created is not None:
+        on_created(evaluation)
 
     if error_localizer_enabled:
         try:
@@ -501,8 +516,14 @@ def _run_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
+    on_evaluation_created=None,
+    on_charged=None,
 ):
     result = _run_eval(eval_template, inputs, model, user, workspace, eval_config)
+    if on_charged is not None:
+        # The run is logged as a success and its usage emitted; the
+        # Idempotency-Key claim must not be freed after this point.
+        on_charged()
     skipped_step = None
     eval_id = None
     try:
@@ -517,6 +538,7 @@ def _run_standalone_eval(
             custom_eval_name,
             span_id,
             workspace=workspace,
+            on_created=on_evaluation_created,
         )
     except Exception:
         logger.exception(
@@ -582,6 +604,8 @@ def _run_batched_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
+    on_evaluation_created=None,
+    on_charged=None,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -589,6 +613,16 @@ def _run_batched_standalone_eval(
 
     keys = list(inputs.keys())
     num_items = len(inputs[keys[0]])
+    # Only passed when set, so callers without an Idempotency-Key see the
+    # same call as before.
+    hook = {
+        name: callback
+        for name, callback in (
+            ("on_evaluation_created", on_evaluation_created),
+            ("on_charged", on_charged),
+        )
+        if callback is not None
+    }
 
     for i in range(num_items):
         try:
@@ -604,6 +638,7 @@ def _run_batched_standalone_eval(
                 trace_eval,
                 custom_eval_name,
                 span_id,
+                **hook,
             )
         except StandaloneEvaluationError as failure:
             refusal = input_too_large_refusal(failure)
@@ -635,8 +670,16 @@ def _run_protect(
 ):
     try:
         from evaluations.engine import EvalRequest, run_eval
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import template_as_of_version
 
         eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
+        if build_from_version_enabled():
+            resolved_version = eval_instance_module.resolve_version(
+                eval_template, organization=getattr(user, "organization", None)
+            )
+            eval_template = template_as_of_version(eval_template, resolved_version)
 
         # Prepare inputs: fill missing required keys with the "input" text
         protect_inputs = dict(inputs) if inputs else {}

@@ -41,6 +41,8 @@ import {
   startAuthentication,
 } from "@simplewebauthn/browser";
 import RightSectionAuth from "./RightSectionAuth";
+import { consumePasswordSuccessNotice } from "./password-success-notice";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import {
@@ -69,6 +71,17 @@ export default function JwtLoginView() {
   const { search } = useLocation();
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
+
+  const navigateAfterSignIn = (target) => {
+    // Leave the invitation document and its page-lifetime replay block behind.
+    if (token) window.location.replace(target);
+    else router.push(target);
+  };
+  const returnAfterSignIn = () => {
+    if (returnTo) localStorage.setItem("initial-render", "done");
+    localStorage.removeItem("redirectUrl");
+    navigateAfterSignIn(returnTo || postLoginPath);
+  };
 
   // Only apply OSS treatment on a confirmed "oss" response; a failed
   // deployment-info read falls back to the full login (social/SSO shown).
@@ -170,6 +183,8 @@ export default function JwtLoginView() {
 
     if (token) {
       acceptInvitation();
+    } else {
+      consumePasswordSuccessNotice(enqueueSnackbar);
     }
   }, []);
 
@@ -229,7 +244,7 @@ export default function JwtLoginView() {
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
           if (response.data.refresh) setRefreshToken(response.data.refresh);
-          navigate(paths.auth.jwt.org_removed);
+          navigateAfterSignIn(paths.auth.jwt.org_removed);
           return;
         }
         // User has 2FA enabled — redirect to 2FA verification
@@ -247,11 +262,9 @@ export default function JwtLoginView() {
         sessionStorage.removeItem("2fa_challenge");
         if (response.data.new_org) {
           localStorage.setItem("signupProvider", "email");
-          navigate(paths.auth.jwt.setup_org);
+          navigateAfterSignIn(paths.auth.jwt.setup_org);
         } else {
-          if (returnTo) localStorage.setItem("initial-render", "done");
-          router.push(returnTo || postLoginPath);
-          localStorage.removeItem("redirectUrl");
+          returnAfterSignIn();
         }
       }
     } catch (error) {
@@ -377,9 +390,7 @@ export default function JwtLoginView() {
 
       if (verifyRes.status === 200) {
         await login(verifyRes);
-        if (returnTo) localStorage.setItem("initial-render", "done");
-        router.push(returnTo || postLoginPath);
-        localStorage.removeItem("redirectUrl");
+        returnAfterSignIn();
       }
     } catch (error) {
       if (error?.name === "NotAllowedError") {
@@ -417,20 +428,22 @@ export default function JwtLoginView() {
       [PropertyName.mode]: provider,
     });
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axiosInstance.get(
         endpoints.auth.service(provider),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
 
       if (response.data?.result?.url) {
         if (returnTo) {
           localStorage.setItem("redirectUrl", returnTo);
         }
-        logger.debug(response.data?.result?.url);
         window.location.href = response.data.result.url;
       } else {
         logger.error("Missing URL in response:", response.data);
