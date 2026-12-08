@@ -52,7 +52,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_runs import close_fix_run
-from simulate.services.agent_fix_tree import over_tree_limits
+from simulate.services.agent_fix_tree_counts import over_tree_limits
 from simulate.services.harness_evals import runnable_eval_configs
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_usage import require_harness_call_usage

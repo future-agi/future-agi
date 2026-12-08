@@ -61,6 +61,7 @@ from simulate.services.agent_contracts import (
     approved_design_ignored,
     store_build_contract,
 )
+from simulate.services.agent_fix_tree_counts import TreeSize
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
@@ -1676,6 +1677,7 @@ def acquire_source_archive(
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
             tar.add(checkout, arcname="source", recursive=True)
+            counts = TreeSize.from_members(tar.members, stop_at_limit=False)
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
         if archive.tell() > max_bytes:
             raise HostedHarnessError(
@@ -1690,6 +1692,7 @@ def acquire_source_archive(
             repository=repository,
             commit_sha=commit_sha,
             body=body,
+            counts=counts,
         )
         if require_stored and not archived:
             raise HostedHarnessError(

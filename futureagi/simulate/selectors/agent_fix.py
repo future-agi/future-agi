@@ -2105,6 +2105,7 @@ def launch_blocker(
     *,
     usage: bool = True,
     tree_check: TreeCheck | None = None,
+    defer_tree: bool = False,
 ) -> HostedHarnessError | None:
     """What would refuse a fix from this run now, in the order launch checks it; None
     when nothing would. Launch checks usage itself, to answer with the usage refusal."""
@@ -2156,15 +2157,14 @@ def launch_blocker(
             # Its issue's page shows it, as the issue's own refusal links it.
             details={"cluster_id": issue.cluster_id},
         )
-    # The form reads only the listing. An issue job checked the finished run before
-    # locking its row: use that result only for the same source.
-    blocked = (
-        tree_blocker(source_run)
-        if tree_check is None
-        else tree_check.blocker(run_tree(source_run))
-    )
-    if blocked:
-        return blocked
+    # The form reads metadata only. Direct launches check the tree once, after
+    # local validation; a job that already checked must still match its source.
+    if tree_check is not None:
+        if blocked := tree_check.blocker(run_tree(source_run)):
+            return blocked
+    elif not defer_tree:
+        if blocked := tree_blocker(source_run):
+            return blocked
     if usage:
         decision = check_harness_action(str(source_run.organization_id), "agent_fix")
         if not decision["allowed"]:

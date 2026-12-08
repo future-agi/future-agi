@@ -422,12 +422,35 @@ def _variation_cases(scenarios: int) -> int:
     return min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
 
 
+def _not_in_review() -> HostedHarnessError:
+    return _refused(
+        "issue_epoch_not_in_review",
+        "Run Epoch goes on from drafted scenarios that wait for review.",
+    )
+
+
 def _require_review(job: AgentFixIssueJob) -> None:
     if issue_job_phase(job) != IssueJobPhase.REVIEW:
+        raise _not_in_review()
+
+
+def _kept_cases(
+    evidence_import: EvidenceImport, wanted: set[str]
+) -> list[EvidenceImportCase]:
+    """The cases kept for the epoch; refused unless each one asked for is a case of
+    the import that can run."""
+    cases = list(
+        runnable_cases(evidence_import)
+        .filter(id__in=wanted)
+        .select_related("duplicate_of")
+        .order_by("position")
+    )
+    if not wanted or len(cases) != len(wanted):
         raise _refused(
-            "issue_epoch_not_in_review",
-            "Run Epoch goes on from drafted scenarios that wait for review.",
+            "evidence_case_not_drafted",
+            "Only this epoch's drafted scenarios can be kept.",
         )
+    return cases
 
 
 def run_issue_job(
@@ -436,7 +459,9 @@ def run_issue_job(
     """Run Epoch after the review: add the kept drafts to the environment's suite and
     start the current version's run on the kept scenarios. Every refusal leaves the
     suite as it was. One the job cannot get past (its drafts went stale) also ends it."""
+    # Checked again under the lock; first here, so a refusal reads no repository.
     _require_review(job)
+    _kept_cases(job.evidence_import, {str(case_id) for case_id in case_ids})
     try:
         tree_check = check_tree(baseline_tree(job.environment))
         return _run(
@@ -463,6 +488,18 @@ def _drafting_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | N
     ):
         return _refused("evidence_drafting_busy", DRAFTING_BUSY)
     return None
+
+
+def _import_refusal(evidence_import: EvidenceImport) -> HostedHarnessError | None:
+    """What refuses Run Epoch from an import before its job exists, in order."""
+    if blocked := _drafting_blocker(evidence_import):
+        return blocked
+    if import_open_job(evidence_import) is not None:
+        return _refused(
+            "evidence_import_in_epoch",
+            "Run Epoch already started from this import.",
+        )
+    return _nothing_to_run(evidence_import)
 
 
 def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | None:
@@ -504,8 +541,14 @@ def run_import_epoch(
     Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
     can be asked again; drafts made on an environment that changed since wait to
     be drafted again, and every other case stays."""
-    if blocked := _drafting_blocker(evidence_import):
+    # The checks made under the lock and of the new job, in their order, first here
+    # so a refusal reads no repository.
+    if blocked := _import_refusal(evidence_import):
         raise blocked
+    # A new job waits for review only while a case can run.
+    if not runnable_cases(evidence_import).exists():
+        raise _not_in_review()
+    _kept_cases(evidence_import, {str(case_id) for case_id in case_ids})
     tree_check = check_tree(baseline_tree(evidence_import.environment))
     try:
         with transaction.atomic():
@@ -515,14 +558,7 @@ def run_import_epoch(
             locked = EvidenceImport.no_workspace_objects.select_for_update(
                 of=("self",)
             ).get(id=evidence_import.id)
-            if blocked := _drafting_blocker(locked):
-                raise blocked
-            if import_open_job(locked) is not None:
-                raise _refused(
-                    "evidence_import_in_epoch",
-                    "Run Epoch already started from this import.",
-                )
-            if blocked := _nothing_to_run(locked):
+            if blocked := _import_refusal(locked):
                 raise blocked
             job = AgentFixIssueJob.no_workspace_objects.create(
                 organization_id=locked.organization_id,
@@ -565,17 +601,7 @@ def _run(
             .get(id=job.environment_id)
         )
         _require_review(locked)
-        cases = list(
-            runnable_cases(locked.evidence_import)
-            .filter(id__in=wanted)
-            .select_related("duplicate_of")
-            .order_by("position")
-        )
-        if not wanted or len(cases) != len(wanted):
-            raise _refused(
-                "evidence_case_not_drafted",
-                "Only this epoch's drafted scenarios can be kept.",
-            )
+        cases = _kept_cases(locked.evidence_import, wanted)
         added = [
             case for case in cases if case.status == EvidenceImportCase.Status.DRAFTED
         ]

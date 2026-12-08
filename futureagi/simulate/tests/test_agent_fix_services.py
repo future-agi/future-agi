@@ -8,17 +8,20 @@ import secrets
 import subprocess
 import tarfile
 import threading
+import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings as django_settings
 from django.db import connection, transaction
 from django.test import TestCase
 from django.utils import timezone
+from django_redis.exceptions import ConnectionInterrupted
 
 from simulate.models import (
     AgentFixCandidate,
@@ -80,7 +83,7 @@ from simulate.selectors.agent_fix import (
     with_spend,
 )
 from simulate.services import agent_fix_engine as engine
-from simulate.services import agent_fix_github, agent_fix_tree
+from simulate.services import agent_fix_github, agent_fix_tree, agent_fix_tree_counts
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_runs import (
     close_fix_run,
@@ -94,7 +97,7 @@ from simulate.services.agent_fix_runs import (
 )
 from simulate.services.agent_setup import store_agent
 from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
-from simulate.services.harness_github import GitHubResponse, ReadCredential
+from simulate.services.harness_github import GitHubResponse
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.harness_versioning.versions import record_authoring
@@ -1130,9 +1133,10 @@ class TestLaunch:
         assert again.id != first.id
 
 
-def _pin_github(source_run):
+def _pin_github(source_run, **access):
     """Make ``source_run`` a run of a public GitHub repository at a commit of its own,
-    recorded as the gateway records it. Its listing's counts are kept per commit."""
+    recorded as the gateway records it, or reached as ``access`` says. Its listing's
+    counts are kept per commit."""
     commit = secrets.token_hex(20)
     payload = {
         **source_run.payload,
@@ -1142,6 +1146,7 @@ def _pin_github(source_run):
             "ref": "main",
             "visibility": "public",
             "commit_sha": commit,
+            **access,
         },
     }
     HostedHarnessJob.no_workspace_objects.filter(id=source_run.id).update(
@@ -1151,12 +1156,30 @@ def _pin_github(source_run):
     return commit
 
 
-def _listing(files, *, size=1, links=0, submodules=0, folders=0, truncated=False):
-    """GitHub's recursive listing of a commit's tree, as it answers it."""
+def _listing(
+    files,
+    *,
+    size=1,
+    links=0,
+    submodules=0,
+    folders=0,
+    truncated=False,
+    attributes=b"",
+):
+    """GitHub's recursive listing of a commit's tree, before checkout filters."""
     tree = [
         {"path": f"f{n}.py", "mode": "100644", "type": "blob", "size": size}
         for n in range(files)
     ]
+    if attributes:
+        tree.append(
+            {
+                "path": ".gitattributes",
+                "mode": "100644",
+                "type": "blob",
+                "size": len(attributes),
+            }
+        )
     tree += [
         {"path": f"link{n}", "mode": "120000", "type": "blob", "size": 9}
         for n in range(links)
@@ -1175,21 +1198,21 @@ def _listing(files, *, size=1, links=0, submodules=0, folders=0, truncated=False
 def _github_lists(reply, *, stored=None):
     """GitHub answering every listing with ``reply``, the archive the platform stored
     for the commit being ``stored``, and the agent's code never fetched."""
+    row = SimpleNamespace(object_key=str(uuid.uuid4())) if stored is not None else None
     with (
         patch.object(
-            agent_fix_tree,
-            "read_credential",
-            return_value=nullcontext(ReadCredential(anonymous_public=True)),
-        ),
+            agent_fix_tree, "commit_archive_record", return_value=row
+        ) as record,
+        patch.object(agent_fix_tree, "take_workspace_read"),
         patch.object(agent_fix_tree, "github_get", return_value=reply) as listing,
         patch.object(
-            agent_fix_tree, "stored_commit_archive", return_value=stored
+            agent_fix_tree, "read_commit_archive", return_value=stored
         ) as archive,
         patch.object(
             engine, "run_source_archive", side_effect=AssertionError("fetched code")
         ),
     ):
-        yield SimpleNamespace(listing=listing, archive=archive)
+        yield SimpleNamespace(listing=listing, record=record, archive=archive)
 
 
 class TestLaunchTreeLimits:
@@ -1200,11 +1223,11 @@ class TestLaunchTreeLimits:
         ("setting", "limit", "listed"),
         [
             ("AGENT_FIX_MAX_TREE_FILES", 5, {"files": 6}),
-            ("AGENT_FIX_MAX_TREE_BYTES", 100, {"files": 2, "size": 60}),
-            # The listing's eleven entries and the archive's own source/ folder.
-            ("AGENT_FIX_MAX_TREE_FILES", 5, {"files": 1, "folders": 10}),
+            # Ten entries listed fit the cap of ten: the archive's own source/
+            # folder takes it over.
+            ("AGENT_FIX_MAX_TREE_FILES", 5, {"files": 1, "folders": 9}),
         ],
-        ids=["files", "bytes", "entries"],
+        ids=["files", "entries"],
     )
     def test_a_repository_over_a_limit_is_refused_before_any_fix_exists(
         self, source_run, user, settings, setting, limit, listed
@@ -1242,6 +1265,89 @@ class TestLaunchTreeLimits:
         assert fix_run.state == State.QUEUED
         github.archive.assert_not_called()
 
+    def test_a_tree_at_the_entry_cap_with_its_source_folder_launches(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        # Nine entries listed and the archive's source/ folder: the cap of ten.
+        with _github_lists(_listing(1, folders=8)) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_not_called()
+
+    def test_measured_checkout_bytes_block_the_form_and_launch_without_io(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        _pin_github(source_run)
+        with _github_lists(_listing(1), stored=_tree()) as github:
+            key = agent_fix_tree_counts.archive_size_key(
+                github.record.return_value.object_key
+            )
+            agent_fix_tree_counts.keep_size(
+                key, agent_fix_tree_counts.TreeSize(1, 101, 2, complete=True)
+            )
+            assert launch_options(source_run).blocked.code == "fix_tree_too_large"
+            assert _refusal(_launch, source_run, user) == ("fix_tree_too_large", 413)
+
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_listed_bytes_that_fit_are_no_proof_when_checkout_can_change_them(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        commit = _pin_github(source_run)
+        attributes = b"*.py text eol=crlf\n"
+        blob = b"x\n" * 32
+        checkout = blob.replace(b"\n", b"\r\n")
+        limit = settings.AGENT_FIX_MAX_TREE_BYTES
+        assert len(blob) + len(attributes) <= limit < len(checkout) + len(attributes)
+        listed = _listing(1, size=len(blob), attributes=attributes)
+        over = _tree({"f0.py": checkout, ".gitattributes": attributes})
+
+        with _github_lists(listed, stored=over) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            refused = _refusal(_launch, source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert refused == ("fix_tree_too_large", 413)
+        assert github.record.call_args.kwargs["commit_sha"] == commit
+        github.archive.assert_called_once_with(github.record.return_value)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            fix_run__isnull=False
+        ).exists()
+
+    def test_an_over_limit_byte_total_that_checkout_can_change_leaves_the_form_open(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_BYTES = 100
+        _pin_github(source_run)
+        attributes = b"*.py text working-tree-encoding=ISO-8859-1\n"
+        text = "é" * 40
+        blob, checkout = text.encode("utf-8"), text.encode("latin-1")
+        limit = settings.AGENT_FIX_MAX_TREE_BYTES
+        assert len(checkout) + len(attributes) <= limit < len(blob) + len(attributes)
+        listed = _listing(1, size=len(blob), attributes=attributes)
+        fits = _tree({"f0.py": checkout, ".gitattributes": attributes})
+
+        with _github_lists(listed, stored=fits) as github:
+            options = launch_options(source_run)
+            read_by_the_form = github.archive.call_count
+            fix_run = _launch(source_run, user)
+
+        assert (options.blocked, read_by_the_form) == (None, 0)
+        assert fix_run.state == State.QUEUED
+        github.archive.assert_called_once()
+
     def test_an_unread_listing_leaves_the_form_open_and_the_launch_reads_the_archive(
         self, source_run, user, settings
     ):
@@ -1256,7 +1362,8 @@ class TestLaunchTreeLimits:
 
         assert (options.blocked, read_by_the_form) == (None, 0)
         assert refused == ("fix_tree_too_large", 413)
-        assert github.archive.call_args.kwargs["commit_sha"] == commit
+        assert github.record.call_args.kwargs["commit_sha"] == commit
+        github.archive.assert_called_once_with(github.record.return_value)
         assert not AgentFixRun.no_workspace_objects.exists()
 
     def test_a_partial_listing_that_fits_so_far_is_no_proof_the_tree_fits(
@@ -1289,13 +1396,14 @@ class TestLaunchTreeLimits:
         original = _fix_run(source_run, state=state)
         over = _tree({"one.py": b"1", "two.py": b"2"})
 
-        # launch_blocker cannot refuse this listing. Only the entry point's
-        # archive check can prevent another epoch being created.
-        with _github_lists(_listing(1, truncated=True), stored=over) as github:
+        # One failed listing; the archive still prevents another epoch.
+        with _github_lists(GitHubResponse("error"), stored=over) as github:
             refused = _refusal(launch, original, user=user, **options)
 
         assert refused == ("fix_tree_too_large", 413)
-        github.archive.assert_called_once_with(
+        github.archive.assert_called_once_with(github.record.return_value)
+        github.listing.assert_called_once()
+        github.record.assert_called_once_with(
             organization_id=source_run.organization_id,
             workspace_id=source_run.workspace_id,
             repository="acme/agent",
@@ -1314,7 +1422,9 @@ class TestLaunchTreeLimits:
 
         # Candidate processing still refuses a tree over the limits.
         assert fix_run.state == State.QUEUED
-        github.archive.assert_called_once()
+        github.record.assert_called_once()
+        github.listing.assert_called_once()
+        github.archive.assert_not_called()
 
     def test_a_run_without_a_github_commit_never_asks_github(self, source_run, user):
         with _github_lists(GitHubResponse("error")) as github:
@@ -1324,6 +1434,176 @@ class TestLaunchTreeLimits:
         assert (options.blocked, fix_run.state) == (None, State.QUEUED)
         github.listing.assert_not_called()
         github.archive.assert_not_called()
+
+    def test_a_private_repository_whose_installation_left_is_never_read(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(source_run, visibility="private", installation_id="77")
+        over = _tree({"one.py": b"1", "two.py": b"2"})
+        kept = MagicMock()
+
+        with (
+            _github_lists(_listing(2), stored=over) as github,
+            patch.object(agent_fix_tree_counts, "cache", kept),
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=False,
+            ) as connected,
+        ):
+            blocked = agent_fix_tree.tree_blocker(source_run)
+            check = agent_fix_tree.check_tree(agent_fix_tree.run_tree(source_run))
+
+        assert blocked.code == "github_installation_not_connected"
+        assert check.denied
+        github.record.assert_not_called()
+        connected.assert_called_with(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            installation_id="77",
+        )
+        # Neither the counts kept, GitHub nor the stored archive is read.
+        kept.get.assert_not_called()
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+
+    def test_a_private_repository_is_listed_with_its_own_installation_only(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 1
+        _pin_github(source_run, visibility="private", installation_id="77")
+        provider = MagicMock()
+        provider.from_settings.return_value.credential.return_value = nullcontext(
+            "installation-token"
+        )
+
+        with (
+            _github_lists(_listing(2)) as github,
+            patch.object(agent_fix_tree, "GitHubAppTokenProvider", provider),
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=True,
+            ),
+        ):
+            blocked = agent_fix_tree.tree_blocker(source_run)
+
+        assert blocked.code == "fix_tree_too_large"
+        provider.from_settings.return_value.credential.assert_called_once_with("77")
+        credential = github.listing.call_args.kwargs["credential"]
+        assert (credential.token, credential.installation_id) == (
+            "installation-token",
+            "77",
+        )
+
+    def test_private_counts_are_not_reused_across_workspaces_or_installations(
+        self, source_run
+    ):
+        _pin_github(source_run, visibility="private", installation_id="77")
+        tree = agent_fix_tree.run_tree(source_run)
+        provider = MagicMock()
+        provider.credential.side_effect = lambda _: nullcontext("installation-token")
+        with (
+            _github_lists(_listing(2)) as github,
+            patch.object(
+                agent_fix_tree.GitHubAppTokenProvider,
+                "from_settings",
+                return_value=provider,
+            ),
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=True,
+            ),
+        ):
+            first = agent_fix_tree.listed_tree_size(tree)
+            assert agent_fix_tree.listed_tree_size(tree) == first
+            assert github.listing.call_count == 1
+            for other in (
+                replace(tree, workspace_id=uuid.uuid4()),
+                replace(tree, installation_id="88"),
+            ):
+                assert agent_fix_tree.listed_tree_size(other) == first
+
+        assert github.listing.call_count == 3
+
+    def test_an_unreachable_cache_still_lets_the_archive_decide(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+        down = MagicMock()
+        down.get.side_effect = ConnectionInterrupted(connection=None)
+
+        with (
+            _github_lists(_listing(3, truncated=True), stored=over) as github,
+            patch.object(agent_fix_tree_counts, "cache", down),
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+        github.archive.assert_called_once()
+
+    def test_a_listing_that_cannot_be_kept_still_decides(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        down = MagicMock()
+        down.get.return_value = None
+        down.set.side_effect = ConnectionInterrupted(connection=None)
+
+        with (
+            _github_lists(_listing(6)) as github,
+            patch.object(agent_fix_tree_counts, "cache", down),
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked.code == "fix_tree_too_large"
+        assert refused == ("fix_tree_too_large", 413)
+        down.set.assert_called()
+        github.archive.assert_not_called()
+
+    def test_with_no_workspace_reads_left_github_is_not_asked(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        over = _tree({f"f{n}.py": b"x" for n in range(6)})
+        spent = HostedHarnessError(
+            "github_workspace_limit", "No reads left", status_code=429
+        )
+
+        with (
+            _github_lists(_listing(6), stored=over) as github,
+            patch.object(
+                agent_fix_tree, "take_workspace_read", side_effect=spent
+            ) as take,
+        ):
+            options = launch_options(source_run)
+            refused = _refusal(_launch, source_run, user)
+
+        assert options.blocked is None
+        assert refused == ("fix_tree_too_large", 413)
+        take.assert_called_with(source_run.workspace_id)
+        github.listing.assert_not_called()
+        github.archive.assert_called_once()
+
+    def test_a_kept_listing_takes_no_workspace_read(self, source_run, settings):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+
+        with (
+            _github_lists(_listing(6)) as github,
+            patch.object(agent_fix_tree, "take_workspace_read") as take,
+        ):
+            first = launch_options(source_run)
+            again = launch_options(source_run)
+
+        assert first.blocked.code == again.blocked.code == "fix_tree_too_large"
+        assert (take.call_count, github.listing.call_count) == (1, 1)
 
 
 class TestRetry:

@@ -364,9 +364,11 @@ def test_after_a_completed_epoch_the_review_says_to_import_more_evidence(
 
     review = auth_client.get(_route(environment, made))
     body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
-    again = auth_client.post(
-        _route(environment, made, "run-epoch/"), body, format="json"
-    )
+    with patch.object(jobs, "check_tree") as check:
+        again = auth_client.post(
+            _route(environment, made, "run-epoch/"), body, format="json"
+        )
+    check.assert_not_called()
 
     assert review.status_code == 200, review.content
     shown = review.json()
