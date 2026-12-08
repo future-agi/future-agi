@@ -132,7 +132,7 @@ def resolve_child_binding(
     the composite's runtime `config`. Its model is the link's `run_config` →
     link config → pinned version → child template → `model`.
     """
-    from model_hub.services.eval_template_as_of import is_template_version_copy
+    from model_hub.services.eval_template_as_of import template_model
 
     runtime_config = dict(config) if config else {}
 
@@ -160,12 +160,7 @@ def resolve_child_binding(
             }
 
     target_child = child_template if child_template is not None else link.child
-    if is_template_version_copy(target_child):
-        child_model = (getattr(target_child, "config", None) or {}).get(
-            "model"
-        ) or getattr(target_child, "model", None)
-    else:
-        child_model = getattr(target_child, "model", None)
+    child_model = template_model(target_child)
 
     pinned_model = live_pin.model if live_pin is not None else None
     effective_model = (

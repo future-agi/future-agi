@@ -410,68 +410,6 @@ class TestModelForOptimiserEval:
             == expected
         )
 
-    @pytest.mark.django_db
-    @pytest.mark.parametrize("row_model", ["row-model-a", None])
-    def test_version_copy_with_empty_version_model_picks_config_snapshot_model(
-        self, row_model
-    ):
-        org, workspace, user = _make_org_ws_user("opt-empty-vm")
-        template = EvalTemplate.no_workspace_objects.create(
-            name=f"opt-empty-vm-{uuid.uuid4().hex[:8]}",
-            organization=org,
-            workspace=workspace,
-            owner=OwnerChoices.USER.value,
-            eval_type="llm",
-            config={
-                "eval_type_id": "CustomPromptEvaluator",
-                "output": "Pass/Fail",
-                "required_keys": ["input"],
-                "rule_prompt": "ROW {{input}}",
-                "model": "row-model-a",
-            },
-            criteria="ROW {{input}}",
-            model=row_model,
-            pass_threshold=0.5,
-        )
-        EvalTemplateVersion.objects.create_version(
-            eval_template=template,
-            config_snapshot={
-                "eval_type_id": "CustomPromptEvaluator",
-                "output": "Pass/Fail",
-                "required_keys": ["input"],
-                "rule_prompt": "V1 {{input}}",
-                "model": "gpt-4o",
-            },
-            criteria="V1 {{input}}",
-            model="",
-            user=user,
-            organization=org,
-            workspace=workspace,
-            make_default=True,
-        )
-
-        with override_settings(**{SETTING_NAME: 1}):
-            result = template_for_optimiser_eval(template)
-
-        assert is_template_version_copy(result.template) is True
-        assert result.template.config["model"] == "gpt-4o"
-        assert (
-            model_for_optimiser_eval(
-                binding_model=None,
-                template=result.template,
-                fallback_model="turing_large",
-            )
-            == "gpt-4o"
-        )
-        assert (
-            model_for_optimiser_eval(
-                binding_model="explicit-binding-m",
-                template=result.template,
-                fallback_model="turing_large",
-            )
-            == "explicit-binding-m"
-        )
-
     def test_non_copy_template_keeps_template_model_over_config_model(self):
         non_copy = SimpleNamespace(
             model="row-model-a",
@@ -488,52 +426,101 @@ class TestModelForOptimiserEval:
         )
 
     @pytest.mark.django_db
-    def test_version_copy_without_config_model_falls_back_to_template_model(self):
-        org, workspace, user = _make_org_ws_user("opt-no-cfg-m")
+    @pytest.mark.parametrize(
+        "row_model, row_config_model, version, expected",
+        [
+            # version = (the version's model field, the snapshot's config model),
+            # or None for a template with no version.
+            pytest.param(
+                "row-model-a",
+                "row-model-a",
+                ("", "gpt-4o"),
+                "gpt-4o",
+                id="empty-version-model",
+            ),
+            pytest.param(
+                None,
+                "row-model-a",
+                ("", "gpt-4o"),
+                "gpt-4o",
+                id="empty-version-and-row-model",
+            ),
+            pytest.param(
+                "row-model-a",
+                None,
+                ("version-only-m", None),
+                "version-only-m",
+                id="no-config-model",
+            ),
+            pytest.param(
+                "row-model-a",
+                None,
+                ("version-field-m", "snapshot-m"),
+                "snapshot-m",
+                id="both-set-config-wins",
+            ),
+            pytest.param(
+                "row-field-m",
+                "row-config-m",
+                None,
+                "row-config-m",
+                id="no-version-row-config-wins",
+            ),
+        ],
+    )
+    def test_version_copy_grades_with_its_config_model_else_its_model(
+        self, row_model, row_config_model, version, expected
+    ):
+        org, workspace, user = _make_org_ws_user("opt-copy-model")
+        config = {
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+        }
         template = EvalTemplate.no_workspace_objects.create(
-            name=f"opt-no-cfg-m-{uuid.uuid4().hex[:8]}",
+            name=f"opt-copy-model-{uuid.uuid4().hex[:8]}",
             organization=org,
             workspace=workspace,
             owner=OwnerChoices.USER.value,
             eval_type="llm",
-            config={
-                "eval_type_id": "CustomPromptEvaluator",
-                "output": "Pass/Fail",
-                "required_keys": ["input"],
-                "rule_prompt": "ROW {{input}}",
-            },
+            config=(
+                {**config, "model": row_config_model} if row_config_model else config
+            ),
             criteria="ROW {{input}}",
-            model="row-model-a",
+            model=row_model,
             pass_threshold=0.5,
         )
-        EvalTemplateVersion.objects.create_version(
-            eval_template=template,
-            config_snapshot={
-                "eval_type_id": "CustomPromptEvaluator",
-                "output": "Pass/Fail",
-                "required_keys": ["input"],
-                "rule_prompt": "V1 {{input}}",
-            },
-            criteria="V1 {{input}}",
-            model="version-only-m",
-            user=user,
-            organization=org,
-            workspace=workspace,
-            make_default=True,
-        )
+        if version is not None:
+            version_model, snapshot_model = version
+            snapshot = {**config, "rule_prompt": "V1 {{input}}"}
+            if snapshot_model:
+                snapshot["model"] = snapshot_model
+            EvalTemplateVersion.objects.create_version(
+                eval_template=template,
+                config_snapshot=snapshot,
+                criteria="V1 {{input}}",
+                model=version_model,
+                user=user,
+                organization=org,
+                workspace=workspace,
+                make_default=True,
+            )
 
         with override_settings(**{SETTING_NAME: 1}):
             result = template_for_optimiser_eval(template)
 
         assert is_template_version_copy(result.template) is True
-        assert (
-            model_for_optimiser_eval(
-                binding_model=None,
+
+        def picked(binding_model):
+            return model_for_optimiser_eval(
+                binding_model=binding_model,
                 template=result.template,
                 fallback_model="turing_large",
             )
-            == "version-only-m"
-        )
+
+        assert picked(None) == expected
+        assert picked("explicit-binding-m") == "explicit-binding-m"
 
 
 class TestStoredBindingModel:
