@@ -21433,17 +21433,17 @@ export const SkillsUnprocessableErrorApiType = {
   api_error: "api_error",
 } as const;
 
-export type SkillsUnprocessableErrorApiDetail =
+export type SkillsUnprocessableErrorApiDetails = { [key: string]: string[] };
+
+export type SkillsHubUnprocessableDetailApi =
   | SkillsHubChecksResultApi
   | { [key: string]: unknown };
-
-export type SkillsUnprocessableErrorApiDetails = { [key: string]: string[] };
 
 export interface SkillsUnprocessableErrorApi {
   status?: boolean;
   type?: SkillsUnprocessableErrorApiType;
   code?: string | null;
-  detail: SkillsUnprocessableErrorApiDetail;
+  detail: SkillsHubUnprocessableDetailApi;
   result?: string | null;
   message?: string | null;
   error?: string | null;

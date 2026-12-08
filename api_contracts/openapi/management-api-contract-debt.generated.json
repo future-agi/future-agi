@@ -3,9 +3,9 @@
   "summary": {
     "mutation_endpoints_without_body_schema": 0,
     "operations_without_response_schema": 0,
-    "broad_success_response_schemas": 1,
+    "broad_success_response_schemas": 0,
     "operations_without_error_response_schema": 0,
-    "broad_error_response_schemas": 1
+    "broad_error_response_schemas": 0
   },
   "by_group": {
     "accounts": {
@@ -81,9 +81,9 @@
     "model-hub": {
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
-      "broad_success_response_schemas": 1,
+      "broad_success_response_schemas": 0,
       "operations_without_error_response_schema": 0,
-      "broad_error_response_schemas": 1
+      "broad_error_response_schemas": 0
     },
     "saml2_auth": {
       "mutation_endpoints_without_body_schema": 0,
@@ -144,18 +144,5 @@
   },
   "mutation_endpoints_without_body_schema": [],
   "operations_without_response_schema": [],
-  "broad_success_response_schemas": [
-    {
-      "group": "model-hub",
-      "method": "POST",
-      "path": "/model-hub/skills/publish/",
-      "operation_id": "model-hub_skills_publish_create",
-      "tags": [
-        "Skills"
-      ],
-      "status_code": "200",
-      "schema": "SkillsPushOutcomeResponse",
-      "reason": "SkillsPushOutcomeResponse.result is an unshaped object"
-    }
-  ]
+  "broad_success_response_schemas": []
 }

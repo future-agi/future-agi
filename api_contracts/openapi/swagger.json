@@ -177337,6 +177337,39 @@
                 }
             }
         },
+        "SkillsHubUnprocessableDetail": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubCheck"
+                    }
+                },
+                "summary": {
+                    "$ref": "#/definitions/SkillsHubCheckSummary"
+                },
+                "tokens": {
+                    "$ref": "#/definitions/SkillsHubTokens"
+                },
+                "frontmatter": {
+                    "title": "Frontmatter",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": false,
+            "x-anyOf": [
+                {
+                    "$ref": "#/definitions/SkillsHubChecksResult"
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "maxProperties": 0
+                }
+            ]
+        },
         "SkillsUnprocessableError": {
             "required": [
                 "detail"
@@ -177374,18 +177407,7 @@
                     "x-nullable": true
                 },
                 "detail": {
-                    "title": "Detail",
-                    "type": "object",
-                    "x-anyOf": [
-                        {
-                            "$ref": "#/definitions/SkillsHubChecksResult"
-                        },
-                        {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "maxProperties": 0
-                        }
-                    ]
+                    "$ref": "#/definitions/SkillsHubUnprocessableDetail"
                 },
                 "result": {
                     "title": "Result",
@@ -177690,7 +177712,223 @@
         },
         "SkillsHubPushOutcome": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "release_revision": {
+                    "title": "Release revision",
+                    "type": "integer"
+                },
+                "evidence": {
+                    "required": [
+                        "run_id",
+                        "currentness",
+                        "validity"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "run_id": {
+                            "title": "Run id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "currentness": {
+                            "$ref": "#/definitions/SkillsHubEvidenceCurrentness"
+                        },
+                        "validity": {
+                            "title": "Validity",
+                            "type": "string",
+                            "enum": [
+                                "reviewed",
+                                "diagnostic"
+                            ]
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "skill": {
+                    "$ref": "#/definitions/SkillsHubSkillSummary"
+                },
+                "version": {
+                    "required": [
+                        "id",
+                        "number",
+                        "digest",
+                        "note",
+                        "created_at",
+                        "created_by",
+                        "file_count",
+                        "total_bytes",
+                        "source"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "title": "Id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "number": {
+                            "title": "Number",
+                            "type": "integer"
+                        },
+                        "digest": {
+                            "title": "Digest",
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "note": {
+                            "title": "Note",
+                            "type": "string"
+                        },
+                        "created_at": {
+                            "title": "Created at",
+                            "type": "string",
+                            "format": "date-time"
+                        },
+                        "created_by": {
+                            "required": [
+                                "id",
+                                "name"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "id": {
+                                    "title": "Id",
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "name": {
+                                    "title": "Name",
+                                    "type": "string"
+                                }
+                            },
+                            "x-nullable": true
+                        },
+                        "file_count": {
+                            "title": "File count",
+                            "type": "integer"
+                        },
+                        "total_bytes": {
+                            "title": "Total bytes",
+                            "type": "integer"
+                        },
+                        "labels": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "readOnly": true
+                        },
+                        "source": {
+                            "title": "Source",
+                            "type": "object"
+                        }
+                    }
+                },
+                "unchanged": {
+                    "title": "Unchanged",
+                    "type": "boolean"
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean"
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "create",
+                        "publish",
+                        "unchanged"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "head_version": {
+                    "title": "Head version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "head_digest": {
+                    "title": "Head digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "candidate_digest": {
+                    "title": "Candidate digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "next_version": {
+                    "title": "Next version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "file_count": {
+                    "title": "File count",
+                    "type": "integer"
+                },
+                "total_bytes": {
+                    "title": "Total bytes",
+                    "type": "integer"
+                },
+                "changes": {
+                    "required": [
+                        "added",
+                        "removed",
+                        "modified",
+                        "unchanged"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "added": {
+                            "title": "Added",
+                            "type": "integer"
+                        },
+                        "removed": {
+                            "title": "Removed",
+                            "type": "integer"
+                        },
+                        "modified": {
+                            "title": "Modified",
+                            "type": "integer"
+                        },
+                        "unchanged": {
+                            "title": "Unchanged",
+                            "type": "integer"
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "checks": {
+                    "$ref": "#/definitions/SkillsHubChecksResult"
+                }
+            },
+            "additionalProperties": false,
             "x-anyOf": [
                 {
                     "$ref": "#/definitions/SkillsHubPushResult"
