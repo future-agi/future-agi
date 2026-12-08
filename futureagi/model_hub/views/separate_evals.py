@@ -8131,6 +8131,8 @@ class EvalPlayGroundFeedbackAPIView(APIView):
 
 
 class UpdateEvalTemplateView(APIView):
+    """Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/."""
+
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 

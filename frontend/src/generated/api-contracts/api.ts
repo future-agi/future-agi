@@ -76083,6 +76083,9 @@ export const getModelHubUpdateEvalTemplateCreateUrl = () => {
   return `/model-hub/update-eval-template/`;
 };
 
+/**
+ * Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/.
+ */
 export const modelHubUpdateEvalTemplateCreate = async (
   updateEvalTemplateApi: UpdateEvalTemplateApi,
   options?: RequestInit,

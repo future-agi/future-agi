@@ -68141,7 +68141,7 @@
         "/model-hub/update-eval-template/": {
             "post": {
                 "operationId": "model-hub_update-eval-template_create",
-                "description": "",
+                "description": "Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/.",
                 "parameters": [
                     {
                         "name": "data",

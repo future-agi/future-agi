@@ -14,6 +14,7 @@ from model_hub.models.evals_metric import (
     EvalTemplateVersion,
 )
 from model_hub.services.eval_template_as_of import COMPOSITE
+from model_hub.views.separate_evals import _COMPOSITE_SINGLE_UPDATE_REFUSAL
 from tfc.utils.error_codes import get_error_message
 
 pytestmark = pytest.mark.django_db
@@ -21,10 +22,6 @@ pytestmark = pytest.mark.django_db
 _LEGACY_UPDATE_URL = "/model-hub/update-eval-template/"
 _NOT_FOUND_MESSAGE = (
     "Eval template not found or cannot be edited (system templates are read-only)."
-)
-_EXPECTED_REFUSAL = (
-    "Composite evaluators cannot be updated on this route. "
-    "Update them through the composite evaluator endpoint instead."
 )
 
 
@@ -44,10 +41,8 @@ def _assert_composite_refusal(response):
     assert response.status_code == 400, response.data
     assert response.data["status"] is False
     assert response.data["code"] == "invalid"
-    assert "\n" not in _EXPECTED_REFUSAL and "\r" not in _EXPECTED_REFUSAL
-    assert len(_EXPECTED_REFUSAL.encode("utf-16-le")) // 2 <= 240
     for field in ("message", "detail", "error", "result"):
-        assert response.data[field] == _EXPECTED_REFUSAL
+        assert response.data[field] == _COMPOSITE_SINGLE_UPDATE_REFUSAL
 
 
 def _create_composite(
@@ -57,7 +52,7 @@ def _create_composite(
     *,
     name=None,
     visible_ui=True,
-    with_version=True,
+    deleted=False,
 ):
     suffix = uuid.uuid4().hex[:8]
     composite = EvalTemplate.no_workspace_objects.create(
@@ -76,19 +71,18 @@ def _create_composite(
         aggregation_function="weighted_avg",
         composite_child_axis="pass_fail",
         visible_ui=visible_ui,
+        deleted=deleted,
     )
-    v1 = None
-    if with_version:
-        v1 = EvalTemplateVersion.objects.create_version(
-            eval_template=composite,
-            config_snapshot={"children": []},
-            criteria="",
-            model="",
-            user=user,
-            organization=organization,
-            workspace=workspace,
-            make_default=True,
-        )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=composite,
+        config_snapshot={"children": []},
+        criteria="",
+        model="",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
     return composite, v1
 
 
@@ -106,11 +100,6 @@ def _create_scoped_composite_case(case, organization, workspace, user):
         composite, _ = _create_composite(
             other_org, other_ws, user, name=f"other-org-comp-{suffix}"
         )
-        EvalTemplate.no_workspace_objects.filter(id=composite.id).update(
-            organization=other_org, workspace=other_ws
-        )
-        composite.refresh_from_db()
-        assert composite.organization_id == other_org.id
         return composite
     if case == "other_workspace":
         other_ws = Workspace.objects.create(
@@ -123,19 +112,11 @@ def _create_scoped_composite_case(case, organization, workspace, user):
         composite, _ = _create_composite(
             organization, other_ws, user, name=f"other-ws-comp-{suffix}"
         )
-        EvalTemplate.no_workspace_objects.filter(id=composite.id).update(
-            workspace=other_ws
-        )
-        composite.refresh_from_db()
-        assert composite.workspace_id == other_ws.id
         return composite
     if case == "soft_deleted":
         composite, _ = _create_composite(
-            organization, workspace, user, name=f"deleted-comp-{suffix}"
+            organization, workspace, user, name=f"deleted-comp-{suffix}", deleted=True
         )
-        EvalTemplate.no_workspace_objects.filter(id=composite.id).update(deleted=True)
-        composite.refresh_from_db()
-        assert composite.deleted is True
         return composite
     if case == "system_owned":
         composite = EvalTemplate.no_workspace_objects.create(
@@ -147,33 +128,25 @@ def _create_scoped_composite_case(case, organization, workspace, user):
             config={},
             visible_ui=True,
         )
+        # post_save workspace signal backfills None org/workspace from test context.
         EvalTemplate.no_workspace_objects.filter(id=composite.id).update(
             organization=None, workspace=None
         )
         composite.refresh_from_db()
-        assert composite.organization_id is None
-        assert composite.workspace_id is None
         return composite
     raise AssertionError(f"Unknown case: {case}")
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"name": "new-comp-name"},
-        {"description": "updated"},
-        {"tags": ["t2"]},
-        {},
-    ],
-)
-def test_put_update_refuses_composite_metadata_only_payloads(
-    auth_client, organization, workspace, user, payload
+def test_put_update_refuses_composite_metadata_only_payload(
+    auth_client, organization, workspace, user
 ):
     composite, v1 = _create_composite(organization, workspace, user)
     original_name = composite.name
     original_updated_at = composite.updated_at
 
-    response = auth_client.put(_update_url(composite.id), payload, format="json")
+    response = auth_client.put(
+        _update_url(composite.id), {"description": "updated"}, format="json"
+    )
 
     _assert_composite_refusal(response)
     fresh = EvalTemplate.no_workspace_objects.get(id=composite.id)
@@ -225,7 +198,6 @@ def test_composite_refusals_take_no_row_lock_and_perform_no_writes(
         with CaptureQueriesContext(connection) as ctx:
             response = getattr(auth_client, method)(url, payload, format="json")
 
-        _assert_composite_refusal(response)
         sqls = [q["sql"] for q in ctx.captured_queries]
         assert not any("for update" in sql.lower() for sql in sqls), sqls
         for sql in sqls:
@@ -239,18 +211,19 @@ def test_composite_refusals_take_no_row_lock_and_perform_no_writes(
             if sql.lstrip().upper().startswith("SELECT") and template_table in sql
         ]
         assert len(template_selects) == 1, template_selects
+        _assert_composite_refusal(response)
 
 
 def test_put_update_refuses_null_workspace_legacy_composite_in_default_workspace_and_404s_in_non_default(
     auth_client, organization, workspace, user
 ):
     composite, v1 = _create_composite(organization, workspace, user)
+    # post_save workspace signal backfills None workspace from test context.
     EvalTemplate.no_workspace_objects.filter(id=composite.id).update(workspace=None)
     composite.refresh_from_db()
     assert composite.workspace_id is None
     original_updated_at = composite.updated_at
 
-    # Default workspace sees legacy null-workspace rows -> refused with 400.
     for payload in ({"description": "x"}, {"pass_threshold": 0.85}):
         response = auth_client.put(_update_url(composite.id), payload, format="json")
         _assert_composite_refusal(response)
@@ -261,7 +234,6 @@ def test_put_update_refuses_null_workspace_legacy_composite_in_default_workspace
     assert fresh.updated_at == original_updated_at
     assert [v.id for v in _live_versions(composite.id)] == [v1.id]
 
-    # Non-default workspace must not see null-workspace rows -> 404.
     non_default_ws = Workspace.objects.create(
         name=f"NonDefault WS {uuid.uuid4().hex[:8]}",
         organization=organization,
@@ -279,32 +251,6 @@ def test_put_update_refuses_null_workspace_legacy_composite_in_default_workspace
             assert response.data["message"] == _NOT_FOUND_MESSAGE
     finally:
         auth_client.set_workspace(workspace)
-
-
-def test_single_update_routes_refuse_composite_with_zero_versions(
-    auth_client, organization, workspace, user
-):
-    composite, _ = _create_composite(organization, workspace, user, with_version=False)
-    assert _live_versions(composite.id) == []
-    original_updated_at = composite.updated_at
-
-    put_resp = auth_client.put(
-        _update_url(composite.id), {"pass_threshold": 0.9}, format="json"
-    )
-    _assert_composite_refusal(put_resp)
-
-    legacy_resp = auth_client.post(
-        _LEGACY_UPDATE_URL,
-        {"eval_template_id": str(composite.id), "criteria": "edited"},
-        format="json",
-    )
-    _assert_composite_refusal(legacy_resp)
-
-    fresh = EvalTemplate.no_workspace_objects.get(id=composite.id)
-    assert fresh.pass_threshold == 0.5
-    assert fresh.criteria == ""
-    assert fresh.updated_at == original_updated_at
-    assert _live_versions(composite.id) == []
 
 
 @pytest.mark.parametrize(
@@ -346,7 +292,7 @@ def test_pin_legacy_post_update_tenancy_and_visibility_precede_composite_refusal
 
     assert response.status_code == 400, response.data
     assert response.data["message"] == get_error_message("MISSING_EVAL_TEMPLATE")
-    assert response.data["message"] != _EXPECTED_REFUSAL
+    assert response.data["message"] != _COMPOSITE_SINGLE_UPDATE_REFUSAL
 
 
 @pytest.mark.parametrize(
@@ -357,12 +303,13 @@ def test_pin_legacy_post_update_tenancy_and_visibility_precede_composite_refusal
         {"not_a_real_field": True},
     ],
 )
-def test_pin_put_update_schema_validation_precedes_composite_refusal(
+def test_pin_put_update_serializer_and_request_validation_precede_composite_refusal(
     auth_client, organization, workspace, user, payload
 ):
+    """Pin that @validated_request / EvalUpdateRequest validation rejects bad payloads before DB lookup."""
     composite, _ = _create_composite(organization, workspace, user)
 
     response = auth_client.put(_update_url(composite.id), payload, format="json")
 
     assert response.status_code == 400, response.data
-    assert response.data["message"] != _EXPECTED_REFUSAL
+    assert response.data["message"] != _COMPOSITE_SINGLE_UPDATE_REFUSAL

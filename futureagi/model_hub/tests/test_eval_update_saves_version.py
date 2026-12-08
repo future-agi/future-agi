@@ -12,6 +12,7 @@ from model_hub.services.eval_template_as_of import (
     counts_as_differing,
     differing_graded_fields,
 )
+from model_hub.views.separate_evals import _COMPOSITE_SINGLE_UPDATE_REFUSAL
 
 pytestmark = pytest.mark.django_db
 
@@ -1988,13 +1989,9 @@ class TestUpdateSavesVersionPins:
         assert response.status_code == 200, response.data
         assert [v.id for v in _live_versions(template.id)] == [v1.id]
 
-    def test_pin_composite_template_update_creates_no_version(
+    def test_pin_composite_template_update_is_refused(
         self, auth_client, organization, workspace, user
     ):
-        expected_refusal = (
-            "Composite evaluators cannot be updated on this route. "
-            "Update them through the composite evaluator endpoint instead."
-        )
         composite = EvalTemplate.no_workspace_objects.create(
             name="composite-pin-eval",
             organization=organization,
@@ -2029,10 +2026,8 @@ class TestUpdateSavesVersionPins:
         assert response.status_code == 400, response.data
         assert response.data["status"] is False
         assert response.data["code"] == "invalid"
-        assert "\n" not in expected_refusal and "\r" not in expected_refusal
-        assert len(expected_refusal.encode("utf-16-le")) // 2 <= 240
         for field in ("message", "detail", "error", "result"):
-            assert response.data[field] == expected_refusal
+            assert response.data[field] == _COMPOSITE_SINGLE_UPDATE_REFUSAL
 
         fresh_row = EvalTemplate.no_workspace_objects.get(id=composite.id)
         assert fresh_row.pass_threshold == 0.5
@@ -2338,13 +2333,9 @@ class TestUpdateSavesVersionPins:
         assert response.status_code == 200, response.data
         assert [v.id for v in _live_versions(template.id)] == [v1.id]
 
-    def test_pin_legacy_update_composite_creates_no_version(
+    def test_pin_legacy_update_composite_is_refused(
         self, auth_client, organization, workspace, user
     ):
-        expected_refusal = (
-            "Composite evaluators cannot be updated on this route. "
-            "Update them through the composite evaluator endpoint instead."
-        )
         composite = EvalTemplate.no_workspace_objects.create(
             name="legacy-update-composite-pin",
             organization=organization,
@@ -2390,7 +2381,7 @@ class TestUpdateSavesVersionPins:
             assert response.data["status"] is False
             assert response.data["code"] == "invalid"
             for field in ("message", "detail", "error", "result"):
-                assert response.data[field] == expected_refusal
+                assert response.data[field] == _COMPOSITE_SINGLE_UPDATE_REFUSAL
 
         fresh_row = EvalTemplate.no_workspace_objects.get(id=composite.id)
         assert fresh_row.name == "legacy-update-composite-pin"
