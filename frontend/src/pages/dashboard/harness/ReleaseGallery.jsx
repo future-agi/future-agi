@@ -60,6 +60,23 @@ const HOSTED_AGENT_MODELS = [
   { value: "vertex_ai/gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
 ];
 
+const isHostedAgentModel = (model) =>
+  HOSTED_AGENT_MODELS.some((item) => item.value === model);
+
+// The platform's standard Gemini model starts selected: a deployment's override from config.js
+// (frontend/docker-entrypoint.sh), else the default built into the bundle (vite.config.js).
+// Only a model the list above offers counts, so the field always shows its value.
+const defaultHostedAgentModel = () => {
+  const runtime =
+    typeof window !== "undefined"
+      ? window.__FUTURE_AGI_CONFIG__?.PLATFORM_GEMINI_STANDARD
+      : undefined;
+  if (isHostedAgentModel(runtime)) return runtime;
+  const packaged = import.meta.env.PLATFORM_GEMINI_STANDARD;
+  if (isHostedAgentModel(packaged)) return packaged;
+  return HOSTED_AGENT_MODELS[0].value;
+};
+
 const originSummary = (origins = {}) =>
   ["specialized", "custom"]
     .filter((key) => origins?.[key])
@@ -257,11 +274,7 @@ export function HostedAgentDialog({ release, open, onClose }) {
   const [suiteId, setSuiteId] = useState(suites[0]?.id || "");
   const [name, setName] = useState(`${release?.name || "Agent"} (our agent)`);
   const [instructions, setInstructions] = useState("");
-  const [model, setModel] = useState(
-    () =>
-      window.__FUTURE_AGI_CONFIG__?.PLATFORM_GEMINI_STANDARD ??
-      import.meta.env.PLATFORM_GEMINI_STANDARD,
-  );
+  const [model, setModel] = useState(defaultHostedAgentModel);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
