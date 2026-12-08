@@ -238,7 +238,8 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
   }, { timeout: 2 * UI_READY });
 
   await test.step('API: golden access and stable expired versus disabled failures', async () => {
-    // Observe only the clock boundary; authentication assertions below are never retried.
+    // The near-expiry boundary is later than the short-lived key's, so this
+    // guard passes at once. Authentication assertions below are never retried.
     await expect.poll(() => Date.now() >= Date.parse(shortExpiry), { timeout: UI_READY }).toBe(true);
     for (const key of [...keys, expired, disabled]) {
       for (const mode of ['headers', 'basic']) {
@@ -269,7 +270,6 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
       }
     }
   });
-
 
   await test.step('API and UI: exact list distinguishes expired and manually disabled', async () => {
     const listed = await actor.api.get<{ result: { table: ListedKey[] } }>(LIST, {
@@ -302,6 +302,7 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
   }, { timeout: 2 * UI_READY });
 
   await test.step('UI: the admin-edited keys show Expired', async () => {
+    // The previous step left the Keys page open.
     await page.getByPlaceholder('Search', { exact: true }).fill(`${prefix}-admin-`);
     for (const key of changedKeys) {
       await expect(page.locator(`[role="row"][data-id="${key.key_id}"]`)
