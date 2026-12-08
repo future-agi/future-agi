@@ -83,12 +83,21 @@ const scenarioCountOf = (text) => {
     : null;
 };
 
+const isPendingStatus = (status) =>
+  status === "pending" || status === "in_progress";
+
 const checkToneOf = (status) => {
   if (status === "ok") {
     return { label: "Verified", color: "status.success.fg" };
   }
   if (status === "warning") {
     return { label: "Warning", color: "status.warning.fg" };
+  }
+  if (status === "in_progress") {
+    return { label: "In progress", color: "status.info.fg" };
+  }
+  if (status === "pending") {
+    return { label: "Pending", color: "status.neutral.fg" };
   }
   return { label: "Failed", color: "status.danger.fg" };
 };
@@ -168,19 +177,40 @@ function PreflightCard({ preflight, warned }) {
   );
   const ok = Boolean(preflight.data.ok);
   const failedCount = checks.filter(
-    (c) => c.status !== "ok" && c.status !== "warning",
+    (c) =>
+      c.status !== "ok" &&
+      c.status !== "warning" &&
+      !isPendingStatus(c.status),
   ).length;
+  const inProgressCount = checks.filter(
+    (c) => c.status === "in_progress",
+  ).length;
+  const pendingCount = checks.filter((c) => isPendingStatus(c.status)).length;
+  const onlyPending = !ok && failedCount === 0 && pendingCount > 0;
+  const checkNoun = `check${checks.length === 1 ? "" : "s"}`;
   const headerIcon =
-    ok && !warned ? "solar:check-circle-bold" : "solar:danger-triangle-bold";
+    ok && !warned
+      ? "solar:check-circle-bold"
+      : onlyPending
+        ? "solar:clock-circle-linear"
+        : "solar:danger-triangle-bold";
   const headerColor = !ok
-    ? "status.danger.fg"
+    ? onlyPending
+      ? inProgressCount > 0
+        ? "status.info.fg"
+        : "status.neutral.fg"
+      : "status.danger.fg"
     : warned
       ? "status.warning.fg"
       : "status.success.fg";
   const headerText = !ok
     ? failedCount > 0
-      ? `Needs attention — ${failedCount} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed`
-      : "Needs attention"
+      ? `Needs attention — ${failedCount} of ${checks.length} ${checkNoun} failed`
+      : inProgressCount > 0
+        ? `Checks in progress — ${pendingCount} of ${checks.length} ${checkNoun} pending`
+        : pendingCount > 0
+          ? `Pending — ${pendingCount} of ${checks.length} ${checkNoun} pending`
+          : "Needs attention"
     : warned
       ? "Ready with warnings"
       : "Ready to build";
@@ -204,11 +234,19 @@ function PreflightCard({ preflight, warned }) {
           py: 1,
         }}
       >
-        <Iconify
-          icon={headerIcon}
-          width={16}
-          sx={{ color: headerColor, flexShrink: 0 }}
-        />
+        {onlyPending && inProgressCount > 0 ? (
+          <CircularProgress
+            size={14}
+            thickness={5}
+            sx={{ color: headerColor, flexShrink: 0 }}
+          />
+        ) : (
+          <Iconify
+            icon={headerIcon}
+            width={16}
+            sx={{ color: headerColor, flexShrink: 0 }}
+          />
+        )}
         <Typography
           sx={{ typography: "s2", fontWeight: 600, flex: 1, minWidth: 0 }}
         >
@@ -413,9 +451,22 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     preflight.refetch();
   };
   // Nothing stops the build, so the person chooses: the button says so.
+  const preflightChecks = preflight.data?.checks ?? [];
   const warned =
-    !blocked &&
-    (preflight.data.checks ?? []).some((check) => check.status === "warning");
+    !blocked && preflightChecks.some((check) => check.status === "warning");
+  const preflightHasFailure = preflightChecks.some(
+    (check) =>
+      check.status !== "ok" &&
+      check.status !== "warning" &&
+      !isPendingStatus(check.status),
+  );
+  const preflightInProgress =
+    !preflightHasFailure &&
+    preflightChecks.some((check) => check.status === "in_progress");
+  const preflightPending =
+    !preflightHasFailure &&
+    !preflightInProgress &&
+    preflightChecks.some((check) => check.status === "pending");
   const reason =
     !canEdit && rejectedKeys.length
       ? "Ask an editor to replace the rejected keys"
@@ -436,7 +487,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     : rejectedKeys.length
                       ? "Replace the rejected keys first"
                       : preflight.data && !preflight.data.ok
-                        ? "Fix what the preflight found first"
+                        ? preflightInProgress
+                          ? "Wait for the checks to finish first"
+                          : preflightPending
+                            ? "Complete the pending checks first"
+                            : "Fix what the preflight found first"
                         : "";
   const canBuild =
     canEdit &&

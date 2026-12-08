@@ -55695,7 +55695,9 @@ export const SimulateAgentDefinitionsBuildPreflightListResponse = zod.object({
     .array(
       zod.object({
         name: zod.string().min(1).optional(),
-        status: zod.enum(["ok", "warning", "blocked"]).optional(),
+        status: zod
+          .enum(["ok", "warning", "pending", "in_progress", "blocked"])
+          .optional(),
         message: zod.string().min(1).optional(),
       }),
     )

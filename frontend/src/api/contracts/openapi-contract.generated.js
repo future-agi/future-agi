@@ -124729,7 +124729,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["ok", "warning", "blocked"],
+          enum: ["ok", "warning", "pending", "in_progress", "blocked"],
           readOnly: true,
         },
         message: {
