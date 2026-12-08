@@ -29,6 +29,15 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 )
 
+// newMiniRedisSeenStore supplies the INFO memory sample that miniredis lacks
+// while keeping the Redis seen-key reads and writes real within the fixture.
+func newMiniRedisSeenStore(rdb *redis.Client, capacity int) *trajectory.SeenStore {
+	return trajectory.NewSeenStoreWithOptions(rdb, trajectory.SeenOptions{
+		LRUSize: capacity, MaxReuseAge: time.Hour, ProjectMaxReuseAge: time.Hour,
+		MemoryProbe: func(context.Context) (int64, int64, error) { return 1 << 20, 128 << 20, nil },
+	})
+}
+
 type recordedCHInsert struct {
 	Table string
 	Rows  []map[string]any
@@ -57,6 +66,10 @@ type fakeTrajectoryCH struct {
 	// failInlineSpans answers every spans insert without
 	// input_format_skip_unknown_fields=0 with HTTP 500.
 	failInlineSpans bool
+	// failStrictSpans answers every spans insert with
+	// input_format_skip_unknown_fields=0 with HTTP 500 (not a schema
+	// refusal), so the writer dead-letters the pointer batch.
+	failStrictSpans bool
 }
 
 func (f *fakeTrajectoryCH) handler() http.Handler {
@@ -89,6 +102,7 @@ func (f *fakeTrajectoryCH) handler() http.Handler {
 		strictErr := ""
 		if table == "spans" && r.URL.Query().Get("input_format_skip_unknown_fields") == "0" {
 			strictErr = f.strictSpansError
+			fail = fail || f.failStrictSpans
 		} else if table == "spans" && f.failInlineSpans {
 			fail = true
 		}
@@ -300,7 +314,7 @@ func TestServerTrajectoryItemFirstAndFallback(t *testing.T) {
 	defer rdb.Close()
 
 	cfg := trajectory.Config{Mode: trajectory.ModeOn, PreviewMaxBytes: 128}.Normalize()
-	seen := trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)
+	seen := newMiniRedisSeenStore(rdb, 10_000)
 	clock := newTestClock()
 	gate := newTestGate(t, writer, rdb, clock, nil, true)
 	srv := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, NoopUsageEmitter{}, NoopMetering{},
@@ -453,10 +467,10 @@ func TestServerCrossPodDedupBillingShadowAndLive(t *testing.T) {
 			clock := newTestClock()
 			// Two completely separate collector pods sharing ONLY Redis!
 			podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 			podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-				WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+				WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 				WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 			// Turn 10 lands on Pod A and commits durably to ClickHouse.
@@ -556,10 +570,10 @@ func TestServerUncommittedItemsNotReusedAndFallbackBillsRawBytes(t *testing.T) {
 
 	clock := newTestClock()
 	podA := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 	podB := New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(rdb, 10_000, time.Hour, time.Hour)),
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(rdb, 10_000)),
 		WithTrajectoryGate(newTestGate(t, writer, rdb, clock, log, true)))
 
 	msgs := []map[string]any{
@@ -790,7 +804,7 @@ func newTrajFixture(t *testing.T, cfg trajectory.Config, ch *fakeTrajectoryCH, w
 	log := slog.New(slog.NewJSONHandler(f.logs, nil))
 	f.gate = newTestGate(t, f.writer, f.rdb, f.clock, log, wantOpen)
 	f.srv = New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, f.writer, nil, NoopUsageEmitter{}, NoopMetering{},
-		WithLogger(log), WithTrajectory(cfg, trajectory.NewSeenStore(f.rdb, 10_000, time.Hour, time.Hour)), WithTrajectoryGate(f.gate))
+		WithLogger(log), WithTrajectory(cfg, newMiniRedisSeenStore(f.rdb, 10_000)), WithTrajectoryGate(f.gate))
 	return f
 }
 
@@ -813,21 +827,16 @@ func insertsInto(inserts []recordedCHInsert, table string) []recordedCHInsert {
 	return out
 }
 
-// requireNoPointerKeys checks rows carry no pointer column. With
-// convertedClosed (the gate was closed at conversion) it also checks no
-// compaction sentinel was written. A row restored inline at drain time keeps
-// its sentinel: undoing conversion-time compaction is not part of
-// RestoreInline yet.
-func requireNoPointerKeys(t *testing.T, rows []map[string]any, convertedClosed bool) {
+// requireNoPointerKeys checks rows carry no pointer column and no
+// compaction sentinel: a row converted with the gate closed was never
+// compacted, and a row restored inline at drain time is the dedup-off row.
+func requireNoPointerKeys(t *testing.T, rows []map[string]any) {
 	t.Helper()
 	for _, row := range rows {
 		for _, col := range trajectory.SpansPointerColumns {
 			if _, ok := row[col.Name]; ok {
 				t.Fatalf("row carries pointer column %s: %v", col.Name, row[col.Name])
 			}
-		}
-		if !convertedClosed {
-			continue
 		}
 		for k := range row["attributes_extra"].(map[string]any) {
 			if strings.HasPrefix(k, "__fi_promoted_") {
@@ -887,7 +896,7 @@ func TestServerDedupInactiveUntilSchemaReady(t *testing.T) {
 	if len(spans) != 1 {
 		t.Fatalf("spans inserts %d", len(spans))
 	}
-	requireNoPointerKeys(t, spans[0].Rows, true)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if strings.Contains(spans[0].RawQuery, "input_format_skip_unknown_fields") {
 		t.Fatal("an inline batch must use dev's insert URL")
 	}
@@ -935,7 +944,7 @@ func TestDrainRestoresInlineWhenGateFlipsMissing(t *testing.T) {
 		t.Fatal("closed gate at drain: no items insert")
 	}
 	spans := insertsInto(inserts, "spans")
-	requireNoPointerKeys(t, spans[0].Rows, false)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if !strings.Contains(spans[0].Rows[0]["input"].(string), "Question 1") {
 		t.Fatal("the full input must be restored")
 	}
@@ -980,7 +989,7 @@ func TestItemsV1BatchUnknownColumnClosesGate(t *testing.T) {
 	if len(resent) != 2 {
 		t.Fatalf("both projects' rows must be resent, got %d", len(resent))
 	}
-	requireNoPointerKeys(t, resent, false)
+	requireNoPointerKeys(t, resent)
 	var gotDedup, gotOther bool
 	for _, row := range resent {
 		in, _ := row["input"].(string)
@@ -1021,7 +1030,7 @@ func TestItemsV1BatchUnknownColumnClosesGate(t *testing.T) {
 	postTrajOTLP(t, f.srv, trajTestOID, trajTestPID, agentTurn(t, 2))
 	f.srv.drainNow(context.Background())
 	spans = insertsInto(ch.snapshot(), "spans")
-	requireNoPointerKeys(t, spans[0].Rows, true)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if strings.Contains(spans[0].RawQuery, "input_format_skip_unknown_fields") {
 		t.Fatal("inline batches must use dev's URL")
 	}
@@ -1054,7 +1063,7 @@ func TestItemsV1BatchRefusedResendFailureDeadLettersInline(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("dead-lettered rows %d, want the span once (not the refused pointer row too)", len(rows))
 	}
-	requireNoPointerKeys(t, rows, false)
+	requireNoPointerKeys(t, rows)
 	if in, _ := rows[0]["input"].(string); !strings.Contains(in, "Question 1 "+strings.Repeat("q", 300)) {
 		t.Fatal("the dead-lettered row must carry the full input")
 	}
@@ -1122,7 +1131,7 @@ func TestDrainItemsFailureUsesOneShortBudget(t *testing.T) {
 		t.Fatalf("trajectory_items attempts %d, want 2", attempts)
 	}
 	spans := insertsInto(ch.snapshot(), "spans")
-	requireNoPointerKeys(t, spans[0].Rows, false)
+	requireNoPointerKeys(t, spans[0].Rows)
 	if !strings.Contains(f.logs.String(), `"event":"trajectory_items_fallback_inline"`) {
 		t.Fatal("fallback not logged")
 	}
@@ -1165,7 +1174,7 @@ func TestTrajectoryBreakerSkipsExtractionAfterFailure(t *testing.T) {
 	if _, attempts := ch.counts(); attempts != 0 {
 		t.Fatal("no items POST while the breaker is open")
 	}
-	requireNoPointerKeys(t, insertsInto(inserts, "spans")[0].Rows, true)
+	requireNoPointerKeys(t, insertsInto(inserts, "spans")[0].Rows)
 
 	ch.reset()
 	f.clock.Advance(2 * time.Second)
@@ -1217,7 +1226,7 @@ func TestBillFlagAloneEmitsLegacyEvent(t *testing.T) {
 	for name, opts := range map[string][]Option{
 		"bill flag, dedup off": {WithTrajectory(trajectory.Config{BillDedupedBytes: boolPtr(true)}, nil)},
 		"bill flag, dedup on, gate closed": {
-			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, trajectory.NewSeenStore(rdb, 100, time.Hour, time.Hour)),
+			WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn, BillDedupedBytes: boolPtr(true)}, newMiniRedisSeenStore(rdb, 100)),
 			WithTrajectoryGate(closedGate),
 		},
 		"dedup on, no gate": {WithTrajectory(trajectory.Config{Mode: trajectory.ModeOn}, nil)},
