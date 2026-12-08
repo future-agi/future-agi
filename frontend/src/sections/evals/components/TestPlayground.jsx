@@ -738,8 +738,15 @@ const TestPlayground = React.forwardRef(
       setMenuVersion(null);
     }, []);
 
+    // On a composite, Set as Default loads the version's evaluators into
+    // the form, so it waits for unsaved changes to be saved or discarded.
+    const setDefaultBlocked = isComposite && unsavedChanges;
+    // Read again when the answer comes: an edit made meanwhile is kept.
+    const unsavedChangesRef = useRef(unsavedChanges);
+    unsavedChangesRef.current = unsavedChanges;
+
     const handleSetDefault = useCallback(async () => {
-      if (!menuVersion) return;
+      if (!menuVersion || setDefaultBlocked) return;
       try {
         await setDefaultVersion.mutateAsync(menuVersion.id);
         enqueueSnackbar(`V${menuVersion.version_number} set as default`, {
@@ -747,7 +754,7 @@ const TestPlayground = React.forwardRef(
         });
         // A composite's default version is what grades: its evaluators are
         // put back, so the page views that version, as Restore does.
-        if (isComposite) {
+        if (isComposite && !unsavedChangesRef.current) {
           setSelectedVersionId(menuVersion.id);
           onVersionSelect?.(menuVersion);
         }
@@ -764,6 +771,7 @@ const TestPlayground = React.forwardRef(
       enqueueSnackbar,
       handleVersionMenuClose,
       isComposite,
+      setDefaultBlocked,
       onVersionSelect,
     ]);
 
@@ -1826,13 +1834,10 @@ const TestPlayground = React.forwardRef(
                     },
                   }}
                 >
-                  {/* On a composite, Set as Default loads the version's
-                      evaluators into the form, so it waits for unsaved
-                      changes to be saved or discarded. */}
                   {!menuVersion?.is_default && (
                     <MenuItem
                       onClick={handleSetDefault}
-                      disabled={isComposite && unsavedChanges}
+                      disabled={setDefaultBlocked}
                       sx={{ gap: 1, py: 1 }}
                     >
                       <Iconify
@@ -1842,7 +1847,7 @@ const TestPlayground = React.forwardRef(
                       />
                       <Box>
                         Set as Default
-                        {isComposite && unsavedChanges && (
+                        {setDefaultBlocked && (
                           <Typography
                             component="span"
                             sx={{

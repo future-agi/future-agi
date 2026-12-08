@@ -266,6 +266,25 @@ const EvalDetailPage = () => {
   const [viewingVersion, setViewingVersion] = useState(null);
   const viewingVersionRef = useRef(null);
   viewingVersionRef.current = viewingVersion;
+  // The composite's live detail, for a version's children to be labelled
+  // from (the detail is read further down).
+  const compositeDetailRef = useRef(null);
+  // After a save the saved form is the default version: stop viewing the
+  // one it was loaded from.
+  const stopViewingVersion = useCallback(() => {
+    if (!viewingVersionRef.current) return;
+    viewingVersionRef.current = null;
+    setViewingVersion(null);
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("v")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("v");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
   const isViewingNonDefaultVersion = Boolean(
     viewingVersion && !(viewingVersion.is_default ?? viewingVersion.isDefault),
   );
@@ -416,7 +435,12 @@ const EvalDetailPage = () => {
           setCompositeChildAxis(config.composite_child_axis);
         }
         if (config.children) {
-          setCompositeChildren(compositeChildrenOfSnapshot(config.children));
+          setCompositeChildren(
+            compositeChildrenOfSnapshot(
+              config.children,
+              compositeDetailRef.current?.children,
+            ),
+          );
           const weights = {};
           config.children.forEach((c) => {
             weights[c.child_id] = c.weight ?? 1.0;
@@ -545,6 +569,7 @@ const EvalDetailPage = () => {
 
   // Fetch composite detail (children, weights) when viewing a composite
   const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
+  compositeDetailRef.current = compositeDetail;
   const updateComposite = useUpdateCompositeEval(evalId);
 
   // Composite edit state — populated from compositeDetail / evalData
@@ -869,6 +894,7 @@ const EvalDetailPage = () => {
         { variant: "success" },
       );
       setIsDirty(false);
+      stopViewingVersion();
     } catch (err) {
       enqueueSnackbar(
         getSafeActionErrorMessage(err, "Failed to save composite"),
@@ -885,6 +911,7 @@ const EvalDetailPage = () => {
     compositeChildWeights,
     updateComposite,
     enqueueSnackbar,
+    stopViewingVersion,
   ]);
 
   // Test evaluation — auto-saves current config before running
@@ -943,27 +970,9 @@ const EvalDetailPage = () => {
         );
         await updateEval.mutateAsync(diffPayload);
         baselineFormStateRef.current = currentFormState;
-        if (viewingVersion) {
-          viewingVersionRef.current = null;
-          setViewingVersion(null);
-          setSearchParams(
-            (prev) => {
-              if (!prev.has("v")) return prev;
-              const next = new URLSearchParams(prev);
-              next.delete("v");
-              return next;
-            },
-            { replace: true },
-          );
-        }
+        stopViewingVersion();
       }
-      // Composite evals: save an edited form before testing, so the execute
-      // endpoint runs what the person sees. An unedited Test saves nothing:
-      // each save rewrites the links and makes a new default version.
-      // Known case: a composite whose default mark was set before its
-      // versions put evaluators back can show that version's evaluators
-      // while an unedited Test runs the live ones. Nothing is written; the
-      // data migration after this change removes the case.
+      // Save only an edited composite: each save makes a new default version.
       if (isComposite && !isSystemEval && isDirty) {
         await updateComposite.mutateAsync(
           buildCompositeUpdatePayload({
@@ -977,6 +986,7 @@ const EvalDetailPage = () => {
           }),
         );
         setIsDirty(false);
+        stopViewingVersion();
       }
       testPlaygroundRef.current?.runTest?.(evalId);
     } catch (error) {
@@ -1028,9 +1038,8 @@ const EvalDetailPage = () => {
     compositeChildren,
     compositeChildWeights,
     isDirty,
-    viewingVersion,
     isViewingNonDefaultVersion,
-    setSearchParams,
+    stopViewingVersion,
   ]);
 
   // Delete
