@@ -43,6 +43,7 @@ import { useErrorFeedStore } from "./store";
 import { useAnalyzeRunner } from "./useAnalyzeRunner";
 import { downloadFile, tracesToCsv } from "./exportTracesCsv";
 import { analysisToMarkdown, SAMPLE_TRACE_LIMIT } from "./issueAnalysis";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 
 // ── Detail page skeleton ─────────────────────────────────────────────────────
 function DetailSkeleton() {
@@ -160,6 +161,7 @@ export default function ErrorFeedDetailView() {
   // On the public /shared/<token> page the issue arrives with the share and
   // the page is read-only: no fetches, no triage, no analysis runs.
   const shared = useSharedIssue();
+  const canTriage = useCanTriageErrorFeed();
   const { id: routeId } = useParams();
   const id = shared ? shared.issue?.row?.cluster_id : routeId;
   const navigate = useNavigate();
@@ -514,54 +516,66 @@ export default function ErrorFeedDetailView() {
                       }}
                     />
                   </Menu>
-                  <Tooltip title="More actions" arrow>
-                    <IconButton
-                      size="small"
-                      aria-label="More actions"
-                      aria-haspopup="menu"
-                      onClick={(e) => setMoreAnchor(e.currentTarget)}
-                      sx={{ color: "text.secondary" }}
-                    >
-                      <Iconify icon="solar:menu-dots-bold" width={18} />
-                    </IconButton>
-                  </Tooltip>
-                  <Menu
-                    anchorEl={moreAnchor}
-                    open={Boolean(moreAnchor)}
-                    onClose={() => setMoreAnchor(null)}
-                    anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-                    transformOrigin={{ vertical: "top", horizontal: "right" }}
-                    slotProps={{ paper: { sx: { minWidth: 220, mt: 0.5 } } }}
-                  >
-                    <MenuSectionLabel disabled>Status</MenuSectionLabel>
-                    {[
-                      ["resolved", "Resolve", "solar:check-linear"],
-                      [
-                        "acknowledged",
-                        "Acknowledge",
-                        "solar:check-circle-linear",
-                      ],
-                      [
-                        "for_review",
-                        "Move to review",
-                        "solar:eye-closed-linear",
-                      ],
-                    ].map(([status, label, icon]) => (
-                      <ActionItem
-                        key={status}
-                        icon={icon}
-                        label={label}
-                        disabled={updateIssue.isPending}
-                        onClick={() => {
-                          setMoreAnchor(null);
-                          updateIssue.mutate({
-                            clusterId: currentError.cluster_id,
-                            status,
-                          });
+                  {canTriage && (
+                    <>
+                      <Tooltip title="More actions" arrow>
+                        <IconButton
+                          size="small"
+                          aria-label="More actions"
+                          aria-haspopup="menu"
+                          onClick={(e) => setMoreAnchor(e.currentTarget)}
+                          sx={{ color: "text.secondary" }}
+                        >
+                          <Iconify icon="solar:menu-dots-bold" width={18} />
+                        </IconButton>
+                      </Tooltip>
+                      <Menu
+                        anchorEl={moreAnchor}
+                        open={Boolean(moreAnchor)}
+                        onClose={() => setMoreAnchor(null)}
+                        anchorOrigin={{
+                          vertical: "bottom",
+                          horizontal: "right",
                         }}
-                      />
-                    ))}
-                  </Menu>
+                        transformOrigin={{
+                          vertical: "top",
+                          horizontal: "right",
+                        }}
+                        slotProps={{
+                          paper: { sx: { minWidth: 220, mt: 0.5 } },
+                        }}
+                      >
+                        <MenuSectionLabel disabled>Status</MenuSectionLabel>
+                        {[
+                          ["resolved", "Resolve", "solar:check-linear"],
+                          [
+                            "acknowledged",
+                            "Acknowledge",
+                            "solar:check-circle-linear",
+                          ],
+                          [
+                            "for_review",
+                            "Move to review",
+                            "solar:eye-closed-linear",
+                          ],
+                        ].map(([status, label, icon]) => (
+                          <ActionItem
+                            key={status}
+                            icon={icon}
+                            label={label}
+                            disabled={updateIssue.isPending}
+                            onClick={() => {
+                              setMoreAnchor(null);
+                              updateIssue.mutate({
+                                clusterId: currentError.cluster_id,
+                                status,
+                              });
+                            }}
+                          />
+                        ))}
+                      </Menu>
+                    </>
+                  )}
                 </>
               )}
               {!shared && currentError.status !== "reopened" && (

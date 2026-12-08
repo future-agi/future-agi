@@ -35,6 +35,7 @@ import { useSharedIssueSidebar } from "src/api/shared-links";
 import openExternal, { safeExternalUrl } from "../openExternal";
 import { useErrorFeedStore } from "../store";
 import { useSharedIssue } from "../sharedIssueContext";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import ErrorStatusChip from "./ErrorStatusChip";
 import ErrorSeverityBadge from "./ErrorSeverityBadge";
 import { severityExplanation } from "./ErrorSeverityBadge";
@@ -1236,9 +1237,11 @@ export default function ErrorMetadataPanel({ error }) {
   // A shared issue is read-only and its viewer may be signed out: nothing
   // here fetches, and triage shows as text.
   const shared = useSharedIssue();
+  const canTriage = useCanTriageErrorFeed();
+  const readOnlyTriage = Boolean(shared) || !canTriage;
   const { currentOrganizationId } = useOrganization();
   const { data: orgMembers = [] } = useOrgMembers(
-    shared ? null : currentOrganizationId,
+    readOnlyTriage ? null : currentOrganizationId,
   );
   const updateIssue = useUpdateErrorFeedIssue();
 
@@ -1344,7 +1347,7 @@ export default function ErrorMetadataPanel({ error }) {
         <Section title="Triage">
           <Stack gap={0.9}>
             <FieldRow label="Status">
-              {shared ? (
+              {readOnlyTriage ? (
                 <ErrorStatusChip status={error.status} />
               ) : (
                 <StatusDropdown
@@ -1354,7 +1357,7 @@ export default function ErrorMetadataPanel({ error }) {
               )}
             </FieldRow>
             <FieldRow label="Severity">
-              {shared ? (
+              {readOnlyTriage ? (
                 <ErrorSeverityBadge
                   severity={error.severity}
                   assessmentStatus={error.severity_assessment_status}
@@ -1403,7 +1406,7 @@ export default function ErrorMetadataPanel({ error }) {
               )}
             </FieldRow>
             <FieldRow label="Assignee">
-              {shared ? (
+              {readOnlyTriage ? (
                 <Typography fontSize="12px" color="text.primary" noWrap>
                   {assignee || "Unassigned"}
                 </Typography>
