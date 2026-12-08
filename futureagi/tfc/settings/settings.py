@@ -1946,6 +1946,42 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
+# Users-view parity for collector spans: the resolver that gives collector
+# spans the end user ingestion would have given them (the paused
+# resolve-collector-end-users schedule on tasks_l, and the
+# resolve_collector_end_users command). Default off: the activity then returns
+# before touching any database, cache or PII engine, and the command refuses
+# --apply. Turning it on in a region has preconditions, listed in
+# tracer.tasks.collector_end_users; among them, alert rules for the resolver's
+# alarm counters must exist and have fired once from staging.
+
+
+def _collector_end_user_resolve_enabled(raw: str | None) -> bool:
+    """The resolver flag: on for "true", "1" or "yes" in any case, else off."""
+    return (raw or "").strip().lower() in ("true", "1", "yes")
+
+
+def _collector_end_user_replicated_write(raw: str | None) -> str:
+    """Quorum inserts, and a replica sync before each run reads, for the
+    resolver: "auto" (the default) uses them when the spans table is
+    replicated, "on"
+    always, "off" never. Any other value raises ValueError, which stops
+    settings import."""
+    mode = ("auto" if raw is None else raw).strip().lower()
+    if mode not in ("auto", "on", "off"):
+        raise ValueError(
+            "TRACER_COLLECTOR_END_USER_REPLICATED_WRITE must be auto, on or off"
+        )
+    return mode
+
+
+TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED = _collector_end_user_resolve_enabled(
+    os.getenv("TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED")
+)
+TRACER_COLLECTOR_END_USER_REPLICATED_WRITE = _collector_end_user_replicated_write(
+    os.getenv("TRACER_COLLECTOR_END_USER_REPLICATED_WRITE")
+)
+
 # Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
 # Default False so deploying application code BEFORE an operator applies 040
 # emits zero references to the 6 additive `spans` pointer columns or the

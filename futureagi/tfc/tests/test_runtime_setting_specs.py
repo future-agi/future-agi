@@ -5,7 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from tfc.settings import runtime_setting_specs
+from tfc.settings import settings as settings_module
 from tfc.settings.runtime_setting_specs import (
+    COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS,
+    COLLECTOR_END_USER_RESTAMP_CLIENT_TIMEOUT_SECONDS,
+    COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS,
+    COLLECTOR_END_USER_SETTING_SPECS,
     DATASET_READ_SETTING_SPECS,
     INTERACTIVE_READ_SETTING_SPECS,
     LONGEST_RUNNING_ENTRY_SECONDS,
@@ -13,6 +18,7 @@ from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS,
     bounded_bulk_worst_case_query_count,
     load_numeric_settings,
+    validate_collector_end_user_settings,
     validate_dataset_read_settings,
     validate_eval_execution_settings,
     validate_interactive_read_settings,
@@ -910,3 +916,148 @@ def test_the_declared_stale_threshold_range_cannot_race_a_live_worker():
         spec.parse(
             "EVAL_TASK_SWEEP_STALE_RUNNING_SECONDS", LONGEST_RUNNING_ENTRY_SECONDS
         )
+
+
+# --- Users-view parity for collector spans: the resolver's knobs -------------
+
+_COLLECTOR_PREFIX = "TRACER_COLLECTOR_END_USER_"
+
+
+def test_the_collector_end_user_defaults_validate_and_are_registered_once():
+    values = load_numeric_settings(RUNTIME_NUMERIC_SETTING_SPECS, source={})
+
+    validate_collector_end_user_settings(values)
+    assert len(COLLECTOR_END_USER_SETTING_SPECS) == 23
+    for name in COLLECTOR_END_USER_SETTING_SPECS:
+        assert name.startswith(_COLLECTOR_PREFIX)
+        assert RUNTIME_NUMERIC_SETTING_SPECS[name] is (
+            COLLECTOR_END_USER_SETTING_SPECS[name]
+        )
+    assert values[f"{_COLLECTOR_PREFIX}PASS_DEADLINE_S"] == 200
+    assert values[f"{_COLLECTOR_PREFIX}LOCK_LEASE_S"] == 300
+    assert values[f"{_COLLECTOR_PREFIX}CHUNK_ROWS"] == 2_000
+
+
+def test_the_collector_end_user_constants_keep_deadline_limit_and_lease_ordered():
+    """The activity's time limit sits between the pass deadline and both the
+    lease and the schedule interval, and the client outlasts every statement,
+    for every value the spec bounds let an operator set."""
+
+    def spec(name):
+        return COLLECTOR_END_USER_SETTING_SPECS[f"{_COLLECTOR_PREFIX}{name}"]
+
+    time_limit = COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS
+    assert time_limit == 240
+    assert spec("PASS_DEADLINE_S").maximum + 20 <= time_limit
+    assert time_limit < spec("LOCK_LEASE_S").minimum
+    assert time_limit < COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS
+    assert (
+        spec("STATEMENT_MAX_S").maximum + 10
+        <= COLLECTOR_END_USER_RESTAMP_CLIENT_TIMEOUT_SECONDS
+    )
+    assert spec("STATEMENT_MAX_S").maximum + 15 <= spec("LOCK_LEASE_S").minimum
+    assert spec("CHUNK_ROWS").maximum == 2_000
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"PASS_DEADLINE_S": 221}, "pass deadline must end at least 20 s"),
+        ({"LOCK_LEASE_S": 240}, "lease must outlast the activity time limit"),
+        (
+            {"STATEMENT_MAX_S": 230, "LOCK_LEASE_S": 241},
+            "15 s inside the lease",
+        ),
+        ({"STATEMENT_MAX_S": 81}, "10 s inside the client timeout"),
+        (
+            {"GAUGE_STATEMENT_MAX_S": 61, "STATEMENT_MAX_S": 60},
+            "gauge statement limit cannot exceed",
+        ),
+        ({"GAUGE_BUDGET_S": 200}, "gauge budget must be below the pass deadline"),
+        ({"LOOKBACK_S": 86_401}, "lookback cannot exceed the backfill reach"),
+        (
+            {"MAX_BACKFILL_S": 604_801},
+            "backfill reach cannot exceed the pending reach",
+        ),
+        ({"GAUGE_DAYS": 6}, "pending reach cannot exceed the gauge range"),
+        ({"PASS_ROWS": 1_999}, "chunk rows cannot exceed pass rows"),
+        ({"PASS_BYTES": 64 * 1024**2 - 1}, "chunk bytes cannot exceed pass bytes"),
+    ],
+)
+def test_each_collector_end_user_invariant_is_checked_on_resolved_values(
+    overrides, message
+):
+    """Patched into the resolved mapping, as the stale-threshold test does: a
+    deadline of 221 s or a lease of 240 s is already refused by the spec
+    bounds, so only the resolved values can show that the validator holds
+    each relation on its own, through the whole runtime validator."""
+    values = load_numeric_settings(RUNTIME_NUMERIC_SETTING_SPECS, source={})
+    for name, value in overrides.items():
+        values[f"{_COLLECTOR_PREFIX}{name}"] = value
+
+    with pytest.raises(ValueError, match=message):
+        validate_runtime_numeric_settings(values)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("PASS_DEADLINE_S", 221),
+        ("LOCK_LEASE_S", 240),
+        ("STATEMENT_MAX_S", 81),
+        ("CHUNK_ROWS", 2_001),
+    ],
+)
+def test_collector_end_user_env_overrides_past_their_bounds_are_refused(name, value):
+    """The env override path: a value the spec bounds refuse stops settings
+    import before any relation is checked."""
+    with pytest.raises(ValueError, match="must be between"):
+        load_numeric_settings(
+            COLLECTOR_END_USER_SETTING_SPECS,
+            source={f"{_COLLECTOR_PREFIX}{name}": str(value)},
+        )
+
+
+def test_collector_end_user_env_overrides_that_break_a_relation_are_refused():
+    """Within their bounds, a pending reach of 7 days with a gauge range of 6
+    days would let rows leave both the pass and the gauge silently."""
+    values = load_numeric_settings(
+        RUNTIME_NUMERIC_SETTING_SPECS,
+        source={f"{_COLLECTOR_PREFIX}GAUGE_DAYS": "6"},
+    )
+
+    with pytest.raises(ValueError, match="pending reach cannot exceed"):
+        validate_runtime_numeric_settings(values)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("true", True),
+        ("1", True),
+        ("yes", True),
+        (" TRUE ", True),
+        ("Yes", True),
+        ("false", False),
+        ("0", False),
+        ("on", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_the_collector_end_user_flag_is_on_only_for_true_1_or_yes(raw, expected):
+    assert settings_module._collector_end_user_resolve_enabled(raw) is expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, "auto"), ("auto", "auto"), (" ON ", "on"), ("off", "off")],
+)
+def test_the_collector_end_user_replicated_write_mode_parses(raw, expected):
+    assert settings_module._collector_end_user_replicated_write(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["", "yes", "replicated", "true"])
+def test_an_invalid_collector_end_user_replicated_write_mode_raises(raw):
+    with pytest.raises(ValueError, match="must be auto, on or off"):
+        settings_module._collector_end_user_replicated_write(raw)

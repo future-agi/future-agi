@@ -52,7 +52,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -333,3 +333,149 @@ def mirror_curated_dimensions_to_clickhouse(
             n_sessions=len(s_list),
         )
         _reset_client()
+
+
+class CuratedWriteError(Exception):
+    """A raising curated write failed. Carries the failing exception's class name
+    only, never a value, and is raised with no cause or context attached."""
+
+
+def external_tables(tables: Sequence[tuple[str, str, Sequence[Mapping]]]):
+    """clickhouse-connect external data holding each ``(name, structure, rows)``
+    of *tables* as a JSONEachRow table, or None when every table is empty.
+
+    Value-bearing sets travel only this way, in the request body, never in the
+    query text (which ``system.query_log`` keeps). A table with no rows is left
+    out, so the caller's SQL must not name it.
+    """
+    from clickhouse_connect.driver.external import ExternalData
+
+    data = None
+    for name, structure, rows in tables:
+        if not rows:
+            continue
+        body = b"\n".join(
+            json.dumps(row, ensure_ascii=False, default=str).encode("utf-8")
+            for row in rows
+        )
+        if data is None:
+            data = ExternalData(
+                file_name=name, data=body, fmt="JSONEachRow", structure=structure
+            )
+        else:
+            data.add_file(
+                file_name=name, data=body, fmt="JSONEachRow", structure=structure
+            )
+    return data
+
+
+def written_rows(summary: Any) -> int | None:
+    """``written_rows`` of a clickhouse-connect command summary, or None when it
+    reports none. For a table with materialized views, the figure includes the
+    rows the views wrote too."""
+    value = getattr(summary, "written_rows", None)
+    if value is None:
+        detail = getattr(summary, "summary", None)
+        if isinstance(detail, Mapping):
+            value = detail.get("written_rows")
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+_EU_ROWS_STRUCTURE = (
+    "project_id UUID, end_user_id UUID, organization_id UUID, user_id String, "
+    "user_id_type Nullable(String), user_id_hash String, metadata String, "
+    "first_seen_us Int64, version_us Int64"
+)
+
+# Inserts the resolved end users that ``end_users`` does not hold yet. The
+# anti-join runs in the same statement, against FINAL, so a row written by any
+# other path (live, or a tombstone) between a caller's read and this insert is
+# never replaced. ``first_seen`` and ``version`` travel as integer microseconds
+# and are converted on the server, so ``version`` is exactly 1 µs below
+# ``first_seen``.
+_INSERT_RESOLVED_END_USERS_SQL = (
+    "INSERT INTO end_users ("
+    + ", ".join(_END_USER_COLUMNS)
+    + ")\n"
+    "SELECT r.project_id, r.end_user_id, r.organization_id, r.user_id,\n"
+    "       r.user_id_type, r.user_id_hash, r.metadata,\n"
+    "       fromUnixTimestamp64Micro(r.first_seen_us, 'UTC'),\n"
+    "       fromUnixTimestamp64Micro(r.version_us, 'UTC'),\n"
+    "       0\n"
+    "FROM _eu_rows AS r\n"
+    "WHERE (r.project_id, r.end_user_id) NOT IN (\n"
+    "    SELECT project_id, end_user_id FROM end_users FINAL\n"
+    "    PREWHERE project_id = {p:UUID}\n"
+    "    WHERE end_user_id IN (SELECT end_user_id FROM _eu_rows))"
+)
+
+
+def insert_curated_end_users(
+    rows: Sequence[tuple[CuratedEndUser, int]],
+    *,
+    client: Any,
+    project_id: uuid.UUID | str,
+    settings: Mapping[str, Any] | None = None,
+) -> int | None:
+    """Insert end users that a resolver derived from stored spans of
+    *project_id* (Users-view parity for collector spans), unless ``end_users``
+    already holds a row for the id, live or deleted.
+
+    Each of *rows* is ``(end_user, first_seen_us)``: the end user of
+    *project_id* and its first-seen time in microseconds, already clamped by the
+    caller to no later than the server's clock. The row's ``version`` is
+    ``first_seen_us - 1``. So any later tombstone or live write, which versions
+    by the server's or the writer's current time, wins the merge, and the 1 µs
+    difference between ``first_seen`` and ``version`` marks the rows this path
+    created: the live mirrors write ``first_seen = version``.
+
+    *client* is the caller's client and *settings* its per-statement settings;
+    the caller resets the client after a failure. Returns the summary's written
+    row count, or None when it reports none.
+
+    Raising, unlike the best-effort live mirror: any failure raises
+    ``CuratedWriteError`` naming the exception class only, with no cause or
+    context, because a driver message can quote a row.
+    """
+    if not rows:
+        return 0
+    failed: str | None = None
+    summary = None
+    try:
+        payload = []
+        for eu, first_seen_us in rows:
+            if str(eu.project_id) != str(project_id):
+                raise ValueError("end user of another project")
+            first_seen_us = int(first_seen_us)
+            payload.append(
+                {
+                    "project_id": str(eu.project_id),
+                    "end_user_id": str(eu.end_user_id),
+                    "organization_id": str(eu.organization_id),
+                    "user_id": eu.user_id or "",
+                    "user_id_type": eu.user_id_type,
+                    "user_id_hash": (
+                        "" if eu.user_id_hash is None else str(eu.user_id_hash)
+                    ),
+                    "metadata": _metadata_to_text(eu.metadata),
+                    "first_seen_us": first_seen_us,
+                    "version_us": first_seen_us - 1,
+                }
+            )
+        external = external_tables([("_eu_rows", _EU_ROWS_STRUCTURE, payload)])
+        summary = client.command(
+            _INSERT_RESOLVED_END_USERS_SQL,
+            parameters={"p": str(project_id)},
+            settings=dict(settings or {}),
+            external_data=external,
+        )
+    except Exception as exc:  # noqa: BLE001 - re-raised below, value-free
+        failed = type(exc).__name__
+    if failed is not None:
+        # Raised outside the handler so neither a cause nor a context, either of
+        # which can quote a row, is attached.
+        raise CuratedWriteError(f"end_users write failed ({failed})")
+    return written_rows(summary)

@@ -856,12 +856,71 @@ METRICS_FEATURE_SETTING_SPECS = _specs(
     )
 )
 
+# Users-view parity for collector spans: the resolver that gives collector
+# spans the end user ingestion would have given them
+# (``tracer.tasks.collector_end_users`` and the ``resolve_collector_end_users``
+# command).
+#
+# The activity's time limit, the schedule's interval and the resolver client's
+# timeout are constants, not settings: the activity decorator, the
+# ScheduleConfig and the client import them, so
+# ``validate_collector_end_user_settings`` checks the resolved knobs against
+# the values those really use. A pass stops at PASS_DEADLINE_S, inside the
+# activity's time limit, which is inside both the schedule interval and the
+# lease (LOCK_LEASE_S), so a pass never outlives its lease.
+COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS = 240
+COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS = 300
+COLLECTOR_END_USER_RESTAMP_CLIENT_TIMEOUT_SECONDS = 90
+
+# LAG_S, LOOKBACK_S, OVERLAP_S and MAX_BACKFILL_S shape a pass's created_at
+# window; a project held back keeps its own floor in the pending map for up to
+# PENDING_MAX_BACKFILL_S (at most PENDING_MAX_PROJECTS projects), scanned in
+# SLICE_S slices. STATEMENT_MAX_S bounds each statement, the *_ROWS and *_BYTES
+# caps bound each chunk and pass, and a project's share of a pass is
+# max(CHUNK_ROWS, PASS_ROWS // PROJECT_SHARE_DIVISOR) rows. The GAUGE_* knobs
+# bound the count-only gap gauge over the last GAUGE_DAYS days.
+COLLECTOR_END_USER_SETTING_SPECS = _specs(
+    (
+        ("LAG_S", 60, 0, 600),
+        ("LOOKBACK_S", 1_800, 300, 86_400),
+        ("OVERLAP_S", 600, 0, 3_600),
+        ("MAX_BACKFILL_S", 86_400, 3_600, 604_800),
+        ("PENDING_MAX_BACKFILL_S", 604_800, 86_400, 2_592_000),
+        ("PENDING_MAX_PROJECTS", 5_000, 100, 50_000),
+        ("SLICE_S", 3_600, 300, 86_400),
+        ("PASS_DEADLINE_S", 200, 30, 220),
+        ("LOCK_LEASE_S", 300, 241, 900),
+        ("STATEMENT_MAX_S", 60, 5, 80),
+        # The versions a chunk writes are 1 us apart; at most 2,000 of them
+        # keeps one chunk's spread far below a candidate window's cap.
+        ("CHUNK_ROWS", 2_000, 1, 2_000),
+        ("CHUNK_BYTES", 64 * 1024**2, 1024**2, 256 * 1024**2),
+        ("PASS_ROWS", 20_000, 1, 200_000),
+        ("PASS_BYTES", 512 * 1024**2, 1024**2, 4 * 1024**3),
+        ("PROJECT_SHARE_DIVISOR", 4, 1, 64),
+        # The read limit of each write statement (the end_users insert and a
+        # restamp chunk), sized apart from the gauge's.
+        ("WRITE_MAX_BYTES_TO_READ", 10 * 1024**3, 1024**3, 1024**4),
+        ("GAUGE_DAYS", 7, 1, 30),
+        ("GAUGE_INTERVAL_S", 3_600, 600, 86_400),
+        ("GAUGE_BUDGET_S", 60, 5, 150),
+        ("GAUGE_STATEMENT_MAX_S", 30, 5, 60),
+        # Set per region from the gauge sizing read before the resolver is
+        # turned on; the default is a placeholder.
+        ("GAUGE_MAX_BYTES_TO_READ", 10 * 1024**3, 1024**3, 1024**4),
+        ("GAUGE_CLASSIFY_KEYS_PER_PROJECT", 2_000, 0, 20_000),
+        ("GAUGE_CLASSIFY_KEYS_PER_SWEEP", 10_000, 0, 200_000),
+    ),
+    prefix="TRACER_COLLECTOR_END_USER_",
+)
+
 RUNTIME_NUMERIC_SETTING_SPECS = {
     **METRICS_FEATURE_SETTING_SPECS,
     **PROPERTY_CATALOG_RUNTIME_SETTING_SPECS,
     **DATASET_READ_SETTING_SPECS,
     **INTERACTIVE_READ_SETTING_SPECS,
     **EVAL_EXECUTION_SETTING_SPECS,
+    **COLLECTOR_END_USER_SETTING_SPECS,
 }
 
 if len(RUNTIME_NUMERIC_SETTING_SPECS) != sum(
@@ -873,6 +932,7 @@ if len(RUNTIME_NUMERIC_SETTING_SPECS) != sum(
             DATASET_READ_SETTING_SPECS,
             INTERACTIVE_READ_SETTING_SPECS,
             EVAL_EXECUTION_SETTING_SPECS,
+            COLLECTOR_END_USER_SETTING_SPECS,
         ),
     )
 ):
@@ -1252,11 +1312,92 @@ def validate_eval_execution_settings(values: Mapping[str, Numeric]) -> None:
     )
 
 
+def validate_collector_end_user_settings(values: Mapping[str, Numeric]) -> None:
+    """Validate the collector end-user resolver's knobs as a group.
+
+    Checks the *resolved* values against each other and against the mirrored
+    activity, schedule and client constants: the pass deadline ends inside the
+    activity's time limit, which ends inside the lease and the schedule
+    interval; a statement sent on a freshly renewed lease ends before the lease
+    expires and before the client gives up; and no row can leave both the
+    pass's reach and the gap gauge's range without the pending-expired alarm.
+    """
+
+    def value(name: str) -> Numeric:
+        return values[f"TRACER_COLLECTOR_END_USER_{name}"]
+
+    time_limit = COLLECTOR_END_USER_ACTIVITY_TIME_LIMIT_SECONDS
+    _require_at_most(
+        value("PASS_DEADLINE_S") + 20,
+        time_limit,
+        "the collector end-user pass deadline must end at least 20 s inside "
+        "the activity time limit",
+    )
+    _require_at_least(
+        value("LOCK_LEASE_S"),
+        time_limit + 1,
+        "the collector end-user lease must outlast the activity time limit",
+    )
+    _require_at_least(
+        COLLECTOR_END_USER_SCHEDULE_INTERVAL_SECONDS,
+        time_limit + 1,
+        "the collector end-user schedule interval must exceed the activity time limit",
+    )
+    _require_at_most(
+        value("STATEMENT_MAX_S") + 15,
+        value("LOCK_LEASE_S"),
+        "a collector end-user statement must end at least 15 s inside the lease",
+    )
+    _require_at_most(
+        value("STATEMENT_MAX_S") + 10,
+        COLLECTOR_END_USER_RESTAMP_CLIENT_TIMEOUT_SECONDS,
+        "a collector end-user statement must end at least 10 s inside the "
+        "client timeout",
+    )
+    _require_at_most(
+        value("GAUGE_STATEMENT_MAX_S"),
+        value("STATEMENT_MAX_S"),
+        "the collector end-user gauge statement limit cannot exceed the "
+        "statement limit",
+    )
+    _require_at_least(
+        value("PASS_DEADLINE_S"),
+        value("GAUGE_BUDGET_S") + 1,
+        "the collector end-user gauge budget must be below the pass deadline",
+    )
+    _require_at_most(
+        value("LOOKBACK_S"),
+        value("MAX_BACKFILL_S"),
+        "the collector end-user lookback cannot exceed the backfill reach",
+    )
+    _require_at_most(
+        value("MAX_BACKFILL_S"),
+        value("PENDING_MAX_BACKFILL_S"),
+        "the collector end-user backfill reach cannot exceed the pending reach",
+    )
+    _require_at_most(
+        value("PENDING_MAX_BACKFILL_S"),
+        value("GAUGE_DAYS") * 86_400,
+        "the collector end-user pending reach cannot exceed the gauge range",
+    )
+    _require_at_most(
+        value("CHUNK_ROWS"),
+        value("PASS_ROWS"),
+        "collector end-user chunk rows cannot exceed pass rows",
+    )
+    _require_at_most(
+        value("CHUNK_BYTES"),
+        value("PASS_BYTES"),
+        "collector end-user chunk bytes cannot exceed pass bytes",
+    )
+
+
 def validate_runtime_numeric_settings(values: Mapping[str, Numeric]) -> None:
     validate_property_catalog_settings(values)
     validate_dataset_read_settings(values)
     validate_interactive_read_settings(values)
     validate_eval_execution_settings(values)
+    validate_collector_end_user_settings(values)
     _require_at_most(
         values["PROPERTY_CATALOG_MAX_PAGE_SIZE"],
         values["DASHBOARD_METRICS_CATALOG_MAX_PAGE_SIZE"],
