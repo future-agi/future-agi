@@ -9,7 +9,7 @@ from django.db.models.query import QuerySet
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
-from accounts.models import Organization
+from accounts.models import Organization, Workspace
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -46,7 +46,8 @@ State = HostedHarnessJob.State
         (State.PROVISIONING, "generating_scenarios", 30, 12, 30),
         (State.PROVISIONING, "validating_environment", 30, 12, 30),
         (State.PROVISIONING, "validating_scenarios", 30, 29, 30),
-        (State.RETRY_WAIT, "retry_wait", 30, 12, 30),
+        (State.RETRY_WAIT, "generating_scenarios", 30, 12, 30),
+        (State.RETRY_WAIT, "running", 30, 12, 12),
         (State.QUEUED, "queued", 30, 0, 30),
         (State.COMPLETED, "completed", 30, 12, 12),
         (State.COMPLETED, "completed", 30, 35, 35),
@@ -97,41 +98,78 @@ def test_metadata_agent_id_extractors_handle_all_supported_keys_and_bad_values()
     )
 
 
-def test_row_agent_resolves_metadata_version_and_definition_with_org_isolation():
+def test_row_agent_resolves_metadata_version_and_definition_with_tenant_isolation():
     org_id = uuid4()
     other_org_id = uuid4()
+    ws_id = uuid4()
+    other_ws_id = uuid4()
     version_id = uuid4()
     foreign_version_id = uuid4()
+    other_ws_version_id = uuid4()
     def_id = uuid4()
     other_def_id = uuid4()
+    other_ws_def_id = uuid4()
 
     job_by_version = HostedHarnessJob(
         id=uuid4(),
         organization_id=org_id,
+        workspace_id=ws_id,
         payload={"metadata": {"admitted_agent_version_id": str(version_id)}},
     )
     job_cross_org_version = HostedHarnessJob(
         id=uuid4(),
         organization_id=org_id,
+        workspace_id=ws_id,
         payload={"metadata": {"agent_version_id": str(foreign_version_id)}},
+    )
+    job_cross_ws_version = HostedHarnessJob(
+        id=uuid4(),
+        organization_id=org_id,
+        workspace_id=ws_id,
+        payload={"metadata": {"agent_version_id": str(other_ws_version_id)}},
     )
     job_by_def = HostedHarnessJob(
         id=uuid4(),
         organization_id=org_id,
+        workspace_id=ws_id,
         payload={"metadata": {"agent_definition_id": str(other_def_id)}},
     )
-    jobs = [job_by_version, job_cross_org_version, job_by_def]
+    job_cross_ws_def = HostedHarnessJob(
+        id=uuid4(),
+        organization_id=org_id,
+        workspace_id=ws_id,
+        payload={"metadata": {"agent_definition_id": str(other_ws_def_id)}},
+    )
+    jobs = [
+        job_by_version,
+        job_cross_org_version,
+        job_cross_ws_version,
+        job_by_def,
+        job_cross_ws_def,
+    ]
 
     def fake_iter(queryset):
         if queryset.model is AgentVersion:
             return iter(
                 [
-                    (version_id, def_id, "oss-e2e-react-agent", org_id),
-                    (foreign_version_id, uuid4(), "Foreign Agent", other_org_id),
+                    (version_id, def_id, "oss-e2e-react-agent", org_id, ws_id),
+                    (foreign_version_id, uuid4(), "Foreign Agent", other_org_id, ws_id),
+                    (
+                        other_ws_version_id,
+                        uuid4(),
+                        "Other Workspace Agent",
+                        org_id,
+                        other_ws_id,
+                    ),
                 ]
             )
         if queryset.model is AgentDefinition:
-            return iter([(org_id, other_def_id, "oss-e2e-crewai-game-builder")])
+            return iter(
+                [
+                    (org_id, ws_id, other_def_id, "oss-e2e-crewai-game-builder"),
+                    (org_id, other_ws_id, other_ws_def_id, "Other Workspace Def"),
+                ]
+            )
         return iter(())
 
     with patch.object(QuerySet, "__iter__", fake_iter):
@@ -143,10 +181,12 @@ def test_row_agent_resolves_metadata_version_and_definition_with_org_isolation()
         "name": "oss-e2e-react-agent",
     }
     assert _row_agent(job_cross_org_version, {}, build_agents, metadata_agents) is None
+    assert _row_agent(job_cross_ws_version, {}, build_agents, metadata_agents) is None
     assert _row_agent(job_by_def, {}, build_agents, metadata_agents) == {
         "id": str(other_def_id),
         "name": "oss-e2e-crewai-game-builder",
     }
+    assert _row_agent(job_cross_ws_def, {}, build_agents, metadata_agents) is None
 
 
 def _detail(auth_client, workspace, env_id):
@@ -228,12 +268,22 @@ def test_building_environment_with_metadata_agent_definition_names_agent_in_list
 
 
 @pytest.mark.django_db
-def test_metadata_agent_fallback_ignores_other_org_and_deleted_agents(
-    auth_client, organization, workspace
+def test_metadata_agent_fallback_ignores_other_org_workspace_and_deleted_agents(
+    auth_client, organization, workspace, user
 ):
     other_org = Organization.objects.create(name="Other Org")
     foreign = _agent(other_org, None, "Foreign Agent")
     foreign_v = foreign.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+    other_ws = Workspace.objects.create(
+        name="Other Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    other_ws_agent = _agent(organization, other_ws, "Other Workspace Agent")
+    other_ws_v = other_ws_agent.create_version(
         description="p", commit_message="v1", status="active"
     )
     deleted = _agent(organization, workspace, "Deleted Agent")
@@ -250,8 +300,15 @@ def test_metadata_agent_fallback_ignores_other_org_and_deleted_agents(
             "agent_definition_id": str(foreign.id),
         },
     )
-    deleted_job = _payload(
+    other_ws_job = _payload(
         _building_job(anchor, 4),
+        metadata={
+            "agent_version_id": str(other_ws_v.id),
+            "agent_definition_id": str(other_ws_agent.id),
+        },
+    )
+    deleted_job = _payload(
+        _building_job(anchor, 5),
         metadata={
             "agent_version_id": str(deleted_v.id),
             "agent_definition_id": str(deleted.id),
@@ -260,8 +317,10 @@ def test_metadata_agent_fallback_ignores_other_org_and_deleted_agents(
 
     rows = {row["id"]: row for row in _get(auth_client, workspace)["results"]}
     assert rows[str(foreign_job.id)]["agent"] is None
+    assert rows[str(other_ws_job.id)]["agent"] is None
     assert rows[str(deleted_job.id)]["agent"] is None
     assert overview_agent(foreign_job) is None
+    assert overview_agent(other_ws_job) is None
     assert overview_agent(deleted_job) is None
 
 

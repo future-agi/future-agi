@@ -809,18 +809,18 @@ def _agents_by_run_test(
 def _agents_by_version(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[Any, dict[str, Any]]:
-    version_ids: list[Any] = []
-    metadata_orgs: dict[uuid.UUID, Any] = {}
+    direct_ids: set[Any] = set()
+    meta_ids: set[uuid.UUID] = set()
     for job in jobs:
         if job.run_test_id is not None:
             continue
         if job.agent_version_id:
-            version_ids.append(job.agent_version_id)
+            direct_ids.add(job.agent_version_id)
         else:
             meta_version_id = _metadata_agent_version_id(job)
             if meta_version_id is not None:
-                version_ids.append(meta_version_id)
-                metadata_orgs[meta_version_id] = job.organization_id
+                meta_ids.add(meta_version_id)
+    version_ids = list(direct_ids | meta_ids)
     if not version_ids:
         return {}
     rows = AgentVersion._base_manager.filter(
@@ -831,28 +831,35 @@ def _agents_by_version(
         "agent_definition_id",
         "agent_definition__agent_name",
         "agent_definition__organization_id",
+        "agent_definition__workspace_id",
     )
     agents: dict[Any, dict[str, Any]] = {}
-    for version_id, definition_id, name, org_id in rows:
-        expected_org = metadata_orgs.get(version_id)
-        if expected_org is not None and org_id != expected_org:
-            continue
-        agents[version_id] = {"id": str(definition_id), "name": name or None}
+    for version_id, definition_id, name, org_id, workspace_id in rows:
+        entry = {"id": str(definition_id), "name": name or None}
+        if version_id in direct_ids:
+            agents[version_id] = entry
+        if version_id in meta_ids:
+            agents[(org_id, workspace_id, version_id)] = entry
     return agents
 
 
 def _agents_by_metadata_definition(
     jobs: Sequence[HostedHarnessJob],
     build_agents: Mapping[Any, dict[str, Any]],
-) -> dict[tuple[Any, uuid.UUID], dict[str, Any]]:
+) -> dict[tuple[Any, Any, uuid.UUID], dict[str, Any]]:
     from simulate.models import AgentDefinition
 
     definition_ids: set[uuid.UUID] = set()
     for job in jobs:
         if job.run_test_id is not None:
             continue
-        version_id = job.agent_version_id or _metadata_agent_version_id(job)
-        if version_id and version_id in build_agents:
+        if job.agent_version_id and job.agent_version_id in build_agents:
+            continue
+        meta_version_id = _metadata_agent_version_id(job)
+        if (
+            meta_version_id is not None
+            and (job.organization_id, job.workspace_id, meta_version_id) in build_agents
+        ):
             continue
         definition_id = _metadata_agent_definition_id(job)
         if definition_id is not None and job.organization_id is not None:
@@ -862,10 +869,13 @@ def _agents_by_metadata_definition(
     rows = AgentDefinition.no_workspace_objects.filter(
         id__in=definition_ids,
         deleted=False,
-    ).values_list("organization_id", "id", "agent_name")
+    ).values_list("organization_id", "workspace_id", "id", "agent_name")
     return {
-        (org_id, definition_id): {"id": str(definition_id), "name": name or None}
-        for org_id, definition_id, name in rows
+        (org_id, workspace_id, definition_id): {
+            "id": str(definition_id),
+            "name": name or None,
+        }
+        for org_id, workspace_id, definition_id, name in rows
     }
 
 
@@ -873,16 +883,22 @@ def _row_agent(
     job: HostedHarnessJob,
     agents: Mapping[Any, dict[str, Any]],
     build_agents: Mapping[Any, dict[str, Any]],
-    metadata_agents: Mapping[tuple[Any, uuid.UUID], dict[str, Any]],
+    metadata_agents: Mapping[tuple[Any, Any, uuid.UUID], dict[str, Any]],
 ) -> dict[str, Any] | None:
     if job.run_test_id:
         return agents.get(job.run_test_id)
-    version_id = job.agent_version_id or _metadata_agent_version_id(job)
-    if version_id and version_id in build_agents:
-        return build_agents[version_id]
+    if job.agent_version_id and job.agent_version_id in build_agents:
+        return build_agents[job.agent_version_id]
+    meta_version_id = _metadata_agent_version_id(job)
+    if meta_version_id is not None:
+        key = (job.organization_id, job.workspace_id, meta_version_id)
+        if key in build_agents:
+            return build_agents[key]
     definition_id = _metadata_agent_definition_id(job)
     if definition_id is not None and job.organization_id is not None:
-        return metadata_agents.get((job.organization_id, definition_id))
+        return metadata_agents.get(
+            (job.organization_id, job.workspace_id, definition_id)
+        )
     return None
 
 
@@ -1156,10 +1172,7 @@ def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
     if (
         job.state
         not in _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
-        and (
-            job.current_stage in _AUTHORING_STAGES
-            or job.state == HostedHarnessJob.State.RETRY_WAIT
-        )
+        and job.current_stage in _AUTHORING_STAGES
         and job.scenario_count
     ):
         return int(job.scenario_count)
@@ -2374,6 +2387,7 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
                 .filter(
                     id=meta_version_id,
                     agent_definition__organization_id=job.organization_id,
+                    agent_definition__workspace_id=job.workspace_id,
                     agent_definition__deleted=False,
                 )
                 .first()
@@ -2386,6 +2400,7 @@ def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
                 definition = AgentDefinition.no_workspace_objects.filter(
                     id=meta_definition_id,
                     organization_id=job.organization_id,
+                    workspace_id=job.workspace_id,
                     deleted=False,
                 ).first()
     if definition is None:
