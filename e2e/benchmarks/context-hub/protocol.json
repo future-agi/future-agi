@@ -24,7 +24,7 @@
     "No ratio from a zero action denominator, self-test ledger or missing observation.",
     "Keep failed and slow runs, cold/configured cohorts and each of J1-J7 separate; no weighted score or aggregate win.",
     "J7 counts only when every pinned host run has one verified load row whose version id and digest equal that host's lock; missing, unverified or mismatched rows fail the run.",
-    "J7 pins every host by profile, exact version and runtime digest; the preregistered initial_conditions_hash covers those pins, so runs on different host pins are not comparators.",
+    "J7 pins every host by profile, exact version and runtime digest; the comparison contract binds a digest of those pins, so runs on different host pins are not comparators.",
     "Fault acceptance requires zero wrong-version deliveries, lost edits, unauthorized effects, duplicate business actions or false-green decisions over the explicit scenario set.",
     "A synthetic fixture establishes mechanics only, not customer qualification or competitive superiority."
   ],

@@ -4,7 +4,7 @@ import { ActionLedger, summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mjs';
 import { COMMIT, SHA256, canonical, digest, exactSet, requireValue, token } from '../../lib/skills-r3/canonical.mjs';
 import { JOBS, getJob } from './jobs.mjs';
-import { UNMEASURED_LOAD_COVERAGE, validateLoadExpectations, verifiedLoadCoverage } from './host-cohort.mjs';
+import { UNMEASURED_LOAD_COVERAGE, pinnedHostsDigest, validateLoadExpectations, verifiedLoadCoverage } from './host-cohort.mjs';
 
 // Approved environments: the GCP test project, E2B sandboxes, and a CI job's own
 // ephemeral Blacksmith runner (identified by runner label and Actions run).
@@ -42,7 +42,9 @@ export function comparisonContract(job, registration) {
   return { schema: 1, job: job.id, cohort: registration.cohort,
     input: registration.customer_input_hash, initial_conditions: registration.initial_conditions_hash,
     safety: registration.safety_requirements_hash, boundary: registration.complete_job_boundary_hash,
-    population: structuredClone(registration.population) };
+    population: structuredClone(registration.population),
+    // Host-load jobs bind a digest of the exact host pins into the comparison identity.
+    ...(job.host_cohort ? { pins: pinnedHostsDigest(registration.pinned_hosts) } : {}) };
 }
 
 function validateStageCoverage(stage, events, afterSequence = 0) {
@@ -235,6 +237,7 @@ export function compareActionRuns(ours, competitor, review) {
   }
   if (ours?.status !== 'completed' || competitor?.status !== 'completed') return notMeasured('Both complete jobs must finish, including failed attempts/recovery');
   if (ours.mode !== 'product' || competitor.mode !== 'competitor' || ours.evidence_scope !== 'customer' || competitor.evidence_scope !== 'customer') return notMeasured('Synthetic fixtures and documentation are not customer comparisons');
+  if (ours.comparison_contract?.pins !== competitor.comparison_contract?.pins) return notMeasured('Runs on different host pins are not comparators');
   if (ours.comparison_identity !== competitor.comparison_identity) return notMeasured('Job inputs, initial conditions, cohort, population, safety or boundary differ');
   if (!review || review.reviewer_id === review.author_id || !review.reviewer_id || !review.author_id || !SHA256.test(review.strongest_configured_route_hash) || !SHA256.test(review.receipt_sha256)) return notMeasured('Independent comparator competence/access review is missing');
   if (!ours.observations_complete || !competitor.observations_complete || ours.teardown !== 'confirmed' || competitor.teardown !== 'confirmed') return notMeasured('Complete independently verified outcomes required');
@@ -247,8 +250,9 @@ export function compareActionRuns(ours, competitor, review) {
       requireValue(['cold', 'configured'].includes(run.cohort), 'Cohort missing');
       const contract = run.comparison_contract;
       requireValue(contract?.schema === 1 && contract.job === job.id && contract.cohort === run.cohort, 'Comparison contract missing');
-      exactSet(Object.keys(contract), ['schema', 'job', 'cohort', 'input', 'initial_conditions', 'safety', 'boundary', 'population'], 'comparison contract');
-      for (const key of ['input', 'initial_conditions', 'safety', 'boundary']) requireValue(SHA256.test(contract[key]), 'Comparison input missing');
+      const pinned = job.host_cohort ? ['pins'] : [];
+      exactSet(Object.keys(contract), ['schema', 'job', 'cohort', 'input', 'initial_conditions', 'safety', 'boundary', 'population', ...pinned], 'comparison contract');
+      for (const key of ['input', 'initial_conditions', 'safety', 'boundary', ...pinned]) requireValue(SHA256.test(contract[key]), 'Comparison input missing');
       requireValue(canonical(contract.population) === canonical(job.population) && digest(contract) === run.comparison_identity, 'Comparison identity differs');
       const binding = run.events[0];
       requireValue(binding?.type === 'registration' && binding.comparison_identity === run.comparison_identity

@@ -8,9 +8,12 @@ import { createRegisteredDriver } from '../../benchmarks/context-hub/dispatcher.
 import { main } from '../../benchmarks/context-hub/cli.mjs';
 import { baselineReport, compareActionRuns, runJourney } from '../../benchmarks/context-hub/runner.mjs';
 import { expectedLoadRows } from '../../benchmarks/context-hub/host-cohort.mjs';
+import { digest } from '../../lib/skills-r3/canonical.mjs';
+import { summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 
-// Registration mechanics only. Nothing here observes a real host, a hosted load row or
-// a comparator; every J7 report stays not_measured or a selftest with no claim.
+// Registration and comparison mechanics only. Nothing here observes a real host, a hosted
+// load row or a real comparator; product and competitor labels on synthetic runs only
+// exercise the comparison rules.
 const benchmarkRoot = new URL('../../benchmarks/context-hub/', import.meta.url);
 const hash = 'a'.repeat(64);
 const commit = 'b'.repeat(40);
@@ -192,6 +195,35 @@ test('configured J7 runs skip both cold stages; matched coverage is still a self
     assert.equal(comparison.action_ratio, null);
     assert.equal(comparison.ten_x_actions, null);
   }
+}));
+
+test('J7 runs on different host pins are not comparators; identical pins still compare', async () => withDir(async (root) => {
+  const customer = { evidence_scope: 'customer' };
+  const run = (mode, runId, registration) => runJourney({ jobId: 'J7', runId, driver: { ...driverFor(), mode }, registration, outputDir: root });
+  const review = (ours, other) => ({ reviewer_id: 'independent', author_id: 'author', strongest_configured_route_hash: hash, receipt_sha256: hash,
+    ours_ledger_hash: summarizeLedger(ours.events).integrity.hash, competitor_ledger_hash: summarizeLedger(other.events).integrity.hash });
+  // Same profiles and versions, so expected and observed load rows are unchanged; only one runtime digest differs.
+  const repinned = [hosts[0], codex({ runtime_sha256: 'e'.repeat(64) })];
+  const ours = await run('product', 'j7-pins-ours', fullRegistration('cold', customer));
+  const same = await run('competitor', 'j7-pins-same', fullRegistration('cold', customer));
+  const other = await run('competitor', 'j7-pins-other', fullRegistration('cold', { ...customer, pinned_hosts: structuredClone(repinned) }));
+  for (const result of [ours, same, other]) assert.equal(result.status, 'completed', result.run_id);
+  // The control pair reaches a measured comparison, so the refusal below is the pins rule.
+  assert.equal(compareActionRuns(ours, same, review(ours, same)).status, 'measured_actions_only');
+  assert.notEqual(ours.comparison_contract.pins, other.comparison_contract.pins);
+  assert.deepEqual({ ...ours.comparison_contract, pins: null }, { ...other.comparison_contract, pins: null });
+  const comparison = compareActionRuns(ours, other, review(ours, other));
+  assert.equal(comparison.status, 'not_measured');
+  assert.equal(comparison.reason, 'Runs on different host pins are not comparators');
+  assert.equal(comparison.action_ratio, null);
+  assert.equal(comparison.ten_x_actions, null);
+  // Relabeling the report's pins cannot change the identity bound in the reviewed ledger.
+  const relabeled = structuredClone(other);
+  relabeled.comparison_contract.pins = ours.comparison_contract.pins;
+  relabeled.comparison_identity = digest(relabeled.comparison_contract);
+  const forged = compareActionRuns(ours, relabeled, review(ours, other));
+  assert.equal(forged.status, 'not_measured');
+  assert.equal(forged.reason, 'Missing, changed or invalid complete-job evidence');
 }));
 
 test('documented baselines and the qualification report list every registered job and claim no J7 measurement', async () => {

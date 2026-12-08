@@ -1,4 +1,4 @@
-import { SHA256, canonical, requireValue } from '../../lib/skills-r3/canonical.mjs';
+import { SHA256, canonical, digest, requireValue } from '../../lib/skills-r3/canonical.mjs';
 
 // A job that declares host_cohort measures real host loads. Its preregistration pins
 // every host by profile, exact version and runtime digest, never by a path. Each pinned
@@ -9,6 +9,7 @@ const HOST_KEYS = 'profile,runtime_sha256,version';
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 
 const plainObject = (value) => value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+const byProfile = (a, b) => (a.profile < b.profile ? -1 : a.profile > b.profile ? 1 : 0);
 
 /** Refuses a malformed host cohort before any driver is created or any action is counted. */
 export function validatePinnedHostCohort(job, registration) {
@@ -30,8 +31,13 @@ export function validatePinnedHostCohort(job, registration) {
 /** One verified, lock-matching load row per pinned host, in profile order. A driver
  * must report observed rows in the same order and shape. */
 export function expectedLoadRows(hosts) {
-  return hosts.map(({ profile, version }) => ({ profile, version, verified_load: true, matches_lock: true }))
-    .sort((a, b) => (a.profile < b.profile ? -1 : a.profile > b.profile ? 1 : 0));
+  return hosts.map(({ profile, version }) => ({ profile, version, verified_load: true, matches_lock: true })).sort(byProfile);
+}
+
+/** Canonical digest of the validated pins in profile order, computed like the other run
+ * digests. The comparison contract binds it, so runs on different pins never compare. */
+export function pinnedHostsDigest(hosts) {
+  return digest([...hosts].sort(byProfile));
 }
 
 /** A preregistration cannot drop a host, expect a mismatched lock or change a pinned version. */
