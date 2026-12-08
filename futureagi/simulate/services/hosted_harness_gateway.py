@@ -91,6 +91,7 @@ from simulate.services.hosted_harness import (
     LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
+    build_lost,
     current_run_receipts,
     design_ignored,
     ensure_launch_not_stopped,
@@ -1180,9 +1181,9 @@ _VERTEX_ADC_SIGNATURES = (
     ),
     re.compile(r"google\.auth\.default\s*\(", re.IGNORECASE),
     re.compile(r"from_service_account_file\s*\(", re.IGNORECASE),
-    re.compile(
-        r"genai\.Client\s*\([^)]*vertexai\s*=\s*True", re.IGNORECASE | re.DOTALL
-    ),
+    # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
+    # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
+    re.compile(r"\bvertexai\s*=\s*True\b"),
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
@@ -1237,7 +1238,8 @@ def detect_source_credentials(
         for name, text in _source_texts(archive, subfolder):
             scanned += 1
             found |= _connectors_in(name, text)
-            if any(signature.search(text) for signature in _VERTEX_ADC_SIGNATURES):
+            code = _code_only(name, text)
+            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
     except (tarfile.TarError, OSError, EOFError):
         return [], [], scanned
@@ -1245,14 +1247,16 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
+# A read that fails without the key: ``os.environ["X"]``. These keys are required.
 _API_KEY_READS = (
-    re.compile(
-        r"""\b(?:environ(?:\.get\s*\(|\s*\[)|getenv\s*\()\s*["']"""
-        + _API_KEY
-        + r"""["']"""
-    ),
+    re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
     re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
     re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
+)
+# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
+# is listed as optional: asked for, never required.
+_OPTIONAL_API_KEY_READS = (
+    re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
@@ -1265,7 +1269,11 @@ def _code_only(name: str, text: str) -> str:
         return _python_code_only(text)
     if name.endswith(_SCRIPT_SUFFIXES):
         return _script_code_only(text)
-    return text
+    if name.endswith(".json"):
+        return text
+    # .env, TOML, YAML, cfg, requirements and Dockerfiles comment with ``#``, on a line of its
+    # own or after whitespace: a commented-out ``# GOOGLE_APPLICATION_CREDENTIALS=`` declares nothing.
+    return re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", text)
 
 
 def _python_code_only(text: str) -> str:
@@ -1343,15 +1351,26 @@ def _script_code_only(text: str) -> str:
 def detect_source_api_keys(
     archive: bytes, *, subfolder: str | None = None
 ) -> list[str]:
-    names: set[str] = set()
+    """The API keys the code cannot run without."""
+    return detect_source_api_key_reads(archive, subfolder=subfolder)[0]
+
+
+def detect_source_api_key_reads(
+    archive: bytes, *, subfolder: str | None = None
+) -> tuple[list[str], list[str]]:
+    """The API keys the code reads: required ones, then optional ones read only nullably."""
+    required: set[str] = set()
+    optional: set[str] = set()
     try:
         for name, text in _source_texts(archive, subfolder):
             code = _code_only(name, text)
             for read in _API_KEY_READS:
-                names.update(read.findall(code))
+                required.update(read.findall(code))
+            for read in _OPTIONAL_API_KEY_READS:
+                optional.update(read.findall(code))
     except (tarfile.TarError, OSError, EOFError):
-        return []
-    return sorted(names)
+        return [], []
+    return sorted(required), sorted(optional - required)
 
 
 def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
@@ -2699,6 +2718,29 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             # A configured-but-refused base (e.g. self-hosted private URL) must fail
             # closed rather than falling back to the cloud gateway.
             domains.add(AGENTCC_DEFAULT_HOST)
+    # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
+    # public https host named by a domain opens. The names above keep their own rules, and the
+    # collector's host (FI_BASE_URL) stays closed.
+    owned = {
+        *OPENAI_BASE_ALIASES,
+        *ANTHROPIC_BASE_ALIASES,
+        *AGENTCC_BASE_ALIASES,
+        "FI_BASE_URL",
+    }
+    for name, value in values.items():
+        if (
+            not name.endswith("_BASE_URL")
+            or name.removeprefix("SIMULATOR_") in owned
+            or not str(value or "").strip().lower().startswith("https://")
+        ):
+            continue
+        host = _base_url_host(values, (name,))
+        if not host:
+            continue
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            domains.add(host)
     return domains
 
 
@@ -3568,9 +3610,11 @@ class HostedHarnessGateway:
                 [*allowed_domains, *benchmark_job_egress_domains(job)]
             )
         if policy is not None:
-            # The agent's model is the trainer's: the provider hosts its own keys would open
-            # stay closed, so it cannot answer without the trainer. Hosts the run itself needs
-            # (the trainer's, the simulator's providers and gateway, Platform) stay open.
+            # The agent's model is the trainer's: the provider hosts its own keys and model base
+            # URLs would open stay closed, even when the customer lists one, so it cannot answer
+            # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
+            # host stay open, as do hosts the run itself needs (the trainer's, the simulator's
+            # providers and gateway, Platform).
             # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
             # a customer wildcard covering one, or unrestricted egress leaves it reachable;
             # policy_not_called still leaves such an episode unlabelled.
@@ -3580,7 +3624,14 @@ class HostedHarnessGateway:
                 platform_host,
                 _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
             }
-            allowed_domains -= _provider_egress_domains(secrets_map) - needed
+            model_secrets = {
+                name: value
+                for name, value in secrets_map.items()
+                if not str(name).upper().endswith("_BASE_URL")
+                or str(name).upper().removeprefix("SIMULATOR_") in AGENTCC_BASE_ALIASES
+                or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+            }
+            allowed_domains -= _provider_egress_domains(model_secrets) - needed
             if policy_host:
                 allowed_domains.add(policy_host)
         # Validate customer inputs independently so their existing API-level cap and
@@ -6283,7 +6334,7 @@ class HostedHarnessGateway:
                 )
                 return None
         exit_code = observation["exit_code"]
-        if exit_code is None and design_ignored(attempt):
+        if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
             return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
@@ -6734,6 +6785,7 @@ class HostedHarnessGateway:
         then clean up through the normal attempt protocol, which reads its spend first."""
         from simulate.services.harness_designs import (
             DESIGN_OUTPUT,
+            DESIGN_OUTPUT_MAX_BYTES,
             complete_design,
             unpack_output,
         )
@@ -6742,24 +6794,32 @@ class HostedHarnessGateway:
             str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
         )
         packed = sandbox.process.exec(
-            f"mkdir -p {DESIGN_OUTPUT} && tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} .",
+            f"mkdir -p {DESIGN_OUTPUT} && "
+            f"tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/design.tar.gz)" '
+            f"-le {DESIGN_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
             timeout=180,
         )
-        if packed.exit_code:
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
             raise HostedHarnessError(
                 "design_pack_failed",
                 str(packed.result or "")[-500:],
                 status_code=502,
                 retryable=True,
             )
-        body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
-        try:
-            scratch = unpack_output(body)
-        except tarfile.TarError:
+        if packed.exit_code:
+            # Packing again would find it as large: the design ends without an output.
             job = complete_design(attempt, None)
         else:
-            with scratch:
-                job = complete_design(attempt, Path(scratch.name))
+            body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+            try:
+                scratch = unpack_output(body)
+            except (tarfile.TarError, OSError, EOFError, zlib.error):
+                # Too large, or unreadable: reading it again would end the same way.
+                job = complete_design(attempt, None)
+            else:
+                with scratch:
+                    job = complete_design(attempt, Path(scratch.name))
         attempt.terminal_stage = (
             "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
         )
@@ -7580,7 +7640,7 @@ def prepare_dispatch_payload(
         # Phone targets read the platform URL from simulator secrets. Mirroring
         # it into target config would violate ALK's platform-owned dialer guard.
         and not (connector in {"vapi", "retell"} and config.get("phone_number"))
-        and not config.get("livekit_url")
+        and (connector == "livekit" or not config.get("livekit_url"))
         and livekit_url
     ):
         config["livekit_url"] = livekit_url
@@ -7617,6 +7677,7 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
             job.organization,
             job.workspace,
             "" if seeded else authored_modality(job),
+            artifact_level=getattr(job, "artifact_level", None),
         )
     except Exception:  # noqa: BLE001 - a catalogue is an offer; never fail a launch over it
         structlog_logger.exception(

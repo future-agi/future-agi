@@ -31,7 +31,16 @@ import concurrent.futures
 
 from django.core.cache import cache
 from django.db import close_old_connections, connection, models, transaction
-from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
+from django.db.models import (
+    Case,
+    IntegerField,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.http import Http404
@@ -2662,6 +2671,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "output": None,
                 }
 
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            resolved_version = None
+            if build_from_version_enabled():
+                org_for_resolve = (
+                    Organization.objects.filter(id=organization_id).first()
+                    if organization_id
+                    else getattr(eval_template, "organization", None)
+                )
+                resolved_version = eval_instance_module.resolve_version(
+                    eval_template, organization=org_for_resolve
+                )
+                eval_template = template_as_of_version(eval_template, resolved_version)
+
             futureagi_eval = (
                 True
                 if eval_template.config.get("eval_type_id") in FUTUREAGI_EVAL_TYPES
@@ -2677,6 +2702,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 organization_id=organization_id,
                 workspace_id=ws_id,
             )
+            evaluation_runner._resolved_version = resolved_version
             evaluation_runner.eval_template = eval_template
 
             # Convert messages and response into chat history format
@@ -2715,7 +2741,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             eval_class = get_eval_class(eval_template.config.get("eval_type_id"))
 
-            data_config = evaluation.eval_template.config
+            data_config = eval_template.config
             config = (
                 data_config.copy()
                 if evaluation.eval_template == OwnerChoices.USER.value
@@ -3348,10 +3374,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         validated_data = serializer.validated_data
 
         try:
-            version_obj = set_default_prompt_version(
-                template=template,
-                version_name=validated_data.get("version_name"),
-            )
+            with transaction.atomic():
+                # Every default and label writer locks the template row first,
+                # so concurrent changes serialise in one lock order.
+                PromptTemplate.objects.filter(id=template.id).select_for_update(
+                    of=("self",)
+                ).first()
+                version_obj = set_default_prompt_version(
+                    template=template,
+                    version_name=validated_data.get("version_name"),
+                )
+
             return self._gm.success_response(
                 PromptHistoryExecutionSerializer(version_obj).data
             )
@@ -3411,6 +3444,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             now = timezone.now()
             if validated_data.get("set_default"):
                 with transaction.atomic():
+                    # Same template lock as the other default writers.
+                    PromptTemplate.objects.filter(id=template.id).select_for_update(
+                        of=("self",)
+                    ).first()
                     PromptVersion.objects.filter(
                         original_template=template,
                         deleted=False,
@@ -4433,6 +4470,15 @@ class PromptHistoryExecutionViewSet(
                 }
             )
 
+    @staticmethod
+    def _preferred_version_id(versions):
+        """Choose a saved default, otherwise the latest non-draft, from versions."""
+        return Subquery(
+            versions.filter(Q(is_default=True) | Q(is_draft=False))
+            .order_by("-is_default", "-created_at", "-pk")
+            .values("pk")[:1]
+        )
+
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.filter_queryset(self.get_queryset())
@@ -4449,34 +4495,37 @@ class PromptHistoryExecutionViewSet(
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_NOT_EXISTS"))
 
-            has_default = queryset.filter(is_default=True).exists()
+            requested = request.query_params.get("ordering", "").split(",")
+            explicit_order = any(
+                term.strip().lstrip("-") in self.ordering_fields for term in requested
+            )
+            if template_id and not explicit_order:
+                # Pin the preferred visible row without reordering the rest by draft.
+                first_id = self._preferred_version_id(queryset)
+                queryset = queryset.order_by(
+                    Case(When(pk=first_id, then=0), default=1), "-created_at", "-pk"
+                )
 
-            # Paginate if applicable
+            # The badge uses the full template history, not the filtered versions.
+            history = PromptVersion.no_workspace_objects.filter(
+                original_template_id=OuterRef("original_template_id"), deleted=False
+            )
+            queryset = queryset.annotate(
+                effective_default_id=self._preferred_version_id(history)
+            )
             page = self.paginate_queryset(queryset)
             result_set = page if page is not None else queryset
             serializer = self.get_serializer(result_set, many=True)
             data = list(serializer.data)
 
-            for i, item in enumerate(data):
+            for row, item in zip(result_set, data, strict=True):
+                item["is_default"] = row.pk == row.effective_default_id
+                template = row.original_template
                 item["created_by"] = (
-                    result_set[i].original_template.created_by.name
-                    if result_set[i].original_template.created_by
-                    else result_set[i].original_template.organization.name
+                    template.created_by.name
+                    if template.created_by
+                    else template.organization.name
                 )
-
-            if not has_default and data:
-                # Find the latest non-draft version
-                non_draft_items = [
-                    i for i, item in enumerate(data) if not item.get("is_draft", False)
-                ]
-                if non_draft_items:
-                    # Get the first non-draft item (which should be the latest due to ordering)
-                    latest_non_draft_index = non_draft_items[0]
-                    # Move it to the top if it's not already there
-                    if latest_non_draft_index != 0:
-                        data.insert(0, data.pop(latest_non_draft_index))
-                    # Mark it as default
-                    data[0]["is_default"] = True
 
             if page is not None:
                 return self.get_paginated_response(data)

@@ -84,6 +84,7 @@ from simulate.services.hosted_harness_gateway import (
     _validate_resolved_egress_domains,
     _webrtc_egress_cidrs,
     attach_platform_simulator_secret_refs,
+    detect_source_api_key_reads,
     detect_source_api_keys,
     detect_source_connectors,
     detect_source_credentials,
@@ -533,6 +534,106 @@ def test_a_private_gateway_the_deployment_allows_launches_as_without_a_base(
 
     assert domains == {"api.openai.com"}
     _validate_resolved_egress_domains(domains)
+
+
+def _resolve_example_hosts(host, *_args, **_kwargs):
+    hosts = {
+        "llm.example.com": "93.184.215.14",
+        "gateway.example.com": "93.184.215.14",
+        "internal.example.com": "10.0.0.5",
+    }
+    if host not in hosts:
+        raise socket.gaierror(socket.EAI_NONAME, "unknown host")
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (hosts[host], 0))]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            {"LLM_API_KEY": "k", "LLM_BASE_URL": "https://llm.example.com/v1"},
+            {"llm.example.com"},
+        ),
+        # A tool's base URL opens too.
+        (
+            {
+                "LLM_BASE_URL": "https://llm.example.com/v1",
+                "CRM_BASE_URL": "https://gateway.example.com",
+            },
+            {"llm.example.com", "gateway.example.com"},
+        ),
+        # A known provider keeps its own host beside the agent's own base URL.
+        (
+            {"OPENAI_API_KEY": "k", "LLM_BASE_URL": "https://LLM.example.com/v1/"},
+            {"api.openai.com", "llm.example.com"},
+        ),
+    ],
+)
+def test_an_agent_s_own_base_url_opens_its_host(values, expected):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        domains = _provider_egress_domains(values)
+
+    assert domains == expected
+    _validate_resolved_egress_domains(domains)
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        # Not https.
+        "http://llm.example.com/v1",
+        "llm.example.com",
+        # An address, never a domain.
+        "https://1.1.1.1/v1",
+        "https://[2606:4700:4700::1111]/v1",
+        "https://0x7f000001/v1",
+        # Loopback.
+        "https://127.0.0.1/v1",
+        "https://localhost:8080/v1",
+        "https://[::1]/v1",
+        # Private and link-local.
+        "https://10.0.0.5/v1",
+        "https://192.168.1.20/v1",
+        "https://169.254.10.10/v1",
+        "https://internal.example.com/v1",
+        # Cloud metadata.
+        "https://169.254.169.254/latest/meta-data",
+        "https://metadata.google.internal/computeMetadata/v1",
+    ],
+)
+def test_an_agent_s_own_base_url_never_opens_a_refused_host(base):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        domains = _provider_egress_domains({"LLM_API_KEY": "k", "LLM_BASE_URL": base})
+
+    assert domains == set()
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        # The collector's host stays closed.
+        {"FI_BASE_URL": "https://gateway.example.com"},
+        # A provider's base URL follows its own rule: not without its key, not when
+        # another provider is selected.
+        {"AGENTCC_BASE_URL": "https://gateway.example.com"},
+        {"OPENAI_BASE_URL": "https://gateway.example.com/v1"},
+        {
+            "OPENAI_API_KEY": "k",
+            "OPENAI_BASE_URL": "https://gateway.example.com/v1",
+            "SIMULATOR_LLM_PROVIDER": "gemini",
+        },
+        {"SIMULATOR_ANTHROPIC_BASE_URL": "https://gateway.example.com"},
+    ],
+)
+def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(values):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        assert _provider_egress_domains(values) == set()
 
 
 def test_provider_egress_includes_vapi_and_retell_call_hosts():
@@ -1410,48 +1511,102 @@ def test_source_scan_does_not_require_adc_for_google_sdk_or_api_key_mode():
 
 
 def test_source_scan_lists_the_api_keys_the_code_reads():
-    names = detect_source_api_keys(
-        _source_tarball(
-            {
-                "agent.py": (
-                    '"""Swap to Claude: os.getenv("ANTHROPIC_API_KEY")."""\n'
-                    "import os\n"
-                    "# To use Claude instead, set ANTHROPIC_API_KEY.\n"
-                    "# c = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n"
-                    "client = OpenAI(api_key=os.environ['OPENAI_API_KEY'])  # not os.getenv('XAI_API_KEY')\n"
-                    "register(api_key=os.getenv('FI_API_KEY'))\n"
-                    "port = os.environ['PORT']\n"
-                    "\n"
-                    "def build():\n"
-                    '    """Or os.environ.get(\'MISTRAL_API_KEY\')."""\n'
-                    "    return os.environ.get('TOGETHER_API_KEY')\n"
-                ),
-                "settings.py": (
-                    'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
-                ),
-                "server.ts": (
-                    "// const claude = process.env.ANTHROPIC_API_KEY;\n"
-                    "/* const mistral = process.env['MISTRAL_API_KEY']; */\n"
-                    'const url = "https://api.example.com/v1";\n'
-                    "const tts = process.env.CARTESIA_API_KEY;\n"
-                    'const stt = process.env["DEEPGRAM_API_KEY"];\n'
-                ),
-                ".env.example": "GEMINI_API_KEY=\nFI_SECRET_KEY=\n",
-                "README.md": "Set MISTRAL_API_KEY to use Mistral.\n",
-                "node_modules/sdk/index.js": "process.env.COHERE_API_KEY",
-            }
-        )
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                '"""Swap to Claude: os.getenv("ANTHROPIC_API_KEY")."""\n'
+                "import os\n"
+                "# To use Claude instead, set ANTHROPIC_API_KEY.\n"
+                "# c = Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'])\n"
+                "client = OpenAI(api_key=os.environ['OPENAI_API_KEY'])  # not os.getenv('XAI_API_KEY')\n"
+                "register(api_key=os.getenv('FI_API_KEY'))\n"
+                "port = os.environ['PORT']\n"
+                "\n"
+                "def build():\n"
+                '    """Or os.environ.get(\'MISTRAL_API_KEY\')."""\n'
+                "    return os.environ.get('TOGETHER_API_KEY')\n"
+            ),
+            "settings.py": (
+                'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
+            ),
+            "server.ts": (
+                "// const claude = process.env.ANTHROPIC_API_KEY;\n"
+                "/* const mistral = process.env['MISTRAL_API_KEY']; */\n"
+                'const url = "https://api.example.com/v1";\n'
+                "const tts = process.env.CARTESIA_API_KEY;\n"
+                'const stt = process.env["DEEPGRAM_API_KEY"];\n'
+            ),
+            ".env.example": "GEMINI_API_KEY=\nFI_SECRET_KEY=\n",
+            "README.md": "Set MISTRAL_API_KEY to use Mistral.\n",
+            "node_modules/sdk/index.js": "process.env.COHERE_API_KEY",
+        }
     )
+    names = detect_source_api_keys(archive)
 
+    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
-        "FI_API_KEY",
-        "GROQ_API_KEY",
         "OPENAI_API_KEY",
-        "TOGETHER_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
+    # They are optional instead; comments and docstrings still don't count.
+    assert detect_source_api_key_reads(archive)[1] == [
+        "FI_API_KEY",
+        "GROQ_API_KEY",
+        "TOGETHER_API_KEY",
+    ]
+
+
+_LIVEKIT_GOOGLE_AGENT = (
+    "import os\n"
+    "from livekit.agents import AgentSession\n"
+    "from livekit.plugins import google\n"
+    "# A dead fallback: Vertex is used whenever it is configured.\n"
+    'GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")\n'
+    "llm = google.LLM({llm})\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("llm", "adc"),
+    [
+        ('model="gemini-2.0-flash", api_key=GEMINI_API_KEY', []),
+        (
+            'model="gemini-2.0-flash", vertexai=True',
+            ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+        ),
+    ],
+)
+def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):
+    archive = _source_tarball(
+        {
+            "agent.py": _LIVEKIT_GOOGLE_AGENT.format(llm=llm),
+            ".env.example": (
+                "LIVEKIT_URL=\n"
+                "# For Vertex instead of an API key:\n"
+                "# GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json\n"
+            ),
+            "requirements.txt": "livekit-agents[google]~=1.0  # GOOGLE_APPLICATION_CREDENTIALS\n",
+        }
+    )
+
+    connectors, required_files, _scanned = detect_source_credentials(archive)
+
+    assert connectors == ["livekit"]
+    assert required_files == adc
+    assert detect_source_api_keys(archive) == []
+
+
+def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
+    for files in (
+        {"agent.py": "import google.auth\ncredentials, _ = google.auth.default()\n"},
+        {".env.example": "GOOGLE_APPLICATION_CREDENTIALS=\n"},
+    ):
+        _connectors, required_files, _scanned = detect_source_credentials(
+            _source_tarball(files)
+        )
+        assert required_files == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], files
 
 
 def test_source_scan_reads_api_keys_only_within_the_agents_reach():
