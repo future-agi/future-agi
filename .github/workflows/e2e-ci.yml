@@ -480,6 +480,8 @@ jobs:
           DEV_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
           BASE_REF: ${{ github.event.merge_group.base_ref }}
+          # "on" lets a stack with no exact dump restore an ancestor's.
+          E2E_DB_FORWARD: ${{ vars.E2E_DB_FORWARD }}
         run: |
           set -euo pipefail
           policy=${BASE_SHA:-$GITHUB_SHA}
@@ -517,8 +519,11 @@ jobs:
           # first minute: a cut-off before the plan restores no stack at all.
           # First attempts only: when shard 3 finds the forward migrate wrong,
           # "Re-run all jobs" migrates from zero instead of failing again.
+          # Only while the repository variable E2E_DB_FORWARD is "on": a queue
+          # entry is a first attempt each time, and clearing it turns this off
+          # without turning off exact reuse.
           start=
-          if [[ $DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1 ]] && python3 -I "$tools/e2e_db.py" ancestor-keys --help > /dev/null 2>&1; then
+          if [[ $DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1 && ${E2E_DB_FORWARD:-} == on ]] && python3 -I "$tools/e2e_db.py" ancestor-keys --help > /dev/null 2>&1; then
             case $GITHUB_EVENT_NAME in
               pull_request) start=$policy ;;
               merge_group) start=$(git merge-base HEAD "refs/remotes/origin/${BASE_REF#refs/heads/}") || start= ;;

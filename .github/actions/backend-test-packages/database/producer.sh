@@ -45,7 +45,7 @@ if [[ $FOUND == true ]]; then
   # The run fails with the check's own status either way.
   differs() {
     if [[ ${FORWARD:-false} == true ]]; then
-      echo "::error title=Database dump::dump-fallback: the forward-migrated dump differs from a fresh migrate. Re-run all jobs: a second attempt migrates from zero."
+      echo "::error title=Database dump::dump-fallback: the forward-migrated dump differs from a fresh migrate. Re-run all jobs: a second attempt migrates from zero. A queue entry starts a first attempt each time: set the repository variable BACKEND_DB_FORWARD=off until this is fixed."
     fi
     exit "$1"
   }

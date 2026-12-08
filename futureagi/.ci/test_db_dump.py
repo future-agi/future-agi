@@ -1301,11 +1301,13 @@ class BackendWorkflowTest(unittest.TestCase):
         env = next(step for step in steps if "id: seed-env" in step)
         seed = next(step for step in steps if "id: seeded-db" in step)
         # Only on a miss, only on a first attempt (a re-run migrates from
-        # zero), and never fatal to the plan.
+        # zero), with an off switch for the queue, and never fatal to the plan.
         self.assertIn(
-            "if: steps.saved-db.outputs.artifact == '' && github.run_attempt == '1'",
+            "if: steps.saved-db.outputs.artifact == '' && github.run_attempt == '1'"
+            " && vars.BACKEND_DB_FORWARD != 'off'\n",
             base,
         )
+        self.assertIn("BACKEND_DB_FORWARD=off", self.producer)
         self.assertIn("continue-on-error: true", base)
         self.assertIn("timeout-minutes:", base)
         self.assertIn("fetch_migrated_db.py --ancestor-of", base)

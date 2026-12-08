@@ -2129,7 +2129,8 @@ class WorkflowTest(unittest.TestCase):
         # Ancestors only off a dev push, which saves the dumps, and only from
         # the landed branch: a queue entry's base is often an entry ahead.
         self.assertIn(
-            "if [[ $DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1 ]] && python3", step
+            "if [[ $DEV_PUSH != true && $GITHUB_RUN_ATTEMPT == 1 && ${E2E_DB_FORWARD:-} == on ]] && python3",
+            step,
         )
         self.assertIn("BASE_REF: ${{ github.event.merge_group.base_ref }}\n", step)
         self.assertIn(
@@ -2314,7 +2315,27 @@ class WorkflowTest(unittest.TestCase):
         "DEV_PUSH": "false",
         "GITHUB_EVENT_NAME": "pull_request",
         "E2E_DB_REUSE": "distributed",
+        "E2E_DB_FORWARD": "on",
     }
+
+    def test_the_ancestor_path_is_off_unless_the_variable_turns_it_on(self):
+        for value in ("", "off", "true"):
+            with self.subTest(value=value):
+                ran, db, _ = self.fetch_step(
+                    FAKE_NONE="distributed",
+                    FAKE_ANCESTORS="anc-1",
+                    **{**self.PULL, "E2E_DB_FORWARD": value},
+                )
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertNotIn("dump", db["distributed"])
+                self.assertNotIn("ancestor-keys", self.log)
+        self.assertIn(
+            "E2E_DB_FORWARD: ${{ vars.E2E_DB_FORWARD }}\n",
+            self.step(
+                self.job("changes"),
+                "Find each stack's saved database dump for this commit",
+            ),
+        )
 
     def test_a_miss_hands_on_the_newest_ancestors_dump_with_its_key(self):
         ran, db, handed = self.fetch_step(
