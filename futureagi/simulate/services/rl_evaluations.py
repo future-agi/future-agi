@@ -233,7 +233,17 @@ def _counted(queryset):
     never_played = Q(
         state=RlEvaluation.State.FAILED, mode=RlEvaluation.Mode.POLICY_ONLY
     ) & ~Exists(started_trial)
-    return _exposed(queryset).exclude(platform_failed).exclude(never_played)
+    # A preflight 429 that spent its wait budget never reached _ask, so the checkpoint saw no
+    # test prompt and the evaluation gives its place back.
+    unasked_busy = Q(
+        state=RlEvaluation.State.FAILED, stop_reason="checkpoint_busy"
+    ) & ~Exists(checkpoint_asked)
+    return (
+        _exposed(queryset)
+        .exclude(platform_failed)
+        .exclude(never_played)
+        .exclude(unasked_busy)
+    )
 
 
 def _require_caps(organization, target_key: str) -> None:

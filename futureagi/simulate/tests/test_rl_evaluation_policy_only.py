@@ -1664,7 +1664,10 @@ def test_new_checkpoint_codes_keep_the_place(
 
     evaluation = _evaluation(_start(trainer, {"checkpoint_id": f"ckpt-{code}"}))
     evaluation.trial_rows.update(
-        state="ungraded", ungraded_code=code, claimed_at=timezone.now()
+        state="ungraded",
+        ungraded_code=code,
+        claimed_at=timezone.now(),
+        checkpoint_asked_at=timezone.now(),
     )
 
     rl_evaluations.advance_one(evaluation.id)
@@ -1672,6 +1675,29 @@ def test_new_checkpoint_codes_keep_the_place(
 
     assert (evaluation.state, evaluation.stop_reason) == ("failed", code)
     assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
+
+
+def test_preflight_429_exhausted_refunds_the_place_when_checkpoint_was_never_asked(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch, settings
+):
+    # Preflight exhausting its 429 wait budget ends checkpoint_busy without ever sending a test
+    # prompt, so checkpoint_asked_at stays None and the evaluation gives its place back.
+    from simulate.services.rl_evaluations import _counted
+
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    checkpoint.preflight = 429
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-preflight-429"}))
+    trial = _claim(evaluation)[0]
+    trial.busy_waits = rl_test_trials.MAX_CHECKPOINT_WAITS
+    trial.save(update_fields=["busy_waits"])
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == ("failed", "checkpoint_busy")
+    assert not evaluation.trial_rows.filter(checkpoint_asked_at__isnull=False).exists()
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
 
 
 def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_keep_cap(

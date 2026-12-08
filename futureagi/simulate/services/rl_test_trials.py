@@ -407,8 +407,7 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         _safe_close(trial)
     except _Wait as wait:
         trial.refresh_from_db(fields=["session"])
-        if trial.session is not None:
-            rl_sessions.emit_interrupted_usage(trial.session)
+        session = trial.session
         updates: dict[str, Any] = {
             "state": Trial.State.PENDING,
             "claimed_at": None,
@@ -417,16 +416,21 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         }
         if wait.busy:
             updates["busy_waits"] = trial.busy_waits + 1
-        _fenced(trial, claimed_at, **updates)
+        if _fenced(trial, claimed_at, **updates) and session is not None:
+            rl_sessions.emit_interrupted_usage(session)
         _safe_close(trial)
     except _Ungraded as ungraded:
         _settle(trial, claimed_at, reward=None, code=ungraded.code)
         _safe_close(trial)
     except _Stop as stop:
         trial.refresh_from_db(fields=["session"])
-        if trial.session is not None and stop.reason != "release_removed":
-            rl_sessions.emit_interrupted_usage(trial.session)
-        _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
+        session = trial.session
+        if (
+            _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
+            and session is not None
+            and stop.reason != "release_removed"
+        ):
+            rl_sessions.emit_interrupted_usage(session)
         _safe_close(trial)
         _stop(evaluation.id, stop.reason)
     except Exception as exc:
