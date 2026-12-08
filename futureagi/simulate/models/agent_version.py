@@ -21,6 +21,10 @@ def merged_snapshot(**fields):
     )
 
 
+class AgentVersionRestoreError(ValueError):
+    """Expected restore refusal with a fixed, client-safe validation message."""
+
+
 class AgentVersion(BaseModel):
     """
     Model to store different versions of agent definitions
@@ -318,7 +322,7 @@ class AgentVersion(BaseModel):
         lock_source(agent, version)
         snapshot = version.configuration_snapshot
         if not snapshot:
-            raise ValueError("No configuration snapshot available")
+            raise AgentVersionRestoreError("No configuration snapshot available")
         # Import readers still use the definition key. Keep the current key for
         # the same destination; never move it or copy a key from history.
         provider = snapshot.get("provider")
@@ -382,7 +386,7 @@ class AgentVersion(BaseModel):
                     HarnessAgentVersionRuntime.PreflightStatus.LEGACY,
                 )
             ):
-                raise ValueError(
+                raise AgentVersionRestoreError(
                     "Only a checked version can be restored while a production version is active."
                 )
             agent.save()
