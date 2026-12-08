@@ -1287,7 +1287,9 @@ def _read_report(
     sandbox: Any, path: str, max_bytes: int = 8 * 1024 * 1024
 ) -> dict[str, Any] | None:
     return _json_object(
-        read_file_head(sandbox, path, max_bytes, timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS)
+        read_file_head(
+            sandbox, path, max_bytes, timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS
+        )
     )
 
 

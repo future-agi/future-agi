@@ -5853,9 +5853,12 @@ class HostedHarnessGateway:
             response_path = (
                 request_path.removesuffix(".request.json") + ".response.json"
             )
-            if _sandbox_has_file(
-                sandbox, response_path, _PROGRESS_FILE_TIMEOUT_SECONDS
-            ) is not False:
+            if (
+                _sandbox_has_file(
+                    sandbox, response_path, _PROGRESS_FILE_TIMEOUT_SECONDS
+                )
+                is not False
+            ):
                 # Process only a known-pending request. Retry an unknown on next poll.
                 continue
             try:
@@ -7481,7 +7484,10 @@ class HostedHarnessGateway:
             output: Path | None = None
             if not packed.exit_code:
                 body = read_archive_bytes(
-                    sandbox, "/tmp/adaptation.tar.gz", _ADAPTATION_MAX_BYTES, timeout=300
+                    sandbox,
+                    "/tmp/adaptation.tar.gz",
+                    _ADAPTATION_MAX_BYTES,
+                    timeout=300,
                 )
                 if _extract_adaptation(body, directory):
                     output = Path(directory)
@@ -9502,7 +9508,10 @@ def _push_scenarios_to_sandbox(sandbox: Any, suite: list[dict]) -> None:
                 timeout=60,
             )
             document = json.loads(body)
-        except (SandboxFileNotFoundError, ValueError):
+        except SandboxNotFoundError:
+            raise
+        except (SandboxProviderError, ValueError):
+            # Absent, too large or unreadable: the folder is kept and the push goes on.
             document = None
         if not _scenario_folder_kept(folder, document, tokens):
             sandbox.process.exec(

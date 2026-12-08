@@ -102,9 +102,12 @@ def test_one_event_scan_returns_the_last_stage_and_whole_trailing_lines(limit):
 
     assert event_window(io.BytesIO(body), limit, 64) == expected
     reads = []
-    assert read_event_window(
-        _sandbox({PATH: body}, reads=reads), PATH, limit, 64, timeout=5
-    ) == expected
+    assert (
+        read_event_window(
+            _sandbox({PATH: body}, reads=reads), PATH, limit, 64, timeout=5
+        )
+        == expected
+    )
     assert [(r.kind, r.path, r.count) for r in reads] == [("events", PATH, limit)]
 
 
