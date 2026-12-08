@@ -2193,8 +2193,13 @@ def report(w: World, wall: float) -> dict:
 # --- Shrinking ---------------------------------------------------------------------------
 
 
+def kind_of(v: dict) -> str:
+    parts = v["key"].split(":")
+    return v["inv"] + ":" + (parts[1] if v["inv"] == "I3b" else parts[0])
+
+
 def signature(res: dict, inv: str) -> set:
-    return {v["inv"] + ":" + v["key"].split(":")[0] for v in res["violations"] if v["inv"] == inv}
+    return {kind_of(v) for v in res["violations"] if kind_of(v) == inv or v["inv"] == inv}
 
 
 def shrink(seed: int, params: Params, inv: str, data=None, budget: int = 40) -> dict:
@@ -2222,7 +2227,7 @@ def shrink(seed: int, params: Params, inv: str, data=None, budget: int = 40) -> 
             n = min(len(faults), n * 2)
     final = simulate(seed, params, data, faults=[dict(f) for f in faults])
     return {"seed": seed, "inv": inv, "reproduced": True, "faults": faults, "runs": runs,
-            "violations": [v for v in final["violations"] if v["inv"] == inv][:3]}
+            "violations": [v for v in final["violations"] if kind_of(v) == inv or v["inv"] == inv][:3]}
 
 
 # --- CLI -----------------------------------------------------------------------------------
@@ -2250,6 +2255,91 @@ def job(args):
         res = {"seed": seed, "scale": scale, "inflow": inflow, "crash": f"{type(err).__name__}: {err}",
                "tb": traceback.format_exc()[-1500:], "violations": [], "metrics": {}}
     return res
+
+
+def compact(res: dict, tag: str) -> dict:
+    m = res.get("metrics") or {}
+    kinds: dict = {}
+    for v in res.get("violations", []):
+        k = kind_of(v)
+        if k not in kinds:
+            kinds[k] = [0, v["sev"], v["t"], v["detail"][:170]]
+        kinds[k][0] += 1
+    keep = ("landed", "created", "landed_per_hour", "via_rollup", "solo", "person", "direct", "rollups",
+            "rounds_per_landing", "builds_per_landing", "prs_per_entry", "ticks", "tick_fail", "loop_deaths",
+            "dead_minutes", "solo_parked", "backlog_end", "open_at_end", "red_landed",
+            "calls_per_tick_reader_p50_max", "calls_per_tick_app_p50_max", "peak_calls_per_hour", "closes")
+    return {"tag": tag, "seed": res.get("seed"), "scale": res.get("scale"), "inflow": res.get("inflow"),
+            "wall": res.get("wall_s"), "crash": res.get("crash"), "tb": (res.get("tb") or "")[-400:],
+            "m": {k: m.get(k) for k in keep}, "v": kinds}
+
+
+def vm_job(args):
+    tag, seed, scale, inflow, days, quiet, fix, data_path = args
+    extra = {"days_quiet": quiet, "fix_loop": bool(fix)}
+    res = job((seed, scale, inflow, days, data_path, extra))
+    return compact(res, tag)
+
+
+def vm_incident(args):
+    seed, fix, data_path = args
+    data = json.load(open(data_path)) if data_path else None
+    p = Params(1.0, inflow_per_day=155, days_active=0.75, days_quiet=0.5, fix_loop=bool(fix))
+    p["env"]["DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS"] = "12"
+    try:
+        res = simulate(seed, p, data, incident=True)
+    except Exception as err:  # noqa: BLE001
+        import traceback
+        res = {"seed": seed, "crash": repr(err), "tb": traceback.format_exc()[-1500:], "violations": [], "metrics": {}}
+    res["scale"], res["inflow"] = 1.0, 155
+    return compact(res, f"incident fix={fix}")
+
+
+def vm_shrink(args):
+    tag, seed, scale, inflow, days, quiet, fix, data_path, target, budget = args
+    data = json.load(open(data_path)) if data_path else None
+    p = Params(scale, inflow_per_day=inflow, days_active=days, days_quiet=quiet, fix_loop=bool(fix))
+    try:
+        out = shrink(seed, p, target, data, budget)
+    except Exception as err:  # noqa: BLE001
+        out = {"crash": repr(err)}
+    out.update(tag=tag, target=target, scale=scale, inflow=inflow, fix=fix, days=days)
+    return out
+
+
+def vm(a):
+    """The whole campaign on one machine; compact CHAOS lines on stdout."""
+    import multiprocessing
+    data = a.data
+    hunt = [(f"hunt fix={fix}", seed, float(sc), float(fl), 1.0, 1.0, fix, data)
+            for fix in (0, 1) for sc in (1, 5, 20) for fl in (155, 400) for seed in range(a.hunt_seeds)]
+    curve = [(f"curve fix={fix}", seed, float(sc), float(fl), 2.0, 1.0, fix, data)
+             for fix in (1,) for fl in (2000, 1000, 400, 155) for sc in (0, 1, 5, 20) for seed in range(a.curve_seeds)]
+    curve += [("curve fix=0", seed, float(sc), float(fl), 2.0, 1.0, 0, data)
+              for fl in (2000, 1000, 400, 155) for sc in (1,) for seed in range(a.curve_seeds)]
+    results = []
+    with multiprocessing.Pool(a.jobs, maxtasksperchild=1) as pool:
+        inc = pool.map_async(vm_incident, [(8, 0, data), (8, 1, data), (9, 0, data), (9, 1, data)])
+        for res in pool.imap_unordered(vm_job, curve[: len(curve)] + hunt):
+            results.append(res)
+            print("CHAOS " + json.dumps(res, default=str, separators=(",", ":")), flush=True)
+        for res in inc.get():
+            print("CHAOS " + json.dumps(res, default=str, separators=(",", ":")), flush=True)
+        # Shrink: per violation kind, the cheapest job that shows it.
+        picks: dict = {}
+        for res in sorted(results, key=lambda r: (r["inflow"] or 0, r["scale"] or 0, r["seed"] or 0)):
+            if not res["tag"].startswith("hunt"):
+                continue
+            fix = int(res["tag"][-1])
+            for k in res["v"]:
+                if k.startswith("I3:"):
+                    continue
+                picks.setdefault((k, fix), res)
+        work = [(res["tag"], res["seed"], res["scale"], res["inflow"], 1.0, 1.0, fix, data, k, a.budget)
+                for (k, fix), res in picks.items()]
+        for out in pool.imap_unordered(vm_shrink, work):
+            print("SHRINK " + json.dumps(out, default=str, separators=(",", ":")), flush=True)
+    print("CHAOS-DONE", flush=True)
 
 
 def main(argv=None):
@@ -2280,7 +2370,15 @@ def main(argv=None):
     i = sub.add_parser("incident")
     i.add_argument("--data")
     i.add_argument("--fixed", action="store_true")
+    v = sub.add_parser("vm")
+    v.add_argument("--data")
+    v.add_argument("--jobs", type=int, default=os.cpu_count())
+    v.add_argument("--hunt-seeds", type=int, default=24)
+    v.add_argument("--curve-seeds", type=int, default=3)
+    v.add_argument("--budget", type=int, default=30)
     a = ap.parse_args(argv)
+    if a.cmd == "vm":
+        return vm(a)
     if a.cmd == "run":
         print(json.dumps(job((a.seed, a.scale, a.inflow, a.days, a.data, {})), indent=1, default=str))
     elif a.cmd == "campaign":
