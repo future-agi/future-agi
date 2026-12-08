@@ -10,6 +10,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
 )
 
 // ---------------------------------------------------------------------------
@@ -318,6 +319,90 @@ func decodeTool(t *testing.T, raw json.RawMessage) anthropicTool {
 		t.Fatalf("decoding tool %s: %v", raw, err)
 	}
 	return tool
+}
+
+func TestTranslateRequest_ValidatedGeminiFunctionWithNoArguments(t *testing.T) {
+	body := `{"contents":[{"role":"user","parts":[{"text":"synthetic"}]}],"tools":[{"functionDeclarations":[{"name":"first"}]}],"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}}}`
+	req, _, err := geminitrans.New().RequestToCanonical([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ar.Tools) != 1 {
+		t.Fatalf("tools = %s, want one declaration", ar.Tools)
+	}
+	var tool struct {
+		Name   string         `json:"name"`
+		Strict bool           `json:"strict"`
+		Schema map[string]any `json:"input_schema"`
+	}
+	if err := json.Unmarshal(ar.Tools[0], &tool); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
+	if tool.Name != "first" || !tool.Strict || !reflect.DeepEqual(tool.Schema, want) {
+		t.Fatalf("expected a strict zero-argument tool, got %s", ar.Tools[0])
+	}
+	explicitNull := strings.Replace(body, `"name":"first"`, `"name":"first","parameters":null`, 1)
+	withNull, _, err := geminitrans.New().RequestToCanonical([]byte(explicitNull))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(req.Tools, withNull.Tools) {
+		t.Fatal("null and omitted parameters produced different canonical declarations")
+	}
+	other, err := translateRequest(withNull)
+	if err != nil || !reflect.DeepEqual(ar.Tools, other.Tools) {
+		t.Fatalf("null and omitted parameters must send the same strict tool: %v", err)
+	}
+}
+
+func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	for _, tc := range []struct {
+		name   string
+		strict *bool
+		want   string // raw JSON of the strict field, "" when omitted
+	}{
+		{name: "true", strict: &strictTrue, want: "true"},
+		{name: "false", strict: &strictFalse, want: "false"},
+		{name: "omitted", strict: nil, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "claude-3-sonnet-20240229",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools: []models.Tool{{
+					Type: "function",
+					Function: models.ToolFunction{
+						Name:       "get_weather",
+						Parameters: json.RawMessage(`{"type":"object"}`),
+						Strict:     tc.strict,
+					},
+				}},
+			}
+			ar, err := translateRequest(req)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(ar.Tools) != 1 {
+				t.Fatalf("tools length = %d, want 1", len(ar.Tools))
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(ar.Tools[0], &wire); err != nil {
+				t.Fatalf("decoding tool %s: %v", ar.Tools[0], err)
+			}
+			if got := string(wire["strict"]); got != tc.want {
+				t.Errorf("strict = %q, want %q in %s", got, tc.want, ar.Tools[0])
+			}
+			if string(wire["input_schema"]) != `{"type":"object"}` {
+				t.Errorf("input_schema = %s, want it unchanged", wire["input_schema"])
+			}
+		})
+	}
 }
 
 // A non-function tool with no original bytes has nothing to forward — it can

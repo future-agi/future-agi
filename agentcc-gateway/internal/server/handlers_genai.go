@@ -177,7 +177,12 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Fast path: provider natively speaks GenAI.
 	if gp, ok := provider.(providers.GenAINativeProvider); ok {
-		rc.GuardrailRequest = guardrailRequest("google", body)
+		rc.GuardrailRequest, err = geminitrans.NativeInspectionRequest(body)
+		if err != nil {
+			// Never dispatch the original body with a partial inspection view.
+			genaifmt.WriteError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Cannot inspect GenAI request")
+			return
+		}
 		switch action {
 		case "generateContent":
 			h.handleGenAINonStream(ctx, w, rc, gp, model, body, googleHeaders)
