@@ -4472,6 +4472,7 @@ class CHSpanReader:
             parsed,
             span_input=span.input,
             span_output=span.output,
+            payload_encoding=span.payload_encoding,
         )
 
     @staticmethod
@@ -4634,13 +4635,18 @@ def merge_span_attributes(
     *,
     span_input: str | None = None,
     span_output: str | None = None,
+    payload_encoding: str | None = None,
 ) -> dict[str, Any]:
     """Merge typed maps + ``attributes_extra`` into one ``span_attributes`` dict.
 
     Single source of truth. Maps first, ``attributes_extra`` (str or dict)
     overrides; bad JSON skipped; ``attrs_bool`` coerced to real booleans.
-    Phase 0 promoted-input/output sentinels are popped and restored from
-    ``span_input`` / ``span_output`` when supplied.
+    Compaction sentinels are handled by ``restore_promoted_attributes``: a
+    promoted attribute is restored from ``span_input`` / ``span_output`` only
+    when ``payload_encoding`` says which row they came from (items_v1: the
+    caller passes hydrated content; inline: the column is the content).
+    Without it, collector-shaped sentinels are removed and nothing is
+    restored, and a customer key that merely shares a sentinel name stays.
     """
     out: dict[str, Any] = {}
     out.update(attrs_string or {})
@@ -4654,7 +4660,12 @@ def merge_span_attributes(
             extra = {}
     if isinstance(extra, dict):
         out.update(extra)
-    restore_promoted_attributes(out, span_input=span_input, span_output=span_output)
+    restore_promoted_attributes(
+        out,
+        span_input=span_input,
+        span_output=span_output,
+        payload_encoding=payload_encoding,
+    )
     return out
 
 
@@ -4667,6 +4678,7 @@ def _ch_span_attributes(span: CHSpan) -> dict[str, Any]:
         span.attributes_extra,
         span_input=span.input,
         span_output=span.output,
+        payload_encoding=span.payload_encoding,
     )
 
 
