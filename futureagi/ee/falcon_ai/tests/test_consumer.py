@@ -238,6 +238,8 @@ class TestFalconAIConsumer:
         consumer = _make_consumer()
         consumer.user = _make_user()
         consumer.organization = _make_org()
+        # Workspace access has its own tests (test_run_access.py).
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
 
         await consumer.receive_json(
             {"type": "chat", "conversation_id": str(uuid.uuid4()), "message": ""}
@@ -251,6 +253,8 @@ class TestFalconAIConsumer:
         consumer = _make_consumer()
         consumer.user = _make_user()
         consumer.organization = _make_org()
+        # Workspace access has its own tests (test_run_access.py).
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
 
         await consumer.receive_json({"type": "chat", "message": "Hello"})
         call_args = consumer.send_json.call_args[0][0]
