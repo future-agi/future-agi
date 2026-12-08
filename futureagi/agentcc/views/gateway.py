@@ -1060,6 +1060,12 @@ class AgentccGatewayViewSet(ViewSet):
                     defaults["is_active"] = sent_active
                 else:
                     defaults["is_active"] = cred.is_active if cred is not None else True
+                # A save that leaves the display name out keeps the one saved
+                # now, a blank one included: the config read shows a blank
+                # name as the provider name, so the dialog sends none back. A
+                # new provider is named after itself.
+                if "display_name" not in provider_config and cred is not None:
+                    defaults["display_name"] = cred.display_name
 
                 # What the request sends is set over what is saved, or
                 # replaces it:
