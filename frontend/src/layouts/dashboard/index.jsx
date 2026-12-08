@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useEffect } from "react";
+import React, { Suspense, lazy, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
+import { useLocation } from "react-router-dom";
 
 import Box from "@mui/material/Box";
 
@@ -27,6 +28,7 @@ import Iconify from "src/components/iconify";
 import Logo from "src/components/logo";
 import { ShowComponent } from "../../components/show";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
+import { dismissOpenTooltips } from "src/utils/dismissOpenTooltips";
 
 // Falcon AI (chat, Markdown, code highlighting) is a large chunk; load it after
 // the page instead of before the first paint.
@@ -88,8 +90,18 @@ export default function DashboardLayout({ children }) {
   // Skills pages also contain and clip absolutely positioned content, so it
   // can never scroll the shell (see dashboardFrameSx).
   const pathname = usePathname();
+  const { search } = useLocation();
+  const prevRouteRef = useRef(`${pathname}${search}`);
+  useEffect(() => {
+    const nextRoute = `${pathname}${search}`;
+    if (prevRouteRef.current !== nextRoute) {
+      prevRouteRef.current = nextRoute;
+      dismissOpenTooltips();
+    }
+  }, [pathname, search]);
   const skillsRoot = paths.dashboard.skills.root;
-  const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
+  const inSkills =
+    pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const boxStyles = dashboardFrameSx({
     horizontal: isHorizontal,
     mini: isMini,
@@ -105,12 +117,29 @@ export default function DashboardLayout({ children }) {
           direction="row"
           alignItems="center"
           spacing={1}
-          sx={{ height: PHONE_BAR_HEIGHT, flexShrink: 0, px: 1, bgcolor: "background.paper", borderBottom: 1, borderColor: "divider" }}
+          sx={{
+            height: PHONE_BAR_HEIGHT,
+            flexShrink: 0,
+            px: 1,
+            bgcolor: "background.paper",
+            borderBottom: 1,
+            borderColor: "divider",
+          }}
         >
-          <IconButton onClick={nav.onTrue} aria-label="Open navigation" sx={{ color: "text.primary" }}>
+          <IconButton
+            onClick={nav.onTrue}
+            aria-label="Open navigation"
+            sx={{ color: "text.primary" }}
+          >
             <Iconify icon="solar:hamburger-menu-linear" width={24} />
           </IconButton>
-          <Logo disabledLink aria-hidden="true" width={28} height={28} sx={{ width: 28, height: 28, alignItems: "center" }} />
+          <Logo
+            disabledLink
+            aria-hidden="true"
+            width={28}
+            height={28}
+            sx={{ width: 28, height: 28, alignItems: "center" }}
+          />
         </Stack>
       )}
       <TwoFactorBanner />
@@ -142,7 +171,11 @@ export default function DashboardLayout({ children }) {
         {navComponent}
         <NavGatewayPanel />
         {/* The phone bar sits above the scrolling panel; the panel fills the frame under it. */}
-        <Main sx={lgUp ? undefined : { height: `calc(100vh - ${PHONE_BAR_HEIGHT}px)` }}>
+        <Main
+          sx={
+            lgUp ? undefined : { height: `calc(100vh - ${PHONE_BAR_HEIGHT}px)` }
+          }
+        >
           <HostUpdateNotice />
           {children}
         </Main>

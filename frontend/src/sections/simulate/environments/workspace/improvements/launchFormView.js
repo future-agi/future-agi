@@ -56,13 +56,22 @@ export function mustPassSummaryLine(summary, protectedCount) {
 
 // With so few, too few cases can be held back to verify the fix, however well it
 // does: it ends with Limited validation at best, and a GitHub agent's pull request
-// is a draft.
+// is a draft. Below `scenarios_min`, launchError already states the minimum needed
+// to start so we avoid repeating contradictory threshold numbers here.
 export function variationsNote(picked, limits, agentKind) {
   if (!needsVariations(picked, limits)) return null;
-  const note = `An epoch needs ${limits.cases_min} failing cases. It first writes ${limits.variations_per_case} variations of each, then fixes the ones the current version also fails.`;
+  if (limits?.scenarios_min != null && picked < limits.scenarios_min) {
+    return null;
+  }
+  const note = `An epoch runs on ${limits.cases_min} failing cases, so it will first write ${limits.variations_per_case} variations of each and fix the ones the current version also fails.`;
   if (picked >= limits.verified_cases_min) return note;
   const draft = agentKind === "github" ? " and opens a draft pull request" : "";
-  return `${note} With fewer than ${limits.verified_cases_min} failing cases it can end with Limited validation at best${draft}.`;
+  const range =
+    limits.scenarios_min != null &&
+    limits.verified_cases_min > limits.scenarios_min
+      ? `With ${limits.scenarios_min}–${limits.verified_cases_min - 1} failing cases`
+      : `With fewer than ${limits.verified_cases_min} failing cases`;
+  return `${note} ${range} it can start, but ends with Limited validation at best${draft} (${limits.verified_cases_min}+ needed for full validation).`;
 }
 
 // The platform's refusal that disables Start, as `{code, message}`: the fix
@@ -200,6 +209,28 @@ export function costLimitOf(text) {
   return Number.isFinite(value) && value > 0 ? value : NaN;
 }
 
+export function erroredRunStats(options) {
+  const scenarios = options?.scenarios || [];
+  const unmeasuredCount = scenarios.filter((s) => s && s.passed == null).length;
+  const failedCount = scenarios.filter(
+    (s) => s?.passed === false || (s?.failing_sub_goals || []).length > 0,
+  ).length;
+  const totalScenarios = scenarios.length;
+  const allUnmeasured =
+    totalScenarios > 0 &&
+    failedCount === 0 &&
+    unmeasuredCount === totalScenarios;
+  const hasUnmeasuredWithoutFailures =
+    totalScenarios > 0 && failedCount === 0 && unmeasuredCount > 0;
+  return {
+    failedCount,
+    unmeasuredCount,
+    totalScenarios,
+    allUnmeasured,
+    hasUnmeasuredWithoutFailures,
+  };
+}
+
 export function launchError({
   targets,
   protectedKeys,
@@ -211,8 +242,19 @@ export function launchError({
   approvedModels = null,
   costLimit = "",
   testKeys = [],
+  failedCount = 0,
+  unmeasuredCount = 0,
+  allUnmeasured = false,
 }) {
-  if (!targets.length) return "Pick at least one failing case to fix.";
+  if (!targets.length) {
+    if (failedCount === 0 && allUnmeasured) {
+      return "None of this run's scenarios produced a pass/fail verdict (they errored or could not be scored). Inspect the run and run it again.";
+    }
+    if (failedCount === 0 && unmeasuredCount > 0) {
+      return `${unmeasuredCount} ${unmeasuredCount === 1 ? "scenario" : "scenarios"} could not be scored (errored or unmeasured), and no scenario failed a check. Inspect the run and run it again.`;
+    }
+    return "Pick at least one failing case to fix.";
+  }
   // Every case held back: the epoch would have nothing to learn from.
   if (testKeys.length && targets.every((key) => testKeys.includes(key))) {
     const subject =
@@ -222,12 +264,17 @@ export function launchError({
     return `${subject} in the test split. Pick failing cases from the train split.`;
   }
   if (targets.length < limits.scenarios_min) {
+    const verified =
+      limits.verified_cases_min != null &&
+      limits.verified_cases_min > limits.scenarios_min
+        ? ` (${limits.verified_cases_min}+ for full validation)`
+        : "";
     // Only for a backend older than dev: the current schema requires cases_min and
     // variations_per_case. Remove this branch once every environment runs current dev.
     if (limits.variations_per_case == null || limits.cases_min == null) {
-      return `Needs at least ${limits.scenarios_min} failing cases.`;
+      return `Needs at least ${limits.scenarios_min} failing cases${verified ? ` to start${verified}` : ""}.`;
     }
-    return `Needs at least ${limits.scenarios_min} failing cases: with ${limits.variations_per_case} variations of each, they can reach the ${limits.cases_min} an epoch needs.`;
+    return `Needs at least ${limits.scenarios_min} failing cases to start${verified}: with ${limits.variations_per_case} variations of each, they can reach the ${limits.cases_min} an epoch runs on.`;
   }
   if (targets.length > limits.scenarios_max) {
     return `Pick at most ${limits.scenarios_max} cases to fix.`;

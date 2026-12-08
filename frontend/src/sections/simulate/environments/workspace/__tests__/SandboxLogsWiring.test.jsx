@@ -39,31 +39,21 @@ vi.mock("src/api/simulate-environments/codingAgent", async (importOriginal) => {
   };
 });
 
-const { default: RunLogsTab } = await import(
-  "../runs/detail/RunLogsTab"
-);
-const { default: AgentLogsPane } = await import(
-  "../runs/detail/AgentLogsPane"
-);
+const { default: RunLogsTab } = await import("../runs/detail/RunLogsTab");
+const { default: AgentLogsPane } = await import("../runs/detail/AgentLogsPane");
 const { default: ChatTranscriptPane } = await import(
   "../runs/detail/ChatTranscriptPane"
 );
 const { default: TranscriptView } = await import(
   "src/components/VoiceDetailDrawerV2/TranscriptView"
 );
-const { default: BuildStrip } = await import(
-  "../designReview/BuildStrip"
-);
-const { default: BuildStoppedStrip } = await import(
-  "../BuildStoppedStrip"
-);
+const { default: BuildStrip } = await import("../designReview/BuildStrip");
+const { default: BuildStoppedStrip } = await import("../BuildStoppedStrip");
 const { default: ForkMenu } = await import("../ForkMenu");
 const { default: EpochMoreMenu } = await import(
   "../improvements/EpochMoreMenu"
 );
-const { default: EpochEnding } = await import(
-  "../improvements/EpochEnding"
-);
+const { default: EpochEnding } = await import("../improvements/EpochEnding");
 const { default: FixFinishedView } = await import(
   "../improvements/FixFinishedView"
 );
@@ -91,8 +81,16 @@ function sampleLog(overrides = {}) {
     host: { kind: "sandbox", label: "Sandbox" },
     span: { world: "w1" },
     trialSpans: {
-      "call-1#0": { world: "w1", title: "Refund request", callExecutionId: "call-1" },
-      "call-2#0": { world: "w2", title: "Cancel order", callExecutionId: "call-2" },
+      "call-1#0": {
+        world: "w1",
+        title: "Refund request",
+        callExecutionId: "call-1",
+      },
+      "call-2#0": {
+        world: "w2",
+        title: "Cancel order",
+        callExecutionId: "call-2",
+      },
     },
     steps: [
       {
@@ -272,15 +270,20 @@ describe("RunLogsTab wiring", () => {
     // Filter to unlinked span with 0 lines and no callExecutionId -> contextual empty copy, no Open scenario button.
     await user.click(screen.getByText("Cancel order"));
     await user.click(screen.getByRole("option", { name: "Unlinked span" }));
-    expect(
-      screen.getByText("No lines for this scenario."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("No lines for this scenario.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open scenario" })).toBeNull();
   });
 
-  it("renders empty copy when run has not started a sandbox yet", () => {
+  it("renders recorded-logs empty copy for finished runs and not-started copy while running", () => {
     logHooks.run.mockReturnValue({ data: null, isLoading: false, error: null });
-    render(<RunLogsTab executionId="exec-empty" isRunning={false} />);
+    const { rerender } = render(
+      <RunLogsTab executionId="exec-empty" isRunning={false} />,
+    );
+    expect(
+      screen.getByText("No sandbox logs were recorded for this run."),
+    ).toBeInTheDocument();
+
+    rerender(<RunLogsTab executionId="exec-empty" isRunning />);
     expect(
       screen.getByText("This run hasn't started a sandbox yet."),
     ).toBeInTheDocument();
@@ -317,7 +320,9 @@ describe("AgentLogsPane & turn markers wiring", () => {
     });
     render(<AgentLogsPane trialLog={log} infraFailed />);
     expect(
-      screen.getByText("Run sandbox sbx-42 · world w1 · Its own logs stay in Vapi."),
+      screen.getByText(
+        "Run sandbox sbx-42 · world w1 · Its own logs stay in Vapi.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByTestId("log-excerpt")).toBeInTheDocument();
   });
@@ -441,12 +446,7 @@ describe("BuildStrip & BuildStoppedStrip & ForkMenu wiring", () => {
   it("shows Build log in ForkMenu even when onDelete is omitted (viewer access)", async () => {
     const user = userEvent.setup();
     const onOpenBuildLog = vi.fn();
-    render(
-      <ForkMenu
-        onOpenBuildLog={onOpenBuildLog}
-        buildLogMeta="v3"
-      />,
-    );
+    render(<ForkMenu onOpenBuildLog={onOpenBuildLog} buildLogMeta="v3" />);
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
     const item = screen.getByRole("menuitem", { name: /Build log/ });
@@ -516,7 +516,12 @@ describe("Agent Connect scan & PreflightStatus wiring", () => {
         fetchExcerpt
         report={{
           checks: [
-            { id: "start", label: "Start agent", status: "failed", missing: [] },
+            {
+              id: "start",
+              label: "Start agent",
+              status: "failed",
+              missing: [],
+            },
           ],
         }}
       />,

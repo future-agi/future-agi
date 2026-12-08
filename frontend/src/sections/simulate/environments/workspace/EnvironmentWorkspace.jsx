@@ -1289,6 +1289,7 @@ export default function EnvironmentWorkspace() {
               stopping={chat.stopping}
               frozen={!envLive || chat.frozen}
               frozenReason={!envLive ? CONSOLE_COPY.frozen : chat.frozenReason}
+              emptyMessage={envLive ? null : undefined}
               answerWithOptions={chat.answerWithOptions}
               onCollapse={collapse}
               collapseRef={collapseRef}

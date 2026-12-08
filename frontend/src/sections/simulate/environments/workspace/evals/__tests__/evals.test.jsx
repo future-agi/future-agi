@@ -490,7 +490,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
   it("shows where the eval came from, what fills its inputs and what it costs", async () => {
     render(<Harness backed initial={state} patchSpy={vi.fn()} />);
 
-    expect(await screen.findByText("no_misselling")).toBeInTheDocument();
+    expect(await screen.findByText("No misselling")).toBeInTheDocument();
     expect(screen.getByText("· Library")).toBeInTheDocument();
     expect(screen.getByText("0.5 credits / call")).toBeInTheDocument();
     expect(screen.getByText("conversation")).toBeInTheDocument();
@@ -511,7 +511,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
     );
     render(<Harness backed initial={state} patchSpy={vi.fn()} />);
 
-    expect(await screen.findByText("refund_wording")).toBeInTheDocument();
+    expect(await screen.findByText("Refund wording")).toBeInTheDocument();
     expect(screen.getByText("· Custom")).toBeInTheDocument();
     expect(screen.getByText("· Library")).toBeInTheDocument();
     expect(screen.getAllByText(EVALS_COPY.required)).toHaveLength(3);
@@ -542,7 +542,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
   it("asks first, then fires the real DELETE with the config id", async () => {
     render(<Harness backed initial={state} patchSpy={vi.fn()} />);
 
-    expect(await screen.findByText("no_misselling")).toBeInTheDocument();
+    expect(await screen.findByText("No misselling")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: ROW_REMOVE })[0]);
     expect(deleteAppliedEvaluation).not.toHaveBeenCalled();
 
@@ -557,7 +557,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
   it("removes nothing when the confirm dialog is closed", async () => {
     render(<Harness backed initial={state} patchSpy={vi.fn()} />);
 
-    await screen.findByText("no_misselling");
+    await screen.findByText("No misselling");
     fireEvent.click(screen.getAllByRole("button", { name: ROW_REMOVE })[0]);
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(
@@ -566,7 +566,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(deleteAppliedEvaluation).not.toHaveBeenCalled();
-    expect(screen.getByText("no_misselling")).toBeInTheDocument();
+    expect(screen.getByText("No misselling")).toBeInTheDocument();
   });
 
   it("stays store-only (no DELETE) when the env is not backend-backed", () => {
@@ -598,10 +598,27 @@ describe("EvalsStep — remove on a backend-backed env", () => {
         patchSpy={vi.fn()}
       />,
     );
-    expect(await screen.findByText("no_misselling")).toBeInTheDocument();
+    expect(await screen.findByText("No misselling")).toBeInTheDocument();
     expect(
       screen.getAllByRole("button", { name: ROW_REMOVE })[0],
     ).toBeDisabled();
+  });
+
+  it("renders credits / run instead of credits / call on chat environments", async () => {
+    getHarnessEnvironment.mockResolvedValue({
+      overview: { agent_type: "chat" },
+      evaluations: { selected: [selectedEntry(NO_MISSELLING, "cfg-1")] },
+    });
+    render(
+      <Harness
+        backed
+        env={{ ...ENV, surface: "chat" }}
+        initial={state}
+        patchSpy={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("0.5 credits / run")).toBeInTheDocument();
+    expect(screen.queryByText("0.5 credits / call")).toBeNull();
   });
 
   // `selectedFromDetail` collapses a failed read to `[]`, which is the same
@@ -644,7 +661,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
     });
     render(<Harness backed initial={state} patchSpy={vi.fn()} />);
 
-    await screen.findByText("no_misselling");
+    await screen.findByText("No misselling");
     fireEvent.click(screen.getAllByRole("button", { name: ROW_REMOVE })[0]);
     await confirmRemove("no_misselling");
 
@@ -652,11 +669,11 @@ describe("EvalsStep — remove on a backend-backed env", () => {
     // server's sentence — with several rows a bare "already removed"
     // doesn't say which one.
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "no_misselling: Environment has no evaluations until it finishes building",
+      "No misselling: Environment has no evaluations until it finishes building",
     );
     // Nothing was removed, so the row is still there — the Alert is the only
     // thing that changed.
-    expect(screen.getByText("no_misselling")).toBeInTheDocument();
+    expect(screen.getByText("No misselling")).toBeInTheDocument();
   });
 });
 

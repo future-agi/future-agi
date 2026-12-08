@@ -3,6 +3,7 @@ import { Box, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { EVALS_COPY } from "./evals.constants";
 import { SELECTED_EVAL_SHAPE, inputRowsOf, sourceLabel } from "./evalEntry";
+import { humanizeIdentifier } from "../humanizeKey";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
@@ -69,12 +70,20 @@ MappingChip.propTypes = {
   label: PropTypes.string,
 };
 
-export function EvalCost({ item }) {
+export function EvalCost({ item, voice }) {
   const credits = item?.credits_per_run;
   if (!Number.isFinite(credits)) return null;
+  const isVoice =
+    typeof voice === "boolean"
+      ? voice
+      : item?.agent_type
+        ? String(item.agent_type).toLowerCase() === "voice"
+        : item?.modality
+          ? String(item.modality).toLowerCase() === "voice"
+          : true;
   const metered = credits > 0 || Boolean(item.charges_judge_tokens);
   return (
-    <Tooltip arrow title={EVALS_COPY.costTip(item)}>
+    <Tooltip arrow title={EVALS_COPY.costTip(item, { voice: isVoice })}>
       <Typography
         sx={{
           typography: "s3",
@@ -89,17 +98,21 @@ export function EvalCost({ item }) {
           borderColor: "text.disabled",
         }}
       >
-        {EVALS_COPY.costLabel(item)}
+        {EVALS_COPY.costLabel(item, { voice: isVoice })}
       </Typography>
     </Tooltip>
   );
 }
 
-EvalCost.propTypes = { item: SELECTED_EVAL_SHAPE };
+EvalCost.propTypes = {
+  item: SELECTED_EVAL_SHAPE,
+  voice: PropTypes.bool,
+};
 
-export default function SelectedEvalRow({ item, threshold, action }) {
+export default function SelectedEvalRow({ item, threshold, action, voice }) {
   const source = sourceLabel(item);
   const inputs = inputRowsOf(item);
+  const displayName = humanizeIdentifier(item.name);
   return (
     <Stack
       direction="row"
@@ -125,7 +138,7 @@ export default function SelectedEvalRow({ item, threshold, action }) {
       <Box flex={1} minWidth={0}>
         <Stack direction="row" alignItems="center" spacing={0.75} minWidth={0}>
           <Typography noWrap sx={{ typography: "s2", fontWeight: 600 }}>
-            {item.name}
+            {displayName}
           </Typography>
           {source && (
             <Typography
@@ -176,7 +189,7 @@ export default function SelectedEvalRow({ item, threshold, action }) {
           </Stack>
         )}
       </Box>
-      <EvalCost item={item} />
+      <EvalCost item={item} voice={voice} />
       {threshold}
       <Box sx={{ flexShrink: 0, mt: 0.125 }}>{action}</Box>
     </Stack>
@@ -187,4 +200,5 @@ SelectedEvalRow.propTypes = {
   item: SELECTED_EVAL_SHAPE,
   threshold: PropTypes.node,
   action: PropTypes.node,
+  voice: PropTypes.bool,
 };

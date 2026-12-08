@@ -9,6 +9,8 @@ interface EpochEndingProps {
   label: string;
   // Red only when a must-pass scenario broke.
   danger?: boolean;
+  // Optional explicit badge tone ("warning" for soft capacity rejections).
+  tone?: "danger" | "warning" | "neutral";
   sentence: ReactNode;
   // "Spent 1,234 credits before it stopped."
   spent?: string;
@@ -27,6 +29,7 @@ interface EpochEndingProps {
 export default function EpochEnding({
   label,
   danger = false,
+  tone,
   sentence,
   spent,
   primary,
@@ -34,6 +37,8 @@ export default function EpochEnding({
   onOpenLogs,
   children,
 }: EpochEndingProps) {
+  const badgeRole = tone ?? (danger ? "danger" : "neutral");
+  const badgeStatus = badgeRole === "danger" ? "failed" : "stopped";
   return (
     <Box
       data-testid="epoch-ending"
@@ -53,8 +58,8 @@ export default function EpochEnding({
       >
         <Box sx={{ flexShrink: 0, alignSelf: "flex-start", pt: "1px" }}>
           <StatusBadge
-            status={danger ? "failed" : "stopped"}
-            role={danger ? "danger" : "neutral"}
+            status={badgeStatus}
+            role={badgeRole}
             variant="badge"
             label={label}
           />

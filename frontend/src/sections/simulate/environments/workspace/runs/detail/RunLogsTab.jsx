@@ -143,7 +143,9 @@ export default function RunLogsTab({
     ? "No lines for this scenario."
     : world !== "all"
       ? "No lines for this world."
-      : "This run hasn't started a sandbox yet.";
+      : isRunning
+        ? "This run hasn't started a sandbox yet."
+        : "No sandbox logs were recorded for this run.";
 
   const handleDownload = shown ? logQuery?.download : undefined;
 
@@ -218,6 +220,7 @@ export default function RunLogsTab({
         error={error}
         maxHeight="calc(100vh - 360px)"
         emptyText={emptyText}
+        finished={!isRunning}
         onDownload={handleDownload}
         onLoadMore={logQuery?.hasMore ? logQuery.loadMore : undefined}
         loadingMore={Boolean(logQuery?.loadingMore)}

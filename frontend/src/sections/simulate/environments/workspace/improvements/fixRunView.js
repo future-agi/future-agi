@@ -14,6 +14,7 @@ import {
   verifyTitle,
 } from "src/api/simulate-environments/verifyChange";
 
+import { humanizeUiCopy } from "../humanizeKey";
 import { mustPassScenarioKeys } from "./scenarioOutcomes";
 
 // What the fix page says about a fix, derived from one contract read
@@ -30,8 +31,14 @@ export const STATE_LABEL = {
   out_of_budget: "Stopped at budget",
   stopped: "Stopped",
   failed: "Failed",
+  could_not_start: "Couldn't start",
   too_few_cases: "Too few failing scenarios",
 };
+
+// Capacity rejections never ran a sandbox and spent 0 credits; render a softer
+// warning/info label ("Couldn't start") instead of a red "Failed" state.
+export const isCapacityRejection = (fix) =>
+  fix?.state === "failed" && fix?.failure?.code === "fix_queue_timeout";
 
 // Where an epoch's page was opened from, as the opener's link states it
 // (`state={{ back }}` or `state={{ backTo }}`): the workspace Epochs page,
@@ -80,7 +87,9 @@ export const STATUS_OPTIONS = [
   { value: ALL_STATUSES, label: "All statuses", states: [] },
   { value: "live", label: "Running", states: LIVE_STATES },
   ...Object.entries(STATE_LABEL)
-    .filter(([state]) => !LIVE_STATES.includes(state))
+    .filter(
+      ([state]) => !LIVE_STATES.includes(state) && state !== "could_not_start",
+    )
     .map(([value, label]) => ({ value, label, states: [value] })),
 ];
 
@@ -263,8 +272,8 @@ export function identityLine(fix) {
   return version == null ? agent : `${agent} × environment v${version}`;
 }
 
-// Where an epoch came from, in words: its Error Feed issue by title, or the run it
-// started from. `kind` says what to link; a deleted one has nothing to link.
+// Where an epoch came from, in words: its Error Feed issue by title, or
+// the run it started from. `kind` says what to link; a deleted one has nothing to link.
 export function originOf(fix) {
   if (isRecheck(fix)) {
     const spec = fix.request.recheck;
@@ -321,11 +330,13 @@ export const isReadyToShip = (fix) =>
     (isVerifyChange(fix) && !FIX_LIVE_STATES.has(fix.state)));
 
 export const displayState = (fix) =>
-  fix.state === "out_of_budget"
-    ? "out_of_budget"
-    : isReadyToShip(fix)
-      ? "ready"
-      : fix.state;
+  isCapacityRejection(fix)
+    ? "could_not_start"
+    : fix.state === "out_of_budget"
+      ? "out_of_budget"
+      : isReadyToShip(fix)
+        ? "ready"
+        : fix.state;
 
 export const isShipped = (fix, candidate) =>
   !!candidate &&
@@ -1016,12 +1027,13 @@ export function candidateGroups(fix) {
         attempt: c.attempt,
         // What its patch changes, from the server; the engine's note on its last
         // round is not the whole change. Verify-change candidates name the checked version.
-        changes:
+        changes: humanizeUiCopy(
           c.wording?.changes ||
-          (isVerifyChange(fix) && c.version_number != null
-            ? `Agent v${c.version_number}`
-            : ""),
-        notes: c.summary || "",
+            (isVerifyChange(fix) && c.version_number != null
+              ? `Agent v${c.version_number}`
+              : ""),
+        ),
+        notes: humanizeUiCopy(c.summary || ""),
         // The candidate's own check run, for its Open run.
         run: c.check_runs?.[0] || null,
         costCredits: c.cost_credits ?? null,
@@ -1055,8 +1067,10 @@ export function candidateGroups(fix) {
 
 // The ending card of an epoch that shipped nothing: its badge, red only when a
 // candidate broke a must-pass scenario.
-export const endingLabel = (fix) =>
-  `${fixName(fix)} · ${STATE_LABEL[fix.state] || fix.state}`;
+export const endingLabel = (fix) => {
+  const shownState = isCapacityRejection(fix) ? "could_not_start" : fix.state;
+  return `${fixName(fix)} · ${STATE_LABEL[shownState] || shownState}`;
+};
 
 export const endingBroke = (fix) =>
   fix.state === "no_improvement" &&
@@ -1112,7 +1126,8 @@ function searchCount(plan, candidates) {
   const tried = `${candidates.length} of up to ${plan.max_candidates} candidates`;
   const rated = candidates.filter(hasTargetRate);
   if (!rated.length) return tried;
-  return `${tried} · best so far ${bestTargetPct(rated)}% on ${plan.target} target scenarios`;
+  const targetNoun = plan.target === 1 ? "scenario" : "scenarios";
+  return `${tried} · best so far ${bestTargetPct(rated)}% on ${plan.target} target ${targetNoun}`;
 }
 
 const keptVariations = (fix) =>
@@ -1125,14 +1140,16 @@ const hasVariations = (fix) =>
 
 function variationLines(fix) {
   const { request } = fix;
+  const targetCount = request.target_scenario_keys.length;
+  const targetNoun = targetCount === 1 ? "case" : "cases";
   if (request.variations_pending) {
     return [
-      `Writes variations of the ${request.target_scenario_keys.length} failing cases, then keeps those the current version also fails`,
+      `Writes variations of the ${targetCount} failing ${targetNoun}, then keeps those the current version also fails`,
     ];
   }
   const kept = keptVariations(fix);
   return [
-    `Kept ${kept} ${kept === 1 ? "variation" : "variations"} the current version failed: ${request.target_scenario_keys.length} failing cases`,
+    `Kept ${kept} ${kept === 1 ? "variation" : "variations"} the current version failed: ${targetCount} failing ${targetNoun}`,
   ];
 }
 
@@ -1266,8 +1283,9 @@ function stepLines(id, fix, state) {
   const held = plan.held_back
     ? `${plan.held_back} held-back ${plan.held_back === 1 ? "scenario" : "scenarios"} it never saw and `
     : "";
+  const mustPassNoun = plan.must_pass === 1 ? "scenario" : "scenarios";
   return [
-    `${state === "done" ? "Checked" : "Checks"} the best candidate on ${held}${plan.must_pass} must-pass scenarios${kept}`,
+    `${state === "done" ? "Checked" : "Checks"} the best candidate on ${held}${plan.must_pass} must-pass ${mustPassNoun}${kept}`,
   ];
 }
 
