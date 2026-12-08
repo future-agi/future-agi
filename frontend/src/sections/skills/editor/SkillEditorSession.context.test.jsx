@@ -103,7 +103,7 @@ it('keeps a saved draft that did not compile in the editor instead of opening th
   expect(revisions).toHaveBeenLastCalledWith({ revision: 4, digest: initial.digest });
   fireEvent.change(screen.getByLabelText('Context file source'), { target: { value: '' } });
   fireEvent.click(screen.getByRole('button', { name: 'Continue to publish' }));
-  expect(await screen.findByText('Fix the errors in Checks before continuing to publish. Your draft is saved.')).toBeInTheDocument();
+  expect(await screen.findByText('Fix the errors in Checks before continuing to publish.')).toBeInTheDocument();
   expect(screen.queryByText('Review page')).not.toBeInTheDocument();
   expect(resourceApi.saveDraft).toHaveBeenCalledOnce();
   expect(screen.getByText(checks.items[0].message)).toBeInTheDocument();
@@ -124,6 +124,16 @@ it('repairs a saved draft with no AGENTS.md before enabling compiled views', asy
   await waitFor(() => expect(revisions).toHaveBeenLastCalledWith({ revision: 5, digest: initial.digest }), { timeout: 3000 });
   expect(api.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ files: [notes, { path: 'AGENTS.md', content: 'Standing instructions' }] }));
   expect(publish).toBeEnabled();
+});
+
+it('does not compare a saved draft that did not compile with the latest version', async () => {
+  const previewHead = vi.fn();
+  mount({ saveDraft: vi.fn(async (input) => ({ ...initial, ...input, digest: null, revision: input.revision + 1 })) }, { contextControls: { previewHead } });
+  fireEvent.change(screen.getByLabelText('Context file source'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with latest version' }));
+  expect(await screen.findByText('Fix the errors in Checks before comparing with the latest version.')).toBeInTheDocument();
+  expect(previewHead).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Compare with latest version' })).toBeDisabled();
 });
 
 it('keeps the unsaved-changes guard when no review route is available', async () => {

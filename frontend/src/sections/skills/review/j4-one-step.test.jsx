@@ -127,10 +127,13 @@ const installDraft = (draft) => {
 
 it('opens an incomplete saved draft for repair instead of requesting its publication review', () => {
   installDraft({ revision: 3, digest: null });
+  navigated.to = null;
   render(<MemoryRouter><ContextReviewController scopeKey="org:ws:author" contextId="context" View={PublishStub} /></MemoryRouter>);
   expect(useSkillV11Query).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
-  expect(screen.getByRole('button', { name: 'Open draft' })).toBeVisible();
+  expect(screen.getByText("This draft isn't ready to publish")).toBeVisible();
   expect(screen.queryByRole('button', { name: 'One step' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Open draft' }));
+  expect(navigated.to).toBe('/dashboard/skills/contexts/context/edit');
 });
 
 it('acknowledges the reviewed head with the same identity, publishes and carries the version into the request', async () => {

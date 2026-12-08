@@ -152,11 +152,14 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     if (locked || reservedPath(path) || files.some((item) => item.path.toLowerCase() === path.toLowerCase())) return;
     session.edit([...session.files, { path, content: '' }]);
     setSelectedPath(path); setTarget(null); setMode('edit');
-    if (isContext) setMobilePanel('editor');
   };
   const showChecks = () => { setPanel('checks'); setMobilePanel('review'); };
-  // Only a saved context revision with a digest has a compiled tree.
+  // Only a saved context revision with a digest compiled: one without has no tree to list, compare or publish.
   const incomplete = isContext && session.digest == null;
+  const previewHead = locked || incomplete || !contextControls.previewHead ? undefined : (saved) => {
+    if (saved.digest == null) throw Object.assign(new Error('Fix the errors in Checks before comparing with the latest version.'), { statusCode: 400 });
+    return contextControls.previewHead(saved);
+  };
   useEffect(() => {
     onDraftRevisionChange?.({ revision: session.revision, digest: session.digest });
   }, [session.revision, session.digest, onDraftRevisionChange]);
@@ -282,9 +285,9 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         </Menu>
       </Box>} sx={{ flexWrap: 'wrap', rowGap: 1.5, flexShrink: 0 }} />
     {operationError && <Alert severity="error">{operationError}</Alert>}
-    {incomplete && !session.dirty && <Alert severity="warning" action={<Button color="inherit" onClick={showChecks}>View checks</Button>}>Fix the errors in Checks before continuing to publish. Your draft is saved.</Alert>}
+    {incomplete && <Alert severity="warning" sx={{ flexShrink: 0 }} action={<Button color="inherit" onClick={showChecks}>View checks</Button>}>Fix the errors in Checks before continuing to publish.</Alert>}
     {stale && <Alert severity="warning" sx={{ flexShrink: 0 }} action={!isContext ? <Button color="inherit" disabled={locked || saving || session.status === 'conflict'} onClick={compareLatest}>Compare</Button>
-      : !detailsOpen && <Button color="inherit" disabled={locked || incomplete || !contextControls.previewHead || Boolean(session.mutationError)} onClick={() => { setDetailsOpen(true); setCompareRequest((count) => count + 1); }}>Compare with latest version</Button>}>
+      : !detailsOpen && <Button color="inherit" disabled={!previewHead || Boolean(session.mutationError)} onClick={() => { setDetailsOpen(true); setCompareRequest((count) => count + 1); }}>Compare with latest version</Button>}>
       {isContext ? `The content origin remains v${session.baseVersion}. Latest is v${skill.latestVersion}; review it separately without copying its files.` : `v${skill.latestVersion} was published after you started. Compare your saved draft with the latest version before publishing.`}
     </Alert>}
     {isContext && <Box data-slot="context-details" sx={{ flexShrink: 0, minWidth: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
@@ -302,7 +305,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         <Stack spacing={2} sx={{ minWidth: 0 }}>
           {detailsNotes.length > 0 && <Typography variant="s3" color="status.warning.fg" sx={{ display: { xs: 'block', sm: 'none' } }}>{detailsNotes.join(' · ')}</Typography>}
           <ContextLinksPanel scopeKey={scopeKey} session={session} availableSkills={contextControls.availableSkills} upstream={contextControls.upstream} onPreview={contextControls.previewDependencies} onApply={contextControls.applyDependencies} proposedLinks={contextControls.proposedLinks} readOnly={locked} />
-          <HotfixHeadReview scopeKey={scopeKey} session={session} compareRequest={compareRequest} onPreview={locked || incomplete || !contextControls.previewHead ? undefined : (saved) => saved.digest == null ? null : contextControls.previewHead(saved)} onAcknowledge={locked ? undefined : contextControls.acknowledgeHead} />
+          <HotfixHeadReview scopeKey={scopeKey} session={session} compareRequest={compareRequest} onPreview={previewHead} onAcknowledge={locked ? undefined : contextControls.acknowledgeHead} />
         </Stack>
       </Box>
     </Box>}
@@ -320,7 +323,9 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
       {/* The Document form keeps 4px of room for focus rings inside its panel (Source and Preview have none); pull that panel out by the same 4px so labels and fields sit on the 16px gutter with the tabs above. */}
       <Stack spacing={1.5} sx={{ display: { xs: mobilePanel === 'editor' ? 'flex' : 'none', md: 'flex' }, minWidth: 0, minHeight: 0, '& [id$="-document-panel"]': { mx: -0.5 } }}>
         {linked && <Alert severity="info">Linked or generated content is read-only. Only the current saved draft revision is shown.</Alert>}
-        {missingRoot && <Alert severity="info" action={<Button color="inherit" disabled={locked || !canAddRoot} onClick={() => createFile(root)}>Add AGENTS.md</Button>}>Add the root file for your standing instructions.</Alert>}
+        {missingRoot && <Alert severity="info" sx={{ flexShrink: 0 }} action={<Button color="inherit" disabled={locked || !canAddRoot} onClick={() => createFile(root)}>Add AGENTS.md</Button>}>
+          {files.length < limits.MAX_FILES ? 'This draft has no AGENTS.md, the file for your standing instructions.' : 'This draft has no AGENTS.md and is at the file limit. Remove a file to add it.'}
+        </Alert>}
         {!file && !(missingRoot && selectedPath === root) && (readOnlyFileQuery?.error ? <ErrorState title="File unavailable" onRetry={readOnlyFileQuery.refetch} /> : linked ? <ContentSkeleton label="Loading the saved context file" /> : <Alert severity="info">Select a file in this draft.</Alert>)}
         {isMarkdown && file.path !== 'SKILL.md' && <SegmentedTabs value={mode} onChange={(_, value) => setMode(value)} aria-label="Markdown view" sx={{ flexShrink: 0 }}><Tab value="edit" label={fileReadOnly ? 'Source' : 'Edit'} /><Tab value="preview" label="Preview" /></SegmentedTabs>}
         {file?.path === 'SKILL.md' && <SkillDocumentEditor file={file} target={target} readOnly={fileReadOnly} onOpenPath={openFile} onChange={changeContent} />}

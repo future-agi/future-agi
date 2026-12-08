@@ -176,9 +176,15 @@ function DraftReviewController({ scopeKey, contextId, viewState, View }) {
     }
     return publish.mutateAsync(publication.current);
   };
+  // A saved draft without a digest did not compile, so there is nothing to review: send the author back to its checks.
   if (!viewState && contextReviewReady() && !detail.isError && !draft.isError && draft.data?.digest === null && !publication.current) {
-    return <CapabilityNotice title="This draft isn't ready to publish" description="Open the saved draft and fix the errors in Checks."
-      actions={<Button variant="outlined" onClick={() => navigate(paths.dashboard.skills.contextEdit(contextId))}>Open draft</Button>} />;
+    const name = detail.data?.context.name;
+    return <Stack spacing={1.5} sx={skillsRouteSx}>
+      <ObjectHeader crumbs={[{ label: 'Agent contexts', to: paths.dashboard.skills.contexts }, { label: name || 'Agent context', to: paths.dashboard.skills.contextDetail(contextId) }, { label: 'Publish' }]}
+        title={`Publish ${name || 'agent context'}`} />
+      <CapabilityNotice title="This draft isn't ready to publish" description="Open the saved draft and fix the errors in Checks."
+        actions={<Button variant="outlined" onClick={() => navigate(paths.dashboard.skills.contextEdit(contextId))}>Open draft</Button>} />
+    </Stack>;
   }
   return <View scopeKey={scopeKey} state={state} name={detail.data?.context.name} draftReview={draftReview} canPublish={data?.releaseState.permissions.canPublish === true}
     onRetry={refresh} onRefresh={refresh}
