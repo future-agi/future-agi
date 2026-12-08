@@ -51,6 +51,8 @@ logger = structlog.get_logger(__name__)
 Trial = RlEvaluationTrial
 # A platform failure gets one more attempt with a new session.
 MAX_ATTEMPTS = 2
+# A rate-limited checkpoint (429) gets this many Retry-After waits before ending as checkpoint_busy.
+MAX_CHECKPOINT_WAITS = 2
 # A trial whose worker has said nothing for this long is lost: the activity's own limit (2100 s)
 # plus a minute.
 LOST_AFTER = timedelta(seconds=2160)
@@ -89,9 +91,10 @@ DEFAULT_PROMPT = (
 class _Wait(Exception):
     """Not now: the trial goes back to pending until ``after``, no attempt spent."""
 
-    def __init__(self, after: timedelta) -> None:
+    def __init__(self, after: timedelta, *, busy: bool = False) -> None:
         super().__init__("wait")
         self.after = after
+        self.busy = busy
 
 
 class _PlatformFault(Exception):
@@ -417,23 +420,31 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         # The episode is over: the sweep deletes its sandbox now, not after the idle timeout.
         _safe_close(trial)
     except _Wait as wait:
-        _fenced(
-            trial,
-            claimed_at,
-            state=Trial.State.PENDING,
-            claimed_at=None,
-            not_before=timezone.now() + wait.after,
-            session=None,
-        )
+        trial.refresh_from_db(fields=["session"])
+        session = trial.session
+        updates: dict[str, Any] = {
+            "state": Trial.State.PENDING,
+            "claimed_at": None,
+            "not_before": timezone.now() + wait.after,
+            "session": None,
+        }
+        if wait.busy:
+            updates["busy_waits"] = trial.busy_waits + 1
+        if _fenced(trial, claimed_at, **updates) and session is not None:
+            rl_sessions.emit_interrupted_usage(session)
         _safe_close(trial)
     except _Ungraded as ungraded:
         _settle(trial, claimed_at, reward=None, code=ungraded.code)
         _safe_close(trial)
     except _Stop as stop:
         trial.refresh_from_db(fields=["session"])
-        if trial.session is not None and stop.reason != "release_removed":
-            rl_sessions.emit_interrupted_usage(trial.session)
-        _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
+        session = trial.session
+        if (
+            _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
+            and session is not None
+            and stop.reason != "release_removed"
+        ):
+            rl_sessions.emit_interrupted_usage(session)
         _safe_close(trial)
         _stop(evaluation.id, stop.reason)
     except Exception as exc:
@@ -945,7 +956,7 @@ def _ask(
                 raise _CheckpointFault("checkpoint_bad_output")
             return message
     if busy is not None:
-        raise _Wait(busy)
+        raise _Wait(busy, busy=True)
     raise _CheckpointFault(last)
 
 
@@ -992,7 +1003,7 @@ def _preflight(evaluation: RlEvaluation, key: str) -> str | None:
                 continue
             return "checkpoint_refused"
     if busy is not None:
-        raise _Wait(busy)
+        raise _Wait(busy, busy=True)
     return "checkpoint_unreachable"
 
 
@@ -1068,8 +1079,13 @@ def _play(
     if not evaluation.trial_rows.filter(state=Trial.State.GRADED).exists():
         # Until one trial is graded, prove the checkpoint answers before booting a sandbox:
         # a checkpoint that is down fails the evaluation now, with nothing booted.
-        if (fault := _preflight(evaluation, key)) is not None:
-            raise _Stop(fault)
+        try:
+            if (fault := _preflight(evaluation, key)) is not None:
+                raise _Stop(fault)
+        except _Wait as wait:
+            if wait.busy and trial.busy_waits >= MAX_CHECKPOINT_WAITS:
+                raise _Stop("checkpoint_busy") from None
+            raise
 
     session = _open(trial, evaluation, playable)
     try:
@@ -1139,12 +1155,10 @@ def _play(
         try:
             try:
                 message = _ask(evaluation, key, trial, messages, tools)
-            except _Wait:
-                if not customer_spoke:
-                    raise
-                # Busy after the customer spoke: waiting would replay the episode with a second
-                # customer turn, so it ends here as the checkpoint's, charged once.
-                raise _CheckpointFault("checkpoint_busy") from None
+            except _Wait as wait:
+                if wait.busy and trial.busy_waits >= MAX_CHECKPOINT_WAITS:
+                    raise _CheckpointFault("checkpoint_busy") from None
+                raise
             content, tool_calls = _message_parts(message)
         except _CheckpointFault as fault:
             if customer_spoke:
