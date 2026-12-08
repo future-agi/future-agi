@@ -1199,6 +1199,17 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
         url: str = f"/accounts/password-reset-confirm/{uidb64}/{token}/"
         return api_client.post(url, body, format="json")
 
+    def test_password_policy_uses_current_account(self, api_client, user):
+        row = self._reset_row(user)
+        token = _reset_token(str(user.pk), str(row.pk))
+        response = self._confirm(api_client, user, token, password=user.email)
+        assert response.status_code == 400
+        row.refresh_from_db()
+        user.refresh_from_db()
+        assert row.is_active
+        assert user.check_password(self.OLD_PASSWORD)
+        assert self._confirm(api_client, user, token).status_code == 200
+
     def _assert_refused_like_an_unreadable_token(self, api_client, user, response):
         from django.contrib.auth.hashers import check_password
 
@@ -2075,6 +2086,33 @@ class TestAcceptInvitationEdgeCases:
         token = default_token_generator.make_token(user)
         return uid, token
 
+    def test_invitation_password_policy_uses_invitee(self, api_client, user, db):
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        target = self._create_inactive_user(
+            db, "invitee@example.test", user.organization
+        )
+        invite = OrganizationInvite.objects.create(
+            target_email=target.email,
+            organization=user.organization,
+            level=3,
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        uid, token = self._make_invite_token(target)
+        response = api_client.post(
+            f"/accounts/accept-invitation/{uid}/{token}/",
+            {"new_password": target.email, "repeat_password": target.email},
+            format="json",
+        )
+        assert response.status_code == 400
+        assert "similar" in str(response.json()).lower()
+        invite.refresh_from_db()
+        target.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert not target.is_active
+        assert target.check_password("testpassword123")
+
     def test_authenticated_user_mismatch_rejected(self, api_client, user, db):
         """POST rejected when a different user is logged in (account takeover prevention)."""
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -2255,7 +2293,7 @@ class TestInitiatePasswordResetSSO:
         mail.assert_not_called()
 
 
-OSS_SIGNUP_PASSWORD = "Futureagi@45xyz"
+OSS_SIGNUP_PASSWORD = "Quartz-Sparrow-9867!"
 
 
 def _oss(enabled=True):

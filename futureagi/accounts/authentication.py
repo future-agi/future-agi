@@ -38,6 +38,7 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
@@ -683,6 +684,16 @@ class APIKeyAuthentication(BaseAuthentication):
             )
             return first_membership.organization
 
+        # Profile reads describe current memberships only. In particular, do
+        # not provision a default workspace for a historical FK on these reads.
+        path = getattr(request, "path_info", getattr(request, "path", ""))
+        if path.removeprefix("/api/").lstrip("/") in {
+            "accounts/user-info/",
+            "accounts/first-checks/",
+            "accounts/organizations/current/",
+        }:
+            return None
+
         # 5. Legacy fallback: user.organization FK (for old accounts without membership records)
         # Only use if user has no memberships at all (truly legacy account)
         if (
@@ -979,6 +990,10 @@ class AuthMonitoringMiddleware:
         return JsonResponse(body, status=403)
 
     def __call__(self, request):
+        route = admission_route(request.path_info)
+        if route is not None:
+            return admit(request, route, self.get_response)
+        # Other login forms (including Django admin) keep their own policy.
         if is_oss():
             return self.get_response(request)
         try:

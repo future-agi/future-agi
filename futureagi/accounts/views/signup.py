@@ -977,17 +977,9 @@ def reset_password_confirm(request, uidb64, token):
         if str(user_id) != str(user.id):
             return _gm.forbidden_response("Invalid token.")
 
-        # Set the new password and save the user object
-        try:
-            validate_password(new_password)
-        except ValidationError as e:
-            return _gm.bad_request("\n".join(e.messages))
-
         with transaction.atomic():
-            # Re-read the account under a lock so a deactivation or an SSO
-            # change since the link was issued is seen here. ``no_key`` still
-            # orders this against other updates of the account, but does not
-            # block a concurrent refresh from inserting an access row for it.
+            # Recheck the account under the same user-first lock used by pair
+            # issuance and refresh before consuming the link or retiring sessions.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
 
             # A deactivated account, or one that now signs in through SSO, has
@@ -996,6 +988,11 @@ def reset_password_confirm(request, uidb64, token):
             if not user.is_active or _signs_in_with_sso(user):
                 AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
+
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as e:
+                return _gm.bad_request("\n".join(e.messages))
 
             if check_password(new_password, user.password):
                 return _gm.bad_request(
@@ -1192,11 +1189,6 @@ def accept_invitation_mail(request, uidb64, token):
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
-        try:
-            validate_password(new_password)
-        except ValidationError as e:
-            return _gm.bad_request("\n".join(e.messages))
-
         with transaction.atomic():
             # Re-read the account under a lock so a deactivation, or another
             # accept of this link, since the checks above is seen here. Every
@@ -1205,6 +1197,11 @@ def accept_invitation_mail(request, uidb64, token):
             link_still_valid = default_token_generator.check_token(user, token)
             if user.is_deactivated or not link_still_valid:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
+
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as e:
+                return _gm.bad_request("\n".join(e.messages))
 
             user.password = make_password(new_password)
             user.is_active = True
@@ -1231,46 +1228,11 @@ def accept_invitation_mail(request, uidb64, token):
             else:
                 _activate_memberships(user)
 
-        # Set selected org so the auth layer picks it up on first request.
-        user.update_config(
-            selected_organization_id=str(org.id),
-            currentOrganizationId=str(org.id),
-        )
-
-        # Generate JWT tokens (same pattern as CustomTokenObtainPairView).
-        AuthToken.objects.filter(
-            user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-        ).update(is_active=False)
-
-        refresh_obj = AuthToken.objects.create(
-            user=user,
-            auth_type=AuthTokenType.REFRESH.value,
-            last_used_at=timezone.now(),
-            is_active=True,
-        )
-        refresh_encrypted = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(refresh_obj.id)}
-        )
-        cache.set(
-            f"refresh_token_{refresh_obj.id}",
-            {"token": refresh_encrypted, "user": user},
-            timeout=7 * 24 * 60 * 60,  # 7 days in seconds
-        )
-
-        access_obj = AuthToken.objects.create(
-            user=user,
-            auth_type=AuthTokenType.ACCESS.value,
-            last_used_at=timezone.now(),
-            is_active=True,
-        )
-        access_encrypted = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access_obj.id)}
-        )
-        cache.set(
-            f"access_token_{access_obj.id}",
-            {"token": access_encrypted, "user": user},
-            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-        )
+            user.update_config(
+                selected_organization_id=str(org.id),
+                currentOrganizationId=str(org.id),
+            )
+            tokens = issue_tokens(user, accept_invites=False)
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
@@ -1279,8 +1241,7 @@ def accept_invitation_mail(request, uidb64, token):
 
         return Response(
             {
-                "access": access_encrypted,
-                "refresh": refresh_encrypted,
+                **tokens,
                 "org_name": org_name,
                 "message": f"Welcome to {org_name}!",
                 "is_first_login": not onboarding_completed,

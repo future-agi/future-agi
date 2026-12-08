@@ -15,7 +15,7 @@ Covers:
 
 import json
 import time
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
@@ -25,9 +25,13 @@ from django.test import RequestFactory
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework import status
-from rest_framework.test import APIClient
 
+from accounts.services.auth_security_rate import login_attempt_keys
 from tfc.utils.error_codes import LOGIN_ERROR_CODES
+
+
+def _keys(email):
+    return login_attempt_keys(email, "127.0.0.1")
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -231,7 +235,7 @@ class TestAccountBlockedErrorCode:
 
     def _seed_block(self, email: str) -> None:
         """Pre-seed the block cache entry exactly as the view writes it."""
-        block_key = f"user_blocked_{email}"
+        _, block_key = _keys(email)
         cache.set(
             block_key,
             {"blocked": True, "expiry": time.time() + 3600},
@@ -245,6 +249,25 @@ class TestAccountBlockedErrorCode:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         result = _result(resp)
         assert result["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+    def test_login_failure_only_counts_for_its_peer(self, api_client, user, settings):
+        settings.MAX_LOGIN_ATTEMPTS = 1
+
+        def attempt(peer, password):
+            return api_client.post(
+                "/accounts/token/",
+                {"email": user.email, "password": password},
+                format="json",
+                REMOTE_ADDR=peer,
+            )
+
+        a, b = "192.0.2.10", "192.0.2.11"
+        denied = attempt(a, "wrong-password")
+        assert _result(denied)["error_code"] == "LOGIN_TOO_MANY_ATTEMPTS"
+        assert attempt(b, "testpassword123").status_code == 200
+        assert _result(attempt(a, "testpassword123"))["error_code"] == (
+            "LOGIN_ACCOUNT_BLOCKED"
+        )
 
     def test_account_blocked_includes_block_time_remaining(self, api_client, user):
         self._seed_block(user.email)
@@ -275,34 +298,18 @@ class TestAccountBlockedErrorCode:
 @pytest.mark.integration
 @pytest.mark.api
 class TestTooManyAttemptsErrorCode:
-    """
-    LOGIN_TOO_MANY_ATTEMPTS fires in the exception handler when an unexpected
-    error occurs and the attempts counter hits MAX_LOGIN_ATTEMPTS.
-
-    To trigger it reliably we:
-      1. Pre-seed `login_attempts_{email}` to MAX - 1
-      2. Patch check_password to raise an exception (triggers the except branch)
-      The except branch increments attempts and, at threshold, returns TOO_MANY_ATTEMPTS.
-    """
+    """Only a credential failure consumes the last attempt for this peer."""
 
     def _seed_attempts(self, email: str, count: int) -> None:
-        from django.conf import settings
-
-        max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS", 10)
-        cache.set(f"login_attempts_{email}", count, 3600)
+        cache.set(_keys(email)[0], count, 3600)
 
     def test_too_many_attempts_error_code(self, api_client, user):
-        """Exception path at the attempt threshold returns LOGIN_TOO_MANY_ATTEMPTS."""
+        """The last failed password returns LOGIN_TOO_MANY_ATTEMPTS."""
         from django.conf import settings
 
         max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS", 10)
         self._seed_attempts(user.email, max_attempts - 1)
-
-        with patch(
-            "accounts.views.user.check_password",
-            side_effect=RuntimeError("boom"),
-        ):
-            resp = _login(api_client, user.email)
+        resp = _login(api_client, user.email, "wrong-password")
 
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         result = _result(resp)
@@ -313,12 +320,7 @@ class TestTooManyAttemptsErrorCode:
 
         max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS", 10)
         self._seed_attempts(user.email, max_attempts - 1)
-
-        with patch(
-            "accounts.views.user.check_password",
-            side_effect=RuntimeError("boom"),
-        ):
-            resp = _login(api_client, user.email)
+        resp = _login(api_client, user.email, "wrong-password")
 
         result = _result(resp)
         assert result.get("blocked") is True
@@ -328,12 +330,7 @@ class TestTooManyAttemptsErrorCode:
 
         max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS", 10)
         self._seed_attempts(user.email, max_attempts - 1)
-
-        with patch(
-            "accounts.views.user.check_password",
-            side_effect=RuntimeError("boom"),
-        ):
-            resp = _login(api_client, user.email)
+        resp = _login(api_client, user.email, "wrong-password")
 
         result = _result(resp)
         assert "block_time" in result
@@ -369,14 +366,15 @@ class TestUnexpectedErrorCode:
         result = _result(resp)
         assert result["error"] == "Login failed"
 
-    def test_unexpected_error_includes_remaining_attempts(self, api_client, user):
+    def test_unexpected_error_does_not_count(self, api_client, user):
         with patch(
             "accounts.views.user.check_password",
             side_effect=RuntimeError("boom"),
         ):
             resp = _login(api_client, user.email)
         result = _result(resp)
-        assert "remaining_attempts" in result
+        assert "remaining_attempts" not in result
+        assert cache.get(_keys(user.email)[0]) is None
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +414,7 @@ class TestInfrastructureErrorCode:
             resp = _login(api_client, user.email)
 
         self._assert_service_unavailable(resp)
-        assert cache.get(f"login_attempts_{user.email}") is None
+        assert cache.get(_keys(user.email)[0]) is None
 
     def test_database_error_at_the_threshold_does_not_lock_the_account(
         self, api_client, user
@@ -424,7 +422,7 @@ class TestInfrastructureErrorCode:
         from django.conf import settings
 
         max_attempts = settings.MAX_LOGIN_ATTEMPTS
-        cache.set(f"login_attempts_{user.email}", max_attempts - 1, 3600)
+        cache.set(_keys(user.email)[0], max_attempts - 1, 3600)
 
         with patch(
             "accounts.views.user.check_password",
@@ -433,8 +431,8 @@ class TestInfrastructureErrorCode:
             resp = _login(api_client, user.email)
 
         self._assert_service_unavailable(resp)
-        assert cache.get(f"login_attempts_{user.email}") == max_attempts - 1
-        assert cache.get(f"user_blocked_{user.email}") is None
+        assert cache.get(_keys(user.email)[0]) == max_attempts - 1
+        assert cache.get(_keys(user.email)[1]) is None
 
         # Once the database is back, the right password still works.
         resp = _login(api_client, user.email)
@@ -465,7 +463,7 @@ class TestInfrastructureErrorCode:
 
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert _result(resp)["error_code"] == "LOGIN_INVALID_CREDENTIALS"
-        assert cache.get(f"login_attempts_{user.email}") == 1
+        assert cache.get(_keys(user.email)[0]) == 1
 
     def test_503_is_declared_in_the_login_contract(self):
         from accounts.views.user import CustomTokenObtainPairView
@@ -537,12 +535,7 @@ class TestMiddlewareJsonForbidden:
 
 @pytest.fixture
 def non_oss_mode():
-    """Pin non-OSS deployment so IP blocking paths are exercised.
-
-    The middleware short-circuits entirely when is_oss() is True (the
-    default in this repo's test environment), so blocking tests must
-    force non-OSS mode.
-    """
+    """Exercise admission with the hosted policy for other login forms."""
     with patch("accounts.authentication.is_oss", return_value=False):
         yield
 
@@ -568,65 +561,27 @@ class TestMiddlewareIpBlockedRouting:
         req.META["REMOTE_ADDR"] = self.TEST_IP
         return req
 
-    def test_ip_blocked_on_token_path(self):
-        cache.set(f"blocked_ip_{self.TEST_IP}", True, 3600)
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/accounts/token/",
+            "/api/accounts/login/",
+            "/api/accounts/token/refresh/",
+            "/api/accounts/signup/",
+            "/api/accounts/aws-marketplace/verify-token/",
+            "/api/accounts/gcp-marketplace/signup/",
+        ],
+    )
+    def test_peer_budget_applies_across_account_routes(self, path, settings):
+        settings.AUTH_SECURITY_IP_LIMIT = 1
         middleware = self._middleware()
-        resp = middleware(self._request("/api/accounts/token/"))
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_IP_BLOCKED"
-        assert body["result"]["blocked"] is True
-
-    def test_ip_blocked_on_login_path(self):
-        cache.set(f"blocked_ip_{self.TEST_IP}", True, 3600)
-        middleware = self._middleware()
-        resp = middleware(self._request("/api/accounts/login/"))
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_IP_BLOCKED"
-
-    def test_ip_blocked_on_signup_path(self):
-        cache.set(f"blocked_ip_{self.TEST_IP}", True, 3600)
-        middleware = self._middleware()
-        resp = middleware(self._request("/api/accounts/signup/"))
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_IP_BLOCKED"
-
-    def test_ip_rate_limited_error_code(self):
-        """When failed sign-ins fill the window, middleware returns LOGIN_IP_RATE_LIMITED."""
-        from django.conf import settings
-        from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
-
-        max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
-        cache.set(
-            f"sign_in_failures_{self.TEST_IP}", max_attempts, RATE_LIMIT_WINDOW_SECONDS
-        )
-        middleware = self._middleware()
-        resp = middleware(self._request("/api/accounts/token/"))
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_IP_RATE_LIMITED"
-        assert body["result"]["blocked"] is True
-
-    def test_ip_request_cache_ttl_matches_full_window(self):
-        from accounts.authentication import (
-            RATE_LIMIT_WINDOW_SECONDS,
-            AuthMonitoringMiddleware,
-        )
-
-        # A failed sign-in keeps its slot in a window that lasts the full hour.
-        middleware = AuthMonitoringMiddleware(
-            lambda r: HttpResponse("Invalid credentials", status=400)
-        )
-        with patch("accounts.authentication.cache.add", wraps=cache.add) as cache_add:
-            resp = middleware(self._request("/api/accounts/token/"))
-
-        assert resp.status_code == 400
-        cache_add.assert_any_call(
-            f"sign_in_failures_{self.TEST_IP}", 0, RATE_LIMIT_WINDOW_SECONDS
-        )
-        assert cache.get(f"sign_in_failures_{self.TEST_IP}") == 1
+        assert middleware(self._request("/accounts/signup/")).status_code == 200
+        response = middleware(self._request(path))
+        assert response.status_code == 429
+        assert response["Cache-Control"] == "no-store"
+        assert int(response["Retry-After"]) >= 1
+        result = json.loads(response.content)["result"]
+        assert result["error_code"] == "AUTH_RATE_LIMITED"
 
     def test_non_blocked_ip_passes_through(self):
         """Unblocked IP is not intercepted — passes through to next handler."""
@@ -660,83 +615,26 @@ class TestMiddlewarePasswordResetRouting:
         req.META["REMOTE_ADDR"] = self.TEST_IP
         return req
 
-    def test_blocked_ip_on_password_reset(self):
-        cache.set(f"rate_limit_{self.TEST_IP}", True, 3600)
+    def test_password_reset_refusals_do_not_extend_the_window(self, settings):
+        settings.AUTH_SECURITY_PAIR_LIMIT = 1
         middleware = self._middleware()
-        resp = middleware(self._request())
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_PASSWORD_RESET_RATE_LIMITED"
-
-    def test_rate_limit_trigger_on_password_reset(self):
-        from django.conf import settings
-        from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
-
-        max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
-        now = time.time()
-        # The check is `len(requests) >= max_attempts`, so seed exactly max_attempts
-        # recent requests so the condition fires on the next call.
-        cache.set(
-            f"rate_limit_requests_{self.TEST_IP}",
-            [now - i for i in range(max_attempts)],
-            RATE_LIMIT_WINDOW_SECONDS,
-        )
-        middleware = self._middleware()
-        resp = middleware(self._request())
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_PASSWORD_RESET_RATE_LIMITED"
-
-    def test_password_reset_rate_limit_keeps_requests_for_full_hour(self):
-        """Requests older than 1000s but inside the 1h window still count."""
-        from django.conf import settings
-        from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
-
-        max_attempts = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
-        now = time.time()
-        cache.set(
-            f"rate_limit_requests_{self.TEST_IP}",
-            [now - (RATE_LIMIT_WINDOW_SECONDS - 1) + i for i in range(max_attempts)],
-            RATE_LIMIT_WINDOW_SECONDS,
-        )
-        middleware = self._middleware()
-        resp = middleware(self._request())
-        assert resp.status_code == 403
-        body = json.loads(resp.content)
-        assert body["result"]["error_code"] == "LOGIN_PASSWORD_RESET_RATE_LIMITED"
-
-    def test_password_reset_request_cache_ttl_matches_full_window(self):
-        from accounts.authentication import RATE_LIMIT_WINDOW_SECONDS
-
-        middleware = self._middleware()
-        with patch("accounts.authentication.cache.set", wraps=cache.set) as cache_set:
-            resp = middleware(self._request())
-
-        assert resp.status_code == 200
-        cache_set.assert_any_call(
-            f"rate_limit_requests_{self.TEST_IP}",
-            ANY,
-            RATE_LIMIT_WINDOW_SECONDS,
-        )
-
-    def test_password_reset_response_shape(self):
-        cache.set(f"rate_limit_{self.TEST_IP}", True, 3600)
-        middleware = self._middleware()
-        resp = middleware(self._request())
-        body = json.loads(resp.content)
-        assert body["status"] is False
-        assert "result" in body
-        assert "error" in body["result"]
-        assert "error_code" in body["result"]
+        with patch("accounts.services.auth_security_rate.time.monotonic") as clock:
+            clock.return_value = 0
+            assert middleware(self._request()).status_code == 200
+            clock.return_value = 3599
+            refused = middleware(self._request())
+            assert refused.status_code == 429
+            assert refused["Retry-After"] == "1"
+            body = json.loads(refused.content)
+            assert body["status"] is False
+            assert body["result"]["error_code"] == "AUTH_RATE_LIMITED"
+            clock.return_value = 3600
+            assert middleware(self._request()).status_code == 200
 
 
 @pytest.mark.unit
-class TestMiddlewareOssSkip:
-    """In OSS mode the middleware skips ALL IP-based blocking (TH-7179).
-
-    OSS/local deployments funnel every request through one IP (localhost or
-    the Docker gateway), so IP rate limiting blocks legitimate users.
-    """
+class TestMiddlewareOssAdmission:
+    """Account routes use the shared policy independently of edition."""
 
     TEST_IP = "10.10.30.77"
 
@@ -773,11 +671,11 @@ class TestMiddlewareOssSkip:
         resp = middleware(self._request("/api/accounts/password-reset-initiate/"))
         assert resp.status_code == 200
 
-    def test_no_ip_request_tracking_in_oss(self):
-        """OSS mode must not even record request timestamps per IP."""
+    def test_shared_limit_applies_in_oss(self, settings):
+        settings.AUTH_SECURITY_IP_LIMIT = 1
         middleware = self._middleware()
-        middleware(self._request("/api/accounts/token/"))
-        assert cache.get(f"sign_in_failures_{self.TEST_IP}") is None
+        assert middleware(self._request("/accounts/signup/")).status_code == 200
+        assert middleware(self._request("/accounts/token/")).status_code == 429
 
 
 # ---------------------------------------------------------------------------
@@ -843,7 +741,7 @@ class TestErrorResponseEnvelope:
 @pytest.mark.unit
 @pytest.mark.usefixtures("non_oss_mode")
 class TestMiddlewareCacheOutage:
-    """Only signup and password-reset initiation return 503 on a cache outage."""
+    """Admission needs a working store only for protected POST routes."""
 
     def _call(self, path, error, method="POST"):
         from accounts.authentication import AuthMonitoringMiddleware
@@ -856,8 +754,6 @@ class TestMiddlewareCacheOutage:
     @pytest.mark.parametrize(
         ("method", "path"),
         [
-            ("POST", "/accounts/token/"),
-            ("POST", "/accounts/login/"),
             ("GET", "/accounts/signup/"),
             ("OPTIONS", "/accounts/password-reset-initiate/"),
             ("GET", "/simulate/run-tests/get-id-by-name/newsletter-signup/"),
@@ -872,25 +768,20 @@ class TestMiddlewareCacheOutage:
         view.assert_called_once()
 
     @pytest.mark.parametrize(
-        "path", ["/accounts/signup/", "/accounts/password-reset-initiate/"]
+        "path",
+        [
+            "/accounts/signup/",
+            "/accounts/token/refresh/",
+            "/accounts/login/",
+            "/accounts/password-reset-initiate/",
+        ],
     )
     def test_unreachable_cache_returns_service_unavailable(self, path):
-        from tfc.utils.general_methods import GeneralMethods
-
         response, view = self._call(path, RedisConnectionError())
         assert response.status_code == 503
         assert response["Content-Type"] == "application/json"
+        assert response["Retry-After"] == "2"
         view.assert_not_called()
-        expected = GeneralMethods().custom_error_response(
-            503,
-            {
-                "error": "Login temporarily unavailable",
-                "error_code": "LOGIN_SERVICE_UNAVAILABLE",
-                "message": LOGIN_ERROR_CODES["LOGIN_SERVICE_UNAVAILABLE"][0],
-            },
+        assert json.loads(response.content)["result"]["error_code"] == (
+            "AUTH_RATE_LIMIT_UNAVAILABLE"
         )
-        assert json.loads(response.content) == expected.data
-
-    def test_other_cache_errors_still_raise(self):
-        with pytest.raises(ConnectionInterrupted):
-            self._call("/accounts/login/", ConnectionInterrupted(connection=None))

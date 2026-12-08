@@ -37,7 +37,9 @@ class TestDeactivatedUserLogin:
 
         from django.core.cache import cache
 
-        attempts_key = f"login_attempts_{user.email}"
+        from accounts.services.auth_security_rate import login_attempt_keys
+
+        attempts_key, _ = login_attempt_keys(user.email, "127.0.0.1")
         cache.delete(attempts_key)
 
         api_client.post(

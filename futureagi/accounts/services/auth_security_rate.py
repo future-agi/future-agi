@@ -1,0 +1,282 @@
+"""Reserve authentication work in a shared peer and peer/identity window.
+
+AUTH_SECURITY_IP_LIMIT and AUTH_SECURITY_PAIR_LIMIT default to the existing
+hourly limit; AUTH_SECURITY_WINDOW_SECONDS defaults to one hour. All editions
+require shared Redis unless the gate is explicitly disabled. LocMemCache is a
+single-worker option only for tests or AUTH_SECURITY_ALLOW_LOCAL_FALLBACK.
+Rejected requests do not extend the window. Completed sign-ins and refreshes
+release their own reservation; successful signup and reset work stays counted.
+"""
+
+import hashlib
+import hmac
+import json
+import math
+import os
+import threading
+import time
+from dataclasses import dataclass
+from functools import lru_cache
+from io import BytesIO
+from uuid import uuid4
+
+import redis
+from django.conf import settings
+from django.core.cache import cache, caches
+from django.core.cache.backends.locmem import LocMemCache
+from django.core.cache.backends.redis import RedisCache
+from django.http import JsonResponse
+from redis.backoff import NoBackoff
+from redis.retry import Retry
+
+from tfc.utils.client_ip import get_auth_peer
+
+_ROUTES = {
+    "/accounts/login/": "signin",
+    "/accounts/token/": "signin",
+    "/accounts/token/refresh/": "refresh",
+    "/accounts/signup/": "signup",
+    "/accounts/password-reset-initiate/": "reset",
+    "/accounts/aws-marketplace/signup/": "aws-signup",
+    "/accounts/aws-marketplace/verify-token/": "aws-verify",
+    "/accounts/gcp-marketplace/signup/": "gcp-signup",
+    "/accounts/gcp-marketplace/verify-token/": "gcp-verify",
+}
+_BODY_LIMIT = 64 * 1024
+_LOCAL_LOCK = threading.Lock()
+_RESERVE = """
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+local window, member, wait = tonumber(ARGV[1]), ARGV[2], 0
+for i, key in ipairs(KEYS) do
+    redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+    local count, limit = redis.call('ZCARD', key), tonumber(ARGV[2+i])
+    if count >= limit then
+        local next = redis.call('ZRANGE', key, count-limit, count-limit, 'WITHSCORES')
+        wait = math.max(wait, 1, math.ceil(tonumber(next[2]) + window - now))
+    end
+end
+if wait > 0 then return wait end
+for _, key in ipairs(KEYS) do
+    redis.call('ZADD', key, now, member)
+    redis.call('EXPIRE', key, window)
+end
+return 0
+"""
+_RELEASE = "for _, key in ipairs(KEYS) do redis.call('ZREM', key, ARGV[1]) end return 1"
+
+
+def _option(name, default):
+    return getattr(settings, name, os.getenv(name, default))
+
+
+def _flag(name, default):
+    value = str(_option(name, default)).lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError("Invalid admission setting")
+
+
+def _digest(*parts):
+    message = json.dumps(parts, separators=(",", ":")).encode()
+    secret = settings.SECRET_KEY
+    key = secret if isinstance(secret, bytes) else secret.encode()
+    return hmac.digest(key, message, hashlib.sha256).hex()
+
+
+def login_attempt_keys(email, client_ip):
+    identity = _digest("login-failure", client_ip, email.strip().casefold())
+    return f"login_attempts_v2:{identity}", f"login_block_v2:{identity}"
+
+
+def record_login_failure(email, client_ip):
+    key, _ = login_attempt_keys(email, client_ip)
+    timeout = settings.FAILED_ATTEMPTS_TIMEOUT
+    for _ in range(2):
+        if cache.add(key, 1, timeout):
+            return 1
+        try:
+            count = cache.incr(key)
+        except ValueError:
+            # The key expired or a successful login removed it. Never set a
+            # replacement count over a competing worker's increment.
+            continue
+        cache.touch(key, timeout)
+        return count
+    raise redis.RedisError("Login counter unavailable")
+
+
+def admission_route(path):
+    return _ROUTES.get(path.removeprefix("/api") if path.startswith("/api/") else path)
+
+
+def _identity(request, route):
+    content_type = request.content_type or ""
+    if content_type == "application/json" or content_type.endswith("+json"):
+        try:
+            data = json.loads(request.body)
+        except (ValueError, RecursionError):
+            data = {}
+    else:
+        data = request.POST
+    field = "refresh" if route == "refresh" else "email"
+    value = data.get(field) if isinstance(data, dict) else None
+    if not isinstance(value, str):
+        return ""
+    return value if route == "refresh" else value.strip().casefold()
+
+
+@lru_cache(maxsize=8)
+def _bounded_connection(pool):
+    options = dict(pool.connection_kwargs)
+    options.update(
+        socket_connect_timeout=2,
+        socket_timeout=2,
+        retry_on_timeout=False,
+        retry=Retry(NoBackoff(), 0),
+    )
+    return redis.Redis(
+        connection_pool=redis.ConnectionPool(
+            connection_class=pool.connection_class, **options
+        )
+    )
+
+
+def _backend():
+    store = caches["default"]
+    if isinstance(store, RedisCache):
+        connection = store._cache.get_client(write=True)
+    elif hasattr(store, "client"):
+        connection = store.client.get_client(write=True)
+    elif isinstance(store, LocMemCache) and (
+        getattr(settings, "TESTING", False)
+        or _flag("AUTH_SECURITY_ALLOW_LOCAL_FALLBACK", False)
+    ):
+        return None
+    else:
+        raise ValueError("Shared Redis admission state is required")
+    return _bounded_connection(connection.connection_pool)
+
+
+@dataclass
+class Reservation:
+    keys: tuple
+    member: str
+    backend: object
+    window: int
+
+    def release(self):
+        if self.backend is not None:
+            self.backend.eval(_RELEASE, 2, *self.keys, self.member)
+            return
+        with _LOCAL_LOCK:
+            for key in self.keys:
+                items = cache.get(key, {})
+                items.pop(self.member, None)
+                cache.set(key, items, self.window)
+
+
+def _reserve(request, route):
+    peer = _digest("peer", get_auth_peer(request))
+    prefix = f"auth-admission:{{{peer}}}"
+    keys = (prefix, f"{prefix}:{_digest(route, _identity(request, route))}")
+    window = max(1, int(_option("AUTH_SECURITY_WINDOW_SECONDS", 3600)))
+    default = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
+    pair = max(1, int(_option("AUTH_SECURITY_PAIR_LIMIT", default)))
+    if route == "signin":
+        pair = min(pair, max(1, settings.MAX_LOGIN_ATTEMPTS))
+    limits = (max(1, int(_option("AUTH_SECURITY_IP_LIMIT", default))), pair)
+    backend = _backend()
+    member = uuid4().hex
+    if backend is not None:
+        keys = tuple(str(cache.make_key(key)) for key in keys)
+        wait = backend.eval(_RESERVE, 2, *keys, window, member, *limits)
+    else:
+        with _LOCAL_LOCK:
+            now = time.monotonic()
+            buckets = [
+                {k: t for k, t in cache.get(key, {}).items() if t > now - window}
+                for key in keys
+            ]
+            wait = max(
+                (
+                    max(1, math.ceil(sorted(bucket.values())[-limit] + window - now))
+                    for bucket, limit in zip(buckets, limits, strict=True)
+                    if len(bucket) >= limit
+                ),
+                default=0,
+            )
+            if not wait:
+                for key, bucket in zip(keys, buckets, strict=True):
+                    bucket[member] = now
+                    cache.set(key, bucket, window)
+    return Reservation(keys, member, backend, window), int(wait)
+
+
+def _error(status, code, message, retry):
+    response = JsonResponse(
+        {"status": False, "result": {"error_code": code, "error": message}},
+        status=status,
+    )
+    response["Retry-After"] = str(retry)
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def _unavailable():
+    return _error(503, "AUTH_RATE_LIMIT_UNAVAILABLE", "Admission unavailable.", 2)
+
+
+def admit(request, route, get_response):
+    if request.method != "POST":
+        return get_response(request)
+    try:
+        enabled = _flag("AUTH_SECURITY_RATE_LIMIT_ENABLED", True)
+    except ValueError:
+        return _unavailable()
+    if not enabled:
+        return get_response(request)
+    try:
+        length = int(request.META.get("CONTENT_LENGTH") or 0)
+        body = getattr(request, "_body", None)
+        if body is None and length <= _BODY_LIMIT:
+            body = request.read(_BODY_LIMIT + 1)
+        if length > _BODY_LIMIT or len(body) > _BODY_LIMIT:
+            return _error(413, "AUTH_REQUEST_TOO_LARGE", "Request is too large.", 1)
+        request._body = body
+        request._stream = BytesIO(body)
+        reservation, wait = _reserve(request, route)
+    except Exception:
+        return _unavailable()
+    if wait:
+        return _error(
+            429, "AUTH_RATE_LIMITED", "Too many authentication attempts.", wait
+        )
+    try:
+        response = get_response(request)
+    except Exception:
+        try:
+            reservation.release()
+        except Exception:
+            # Its TTL still bounds the reservation. Preserve the handler error.
+            pass
+        raise
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    unexpected = (
+        route == "signin"
+        and isinstance(result, dict)
+        and result.get("error_code") == "LOGIN_UNEXPECTED_ERROR"
+    )
+    if (
+        response.status_code >= 500
+        or unexpected
+        or (route in {"signin", "refresh"} and response.status_code < 400)
+    ):
+        try:
+            reservation.release()
+        except Exception:
+            return _unavailable()
+    return response

@@ -1,5 +1,6 @@
 # views.py
 from datetime import datetime, timedelta
+from uuid import UUID
 
 import structlog
 from django.conf import settings as django_settings
@@ -11,6 +12,7 @@ from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -20,7 +22,6 @@ from accounts.authentication import (
     INFRASTRUCTURE_ERRORS,
     decrypt_message,
     generate_encrypted_message,
-    get_client_ip,
     login_service_unavailable_result,
 )
 from accounts.models import User
@@ -44,7 +45,16 @@ from accounts.serializers.contracts import (
     UserOnboardingSaveResponseSerializer,
 )
 from accounts.serializers.user import UserOnboardingSerializer
+from accounts.services.auth_security_rate import (
+    login_attempt_keys,
+    record_login_failure,
+)
 from accounts.services.simulate_access import restrict_simulate_to_environments
+from accounts.services.token_service import (
+    CredentialStateChanged,
+    issue_tokens,
+    lock_current_user,
+)
 
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
@@ -62,6 +72,7 @@ from model_hub.models.experiments import ExperimentsTable
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.client_ip import get_auth_peer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
@@ -86,8 +97,68 @@ def _local_host_request(request):
     return "localhost" in request.get_host()
 
 
+@transaction.atomic
+def _finish_password_step(user, remember_me):
+    # A reset takes this same lock before invalidating outstanding challenges.
+    # Decide which credential to issue only after the password snapshot matches.
+    user = lock_current_user(user)
+    if user.has_2fa_enabled:
+        from django.core.exceptions import ObjectDoesNotExist
+
+        from accounts.services.two_factor_challenge import create_challenge
+
+        methods = []
+        try:
+            if user.totp_device.confirmed:
+                methods.append("totp")
+        except ObjectDoesNotExist:
+            pass
+        if user.webauthn_credentials.exists():
+            methods.append("passkey")
+        methods.append("recovery")
+        result = {
+            "requires_two_factor": True,
+            "challenge_token": create_challenge(user, methods),
+            "methods": methods,
+        }
+    else:
+        result = issue_tokens(user)
+    try:
+        with transaction.atomic():
+            user.update_config(remember_me=remember_me)
+    except Exception:
+        logger.exception("login_config_save_failed", user_id=str(user.pk))
+    return result
+
+
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
+
+    def _failed_credentials(self, email, client_ip):
+        failures = record_login_failure(email, client_ip)
+        remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
+        if remaining <= 0:
+            _, block_key = login_attempt_keys(email, client_ip)
+            timeout = django_settings.FAILED_ATTEMPTS_TIMEOUT
+            expires = datetime.now().timestamp() + timeout
+            cache.set(block_key, {"blocked": True, "expiry": expires}, timeout)
+            return self._gm.bad_request(
+                {
+                    "error": (
+                        "Too many failed login attempts. Account blocked for 1 hour."
+                    ),
+                    "error_code": "LOGIN_TOO_MANY_ATTEMPTS",
+                    "blocked": True,
+                    "block_time": timeout,
+                }
+            )
+        return self._gm.bad_request(
+            {
+                "error": "Invalid credentials",
+                "error_code": "LOGIN_INVALID_CREDENTIALS",
+                "remaining_attempts": remaining,
+            }
+        )
 
     @validated_request(
         request_serializer=LoginRequestSerializer,
@@ -103,10 +174,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             validated_data = request.validated_data
             email = validated_data["email"].lower()
             remember_me = validated_data.get("remember_me", False)
-            client_ip, _ = get_client_ip(request)
+            client_ip = get_auth_peer(request)
 
             # Check if user is blocked
-            block_key = f"user_blocked_{email}"
+            attempts_key, block_key = login_attempt_keys(email, client_ip)
             block_data = cache.get(block_key)
             if block_data:
                 current_time = datetime.now().timestamp()
@@ -122,10 +193,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                             "block_time_remaining": int(block_expiry - current_time),
                         }
                     )
-
-            # Get failed attempts
-            attempts_key = f"login_attempts_{email}"
-            failed_attempts = cache.get(attempts_key, 0)
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
@@ -151,66 +218,12 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 user = User.objects.select_related("organization").get(email=email)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
-                failed_attempts += 1
-                cache.set(
-                    attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
-                )
-                if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-                    block_key = f"user_blocked_{email}"
-                    block_data = {
-                        "blocked": True,
-                        "expiry": datetime.now().timestamp()
-                        + settings.FAILED_ATTEMPTS_TIMEOUT,
-                    }
-                    cache.set(block_key, block_data, settings.FAILED_ATTEMPTS_TIMEOUT)
-                    return self._gm.bad_request(
-                        {
-                            "error": "Too many failed login attempts. Account blocked for 1 hour.",
-                            "error_code": "LOGIN_TOO_MANY_ATTEMPTS",
-                            "blocked": True,
-                            "block_time": settings.FAILED_ATTEMPTS_TIMEOUT,
-                        }
-                    )
-                remaining_attempts = settings.MAX_LOGIN_ATTEMPTS - failed_attempts
-                return self._gm.bad_request(
-                    {
-                        "error": "Invalid credentials",
-                        "error_code": "LOGIN_INVALID_CREDENTIALS",
-                        "remaining_attempts": remaining_attempts,
-                    }
-                )
+                return self._failed_credentials(email, client_ip)
 
             # --- Password check (must come before any token issuance) ---
             password_entered = validated_data["password"]
-            if password_entered and not check_password(password_entered, user.password):
-                failed_attempts += 1
-                cache.set(
-                    attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
-                )
-                if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-                    block_key = f"user_blocked_{email}"
-                    block_data = {
-                        "blocked": True,
-                        "expiry": datetime.now().timestamp()
-                        + settings.FAILED_ATTEMPTS_TIMEOUT,
-                    }
-                    cache.set(block_key, block_data, settings.FAILED_ATTEMPTS_TIMEOUT)
-                    return self._gm.bad_request(
-                        {
-                            "error": "Too many failed login attempts. Account blocked for 1 hour.",
-                            "error_code": "LOGIN_TOO_MANY_ATTEMPTS",
-                            "blocked": True,
-                            "block_time": settings.FAILED_ATTEMPTS_TIMEOUT,
-                        }
-                    )
-                remaining_attempts = settings.MAX_LOGIN_ATTEMPTS - failed_attempts
-                return self._gm.bad_request(
-                    {
-                        "error": "Invalid credentials",
-                        "error_code": "LOGIN_INVALID_CREDENTIALS",
-                        "remaining_attempts": remaining_attempts,
-                    }
-                )
+            if not check_password(password_entered, user.password):
+                return self._failed_credentials(email, client_ip)
 
             # The account state is reported, and settings saved, only after the
             # password has been verified, so every account answers a wrong
@@ -230,101 +243,35 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 )
 
             try:
-                user.update_config(remember_me=remember_me)
-            except Exception:
-                logger.exception("login_config_save_failed", email=email)
-
-            # --- 2FA check ---
-            if user.has_2fa_enabled:
-                methods = []
-                try:
-                    if user.totp_device.confirmed:
-                        methods.append("totp")
-                except Exception:
-                    pass
-                if user.webauthn_credentials.exists():
-                    methods.append("passkey")
-                methods.append("recovery")
-
-                from accounts.services.two_factor_challenge import create_challenge
-
-                challenge_id = create_challenge(user, methods)
-
-                # Clear login attempts on successful credential validation
-                cache.delete(block_key)
-                cache.delete(attempts_key)
-
-                return Response(
+                tokens = _finish_password_step(user, remember_me)
+            except CredentialStateChanged:
+                return self._gm.bad_request(
                     {
-                        "requires_two_factor": True,
-                        "challenge_token": challenge_id,
-                        "methods": methods,
-                    },
-                    status=status.HTTP_200_OK,
+                        "error": "Credentials changed; sign in again.",
+                        "error_code": "LOGIN_INVALID_CREDENTIALS",
+                    }
                 )
 
-            # --- Org membership check (after credentials verified) ---
-            from accounts.models.organization_membership import (
-                OrganizationMembership as _OrgMembership,
-            )
-            from accounts.services.token_service import accept_pending_invites
+            cache.delete_many([block_key, attempts_key])
+            if tokens.get("requires_two_factor"):
+                return Response(tokens, status=status.HTTP_200_OK)
 
-            # Signing in is the accept. Run it before the membership check so
-            # a user whose only membership is a pending invite gets into it.
-            accept_pending_invites(user)
+            from accounts.models.organization_membership import OrganizationMembership
 
             _first_active_membership = (
-                _OrgMembership.no_workspace_objects.filter(user=user, is_active=True)
+                OrganizationMembership.no_workspace_objects.filter(
+                    user=user, is_active=True
+                )
                 .select_related("organization")
                 .order_by("created_at")
                 .first()
             )
 
-            # Deactivate all previous refresh tokens for this user
-            AuthToken.objects.filter(
-                user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-            ).update(is_active=False)
-
-            # Create new refresh token
-            refresh_token = AuthToken.objects.create(
-                user=user,
-                auth_type=AuthTokenType.REFRESH.value,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            refresh_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(refresh_token.id)}
-            )
-            cache.set(
-                f"refresh_token_{str(refresh_token.id)}",
-                {"token": refresh_token_encrypted, "user": user},
-                timeout=7 * 24 * 60 * 60,  # 7 days in seconds
-            )
-
-            # Create new access token
-            access_token = AuthToken.objects.create(
-                user=user,
-                auth_type=AuthTokenType.ACCESS.value,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(access_token.id)}
-            )
-            cache.set(
-                f"access_token_{str(access_token.id)}",
-                {"token": access_token_encrypted, "user": user},
-                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-            )
-
             # If user has no active org membership, signal frontend for org setup
             if not _first_active_membership:
-                cache.delete(block_key)
-                cache.delete(attempts_key)
                 return Response(
                     {
-                        "access": access_token_encrypted,
-                        "refresh": refresh_token_encrypted,
+                        **tokens,
                         "requires_org_setup": True,
                         "message": "You are not part of any organization.",
                     },
@@ -337,25 +284,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 currentOrganizationId=str(_login_org.id),
             )
 
-            # Auto-accept any pending invites for this active user.
-            from accounts.models.organization_invite import (
-                InviteStatus,
-                OrganizationInvite,
-            )
-
-            OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=_login_org,
-                status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
-
-            response = Response(
-                {
-                    "access": access_token_encrypted,
-                    "refresh": refresh_token_encrypted,
-                },
-                status=status.HTTP_200_OK,
-            )
+            response = Response(tokens, status=status.HTTP_200_OK)
 
             try:
                 new_org = _login_org.is_new
@@ -369,8 +298,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.
             record_hubspot_login(user)
-            cache.delete(block_key)
-            cache.delete(attempts_key)
 
             properties = get_mixpanel_properties(
                 user=user, mode=MixpanelModes.EMAIL.value
@@ -412,44 +339,18 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # Previously this returned "Invalid credentials" for every
             # exception, hiding the real cause (TH-3463).
             email = request.data.get("email", "").lower()
-            client_ip, _ = get_client_ip(request)
+            client_ip = get_auth_peer(request)
             logger.exception(
                 "login_unexpected_error",
                 email=email,
                 client_ip=client_ip,
             )
 
-            block_key = f"user_blocked_{email}"
-            attempts_key = f"login_attempts_{email}"
-            failed_attempts = cache.get(attempts_key, 0)
-
-            failed_attempts += 1
-            remaining_attempts = settings.MAX_LOGIN_ATTEMPTS - failed_attempts
-            cache.set(attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT)
-
-            if failed_attempts >= settings.MAX_LOGIN_ATTEMPTS:
-                block_data = {
-                    "blocked": True,
-                    "expiry": datetime.now().timestamp()
-                    + settings.FAILED_ATTEMPTS_TIMEOUT,
-                }
-                cache.set(block_key, block_data, settings.FAILED_ATTEMPTS_TIMEOUT)
-
-                return self._gm.bad_request(
-                    {
-                        "error": "Too many failed login attempts. Account blocked for 1 hour.",
-                        "error_code": "LOGIN_TOO_MANY_ATTEMPTS",
-                        "blocked": True,
-                        "block_time": settings.FAILED_ATTEMPTS_TIMEOUT,
-                    }
-                )
-
             return self._gm.bad_request(
                 {
                     "error": "Login failed",
                     "error_code": "LOGIN_UNEXPECTED_ERROR",
                     "message": "An unexpected error occurred. Please try again.",
-                    "remaining_attempts": remaining_attempts,
                 }
             )
 
@@ -463,6 +364,7 @@ class CustomTokenRefreshView(APIView):
         responses={
             200: AccountsAccessTokenResponseSerializer,
             **ACCOUNTS_ERROR_RESPONSES,
+            503: AccountsErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
@@ -493,10 +395,15 @@ class CustomTokenRefreshView(APIView):
 
             try:
                 decrypted = decrypt_message(encrypted_refresh_token)
-                user_id = decrypted.get("user_id")
-                token_id = decrypted.get("id")
-            except Exception as e:
-                logger.error(f"Token decryption failed: {str(e)}")
+                user_id = UUID(decrypted["user_id"])
+                token_id = UUID(decrypted["id"])
+            except (
+                AuthenticationFailed,
+                KeyError,
+                TypeError,
+                ValueError,
+                AttributeError,
+            ):
                 return self._gm.bad_request("Invalid token.")
 
             token_cache_key = f"refresh_token_{token_id}"
@@ -505,10 +412,19 @@ class CustomTokenRefreshView(APIView):
             # refresh is refused) or waits for this commit; a password reset
             # then also retires the new access row.
             with transaction.atomic():
+                # Match reset and pair issuance: user first, then token rows.
+                user = (
+                    User.objects.select_for_update(no_key=True)
+                    .filter(pk=user_id, is_active=True)
+                    .first()
+                )
+                if user is None:
+                    return self._gm.bad_request("User is inactive or not found.")
                 refresh_token_obj = (
                     AuthToken.objects.select_for_update()
                     .filter(
                         id=token_id,
+                        user=user,
                         auth_type=AuthTokenType.REFRESH.value,
                         is_active=True,
                     )
@@ -535,18 +451,6 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                cached_token = cache.get(token_cache_key)
-                try:
-                    user = cached_token.get("user") if cached_token else None
-                except AttributeError:
-                    user = None
-
-                if not user:
-                    user = User.objects.get(id=user_id)
-
-                if not user or not user.is_active:
-                    return self._gm.bad_request("User is inactive or not found.")
-
                 # Create new access token
                 new_access_token = AuthToken.objects.create(
                     user=user,
@@ -570,9 +474,33 @@ class CustomTokenRefreshView(APIView):
                 status=status.HTTP_200_OK,
             )
 
-        except Exception as e:
-            logger.error(f"Token refresh failed: {str(e)}")
-            return self._gm.bad_request("Failed to refresh token.")
+        except Exception:
+            logger.exception("token_refresh_unavailable")
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                {
+                    "error": "Token refresh temporarily unavailable.",
+                    "error_code": "REFRESH_SERVICE_UNAVAILABLE",
+                },
+            )
+
+
+def _profile_membership(request, user):
+    from accounts.models.organization_membership import OrganizationMembership
+
+    memberships = OrganizationMembership.no_workspace_objects.filter(
+        user=user, is_active=True
+    ).select_related("organization")
+    org = getattr(request, "organization", None)
+    if org is not None:
+        selected = memberships.filter(organization=org).first()
+        if selected:
+            return selected
+    elif hasattr(request, "organization"):
+        return None
+    if getattr(request, "auth_scope", None) or getattr(request, "org_api_key", None):
+        return None
+    return memberships.order_by("created_at", "pk").first()
 
 
 @swagger_auto_schema(
@@ -583,8 +511,7 @@ class CustomTokenRefreshView(APIView):
 @permission_classes([IsAuthenticated])
 def get_user_info(request):
     try:
-        # Use select_related to avoid N+1 queries when accessing user.organization
-        user = User.objects.select_related("organization").get(id=request.user.id)
+        user = User.objects.get(id=request.user.id)
     except User.DoesNotExist:
         return Response(
             build_error_envelope(
@@ -595,12 +522,23 @@ def get_user_info(request):
         )
 
     remember_me = user.config.get("remember_me", False)
+    membership = _profile_membership(request, user)
+    current_org = membership.organization if membership else None
+    # Serialize the resolved profile, not the historical foreign key. This
+    # instance is local to this read; neither field is written back.
+    user.organization = current_org
+    user.organization_role = membership.role if membership else None
     user_serializer = UserSerializer(user)
-    user_checks = get_user_checks(user)
-    # Invited users (who joined an existing org) should skip onboarding
-    # since the org is already set up with datasets, keys, etc.
-    is_invited_user = user.invited_by is not None
-    get_started_completed = is_invited_user or all(user_checks.values())
+    get_started_completed = bool(membership) and (
+        user.invited_by_id is not None
+        or all(
+            get_user_checks(
+                user,
+                organization=current_org,
+                workspace=getattr(request, "workspace", None),
+            ).values()
+        )
+    )
     # Role/goals onboarding: both role and at least one goal required.
     # Falls back to legacy config storage for users predating the model fields.
     onboarding_completed = (bool(user.role) and bool(user.goals)) or user.config.get(
@@ -612,32 +550,6 @@ def get_user_info(request):
     data["remember_me"] = remember_me
     data["get_started_completed"] = get_started_completed
     data["onboarding_completed"] = onboarding_completed
-
-    # Resolve current organization from middleware (respects X-Organization-Id
-    # header, user.config, etc.) instead of using user.organization FK directly.
-    # This is essential for multi-org switching to work correctly.
-    from accounts.models.organization_membership import OrganizationMembership as _OM
-
-    current_org = getattr(request, "organization", None)
-
-    # Validate the resolved org against active membership
-    if (
-        current_org
-        and not _OM.no_workspace_objects.filter(
-            user=user, organization=current_org, is_active=True
-        ).exists()
-    ):
-        current_org = None
-
-    # Fallback: first active membership
-    if not current_org:
-        _first_membership = (
-            _OM.no_workspace_objects.filter(user=user, is_active=True)
-            .select_related("organization")
-            .first()
-        )
-        if _first_membership:
-            current_org = _first_membership.organization
 
     # Handle org-less users (removed from their org)
     if not current_org:
@@ -666,18 +578,7 @@ def get_user_info(request):
         current_org
     )
 
-    # Get the user's role in the current org (not necessarily the FK org)
-    from accounts.models.organization_membership import (
-        OrganizationMembership as OrgMembership,
-    )
-
-    current_membership = OrgMembership.no_workspace_objects.filter(
-        user=user, organization=current_org, is_active=True
-    ).first()
-    current_org_role = (
-        current_membership.role if current_membership else user.organization_role
-    )
-    data["organization_role"] = current_org_role
+    current_org_role = membership.role
 
     data["ws_enabled"] = current_org.ws_enabled
 
@@ -711,6 +612,8 @@ def get_user_info(request):
             current_workspace = Workspace.objects.get(
                 id=current_workspace_id, organization=current_org, is_active=True
             )
+            if not user.can_access_workspace(current_workspace):
+                raise Workspace.DoesNotExist
             data["default_workspace_id"] = str(current_workspace.id)
             data["default_workspace_name"] = current_workspace.name
             data["default_workspace_display_name"] = (
@@ -737,6 +640,8 @@ def get_user_info(request):
                 default_workspace = Workspace.objects.get(
                     organization=current_org, is_default=True, is_active=True
                 )
+                if not user.can_access_workspace(default_workspace):
+                    raise Workspace.DoesNotExist
                 data["default_workspace_id"] = str(default_workspace.id)
                 data["default_workspace_name"] = default_workspace.name
                 data["default_workspace_display_name"] = (
@@ -777,8 +682,8 @@ def get_user_info(request):
         )
         _fallback_ws = _user_ws_mem.workspace if _user_ws_mem else None
 
-        if _fallback_ws is None:
-            # No membership found — try the org's default workspace
+        if _fallback_ws is None and user.has_global_workspace_access(current_org):
+            # Global roles may use the default without a workspace membership.
             try:
                 _fallback_ws = Workspace.objects.get(
                     organization=current_org, is_default=True, is_active=True
@@ -813,21 +718,11 @@ def get_user_info(request):
 
     # Add integer RBAC levels alongside existing string roles
     try:
-        from accounts.models.organization_membership import OrganizationMembership
         from tfc.permissions.utils import get_effective_workspace_level
 
-        org_membership = OrganizationMembership.objects.filter(
-            user=user,
-            organization=current_org,
-            is_active=True,
-        ).first()
-        if org_membership:
-            data["org_level"] = org_membership.level_or_legacy
-        else:
-            data["org_level"] = None
-
+        data["org_level"] = membership.level_or_legacy
         ws_id = data.get("default_workspace_id")
-        if ws_id and org_membership:
+        if ws_id:
             data["ws_level"] = get_effective_workspace_level(user, ws_id)
         else:
             data["ws_level"] = None
@@ -909,10 +804,24 @@ def _workspace_scope_queryset(
     )
 
 
+_CHECK_NAMES = ("keys", "dataset", "evaluation", "experiment", "observe", "invite")
+
+
 def get_user_checks(user, *, organization=None, workspace=None):
-    # Use exists() instead of count() > 0 for better performance
-    organization = organization or user.organization
-    organization_id = getattr(organization, "id", None)
+    if (
+        organization is None
+        or user.get_membership(organization) is None
+        or (
+            workspace is not None
+            and (
+                workspace.organization_id != organization.pk
+                or not user.can_access_workspace(workspace)
+            )
+        )
+        or (workspace is None and not user.has_global_workspace_access(organization))
+    ):
+        return dict.fromkeys(_CHECK_NAMES, False)
+    organization_id = organization.pk
 
     keys_qs = ApiKey.no_workspace_objects.filter(user=user)
     datasets_qs = Dataset.no_workspace_objects.filter(user=user)
@@ -981,22 +890,15 @@ class FirstChecksView(APIView):
     def get(self, request):
         try:
             user = request.user
-            # Invited users (who joined an existing org) should skip onboarding
-            # since the org is already set up with datasets, keys, etc.
-            if user.invited_by is not None:
-                result = {
-                    "keys": True,
-                    "dataset": True,
-                    "evaluation": True,
-                    "experiment": True,
-                    "observe": True,
-                    "invite": True,
-                }
+            membership = _profile_membership(request, user)
+            if membership is None:
+                result = dict.fromkeys(_CHECK_NAMES, False)
+            elif user.invited_by_id is not None:
+                result = dict.fromkeys(_CHECK_NAMES, True)
             else:
                 result = get_user_checks(
                     user,
-                    organization=getattr(request, "organization", None)
-                    or user.organization,
+                    organization=membership.organization,
                     workspace=getattr(request, "workspace", None),
                 )
             return self._gm.success_response(result)

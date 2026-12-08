@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { request as pwRequest } from '@playwright/test';
 import { test as base, expect } from './backend-request';
 import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test';
@@ -127,7 +128,7 @@ export class ScopeActors {
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ valid: true, email });
     // accounts/serializers/contracts.py:414; views/signup.py:724,806.
-    const password = `H1-${this.prefix}-${label}!`;
+    const password = `H1!${randomUUID()}`;
     const accepted = await this.sendOn<Tokens>(req, 'POST', path,
       { new_password: password, repeat_password: password });
     expect(accepted.status).toBe(200);
