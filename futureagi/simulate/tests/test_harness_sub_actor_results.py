@@ -731,3 +731,88 @@ def test_a_proved_scenario_keeps_a_passing_worker_sub_goal_as_pass():
         "complete": True,
     }
 
+
+def test_an_unverified_worker_pass_keeps_a_verified_task_pass_passed():
+    from simulate.services.hosted_harness_ingestion import (
+        UNVERIFIED_REASON,
+        graded_receipt,
+    )
+
+    receipt = {
+        "scenario_key": "live-manager-negotiates-discount",
+        "status": "passed",
+        "sub_goals": [
+            {
+                "name": "crm_deal_lookup",
+                "held": True,
+                "reason": "looked up",
+                "judged": False,
+                "verdict": "pass",
+            },
+            {
+                "name": "worker_refund_checked",
+                "held": True,
+                "reason": "checked",
+                "judged": False,
+                "verdict": "pass",
+                "subject": "worker:refunds",
+            },
+        ],
+        "evaluations": [],
+    }
+
+    graded = graded_receipt(receipt, ["worker_refund_checked"])
+
+    assert graded["status"] == "passed"
+    assert receipt_outcome_status(graded) == "passed"
+    assert graded["sub_goals"][0]["verdict"] == "pass"
+    worker_goal = graded["sub_goals"][1]
+    assert (worker_goal["verdict"], worker_goal["held"], worker_goal["reason"]) == (
+        "unmeasured",
+        None,
+        UNVERIFIED_REASON,
+    )
+
+
+def test_an_unverified_worker_fail_keeps_a_verified_task_pass_passed():
+    from simulate.services.hosted_harness_ingestion import (
+        UNVERIFIED_REASON,
+        graded_receipt,
+    )
+
+    receipt = {
+        "scenario_key": "live-manager-negotiates-discount",
+        "status": "passed",
+        "sub_goals": [
+            {
+                "name": "crm_deal_lookup",
+                "held": True,
+                "reason": "looked up",
+                "judged": False,
+                "verdict": "pass",
+            },
+            {
+                "name": "worker_refund_checked",
+                "held": False,
+                "reason": "missed",
+                "judged": False,
+                "verdict": "fail",
+                "subject": "worker:refunds",
+            },
+        ],
+        "evaluations": [],
+    }
+
+    graded = graded_receipt(receipt, ["worker_refund_checked"])
+
+    assert graded["status"] == "passed"
+    assert receipt_outcome_status(graded) == "passed"
+    assert graded["sub_goals"][0]["verdict"] == "pass"
+    worker_goal = graded["sub_goals"][1]
+    assert (worker_goal["verdict"], worker_goal["held"], worker_goal["reason"]) == (
+        "unmeasured",
+        None,
+        UNVERIFIED_REASON,
+    )
+
+
