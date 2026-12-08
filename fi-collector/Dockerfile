@@ -6,11 +6,11 @@
 # collector config.
 # Conventions shared by every futureagi/* image: TESTING.md › Image conventions.
 
-# The healthcheck probe keeps the plain toolchain, whose tag floats on the
-# 1.24 minor on purpose: Go patch releases carry standard-library security
-# fixes that are compiled into the binaries. Build stages only, never shipped.
-ARG BUILD_IMAGE=futureagi/fi-collector-base:v1.0.0@sha256:063fecad580320789034d10a1359fcac356c7dc9df553a7bc5a0dd7be3bee74c
-ARG GO_IMAGE=golang:1.24-alpine
+# The healthcheck probe is compiled with the plain toolchain and copied into
+# the runtime image, so its toolchain is pinned by digest. Move the tag and
+# digest together to pick up Go patch releases.
+ARG BUILD_IMAGE=futureagi/fi-collector-base:v1.1.0@sha256:564f58c3d2de608babbc91c43b565f3c0101cadbcd86e9f63d7b09928efc97e2
+ARG GO_IMAGE=golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

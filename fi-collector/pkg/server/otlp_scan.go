@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"unicode/utf8"
 
@@ -332,7 +333,7 @@ func (v valueInfo) asResourceColumn() int64 {
 
 // jsonEscapedLen is the length of s as encoding/json writes it inside a
 // string, without (plain) and with (html) HTML escaping: a control byte
-// becomes \u00XX (6 bytes), an invalid UTF-8 byte \ufffd (6), U+2028 and
+// becomes \u00XX (6 bytes), an invalid UTF-8 byte a replacement rune, U+2028 and
 // U+2029 6 bytes, and `"` and `\` 2.
 func jsonEscapedLen(s []byte) (plain, html int64) {
 	for i := 0; i < len(s); {
@@ -365,10 +366,20 @@ func asciiEscapedLen(c byte) (plain, html int64) {
 	return 1, 1
 }
 
+// encoding/json implementations encode an invalid byte either as a literal
+// replacement rune or as a Unicode escape. Measure the active encoder once.
+var invalidByteJSONLen = func() int64 {
+	encoded, _ := json.Marshal("\xff")
+	return int64(len(encoded) - 2) // exclude enclosing quotes
+}()
+
 // runeEscapedLen is the escaped length of a non-ASCII rune decoded from size
 // bytes (utf8.RuneError with size 1 is an invalid byte).
 func runeEscapedLen(r rune, size int) int64 {
-	if (r == utf8.RuneError && size == 1) || r == '\u2028' || r == '\u2029' {
+	if r == utf8.RuneError && size == 1 {
+		return invalidByteJSONLen
+	}
+	if r == '\u2028' || r == '\u2029' {
 		return 6
 	}
 	return int64(size)
