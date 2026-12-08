@@ -62,13 +62,36 @@ def _managed_keys(organization):
 KEY_SWITCH_DENIED = (
     "Only organization admins or the key's creator can turn this key on or off."
 )
+NO_KEY_ORGANIZATION = (
+    "API keys belong to an organization. Open an organization to manage its keys."
+)
+
+_UNSCOPED = object()
+
+
+def _key_organization(request: Request):
+    """The organization whose keys this request manages, or None.
+
+    Authentication records the organization it resolved on the request. When it
+    records none, the request manages no organization's keys. Only a request
+    that no authenticator scoped uses the user's own organization.
+    """
+    organization = getattr(request, "organization", _UNSCOPED)
+    if organization is _UNSCOPED:
+        organization = getattr(request.user, "organization", None)
+    return organization
+
+
+def _no_key_organization() -> Response:
+    refused: Response = GeneralMethods().forbidden_response(NO_KEY_ORGANIZATION)
+    return refused
 
 
 def _is_organization_admin(request: Request) -> bool:
     user = request.user
     if not isinstance(user, User):
         return False
-    organization = getattr(request, "organization", None) or user.organization
+    organization = _key_organization(request)
     if organization is None:
         return False
     return is_organization_admin(user, organization)
@@ -112,9 +135,9 @@ class GetKeysView(APIView):
         responses={200: SecretKeysResponseSerializer, **ACCOUNTS_ERROR_RESPONSES}
     )
     def get(self, request, *args, **kwargs):
-        user_organization = (
-            getattr(request, "organization", None) or self.request.user.organization
-        )
+        user_organization = _key_organization(request)
+        if user_organization is None:
+            return _no_key_organization()
         if request.headers.get("X-Api-Key") is not None:
             properties = get_mixpanel_properties(user=request.user)
             track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
@@ -170,9 +193,9 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["GET"])
     def get_secret_keys(self, request, *args, **kwargs):
-        user_organization = (
-            getattr(request, "organization", None) or self.request.user.organization
-        )
+        user_organization = _key_organization(request)
+        if user_organization is None:
+            return _no_key_organization()
 
         try:
             search = request.query_params.get("search", None)
@@ -269,15 +292,16 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def enable_key(self, request, *args, **kwargs):
+        organization = _key_organization(request)
+        if organization is None:
+            return _no_key_organization()
         try:
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = _managed_keys(
-                    getattr(request, "organization", None) or request.user.organization
-                ).get(id=key_id)
+                apikey = _managed_keys(organization).get(id=key_id)
                 if not can_switch_key(
                     request.user, apikey, _is_organization_admin(request)
                 ):
@@ -310,15 +334,16 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def disable_key(self, request, *args, **kwargs):
+        organization = _key_organization(request)
+        if organization is None:
+            return _no_key_organization()
         try:
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
 
             try:
-                apikey = _managed_keys(
-                    getattr(request, "organization", None) or request.user.organization
-                ).get(id=key_id)
+                apikey = _managed_keys(organization).get(id=key_id)
                 if not can_switch_key(
                     request.user, apikey, _is_organization_admin(request)
                 ):
@@ -344,13 +369,15 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def generate_secret_key(self, request, *args, **kwargs):
+        organization = _key_organization(request)
+        if organization is None:
+            return _no_key_organization()
         try:
             key_name = request.validated_data.get("key_name")
 
             if OrgApiKey.objects.filter(
                 name=key_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 deleted=False,
             ).exists():
                 return self._gm.bad_request(get_error_message("KEY_NAME_EXISTS"))
@@ -397,8 +424,7 @@ class SecretKeyAPIViewSet(ViewSet):
             )
             org_key = OrgApiKey.objects.create(
                 name=key_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 type=key_type,
                 workspace=workspace,
                 simulation_environment_id=environment_id,
@@ -445,20 +471,16 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["DELETE"])
     def delete_secret_key(self, request, *args, **kwargs):
+        _current_org = _key_organization(request)
+        if _current_org is None:
+            return _no_key_organization()
         try:
             # Check role in the current org (membership first, FK fallback)
-            _current_org = (
-                getattr(request, "organization", None) or request.user.organization
-            )
             from accounts.models.organization_membership import OrganizationMembership
 
-            _mem = (
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=request.user, organization=_current_org, is_active=True
-                ).first()
-                if _current_org
-                else None
-            )
+            _mem = OrganizationMembership.no_workspace_objects.filter(
+                user=request.user, organization=_current_org, is_active=True
+            ).first()
             _role = _mem.role if _mem else request.user.organization_role
             if _role not in RolePermissions.OWNER_ROLES:
                 return self._gm.bad_request(get_error_message("UNAUTHORIZED_ACCESS"))
@@ -466,9 +488,7 @@ class SecretKeyAPIViewSet(ViewSet):
             key_id = request.validated_data.get("key_id")
             if not key_id:
                 return self._gm.bad_request(get_error_message("KEY_ID_REQUIRED"))
-            org_key = _managed_keys(
-                getattr(request, "organization", None) or request.user.organization
-            ).get(id=key_id)
+            org_key = _managed_keys(_current_org).get(id=key_id)
             org_key.deleted = True
             org_key.deleted_at = timezone.now()
             org_key.save(update_fields=["deleted", "deleted_at"])
