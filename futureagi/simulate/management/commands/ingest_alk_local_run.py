@@ -48,6 +48,7 @@ from simulate.models import (
 )
 from simulate.services.browser_surface import (
     SurfaceValidationError,
+    _is_exact_host,
     has_live_sites,
     is_cua_certification_passed,
     validate_surface_metadata,
@@ -135,6 +136,7 @@ class LoadedBundle:
     procedural_coverage: dict[str, Any] | None
     archive_bytes: bytes
     bundle_digest: str
+    site: dict[str, Any] | None = None
 
 
 def _parse_uuid(value: str) -> uuid.UUID | None:
@@ -315,7 +317,12 @@ def _build_authoring_archive(
             if not file_path.is_file():
                 continue
             rel = file_path.relative_to(bundle_dir).as_posix()
-            if rel.startswith(".") or "/__pycache__/" in f"/{rel}/":
+            if (
+                rel.startswith(".")
+                or "/__pycache__/" in f"/{rel}/"
+                or rel.startswith("runs/")
+                or rel.startswith("generic-harness/certified-bundle/")
+            ):
                 continue
             data = file_path.read_bytes()
             entries[rel] = data
@@ -361,6 +368,7 @@ def _load_bundle(raw_bundle: Path) -> LoadedBundle:
         return _first_json_dict(candidates)
 
     contract, contract_path = _find_doc("contract.json")
+    site, site_path = _find_doc("site.json")
     environment, environment_path = _find_doc("environment.json")
     sub_goals, sub_goals_path = _find_doc("sub_goals.json")
     actors, actors_path = _find_doc("actors.json")
@@ -390,6 +398,7 @@ def _load_bundle(raw_bundle: Path) -> LoadedBundle:
         authoring_dir,
         {
             "contract.json": contract_path,
+            "site.json": site_path,
             "environment.json": environment_path,
             "sub_goals.json": sub_goals_path,
             "actors.json": actors_path,
@@ -435,6 +444,7 @@ def _load_bundle(raw_bundle: Path) -> LoadedBundle:
         procedural_coverage=procedural_coverage,
         archive_bytes=archive_bytes,
         bundle_digest=bundle_digest,
+        site=site,
     )
 
 
@@ -609,7 +619,7 @@ def _extract_simulated_sites(bundle: LoadedBundle) -> list[dict[str, Any]]:
         if not isinstance(item, Mapping):
             return
         host = str(item.get("host") or "").strip().lower().rstrip(".")
-        if not host or host in seen:
+        if not host or host in seen or not _is_exact_host(host):
             return
         if str(item.get("mode") or "simulated").strip().lower() == "live":
             return
@@ -617,10 +627,13 @@ def _extract_simulated_sites(bundle: LoadedBundle) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {"host": host}
         if isinstance(item.get("name"), str) and item["name"].strip():
             entry["name"] = item["name"].strip()
-        if isinstance(item.get("seed"), str) and item["seed"].strip():
-            entry["seed"] = item["seed"].strip()
+        seed = item.get("seed") if isinstance(item.get("seed"), str) else item.get("seed_label")
+        if isinstance(seed, str) and seed.strip():
+            entry["seed"] = seed.strip()
         pages = item.get("pages")
-        if isinstance(pages, int) and not isinstance(pages, bool) and 1 <= pages <= 500:
+        if isinstance(pages, list) and 1 <= len(pages) <= 500:
+            entry["pages"] = len(pages)
+        elif isinstance(pages, int) and not isinstance(pages, bool) and 1 <= pages <= 500:
             entry["pages"] = pages
         reset_s = item.get("reset_seconds")
         if (
@@ -637,6 +650,7 @@ def _extract_simulated_sites(bundle: LoadedBundle) -> list[dict[str, Any]]:
         else {}
     )
     for raw_list in (
+        [bundle.site] if isinstance(bundle.site, Mapping) else None,
         manifest_meta.get("simulated_sites"),
         ((bundle.contract or {}).get("surface") or {}).get("sites")
         if isinstance((bundle.contract or {}).get("surface"), Mapping)
