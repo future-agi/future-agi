@@ -20,8 +20,9 @@ type ResourceStats struct {
 	DroppedMetadata int
 	// DroppedIdentities counts attribute sets whose end-user ID attributes
 	// were removed: a structured ID could not be rebuilt within the native
-	// map limit, a structured ID was refused as a whole under a project
-	// signer, or repeated user.id.type values disagree.
+	// map limit, a structured ID was refused as a whole or had a key or leaf
+	// refused under a project signer, or repeated user.id.type values
+	// disagree.
 	DroppedIdentities int
 }
 

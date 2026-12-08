@@ -231,7 +231,8 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
 // dropID is distinct from a stored mask: callers omit the end-user identity.
 // A structured ID refused as a whole is dropped over the native map limit,
 // and under a signer for any reason: its marker would carry no digest, so
-// distinct users would share it.
+// distinct users would share it. Under a signer, a structured ID with any
+// key or leaf replaced by that marker is dropped the same way.
 func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, dropID bool) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	c, _ := s.(*Cache)
@@ -283,7 +284,9 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 		w.names = metadataNameScanner{cache}
 	}
 	err := w.scrub(v)
-	failed = err != nil
+	// Each counted mask left an unsigned marker in a key or leaf; under a
+	// signer that drops the ID as the deferred refusal path does.
+	failed = err != nil || (signedID && w.masked != 0)
 	return w.masked, isID && err == errValueTooManyKeys
 }
 

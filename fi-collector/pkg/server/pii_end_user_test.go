@@ -429,6 +429,66 @@ func TestPIIDeepStructuredIDDropsKeyedIdentity(t *testing.T) {
 	}
 }
 
+// Under a project key, a structured ID with one leaf refused as invalid UTF-8
+// keeps no identity: two users whose IDs differ only in that leaf would
+// otherwise share one stored text and end-user row. Without a key, both spans
+// keep the content marker inside the ID and share the plain identity.
+func TestPIIStructuredIDLeafRefusalDropsKeyedIdentity(t *testing.T) {
+	marked := pcommon.NewValueSlice()
+	marked.Slice().AppendEmpty().SetStr("member")
+	marked.Slice().AppendEmpty().SetStr(piiscrub.UnscannableValue)
+	text := marked.AsString()
+	plain := detid.EndUserID(piiOnProject, calOrg, text, "").String()
+	for _, keys := range []piiscrub.IDTokenKeySource{nil, piiscrub.NewIDTokenKeySource("synthetic key")} {
+		td, _ := piiIdentityTrace()
+		ss := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+		ss.At(0).CopyTo(ss.AppendEmpty())
+		ss.At(1).SetSpanID([8]byte{0xbb, 2})
+		for i, leaf := range []byte{0xff, 0xfe} {
+			id := ss.At(i).Attributes().PutEmptySlice("user.id")
+			id.AppendEmpty().SetStr("member")
+			id.AppendEmpty().SetEmptyBytes().FromRaw([]byte{leaf})
+		}
+		ch, writer := newCHBodies(t)
+		s, resp := piiAcceptedExport(t, "application/x-protobuf", td, func(s *Server) {
+			s.writer, s.curated = writer, curatedwriter.New(writer)
+			s.pii.cfg.IDKeys = keys
+		})
+		if resp.PartialSuccess().RejectedSpans() != 0 {
+			t.Fatal("a refused ID leaf must not reject its span")
+		}
+		s.drainNow(t.Context())
+		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
+		if len(spans) != 2 {
+			t.Fatalf("wrote %d spans, want 2", len(spans))
+		}
+		dropped := s.PIIScrubProjectStats(piiOnProject).DroppedIdentities
+		for _, row := range spans {
+			extra, _ := row["attributes_extra"].(map[string]any)
+			strs, _ := row["attrs_string"].(map[string]any)
+			if keys == nil {
+				encoded, err := json.Marshal(extra["user.id"])
+				if err != nil || string(encoded) != text || row["end_user_id"] != plain {
+					t.Fatal("without a key the span must keep the marker inside its ID")
+				}
+				continue
+			}
+			if row["end_user_id"] != nil || extra["user.id"] != nil || strs["user.id"] != nil {
+				t.Fatal("a span kept an identity with an unsigned leaf marker")
+			}
+		}
+		if keys == nil {
+			if len(users) != 1 || users[0]["user_id"] != text || dropped != 0 {
+				t.Fatalf("without a key: wrote %d end users and dropped %d identities, want 1 and 0", len(users), dropped)
+			}
+			continue
+		}
+		if len(users) != 0 || dropped != 2 {
+			t.Fatalf("wrote %d end users and dropped %d identities, want 0 and 2", len(users), dropped)
+		}
+	}
+}
+
 // Build the server from the startup option alone; no key source is
 // installed afterwards. A configured secret must reach both writers.
 func TestPIIStartupOptionKeysWriters(t *testing.T) {

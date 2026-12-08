@@ -269,6 +269,54 @@ func TestSignedStructuredIDRefusalDropsIdentity(t *testing.T) {
 	}
 }
 
+// Under a signer, a structured ID with one leaf replaced by the content
+// marker keeps no identity either: two IDs that differ only in that leaf
+// would share the stored text. Without a signer the marker stays in place.
+func TestSignedStructuredIDLeafRefusalDropsIdentity(t *testing.T) {
+	sign := NewIDTokenSigner(sha256.Sum256([]byte("synthetic project key")))
+	for _, tc := range []struct {
+		name   string
+		set    func(pcommon.Value)
+		capped int // per-value cap masks without a signer
+	}{
+		{"invalid UTF-8", func(v pcommon.Value) { v.SetEmptyBytes().FromRaw([]byte{0xff}) }, 0},
+		{"JSON past the depth limit", func(v pcommon.Value) {
+			v.SetStr(strings.Repeat("[", valueMaxDepth) + strings.Repeat("]", valueMaxDepth))
+		}, 0},
+		{"per-value cap", func(v pcommon.Value) { v.SetStr(strings.Repeat(":: ", 10_001) + "reader@example.org") }, 1},
+	} {
+		for _, keyed := range []bool{false, true} {
+			rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+			attrs := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
+			attrs.PutStr("user.id.hash", "member")
+			list := attrs.PutEmptySlice("user.id")
+			list.AppendEmpty().SetStr("member")
+			tc.set(list.AppendEmpty())
+			c := NewCache()
+			if keyed {
+				c.sign = sign
+			}
+			st, err := ScrubResourceSpansWithStats(rs, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, hasID := attrs.Get("user.id")
+			_, hasHash := attrs.Get("user.id.hash")
+			if keyed {
+				if hasID || hasHash || st.DroppedIdentities != 1 || st.Unscannable != 0 || c.MaskedByCap() != 0 {
+					t.Errorf("%s: a keyed ID kept an unsigned leaf marker: %+v", tc.name, st)
+				}
+				continue
+			}
+			if !hasID || !hasHash || st.DroppedIdentities != 0 || st.Unscannable != 1 || c.MaskedByCap() != tc.capped ||
+				id.Type() != pcommon.ValueTypeSlice || id.Slice().Len() != 2 ||
+				id.Slice().At(0).Str() != "member" || id.Slice().At(1).Str() != UnscannableValue {
+				t.Errorf("%s: without a signer the leaf must keep the content marker: %+v", tc.name, st)
+			}
+		}
+	}
+}
+
 func TestEndUserIDRefusalMasksWholeValue(t *testing.T) {
 	sign := NewIDTokenSigner(sha256.Sum256([]byte("synthetic project key")))
 	rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
