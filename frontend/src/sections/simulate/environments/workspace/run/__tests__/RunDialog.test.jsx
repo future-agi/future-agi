@@ -524,6 +524,55 @@ describe("RunDialog", () => {
     );
   });
 
+  it("keeps the disabled submit CTA as Run instead of Run anyway when blocked despite warnings", async () => {
+    const user = userEvent.setup();
+    state.plans[JSON.stringify({ environment: "e1" })] = {
+      runnable: false,
+      blocked_tools: [
+        {
+          tool: "issue_refund",
+          scenarios: [{ key: "k1", name: "Refund a late ride" }],
+        },
+      ],
+      warnings: [
+        {
+          code: "suite_unproved",
+          message: "Suite v3 hasn't been proved against environment v1",
+          piece: "suite",
+        },
+      ],
+    };
+    renderDialog();
+
+    await pickOption(user, "Environment", "v1");
+    expect(screen.getAllByTestId("run-warning")).toHaveLength(1);
+    expect(runButton()).toBeDisabled();
+    expect(runButton()).toHaveTextContent("Run");
+    expect(runButton()).not.toHaveTextContent("Run anyway");
+  });
+
+  it("keeps the disabled submit CTA as Run instead of Run anyway when 0 scenarios are selected", async () => {
+    const user = userEvent.setup();
+    state.plans[JSON.stringify({ environment: "e1" })] = {
+      warnings: [
+        {
+          code: "suite_unproved",
+          message: "Suite v3 hasn't been proved against environment v1",
+          piece: "suite",
+        },
+      ],
+    };
+    renderDialog({ scenarioIds: [] });
+
+    await pickOption(user, "Environment", "v1");
+    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
+      "Pick at least one scenario to run.",
+    );
+    expect(runButton()).toBeDisabled();
+    expect(runButton()).toHaveTextContent("Run");
+    expect(runButton()).not.toHaveTextContent("Run anyway");
+  });
+
   it("keeps Run off while the versions are being checked", () => {
     state.plans[JSON.stringify({})] = { loading: true };
     renderDialog();
@@ -1010,6 +1059,16 @@ describe("RunDialog", () => {
       "Pick at least one scenario to run.",
     );
     expect(runButton()).toBeDisabled();
+  });
+
+  it("shows the full suite total as denominator when 1 of 60 scenarios is selected", () => {
+    state.members = {
+      s3: members(...Array.from({ length: 60 }, (_, i) => `k${i + 1}`)),
+    };
+    renderDialog({ scenarioIds: ["k1"] });
+    expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+      "1 of 60 will run",
+    );
   });
 
   it("says unsaved changes aren't part of the run", () => {
@@ -1822,7 +1881,7 @@ describe("RunDialog split of a locked version", () => {
       ).toBeInTheDocument();
       // Held ones fold out of the list, never ticked.
       expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
-        "1 of 2 will run · 1 held back",
+        "1 of 3 will run · 1 held back",
       );
       expect(runButton()).toHaveTextContent("Run 1 scenario");
     });
@@ -1843,9 +1902,9 @@ describe("RunDialog split of a locked version", () => {
       expect(list.getByTestId("run-scenarios-held")).toHaveTextContent(
         "Held back · 1",
       );
-      // The header still counts every pick.
+      // The header still counts every pick against the suite total.
       expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
-        "1 of 2 will run · 1 held back",
+        "1 of 3 will run · 1 held back",
       );
 
       await user.clear(list.getByRole("textbox", { name: /search/i }));
