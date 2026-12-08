@@ -18,6 +18,7 @@ from simulate.services.hosted_sandbox import (
     SandboxFileNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.sandbox_reads import reading_exec
 
 SHA = "a" * 40
 CHUNK = 64 * 1024
@@ -69,7 +70,9 @@ def _sandbox(files, read=None):
     return SimpleNamespace(
         fs=SimpleNamespace(
             download_file=download_file, download_file_stream=download_file_stream
-        )
+        ),
+        # The failure file is read through the sandbox shell, capped.
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
 
