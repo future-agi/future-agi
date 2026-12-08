@@ -204,7 +204,11 @@ func (db *ModelDB) listsExactly(id string) bool {
 	return ok && m.ID == id
 }
 
-var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$`)
+var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku|fable|mythos)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$`)
+
+// bedrockInferenceProfile matches a Bedrock inference-profile ARN, whose final
+// path segment is the regional model ("…:inference-profile/us.anthropic.…").
+var bedrockInferenceProfile = regexp.MustCompile(`^(?:bedrock/)?arn:aws[a-z-]*:bedrock:[^/]*:(?:application-)?inference-profile/[^/]+$`)
 
 // GetPricing returns pricing info without making a price alias routable.
 func (db *ModelDB) GetPricing(id string) (*PricingInfo, bool) {
@@ -220,6 +224,25 @@ func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingIn
 	}
 	dashed := dottedClaudeVersion.ReplaceAllString(model, "${1}-${2}")
 	if dashed == model || db.StatedFree(model, provider, table) {
+		return nil, false
+	}
+	// The serving provider's own entry for the alternate spelling wins over a
+	// bare one, as an operator's provider price must.
+	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+		if name == "" {
+			continue
+		}
+		if m := db.models[name+"/"+dashed]; m != nil {
+			return &m.Pricing, true
+		}
+	}
+	// A Bedrock inference profile prices as its regional model, never as
+	// another provider path's final segment.
+	if bedrockInferenceProfile.MatchString(dashed) {
+		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
+		if m := db.models[regional]; m != nil && m.Provider == "bedrock" {
+			return &m.Pricing, true
+		}
 		return nil, false
 	}
 	key := db.PriceKey(dashed, provider, table)

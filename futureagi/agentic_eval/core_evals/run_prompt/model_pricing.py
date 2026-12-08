@@ -355,7 +355,21 @@ _PRICING_MODELS = [
     {
         "model_name": "claude-opus-5-5",
         "providers": "anthropic",
-        "pricing": {"input_per_1M_tokens": 4, "output_per_1M_tokens": 20},
+        "pricing": {
+            "input_per_1M_tokens": 4,
+            "output_per_1M_tokens": 20,
+            "cached_input_per_1M_tokens": 0.2,
+        },
+    },
+    # The Fast variant is its own, dearer price, not a version of the standard.
+    {
+        "model_name": "azure_ai/claude-opus-5-5-fast",
+        "providers": "azure",
+        "pricing": {
+            "input_per_1M_tokens": 8,
+            "output_per_1M_tokens": 40,
+            "cached_input_per_1M_tokens": 0.4,
+        },
     },
 ]
 

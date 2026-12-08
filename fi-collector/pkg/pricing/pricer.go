@@ -11,7 +11,28 @@ import (
 
 // Only the separator within Claude's major.minor version is interchangeable.
 // Keep provider paths, Bedrock namespaces and release suffixes intact.
-var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$`)
+var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku|fable|mythos)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$`)
+
+// dashedClaudeVersion is the reverse, for a key the catalogue lists only with
+// the dot. A one- or two-digit minor keeps a dated release
+// ("claude-sonnet-4-20250514") from reading as a version.
+var dashedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:(?:opus|sonnet|haiku|fable|mythos)-)?[0-9]+)-([0-9]{1,2}(?:[-.:@][^/]*)?)$`)
+
+// claudeAlias is model with the other separator in its Claude major.minor
+// version, or "" when model names none. fromDotted reports that the alias is
+// the dashed spelling of a dotted name.
+func claudeAlias(model string) (alias string, fromDotted bool) {
+	if !strings.Contains(model, "claude-") {
+		return "", false
+	}
+	if alias = dottedClaudeVersion.ReplaceAllString(model, "${1}-${2}"); alias != model {
+		return alias, true
+	}
+	if alias = dashedClaudeVersion.ReplaceAllString(model, "${1}.${2}"); alias != model {
+		return alias, false
+	}
+	return "", false
+}
 
 // Pricer tries the org's exact price, exact catalog keys (including the router
 // slug for OpenRouter traffic), then provider-checked and Claude aliases.
@@ -57,17 +78,30 @@ func (p *Pricer) tokenCost(
 	if model == "" || (promptTokens <= 0 && completionTokens <= 0) {
 		return 0, false
 	}
+	table := p.table.Load()
+	alias, fromDotted := claudeAlias(model)
 	if p.custom != nil && orgID != "" {
+		// Read only the authenticated workspace's view of the org's prices;
+		// without one, the catalogue prices the span.
+		workspaceID := ""
+		if resolved := auth.FromContext(ctx); resolved != nil {
+			workspaceID = resolved.WorkspaceID
+		}
 		// Use the resolved project, not the sender's project_type hint. Unknown
-		// and non-Observe projects keep their existing custom estimate.
+		// and non-Observe projects keep their existing custom estimate, except
+		// where the price overrides a catalogue key for the name: that is
+		// configured per million too.
 		types, _ := ctx.Value(projectTypesKey{}).(map[string]string)
-		observe := types[projectID] == auth.ProjectTypeObserve
+		_, catalogued := table.Cost(model, promptTokens, completionTokens)
+		if !catalogued && fromDotted {
+			_, catalogued = table.Cost(alias, promptTokens, completionTokens)
+		}
+		perMillion := catalogued || types[projectID] == auth.ProjectTypeObserve
 		// An org's own price for the exact name beats the prefix fallbacks.
-		if c, ok := p.custom.Cost(ctx, orgID, model, promptTokens, completionTokens, observe); ok {
+		if c, ok := p.custom.Cost(ctx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion); ok {
 			return c, true
 		}
 	}
-	table := p.table.Load()
 	if c, ok := table.Cost(model, promptTokens, completionTokens); ok {
 		return c, true
 	}
@@ -79,15 +113,21 @@ func (p *Pricer) tokenCost(
 	if c, ok := table.ProviderPrefixedCost(model, promptTokens, completionTokens); ok {
 		return c, true
 	}
-	if !strings.Contains(model, "claude-") || !strings.Contains(model, ".") {
+	if alias == "" {
 		return 0, false
 	}
-	dashed := dottedClaudeVersion.ReplaceAllString(model, "${1}-${2}")
-	if dashed == model {
-		return 0, false
-	}
-	if c, ok := table.Cost(dashed, promptTokens, completionTokens); ok {
+	if c, ok := table.Cost(alias, promptTokens, completionTokens); ok {
 		return c, true
 	}
-	return table.ProviderPrefixedCost(dashed, promptTokens, completionTokens)
+	// A dotted alias is an exact key only. The dashed spelling of a dotted
+	// name retries the router and provider-checked lookups in the same order.
+	if !fromDotted {
+		return 0, false
+	}
+	if viaOpenRouter {
+		if c, ok := table.OpenRouterCost(alias, promptTokens, completionTokens); ok {
+			return c, true
+		}
+	}
+	return table.ProviderPrefixedCost(alias, promptTokens, completionTokens)
 }

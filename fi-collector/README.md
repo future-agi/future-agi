@@ -247,10 +247,13 @@ cd fi-collector
 go build -o bin/fi-collector ./cmd/fi-collector
 ```
 
-**Note:** Token-based cost computation also includes a per-organization fallback (`CustomAIModel`)
-for models not in the litellm table. Custom model pricing is stored in the Django Postgres database
-(scoped by organization); the collector reads it on-demand and caches for 24 hours. When neither
-the litellm table nor custom pricing applies, the span's cost is 0.
+**Note:** Token-based cost computation first applies an exact configured price (`CustomAIModel`)
+for the span's model name, including for models the litellm table also prices. Custom model pricing
+is stored in the Django Postgres database; the collector reads only the prices visible from the
+authenticated workspace, the same visibility the Django app applies, and caches each for 24 hours.
+The litellm table lookups (exact key, the OpenRouter rate for OpenRouter traffic, a provider-checked
+prefix, then the other Claude version spelling) are fallbacks. When none applies, the span's cost
+is 0.
 
 ## Ingest limits and backpressure
 

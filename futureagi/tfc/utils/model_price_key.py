@@ -2,7 +2,7 @@ import re
 
 _DOTTED_CLAUDE_VERSION = re.compile(
     r"^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-"
-    r"(?:(?:opus|sonnet|haiku)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$"
+    r"(?:(?:opus|sonnet|haiku|fable|mythos)-)?[0-9]+)\.([0-9]+(?:[-.:@][^/]*)?)$"
 )
 
 
