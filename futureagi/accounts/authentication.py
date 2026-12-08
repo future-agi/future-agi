@@ -559,7 +559,9 @@ class APIKeyAuthentication(BaseAuthentication):
                     )
                 raise workspace_write_denied(request)
 
-        self._bind_request_scope(request, organization=organization, workspace=workspace)
+        self._bind_request_scope(
+            request, organization=organization, workspace=workspace
+        )
         set_workspace_context(
             workspace=workspace,
             organization=organization,
