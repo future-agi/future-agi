@@ -1156,3 +1156,32 @@ class FleissKappa(FunctionEvaluator):
             function_arguments={},
             display_name=display_name,
         )
+
+
+class SymbolicMath(FunctionEvaluator):
+    def __init__(
+        self,
+        extract_boxed: bool = True,
+        abs_tol: float | None = None,
+        rel_tol: float | None = None,
+        max_length: int = 512,
+        display_name: str | None = None,
+    ):
+        """Initialize the opt-in SymbolicMath function evaluator.
+
+        Compares exact numbers, common answer wrappers (``\\boxed{...}``,
+        ``$...$``), and a documented algebraic subset using SymPy from the
+        optional ``math`` extra. Out-of-scope expressions (such as equations
+        and inequalities) or a missing ``math`` extra return an ``unsupported``
+        result rather than raising or reporting unequal.
+        """
+        super().__init__(
+            function_name=FunctionEvalTypeId.SYMBOLIC_MATH.value,
+            function_arguments={
+                "extract_boxed": extract_boxed,
+                "abs_tol": abs_tol,
+                "rel_tol": rel_tol,
+                "max_length": max_length,
+            },
+            display_name=display_name,
+        )

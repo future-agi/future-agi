@@ -102,6 +102,7 @@ class FunctionEvalTypeId(Enum):
     IS_REFUSAL = "IsRefusal"
     LATENCY_CHECK = "LatencyCheck"
     FLEISS_KAPPA = "FleissKappa"
+    SYMBOLIC_MATH = "SymbolicMath"
 
 
 class GroundedEvalTypeId(Enum):

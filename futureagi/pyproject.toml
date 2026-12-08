@@ -230,6 +230,10 @@ dependencies = [
 #              CLI. ee/evals/localizer/claude_harness.py, the default
 #              ERROR_LOCALIZER_BACKEND=claude_agent_sdk; Standalone's compose
 #              file selects `legacy`, which does not need it.
+#   math:      sympy for the opt-in SymbolicMath function evaluator
+#              (agentic_eval/core_evals/fi_evals/function/symbolic_math.py).
+#              Without it, SymbolicMath returns an unsupported result naming
+#              the `math` extra rather than failing.
 # ee/requirements.txt exports every extra except `dev` (see backend-ci.yml).
 sandbox = [
     "daytona==0.207.0",
@@ -299,6 +303,9 @@ vectordb = [
     "qdrant-client",
     "weaviate-client",
     "pinecone==5.4.2",
+]
+math = [
+    "sympy>=1.13,<2",
 ]
 dev = [
     "grpcio",

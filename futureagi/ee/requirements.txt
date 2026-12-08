@@ -1396,6 +1396,7 @@ structlog==25.5.0
     #   django-structlog
 sympy==1.14.0
     # via
+    #   core-backend
     #   onnxruntime
     #   torch
 temporalio==1.36.1

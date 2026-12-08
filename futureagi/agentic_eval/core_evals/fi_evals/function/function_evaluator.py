@@ -1,3 +1,4 @@
+import json
 import time
 
 from agentic_eval.core_evals.fi_metrics.metric_type import MetricType
@@ -92,23 +93,31 @@ class FunctionEvaluator(BaseEvaluator):
         # Validate that correct args were passed
         self.validate_args(**kwargs)
         metrics: list[EvalResultMetric] = []
+        metadata: str | None = None
         try:
             # Evaluate the dataset using Function
             operator = operations.get(self._function_name)
             if (operator is None) or (not callable(operator)):
                 raise ValueError(f"Unsupported function: {self._function_name}")
             eval_response = operator(**kwargs, **self._function_arguments)
-            result_value = eval_response["result"]
-            if result_value is None:
-                reason = eval_response.get("reason", "Unknown error")
-                raise ValueError(
-                    f"Evaluation failed for '{self._function_name}': {reason}"
+            if eval_response.get("status") == "unsupported":
+                explanation = eval_response.get("reason", "unsupported")
+                failure = None
+                metadata = json.dumps({"status": "unsupported"})
+            else:
+                result_value = eval_response["result"]
+                if result_value is None:
+                    reason = eval_response.get("reason", "Unknown error")
+                    raise ValueError(
+                        f"Evaluation failed for '{self._function_name}': {reason}"
+                    )
+                metrics.append(
+                    EvalResultMetric(
+                        id=MetricType.PASSED.value, value=float(result_value)
+                    )
                 )
-            metrics.append(
-                EvalResultMetric(id=MetricType.PASSED.value, value=float(result_value))
-            )
-            explanation = eval_response["reason"]
-            failure = self.is_failure(eval_response)
+                explanation = eval_response["reason"]
+                failure = self.is_failure(eval_response)
         except ValueError:
             raise
         except Exception as e:
@@ -126,7 +135,7 @@ class FunctionEvaluator(BaseEvaluator):
             "reason": explanation,
             "runtime": eval_runtime_ms,
             "model": None,
-            "metadata": None,
+            "metadata": metadata,
             "metrics": metrics,
             "failure": failure,
             "datapoint_field_annotations": None,

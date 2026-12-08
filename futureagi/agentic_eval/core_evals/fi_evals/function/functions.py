@@ -25,6 +25,8 @@ from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
+from .symbolic_math import calculate_symbolic_math
+
 
 def _standardize_url(url):
     """
@@ -4198,4 +4200,5 @@ operations = {
     "IsRefusal": is_refusal,
     "LatencyCheck": latency_check,
     "FleissKappa": calculate_fleiss_kappa,
+    "SymbolicMath": calculate_symbolic_math,
 }

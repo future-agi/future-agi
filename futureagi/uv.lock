@@ -1526,6 +1526,9 @@ langchain = [
 localizer = [
     { name = "claude-agent-sdk" },
 ]
+math = [
+    { name = "sympy" },
+]
 ml = [
     { name = "datasets" },
     { name = "hdbscan" },
@@ -1726,6 +1729,7 @@ requires-dist = [
     { name = "stripe", marker = "extra == 'billing'" },
     { name = "striprtf" },
     { name = "structlog", specifier = ">=24.1.0" },
+    { name = "sympy", marker = "extra == 'math'", specifier = ">=1.13,<2" },
     { name = "temporalio", extras = ["opentelemetry"], specifier = ">=1.35.0" },
     { name = "tenacity" },
     { name = "torch", marker = "extra == 'ml'" },
@@ -1751,7 +1755,7 @@ requires-dist = [
     { name = "whitenoise" },
     { name = "xmlsec" },
 ]
-provides-extras = ["sandbox", "billing", "ops", "gcp", "langchain", "localizer", "audio", "ml", "voice", "pii", "rabbitmq", "prompt-opt", "vectordb", "dev"]
+provides-extras = ["sandbox", "billing", "ops", "gcp", "langchain", "localizer", "audio", "ml", "voice", "pii", "rabbitmq", "prompt-opt", "vectordb", "math", "dev"]
 
 [package.metadata.requires-dev]
 dev = [
