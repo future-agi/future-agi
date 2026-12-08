@@ -31,8 +31,6 @@ def _dataset_workspace(dataset: Dataset, workspace: Any = None) -> Any:
     A dataset without a workspace belongs to its organization's default
     workspace. When ``workspace`` is given it must be that same workspace.
     """
-    if dataset.organization_id is None:
-        return None
     scope = Workspace.no_workspace_objects.filter(
         organization_id=dataset.organization_id,
         is_active=True,
