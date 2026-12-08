@@ -116,6 +116,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -273,6 +274,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -583,7 +585,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 		rc.ResolvedModel = model
 	}
 	u, ok := usage.Usage()
-	if streamed > 0 && !usage.Finished() {
+	if (ok || streamed > 0) && !usage.Finished() {
 		u.CompletionTokens = estimatedTokens(int(streamed))
 		u.TotalTokens = u.PromptTokens + u.CompletionTokens
 		rc.Metadata[usageEstimatedKey] = "true"
@@ -1010,9 +1012,46 @@ func takeToolNameMapping(req *models.ChatCompletionRequest) map[string]string {
 // streamUsage is what a finished stream reported about itself, and how much
 // output it carried.
 type streamUsage struct {
-	usage *models.Usage
-	model string
-	chars streamedChars
+	usage, provisional *models.Usage
+	model              string
+	chars              streamedChars
+}
+
+func (s *streamUsage) observe(chunk models.StreamChunk) {
+	s.chars.addChunk(chunk)
+	s.observeCounts(chunk)
+	if chunk.Model != "" {
+		s.model = chunk.Model
+	}
+}
+
+func (s *streamUsage) observeCounts(chunk models.StreamChunk) {
+	if chunk.ProvisionalUsage != nil {
+		s.provisional = chunk.ProvisionalUsage
+	}
+	if chunk.Usage != nil {
+		s.usage = chunk.Usage
+	}
+}
+
+func (s *streamUsage) accounted(rc *models.RequestContext) *models.Usage {
+	if s.usage != nil {
+		return s.usage
+	}
+	if s.provisional != nil {
+		u := *s.provisional
+		if u.PromptTokens == 0 {
+			u.PromptTokens = chatPromptTokens(rc.Request)
+		}
+		u.CompletionTokens = estimatedTokens(int(s.chars))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
+		return &u
+	}
+	if s.chars > 0 {
+		return estimatedStreamUsage(rc, chatPromptTokens(rc.Request), s.chars)
+	}
+	return nil
 }
 
 // teeStreamUsage passes chunks through untouched, keeping the last usage and
@@ -1022,16 +1061,6 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 	out := make(chan models.StreamChunk)
 	done := make(chan streamUsage, 1)
 
-	record := func(seen *streamUsage, chunk models.StreamChunk) {
-		seen.chars.addChunk(chunk)
-		if chunk.Usage != nil {
-			seen.usage = chunk.Usage
-		}
-		if chunk.Model != "" {
-			seen.model = chunk.Model
-		}
-	}
-
 	go func() {
 		var seen streamUsage
 		defer func() {
@@ -1040,7 +1069,7 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 			close(out)
 		}()
 		for chunk := range in {
-			record(&seen, chunk)
+			seen.observe(chunk)
 			select {
 			case out <- chunk:
 			case <-ctx.Done():
@@ -1050,7 +1079,7 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 				// and the provider stream. Keep draining so the counts still
 				// arrive, just stop forwarding.
 				for c := range in {
-					record(&seen, c)
+					seen.observe(c)
 				}
 				return
 			}
@@ -1087,9 +1116,7 @@ func applyCanonicalStreamUsage(rc *models.RequestContext, usageCh <-chan streamU
 	if seen.model != "" {
 		rc.ResolvedModel = seen.model
 	}
-	if seen.usage == nil && seen.chars > 0 {
-		seen.usage = estimatedStreamUsage(rc, chatPromptTokens(rc.Request), seen.chars)
-	}
+	seen.usage = seen.accounted(rc)
 	if seen.usage == nil {
 		return
 	}

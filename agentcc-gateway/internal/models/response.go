@@ -101,8 +101,34 @@ type Usage struct {
 }
 
 type CacheCreation struct {
-	FiveMinuteTokens int `json:"ephemeral_5m_input_tokens"`
-	OneHourTokens    int `json:"ephemeral_1h_input_tokens"`
+	FiveMinuteTokens int `json:"ephemeral_5m_input_tokens,omitempty"`
+	OneHourTokens    int `json:"ephemeral_1h_input_tokens,omitempty"`
+
+	extra map[string]json.RawMessage
+}
+
+func (c *CacheCreation) UnmarshalJSON(data []byte) error {
+	type alias CacheCreation
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	var err error
+	a.extra, err = captureExtra(data, reflect.TypeFor[CacheCreation](), "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+	if err != nil {
+		return err
+	}
+	*c = CacheCreation(a)
+	return nil
+}
+
+func (c CacheCreation) MarshalJSON() ([]byte, error) {
+	type alias CacheCreation
+	data, err := json.Marshal(alias(c))
+	if err != nil {
+		return nil, err
+	}
+	return mergeExtra(data, c.extra)
 }
 
 // UnmarshalJSON normalizes input/output token aliases while preserving provider extras.
@@ -133,7 +159,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	if u.TotalTokens == 0 {
 		u.TotalTokens = u.PromptTokens + u.CompletionTokens
 	}
-	extra, err := captureExtra(data, reflect.TypeFor[Usage]())
+	extra, err := captureExtra(data, reflect.TypeFor[Usage](), "cache_creation_input_tokens", "cache_creation")
 	if err != nil {
 		return err
 	}
@@ -311,9 +337,9 @@ type EnrichedModelObject struct {
 
 // ModelPricingAPI is the API representation of model pricing (per million tokens).
 type ModelPricingAPI struct {
-	InputPerMTokens       float64 `json:"input_per_m_tokens"`
-	OutputPerMTokens      float64 `json:"output_per_m_tokens"`
-	CachedInputPerMTokens float64 `json:"cached_input_per_m_tokens,omitempty"`
+	InputPerMTokens       float64  `json:"input_per_m_tokens"`
+	OutputPerMTokens      float64  `json:"output_per_m_tokens"`
+	CachedInputPerMTokens *float64 `json:"cached_input_per_m_tokens,omitempty"`
 }
 
 // ModelCapsAPI is the API representation of model capabilities.

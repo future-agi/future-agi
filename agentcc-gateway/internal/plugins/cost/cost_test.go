@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -282,15 +284,39 @@ func TestGatewayReplayDoesNotRepriceStoredCacheReads(t *testing.T) {
 		Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{model: {InputPerMTok: 1, OutputPerMTok: 2}},
 	}})
 	db := testDB()
-	engine := pipeline.NewEngine(New(true, func() *modeldb.ModelDB { return db }, store, nil))
 	for _, org := range []string{"", "org"} {
-		for _, status := range []string{"hit_exact", "hit_semantic"} {
-			rc := newRC(model, 1000, 500)
-			rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(800)
-			rc.Flags.ShortCircuited, rc.Flags.CacheHit = true, true
-			rc.Metadata["cache_status"] = status
+		backend := cache.NewMemoryBackend(cache.NewStore(4))
+		cached := cacheplugin.New(backend, time.Minute)
+		cached.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.9, 128, 4))
+		engine := pipeline.NewEngine(cached, New(true, func() *modeldb.ModelDB { return db }, store, nil))
+		request := func() *models.RequestContext {
+			rc := newRC(model, 0, 0)
+			rc.Response = nil
 			rc.Metadata[tenant.MetadataKeyOrgID] = org
-			engine.RunPostPlugins(t.Context(), rc)
+			rc.Request = &models.ChatCompletionRequest{Model: model, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hello there"`)}}}
+			return rc
+		}
+		seed := request()
+		if err := engine.Process(t.Context(), seed, func(_ context.Context, rc *models.RequestContext) error {
+			rc.Response = newRC(model, 1000, 500).Response
+			rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(800)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, status := range []string{"hit_exact", "hit_semantic"} {
+			if status == "hit_semantic" {
+				backend.Delete(seed.Metadata["cache_key"]) // leave only the stored semantic entry
+			}
+			rc := request()
+			if err := engine.Process(t.Context(), rc, func(context.Context, *models.RequestContext) error {
+				return fmt.Errorf("expected replay, not a provider call")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if rc.Metadata["cache_status"] != status || !rc.Flags.CacheHit || rc.Response.Usage.CachedTokens() != 800 {
+				t.Fatalf("expected stored response from %s, got %q", status, rc.Metadata["cache_status"])
+			}
 			want := "" // exact replay skips the cost plugin
 			if status == "hit_semantic" {
 				want = "0.000450"
@@ -536,8 +562,9 @@ func TestCacheReadPricePresence(t *testing.T) {
 	const free = "coralbricks/glm-5.3-fast"
 	zero, input := 0.0, 1.12e-6
 	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{
-		"no-read-rate": {Pricing: &modeldb.PricingOverride{InputPerToken: &input}},
-		"free-reads":   {Pricing: &modeldb.PricingOverride{InputPerToken: &input, CachedInputPerToken: &zero}},
+		"no-read-rate":      {Pricing: &modeldb.PricingOverride{InputPerToken: &input}},
+		"free-reads":        {Pricing: &modeldb.PricingOverride{InputPerToken: &input, CachedInputPerToken: &zero}},
+		"zai/glm-4.7-flash": {Pricing: &modeldb.PricingOverride{InputPerToken: &input}},
 	})
 	for _, tc := range []struct {
 		model, global, org string
@@ -547,6 +574,7 @@ func TestCacheReadPricePresence(t *testing.T) {
 		{free, "0.000000", "0.000000", 1000},
 		{"no-read-rate", "0.001120", "0.002000", 800},
 		{"free-reads", "0.000224", "0.000400", 800},
+		{"zai/glm-4.7-flash", "0.000000", "0.000000", 1000},
 	} {
 		store := tenant.NewStore()
 		store.Set("org", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
@@ -619,6 +647,31 @@ func TestLongContextPromptCacheTier(t *testing.T) {
 		p.ProcessResponse(t.Context(), rc)
 		if got := rc.Metadata["cost"]; got != tc.want {
 			t.Errorf("%d prompt tokens: cost=%s, want %s", tc.prompt, got, tc.want)
+		}
+	}
+}
+
+func TestDeclaredCacheWriteTiers(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, tc := range []struct {
+		model           string
+		prompt, oneHour int
+		want            string
+	}{
+		{"opencode_go/claude-haiku-5-5", 100000, 0, "0.012500"},
+		{"opencode_go/claude-haiku-5-5", 100001, 0, "0.062501"},
+		{"claude-haiku-5-5", 120000, 0, "0.075000"},
+		{"claude-haiku-5-5", 120000, 120000, "0.120000"},
+		{"anthropic.claude-sonnet-4-5-20250929-v1:0", 200000, 100000, "0.975000"},
+		{"anthropic.claude-sonnet-4-5-20250929-v1:0", 200001, 100001, "1.950012"},
+	} {
+		rc := newRC(tc.model, tc.prompt, 0)
+		rc.Response.Usage.CacheCreationInputTokens = tc.prompt
+		rc.Response.Usage.CacheCreation = &models.CacheCreation{FiveMinuteTokens: tc.prompt - tc.oneHour, OneHourTokens: tc.oneHour}
+		p.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != tc.want {
+			t.Errorf("%s %d prompt (%d one-hour): cost=%s want %s", tc.model, tc.prompt, tc.oneHour, got, tc.want)
 		}
 	}
 }

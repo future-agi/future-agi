@@ -16,6 +16,7 @@ type streamState struct {
 	model     string
 	usage     anthropicUsage
 	created   int64
+	hasOutput bool // set only by message_delta, never by the start placeholder
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -262,34 +263,26 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 }
 
 func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk, bool, error) {
-	if event.Delta == nil {
-		return nil, false, nil
-	}
-
-	var delta messageDeltaData
-	if err := json.Unmarshal(event.Delta, &delta); err != nil {
-		return nil, false, nil
-	}
-
-	finishReason := mapStopReason(delta.StopReason)
-
 	chunk := &models.StreamChunk{
 		ID:      s.messageID,
 		Object:  "chat.completion.chunk",
 		Model:   s.model,
 		Created: s.created,
-		Choices: []models.StreamChoice{
-			{
-				Index:        0,
-				FinishReason: &finishReason,
-			},
-		},
+		Choices: []models.StreamChoice{},
+	}
+	var delta messageDeltaData
+	if json.Unmarshal(event.Delta, &delta) == nil && delta.StopReason != "" {
+		reason := mapStopReason(delta.StopReason)
+		chunk.Choices = append(chunk.Choices, models.StreamChoice{Index: 0, FinishReason: &reason})
+	} else if event.Usage == nil {
+		return nil, false, nil
 	}
 
 	// Include usage if available.
 	if event.Usage != nil {
 		event.Usage.Apply(&s.usage)
-		if event.Usage.OutputTokens != nil {
+		s.hasOutput = s.hasOutput || event.Usage.OutputTokens != nil
+		if s.hasOutput {
 			chunk.Usage = s.usage.Canonical()
 		} else if event.Usage.HasInput() {
 			chunk.ProvisionalUsage = s.usage.Canonical()

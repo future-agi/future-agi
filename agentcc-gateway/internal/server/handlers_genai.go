@@ -438,7 +438,7 @@ func genaiStreamError(raw []byte) *models.APIError {
 // applyGenAIUsage lifts usageMetadata onto rc. rc.Response is populated because
 // that is what the cost plugin prices from; it carries usage only.
 func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
-	promptTokens, completionTokens, _ := genaifmt.ExtractUsageMetadata(respBody)
+	promptTokens, completionTokens, _, cached := genaifmt.ExtractUsageMetadata(respBody)
 	if model := genaifmt.ExtractModelVersion(respBody); model != "" {
 		rc.ResolvedModel = model
 	}
@@ -452,6 +452,7 @@ func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
 		return
 	}
 	setUsageResponse(rc, promptTokens, completionTokens)
+	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(cached)
 }
 
 // applyGenAIStreamUsage moves collected counts onto rc. Left nil when the
@@ -460,7 +461,7 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	promptTokens, completionTokens, ok := usage.Usage()
+	promptTokens, completionTokens, cached, ok := usage.Usage()
 	if !ok {
 		return
 	}
@@ -471,6 +472,7 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 		rc.Metadata["output_tokens"] = strconv.Itoa(completionTokens)
 	}
 	setUsageResponse(rc, promptTokens, completionTokens)
+	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(cached)
 }
 
 // writeGenAIShortCircuit renders a plugin-produced response in GenAI format.

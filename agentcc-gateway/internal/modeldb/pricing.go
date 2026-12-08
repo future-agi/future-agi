@@ -17,7 +17,7 @@ type PricingInfo struct {
 	cachedInputSet bool
 	writeRate      *float64
 	hourWriteRate  *float64
-	above200k      above200kRates
+	tiers          []promptTier
 
 	// Prices in the units the non-token endpoints are billed in.
 	InputPerQuery       float64 `json:"input_per_query,omitempty"`   // rerank: per search unit
@@ -46,9 +46,22 @@ func rateOr(rate *float64, fallback float64) float64 {
 	return fallback
 }
 
+// A tier applies to the whole request when lower < inclusive prompt <= upper.
+// Flat above-threshold fields are normalized with an unbounded upper limit.
+type promptTier struct {
+	Range     [2]float64 `json:"range"`
+	Input     *float64   `json:"input_cost_per_token"`
+	Output    *float64   `json:"output_cost_per_token"`
+	Read      *float64   `json:"cache_read_input_token_cost"`
+	Write     *float64   `json:"cache_creation_input_token_cost"`
+	HourWrite *float64   `json:"cache_creation_input_token_cost_above_1hr"`
+}
+
 func (p PricingInfo) forPrompt(tokens int) PricingInfo {
-	if tokens > 200_000 {
-		t := p.above200k
+	for _, t := range p.tiers {
+		if (t.Range[0] != 0 && float64(tokens) <= t.Range[0]) || float64(tokens) > t.Range[1] {
+			continue
+		}
 		p.InputPerToken = rateOr(t.Input, p.InputPerToken)
 		p.OutputPerToken = rateOr(t.Output, p.OutputPerToken)
 		if t.Read != nil {
@@ -128,6 +141,15 @@ func (p PricingInfo) OrgPromptCost(tokens int, opts CostOptions, orgRate float64
 // InputPerMTok returns the input price per million tokens (for display).
 func (p *PricingInfo) InputPerMTok() float64 {
 	return p.InputPerToken * 1_000_000
+}
+
+// CachedInputPerMTok distinguishes a published free rate from an absent one.
+func (p *PricingInfo) CachedInputPerMTok() *float64 {
+	if !p.cachedInputSet && p.CachedInputPerToken == 0 {
+		return nil
+	}
+	rate := p.CachedInputPerToken * 1_000_000
+	return &rate
 }
 
 // OutputPerMTok returns the output price per million tokens (for display).

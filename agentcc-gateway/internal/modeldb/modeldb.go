@@ -82,6 +82,10 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		if !ok {
 			// New model from override.
 			existing = &ModelInfo{ID: id}
+			if rate := zero[id].readRate; ov.Pricing != nil && rate != nil {
+				existing.Pricing.CachedInputPerToken = *rate
+				existing.Pricing.cachedInputSet = true
+			}
 			models[id] = existing
 		}
 		mergeOverride(existing, ov)
@@ -465,18 +469,31 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 	}
 
 	if p := ov.Pricing; p != nil {
+		if p.InputPerToken != nil || p.OutputPerToken != nil || p.CachedInputPerToken != nil {
+			// Overrides apply at every context length, without modifying the shared catalogue.
+			m.Pricing.tiers = append([]promptTier(nil), m.Pricing.tiers...)
+			for i := range m.Pricing.tiers {
+				t := &m.Pricing.tiers[i]
+				if p.InputPerToken != nil {
+					t.Input = nil
+				}
+				if p.OutputPerToken != nil {
+					t.Output = nil
+				}
+				if p.CachedInputPerToken != nil {
+					t.Read = nil
+				}
+			}
+		}
 		if p.InputPerToken != nil {
 			m.Pricing.InputPerToken = *p.InputPerToken
-			m.Pricing.above200k.Input = nil
 		}
 		if p.OutputPerToken != nil {
 			m.Pricing.OutputPerToken = *p.OutputPerToken
-			m.Pricing.above200k.Output = nil
 		}
 		if p.CachedInputPerToken != nil {
 			m.Pricing.CachedInputPerToken = *p.CachedInputPerToken
 			m.Pricing.cachedInputSet = true
-			m.Pricing.above200k.Read = nil
 		}
 		if p.BatchInputPerToken != nil {
 			m.Pricing.BatchInputPerToken = *p.BatchInputPerToken

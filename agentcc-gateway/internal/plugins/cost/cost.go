@@ -546,6 +546,9 @@ func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, m
 			if (!ok || cat.InputPerToken == 0) && rc.Model != "" && rc.Model != model {
 				cat, ok = db.GetPricing(db.PriceKey(rc.Model, rc.Provider, table))
 			}
+			if !ok && rc.RequestedModel != "" && rc.RequestedModel != rc.Model && rc.RequestedModel != model {
+				cat, ok = db.GetPricing(db.PriceKey(rc.RequestedModel, rc.Provider, table))
+			}
 			if ok {
 				input = cat.OrgPromptCost(promptTokens, opts, orgRate)
 			}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -1452,21 +1453,51 @@ func TestInvokePromptCacheUsage(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"usage":`+usage+`}`), &resp); err != nil {
 		t.Fatal(err)
 	}
-	state := newBedrockStreamState("claude")
-	var last *models.StreamChunk
-	for _, data := range []string{
-		`{"type":"message_start","message":{"usage":` + usage + `}}`,
-		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`,
-	} {
-		var err error
-		last, _, err = state.parseStreamPayload(&eventStreamMessage{Headers: map[string]string{":message-type": "event"}, Payload: []byte(data)})
-		if err != nil || last == nil {
-			t.Fatalf("stream chunk=%v err=%v", last, err)
-		}
+	if u := translateResponse(&resp).Usage; u == nil || u.PromptTokens != 2010 || u.CachedTokens() != 2000 || u.TotalTokens != 2015 {
+		t.Fatalf("nonstream Invoke usage=%+v", u)
 	}
-	for _, u := range []*models.Usage{translateResponse(&resp).Usage, last.Usage} {
-		if u == nil || u.PromptTokens != 2010 || u.CachedTokens() != 2000 || u.TotalTokens != 2015 {
-			t.Fatalf("Invoke usage=%+v, want 2010 prompt including 2000 reads and 5 output", u)
+	events := []string{
+		`{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":2000,"cache_creation_input_tokens":100,"output_tokens":1}}}`,
+		`{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}`,
+		`{"type":"message_delta","usage":{"cache_read_input_tokens":900}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`,
+	}
+	for _, n := range []int{2, 3, 4} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+			for _, data := range events[:n] {
+				payload, _ := json.Marshal(map[string][]byte{"bytes": []byte(data)})
+				w.Write(encodeEventStreamMessage(map[string]string{":message-type": "event", ":event-type": "chunk"}, payload))
+			}
+		}))
+		p := newTestProvider(t, server.URL)
+		ch, errs := p.StreamChatCompletion(t.Context(), &models.ChatCompletionRequest{
+			Model: "anthropic.claude-3-sonnet-20240229-v1:0", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		var got []models.StreamChunk
+		for c := range ch {
+			got = append(got, c)
+		}
+		p.Close()
+		server.Close()
+		for err := range errs {
+			t.Fatal(err)
+		}
+		if len(got) != n || len(got[1].Choices) != 1 || got[1].Choices[0].Delta.Content == nil || *got[1].Choices[0].Delta.Content != "hello" {
+			t.Fatalf("expected text and %d decoded events, got %d", n, len(got))
+		}
+		if u := got[0].ProvisionalUsage; got[0].Usage != nil || u == nil || u.PromptTokens != 2110 || u.CachedTokens() != 2000 || u.CacheCreationInputTokens != 100 {
+			t.Fatalf("start usage=%+v", u)
+		}
+		if n >= 3 {
+			if u := got[2].ProvisionalUsage; got[2].Usage != nil || u == nil || u.PromptTokens != 1010 || u.CachedTokens() != 900 || u.CacheCreationInputTokens != 100 {
+				t.Fatalf("input-only revision=%+v", u)
+			}
+		}
+		if n == 4 {
+			if u := got[3].Usage; u == nil || u.TotalTokens != 1015 || u.CachedTokens() != 900 || u.CacheCreationInputTokens != 100 || u.CompletionTokens != 5 {
+				t.Fatalf("final usage=%+v", u)
+			}
 		}
 	}
 }

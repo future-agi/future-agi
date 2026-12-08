@@ -11,6 +11,21 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+func responseUsage(u *models.Usage) ResponseUsage {
+	if u == nil {
+		return ResponseUsage{}
+	}
+	reads := min(max(0, u.CachedTokens()), max(0, u.PromptTokens))
+	writes := min(max(0, u.CacheCreationInputTokens), max(0, u.PromptTokens-reads))
+	return ResponseUsage{
+		InputTokens:              u.PromptTokens - reads - writes,
+		OutputTokens:             u.CompletionTokens,
+		CacheReadInputTokens:     reads,
+		CacheCreationInputTokens: writes,
+		CacheCreation:            u.CacheCreation,
+	}
+}
+
 // ─── ResponseFromCanonical ────────────────────────────────────────────────────
 
 // ResponseFromCanonical converts an OpenAI ChatCompletionResponse into an
@@ -113,13 +128,7 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	stopReason := reverseMapFinishReason(choice.FinishReason)
 
 	// usage.
-	var usage ResponseUsage
-	if resp.Usage != nil {
-		usage = ResponseUsage{
-			InputTokens:  resp.Usage.PromptTokens,
-			OutputTokens: resp.Usage.CompletionTokens,
-		}
-	}
+	usage := responseUsage(resp.Usage)
 
 	// Response ID.
 	id := resp.ID
@@ -203,13 +212,7 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 
 	stopReason := reverseMapFinishReason(choice.FinishReason)
 
-	var usage ResponseUsage
-	if resp.Usage != nil {
-		usage = ResponseUsage{
-			InputTokens:  resp.Usage.PromptTokens,
-			OutputTokens: resp.Usage.CompletionTokens,
-		}
-	}
+	usage := responseUsage(resp.Usage)
 
 	id := resp.ID
 	if id == "" {

@@ -142,13 +142,11 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 			state.messageID = generateMsgID()
 		}
 
-		var startUsage ResponseUsage
-		if chunk.Usage != nil {
-			startUsage = ResponseUsage{
-				InputTokens:  chunk.Usage.PromptTokens,
-				OutputTokens: chunk.Usage.CompletionTokens,
-			}
+		start := chunk.Usage
+		if start == nil {
+			start = chunk.ProvisionalUsage
 		}
+		startUsage := responseUsage(start)
 		emit(ctx, events, sseFrame("message_start", MessageStartEvent{
 			Type: "message_start",
 			Message: MessageStartMsg{
@@ -305,13 +303,7 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 	// as Gemini and Vertex report usage only on their last chunk, after
 	// message_start has gone out with zero usage, so this is the only event
 	// that can tell the client what the input cost.
-	var usage ResponseUsage
-	if state.pendingUsage != nil {
-		usage = ResponseUsage{
-			InputTokens:  state.pendingUsage.PromptTokens,
-			OutputTokens: state.pendingUsage.CompletionTokens,
-		}
-	}
+	usage := responseUsage(state.pendingUsage)
 
 	emit(ctx, events, sseFrame("message_delta", MessageDeltaEvent{
 		Type: "message_delta",

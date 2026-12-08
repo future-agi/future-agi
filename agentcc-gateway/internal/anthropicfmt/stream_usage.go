@@ -16,13 +16,17 @@ type UsageUpdate struct {
 		FiveMinuteTokens *int `json:"ephemeral_5m_input_tokens"`
 		OneHourTokens    *int `json:"ephemeral_1h_input_tokens"`
 	} `json:"cache_creation"`
+	ServerToolUse *models.ServerToolUsage `json:"server_tool_use"`
 }
 
 func (d UsageUpdate) HasInput() bool {
-	return d.InputTokens != nil || d.CacheReadInputTokens != nil || d.CacheCreationInputTokens != nil
+	return d.InputTokens != nil || d.CacheReadInputTokens != nil || d.CacheCreationInputTokens != nil || d.CacheCreation != nil
 }
 
 func (d UsageUpdate) Apply(u *Usage) {
+	if d.ServerToolUse != nil {
+		u.ServerToolUse = d.ServerToolUse
+	}
 	if d.InputTokens != nil {
 		u.InputTokens = *d.InputTokens
 	}

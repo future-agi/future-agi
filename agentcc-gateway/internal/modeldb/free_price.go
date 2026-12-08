@@ -9,8 +9,9 @@ import (
 // Keep source fields separate from PricingInfo: a missing rate is not a
 // stated zero, and a provider can define prices the calculator doesn't use.
 type priceDeclaration struct {
-	raw  json.RawMessage
-	free bool
+	raw      json.RawMessage
+	free     bool
+	readRate *float64 // retained even for rows excluded from general discovery
 }
 type priceDeclarations map[string]priceDeclaration
 
