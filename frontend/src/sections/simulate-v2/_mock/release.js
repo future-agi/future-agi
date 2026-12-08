@@ -89,13 +89,15 @@ const hash = (s) => {
 
 /* ── the split before locking (backend: versions/lock-split + choose) ──────── */
 
-/* Agent types that are chat environments (the world's agent type decides). */
-const CHAT_AGENT_TYPES = ["chat_webhook", "api_agent", "mcp_agent"];
+/* Agent types whose environments are voice (the world's agent type decides). */
+const VOICE_AGENT_TYPES = ["voice_platform"];
 
 /**
- * RL access is for chat and browser environments: the backend refuses the
- * rest. An environment says its surface; a catalogue world says its type
- * ("chat"), the agent type it is built for, or its template's surface.
+ * RL training is for every environment except voice: the backend
+ * (rl_sessions.require_chat_environment) refuses only a voice environment, so
+ * multi-agent, MCP, browser and computer-use environments all get it. An
+ * environment says its surface; a catalogue world says its type ("voice"),
+ * the agent type it is built for, or its template's surface.
  */
 export const isBrowserRlEnv = (env) => {
   if (!env) return false;
@@ -108,13 +110,13 @@ export const isRlEnv = (env) => {
   if (!env) return false;
   /* A test-only public benchmark scores agents, never trains them. */
   if (benchGraderOf(env)?.testOnly) return false;
-  if (isBrowserRlEnv(env)) return true;
-  if (env.surface) return env.surface === "chat";
-  return (
-    env.type === "chat" ||
-    /^chat$/i.test(String(env.typeLabel || "")) ||
-    CHAT_AGENT_TYPES.includes(env.typeId) ||
-    CHAT_AGENT_TYPES.includes(env.agentType)
+  const surface = env.surface || env.template?.surface;
+  if (surface) return surface !== "voice";
+  return !(
+    env.type === "voice" ||
+    /^voice$/i.test(String(env.typeLabel || "")) ||
+    VOICE_AGENT_TYPES.includes(env.typeId) ||
+    VOICE_AGENT_TYPES.includes(env.agentType)
   );
 };
 
@@ -127,12 +129,7 @@ export const rlUnavailableReasonOf = (env) => {
   if (!env) return null;
   if (benchGraderOf(env)?.testOnly) return BENCH_TEST_ONLY;
   if (isRlEnv(env)) return null;
-  const surface = env.surface || env.template?.surface;
-  if (surface === "voice")
-    return "Not for voice · sessions are text and tool calls";
-  if (surface === "multi")
-    return "Not for multi-agent · a session drives one model";
-  return "Chat and browser environments only";
+  return "Not for voice · sessions are text and tool calls";
 };
 
 /**

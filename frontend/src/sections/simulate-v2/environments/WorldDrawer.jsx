@@ -305,7 +305,7 @@ export default function WorldDrawer({
             {/* builder.md "Customize a ready environment": a private copy. */}
             <Tab value="customize" label="Customize" />
             {/* rl.md step 1: a trainer starts from the catalogue. */}
-            {/* RL access is for chat and browser worlds (voice is refused by the endpoint). */}
+            {/* RL training is for every world but voice (the endpoint refuses voice). */}
             {entry && isRlEnv(world) && <Tab value="rl" label="RL training" />}
             {/* T26: a public benchmark proves its scores match its own grader. */}
             {entry?.benchmark && <Tab value="parity" label="Score parity" />}

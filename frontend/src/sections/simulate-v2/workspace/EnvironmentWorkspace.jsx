@@ -1557,8 +1557,8 @@ export default function EnvironmentWorkspace() {
      the environment doesn't exist yet, so there's nothing to run, improve,
      chart or version. Those tabs come back once the build finishes. */
   const firstBuildOpen = !!envState?.versionBuild?.first;
-  /* RL is for chat and browser environments: a voice, multi-agent or MCP one
-     has no RL training tab; its release card says why. */
+  /* RL is for every environment but voice (the backend refuses voice): a
+     voice one has no RL training tab; its release card says why. */
   const rlTab = isRlEnv(env);
   /* RL writes: none while viewing an older version, or on a read-only copy
      before it is locked. */

@@ -811,7 +811,7 @@ export default function ScenariosStep({
     orgTags.filter((t) => (r.tagIds || []).includes(t.id)).map((t) => t.name);
   const groupNamesOf = (r) =>
     orgGroups.filter((g) => g.ids.includes(r.id)).map((g) => g.name);
-  /* RL split (chat environments only): train / test per scenario. */
+  /* RL split (every environment but voice): train / test per scenario. */
   const splitModel = useMemo(
     () => splitModelOf(env, envState),
     [env, envState],

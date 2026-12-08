@@ -2,7 +2,7 @@
   RL endpoint sample data. Without it every seeded environment opens its
   RL endpoint tab before the lock, so training runs, replays, compare and the
   test-split exam only show after someone locks an environment and makes a
-  key by hand. Here each seeded chat or browser environment (the kinds with
+  key by hand. Here each seeded non-voice environment (the kinds with
   an RL endpoint tab) with scenarios in both splits is locked a few days back with a trainer key, so its RL endpoint tab has the
   seeded training runs. One environment, the one with the fewest scenarios,
   stays unlocked to show the before-lock flow.

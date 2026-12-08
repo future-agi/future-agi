@@ -2,8 +2,8 @@ import { isRlEnv, splitOf } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 
 /* The Split column's model: one read of the env's split, shared by the
-   column, the filter, the summary and the selection bar. Null for voice and
-   multi environments — RL is chat and browser only, so nothing new shows. */
+   column, the filter, the summary and the selection bar. Null for voice
+   environments — the backend refuses RL on voice, so nothing new shows. */
 
 export const SPLIT_CHOICES = ["Train", "Test"];
 export const SPLIT_LABEL = { train: "Train", test: "Test" };

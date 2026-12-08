@@ -46,6 +46,7 @@ import {
 import {
   canLockSplit,
   isRlEnv,
+  rlUnavailableReasonOf,
   lockPatch,
   nextSplitOf,
   revokeKeyPatch,
@@ -497,12 +498,10 @@ describe("lock lifecycle", () => {
 });
 
 describe("isRlEnv", () => {
-  it("is true for chat and browser environments only", () => {
-    expect(isRlEnv({ surface: "chat" })).toBe(true);
-    expect(isRlEnv({ surface: "browser" })).toBe(true);
-    expect(isRlEnv({ template: { surface: "browser" } })).toBe(true);
+  it("is true for every environment except voice, as the backend allows", () => {
     [
-      "voice",
+      "chat",
+      "browser",
       "computer",
       "coding",
       "cli",
@@ -511,20 +510,31 @@ describe("isRlEnv", () => {
       "mcp",
       "api",
       "multi",
-    ].forEach((surface) => expect(isRlEnv({ surface })).toBe(false));
+    ].forEach((surface) => expect(isRlEnv({ surface })).toBe(true));
+    expect(isRlEnv({ template: { surface: "browser" } })).toBe(true);
+    expect(isRlEnv({ surface: "voice" })).toBe(false);
+    expect(isRlEnv({ template: { surface: "voice" } })).toBe(false);
     expect(isRlEnv({ type: "chat" })).toBe(true);
     expect(isRlEnv({ typeLabel: "Chat" })).toBe(true);
-    ["chat_webhook", "api_agent", "mcp_agent"].forEach((agentType) =>
-      expect(isRlEnv({ agentType })).toBe(true),
-    );
-    ["voice_platform", "coding_agent", "sim_agent"].forEach((agentType) =>
-      expect(isRlEnv({ agentType })).toBe(false),
-    );
-    ["voice", "coding", "computer"].forEach((type) =>
-      expect(isRlEnv({ type, typeLabel: type })).toBe(false),
-    );
-    expect(isRlEnv({ agentType: "browser_agent" })).toBe(true);
+    [
+      "chat_webhook",
+      "api_agent",
+      "mcp_agent",
+      "coding_agent",
+      "sim_agent",
+      "browser_agent",
+    ].forEach((agentType) => expect(isRlEnv({ agentType })).toBe(true));
+    expect(isRlEnv({ agentType: "voice_platform" })).toBe(false);
+    expect(isRlEnv({ type: "voice", typeLabel: "Voice" })).toBe(false);
     expect(isRlEnv(null)).toBe(false);
+  });
+
+  it("says why only for voice", () => {
+    expect(rlUnavailableReasonOf({ surface: "multi" })).toBe(null);
+    expect(rlUnavailableReasonOf({ surface: "mcp" })).toBe(null);
+    expect(rlUnavailableReasonOf({ surface: "voice" })).toBe(
+      "Not for voice · sessions are text and tool calls",
+    );
   });
 });
 
