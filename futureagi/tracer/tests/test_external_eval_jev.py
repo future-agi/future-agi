@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from django.test import override_settings
 
 pytestmark = pytest.mark.requires_ee
 
@@ -117,7 +118,9 @@ def test_a_jev_run_bills_once_with_the_metering_event(
     from ee.usage.services.config import BillingConfig
 
     config = _config(auth_client, user, workspace, model)
-    error, events, post, send = _execute(config)
+    # Row holds config.model while the initial saved version snapshot does not.
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=0):
+        error, events, post, send = _execute(config)
     assert error is None
     assert post.call_count == 1
     send.assert_called_once()
@@ -232,24 +235,10 @@ def test_a_failed_jev_run_bills_nothing_and_records_its_message(
     emit.assert_not_called()
 
 
-def _version_resolves(monkeypatch):
-    """Let the engine read a template's default version, as it does once the
-    version's use is counted without error. resolve_version still returns
-    None today, because EvalTemplateVersion has no usage_count to update."""
-    from model_hub.models.evals_metric import EvalTemplateVersion
-
-    monkeypatch.setattr(
-        "evaluations.engine.instance.resolve_version",
-        lambda template, *args, **kwargs: EvalTemplateVersion.objects.get_default(
-            template
-        ),
-    )
-
-
 # The eval path closes DB connections, so these need real transactions.
 @pytest.mark.django_db(transaction=True)
 def test_a_version_that_runs_turing_is_billed_up_front(
-    auth_client, user, workspace, jev_gateway, monkeypatch
+    auth_client, user, workspace, jev_gateway
 ):
     """The template's config names Jev but its default version names Turing
     Large, which the engine runs: billing follows the evaluator, not the
@@ -259,11 +248,14 @@ def test_a_version_that_runs_turing_is_billed_up_front(
     config = _config(auth_client, user, workspace, None)
     version = EvalTemplateVersion.objects.get_default(config.eval_template)
     version.model = "turing_large"
-    version.save(update_fields=["model"])
-    _version_resolves(monkeypatch)
-    with patch(
-        "tracer.utils.external_eval._run_external_platform_evaluation",
-        side_effect=RuntimeError("stop"),
+    version.config_snapshot = {**version.config_snapshot, "model": "turing_large"}
+    version.save(update_fields=["model", "config_snapshot"])
+    with (
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1),
+        patch(
+            "tracer.utils.external_eval._run_external_platform_evaluation",
+            side_effect=RuntimeError("stop"),
+        ),
     ):
         error, events, post, _ = _execute(config)
     assert str(error) == "stop"
@@ -275,7 +267,7 @@ def test_a_version_that_runs_turing_is_billed_up_front(
 # The eval path closes DB connections, so these need real transactions.
 @pytest.mark.django_db(transaction=True)
 def test_a_version_that_runs_jev_is_billed_as_jev(
-    auth_client, user, workspace, jev_gateway, monkeypatch
+    auth_client, user, workspace, jev_gateway
 ):
     """The template's config names Turing Large but its default version names
     Jev, which the engine runs: one Jev event, and no up-front Turing one."""
@@ -283,11 +275,14 @@ def test_a_version_that_runs_jev_is_billed_as_jev(
 
     config = _config(auth_client, user, workspace, None)
     template = config.eval_template
-    assert EvalTemplateVersion.objects.get_default(template).model == "jev-latest"
+    version = EvalTemplateVersion.objects.get_default(template)
+    assert version.model == "jev-latest"
+    version.config_snapshot = {**version.config_snapshot, "model": "jev-latest"}
+    version.save(update_fields=["config_snapshot"])
     template.config = {**template.config, "model": "turing_large"}
     template.save(update_fields=["config"])
-    _version_resolves(monkeypatch)
-    error, events, post, _ = _execute(config)
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1):
+        error, events, post, _ = _execute(config)
     assert error is None
     assert post.call_count == 1
     [event] = events
@@ -317,7 +312,7 @@ def test_a_non_jev_external_eval_still_bills_up_front(
 # The eval path closes DB connections, so these need real transactions.
 @pytest.mark.django_db(transaction=True)
 def test_a_version_on_an_unknown_jev_model_bills_nothing(
-    auth_client, user, workspace, jev_gateway, monkeypatch
+    auth_client, user, workspace, jev_gateway
 ):
     """Only the default version names the unknown Jev model, so the engine
     rejects it as it builds the evaluator: nothing is billed up front."""
@@ -330,9 +325,10 @@ def test_a_version_on_an_unknown_jev_model_bills_nothing(
     template.save(update_fields=["config"])
     version = EvalTemplateVersion.objects.get_default(template)
     version.model = "jev-2.0.0"
-    version.save(update_fields=["model"])
-    _version_resolves(monkeypatch)
-    error, events, post, send = _execute(config)
+    version.config_snapshot = {**version.config_snapshot, "model": "jev-2.0.0"}
+    version.save(update_fields=["model", "config_snapshot"])
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1):
+        error, events, post, send = _execute(config)
     assert isinstance(error, JevMappingError)
     assert error.code == "JEV_MODEL_UNKNOWN"
     assert events == []

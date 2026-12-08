@@ -87,7 +87,11 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		mode := mapMode(entry.Mode)
 
 		if zero != nil && (mode == ModeChat || mode == ModeEmbedding) {
-			zero[key] = priceDeclaration{raw: rawEntry, free: isZeroPricing(mode, entry) && declaresFree(rawEntry, nil)}
+			state := priceNonzero
+			if isZeroPricing(mode, entry) {
+				state = declaredPrice(rawEntry, nil)
+			}
+			zero[key] = priceDeclaration{raw: rawEntry, state: state}
 		}
 		if isZeroPricing(mode, entry) {
 			skipped++
