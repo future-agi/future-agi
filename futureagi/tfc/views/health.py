@@ -40,7 +40,7 @@ def _auth_cache_up() -> bool:
     key = f"auth_stack_health_probe:{marker}"
     cache.set(key, marker, _AUTH_PROBE_CACHE_TTL)
     try:
-        return cache.get(key) == marker
+        return bool(cache.get(key) == marker)
     finally:
         # Each probe removes its own key; the TTL only covers a failed delete.
         cache.delete(key)
