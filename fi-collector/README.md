@@ -310,11 +310,18 @@ of redaction-related 503s and gRPC refusals (`rate(fi_collector_pii_refusals_tot
 Use `fi_collector_pii_never_read_refusals_total` to identify the subset due to
 unavailable settings. Both rules also detect a positive first sample.
 
-**Scope.** Redaction scans content attributes on resources and spans, span
-status messages, and event attribute values. It does not cover:
+**Scope.** In projects with redaction on, the collector scans:
 
-- Non-content resource and span attributes such as `customer.email`, `user.id`,
-  `session.id` and `user.metadata`. As in the Python scrubber, these are stored as sent.
+- Resource and span attributes `user.id`, `user.id.hash` and `langfuse.user.id`.
+  Detected values get per-value tokens, or plain entity tokens when no project
+  key is configured. IDs with no findings are kept as sent.
+- Content attributes on resources and spans, including `user.metadata` and
+  `user.metadata.*`, as well as span status messages and event attribute values.
+
+Redaction does not cover:
+
+- Other non-content resource and span attributes, such as `customer.email` and
+  `session.id`. These are stored as sent.
 - Span names and event names. They are not scrubbed.
 - Data already stored before deployment. It is not rewritten.
 - Dead-letter replay. It replays stored rows without running the scrub again.

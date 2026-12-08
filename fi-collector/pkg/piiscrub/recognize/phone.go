@@ -36,6 +36,48 @@ var (
 	phoneIPv4RE    = regexp.MustCompile(`^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$`)
 )
 
+const uuidWidth = 36
+
+var uuidShape = regexp.MustCompile(`(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+
+// idPhonePart excludes identifier fragments before they can join a nearby
+// phone. Hyphens can occur in both IDs and phones: keep grouped phone numbers
+// unless the groups are in a UUID or contain an attached long digit run.
+func idPhonePart(text string, start, baseEnd, end int) bool {
+	part := text[start:baseEnd]
+	run, longest := 0, 0
+	dashed := false
+	for _, r := range part {
+		switch {
+		case unicode.IsDigit(r):
+			run++
+			longest = max(longest, run)
+		case r == '-':
+			dashed = true
+			run = 0
+		default:
+			return false // explicit dial punctuation, including a leading plus
+		}
+	}
+	if dashed && len(part) <= uuidWidth {
+		// Any UUID in this bounded window contains the entire numeric part.
+		window := text[max(0, baseEnd-uuidWidth):min(len(text), start+uuidWidth)]
+		if uuidShape.MatchString(window) {
+			return true
+		}
+	}
+	if longest < phoneMinDigits {
+		return false // short groups only qualify together as a formatted number
+	}
+	if !dashed && start == 0 && baseEnd == len(text) {
+		return true
+	}
+	attached := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' }
+	left, _ := utf8.DecodeLastRuneInString(text[:start])
+	right, _ := utf8.DecodeRuneInString(text[end:])
+	return attached(left) || attached(right)
+}
+
 func phoneExcluded(text string, start, end int) bool {
 	part := text[start:end]
 	if phoneDateRE.MatchString(part) || (phoneIPv4RE.MatchString(part) && ipValid(part)) {

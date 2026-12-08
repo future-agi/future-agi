@@ -40,8 +40,9 @@ func ScrubValue(v pcommon.Value, c *Cache) error {
 	return nil
 }
 
-// ScrubContentAttributes scrubs the values of content attributes. Attribute
-// names are kept. It returns an error only for a nil cache.
+// ScrubContentAttributes scrubs only content values, keeping attribute names.
+// It does not apply the end-user ID rule. Use ScrubResourceSpans for resource
+// and span attributes. It returns an error only for a nil cache.
 func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache

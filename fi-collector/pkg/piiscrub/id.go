@@ -15,13 +15,13 @@ import (
 type IDTokenSigner func(value string) string
 
 // IDTokenKeySource supplies a signer for the authenticated, stamped project.
-// The source owns key provisioning; the collector needs no backend secret.
+// The source owns key provisioning and derivation.
 type IDTokenKeySource interface {
 	SignerForProject(projectID string) IDTokenSigner
 }
 
-// NewIDTokenSigner takes an already derived key, not the backend secret:
-// SHA256(UTF8("tracer.span-row.id-token.v1:" + projectID) || SECRET_KEY).
+// NewIDTokenSigner takes the derived project key:
+// SHA256(UTF8("tracer.span-row.id-token.v1:" + projectID) || <dedicated id-token secret>).
 func NewIDTokenSigner(key [sha256.Size]byte) IDTokenSigner {
 	return func(value string) string {
 		mac := hmac.New(sha256.New, key[:])

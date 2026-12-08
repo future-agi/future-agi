@@ -90,25 +90,67 @@ func TestEndUserIDTypesAndLength(t *testing.T) {
 				t.Fatalf("incorrect ID text or length handling (keyed=%t)", keyed)
 			}
 		}
-		v := pcommon.NewValueInt(42)
+		v := pcommon.NewValueInt(123456789)
 		scrubEndUserID(v, c)
-		if v.Type() != pcommon.ValueTypeInt || v.Int() != 42 {
+		if v.Type() != pcommon.ValueTypeInt || v.Int() != 123456789 {
 			t.Fatal("clean integer changed")
-		}
-		v.SetInt(2025550142)
-		scrubEndUserID(v, c)
-		phone := "<PHONE_NUMBER>"
-		if keyed {
-			phone = "<PHONE_NUMBER:" + sign("2025550142") + ">"
-		}
-		if v.Str() != phone {
-			t.Fatal("numeric ID was not scanned as decimal text")
 		}
 		v.SetEmptyBytes().FromRaw([]byte("member-blue"))
 		scrubEndUserID(v, c)
 		if v.Type() != pcommon.ValueTypeBytes || string(v.Bytes().AsRaw()) != "member-blue" {
 			t.Fatal("clean byte ID changed")
 		}
+	}
+}
+
+func TestEndUserIDPhoneBoundaries(t *testing.T) {
+	const phone = "+1 415 555 0100"
+	const uuid = "12345678-1234-4abc-8def-123456789012"
+	const hash = "abcdef0123456789abcdef0123456789abcdef01"
+	for _, tc := range []struct{ key, sent, want string }{
+		{"user.id", "00012345", "00012345"},
+		{"user.id", uuid, uuid},
+		{"user.id", "01234567-1234-4321-8000-012345678901", "01234567-1234-4321-8000-012345678901"},
+		{"user.id.hash", hash, hash},
+		{"langfuse.user.id", "acct-12345678", "acct-12345678"},
+		{"user.id", "12345678blue", "12345678blue"},
+		{"user.id", "member" + phone, "member<PHONE_NUMBER>"},
+		{"user.id", "+1 4155550100-member", "<PHONE_NUMBER>-member"},
+		{"user.id", "member-415-555-0100", "member-<PHONE_NUMBER>"},
+		{"user.id", "acct12345678 415-555-0100", "acct12345678 <PHONE_NUMBER>"},
+		{"user.id", "member reader@example.org", "member <EMAIL_ADDRESS>"},
+		{"user.id", "4111111111111111", "<CREDIT_CARD>"},
+	} {
+		rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+		attrs := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
+		attrs.PutStr(tc.key, tc.sent)
+		attrs.PutStr("user.metadata.contact", "00012345")
+		if _, err := ScrubResourceSpans(rs, NewCache()); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := attrs.Get(tc.key)
+		if got.Type() != pcommon.ValueTypeStr || got.Str() != tc.want {
+			t.Errorf("%s %q: got %q, want %q", tc.key, tc.sent, got.AsString(), tc.want)
+		}
+		content, _ := attrs.Get("user.metadata.contact")
+		if content.Str() != "<PHONE_NUMBER>" {
+			t.Fatal("the ID rule must not narrow phone detection in content")
+		}
+	}
+}
+
+func TestContentPhoneLimitDoesNotMaskID(t *testing.T) {
+	text := strings.Repeat("member12345678,", 10_001)
+	rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+	attrs := rs.Resource().Attributes()
+	attrs.PutStr("user.metadata.contact", text)
+	span := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
+	span.PutStr("user.id", text)
+	st, err := ScrubResourceSpansWithStats(rs, NewCache())
+	meta, _ := attrs.Get("user.metadata.contact")
+	id, _ := span.Get("user.id")
+	if err != nil || st.Unscannable != 1 || meta.Str() != UnscannableValue || id.Str() != text {
+		t.Fatal("a content phone refusal must not be reused for an ID scan")
 	}
 }
 

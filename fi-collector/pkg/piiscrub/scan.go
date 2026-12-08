@@ -76,7 +76,7 @@ func (b *RequestBudget) reserveKey(n int) bool {
 type Cache struct {
 	sign     IDTokenSigner
 	results  map[scanCacheKey]string
-	capped   map[string]struct{} // deterministic ValueLimit in either scan mode
+	capped   map[scanCacheKey]struct{} // ValueLimit depends on id, not strict
 	request  *RequestBudget
 	budget   *recognize.FindingBudget
 	byBudget int
@@ -142,11 +142,12 @@ func (c *Cache) scanText(text string, strict, id bool) (string, error) {
 	var budget *recognize.FindingBudget
 	var sign IDTokenSigner
 	key := scanCacheKey{text: text, strict: strict, id: id}
+	capKey := scanCacheKey{text: text, id: id}
 	if c != nil {
 		if out, ok := c.results[key]; ok {
 			return out, nil
 		}
-		if _, ok := c.capped[text]; ok {
+		if _, ok := c.capped[capKey]; ok {
 			c.byCap++ // count masked occurrences, not scans
 			return UnscannableValue, nil
 		}
@@ -166,9 +167,10 @@ func (c *Cache) scanText(text string, strict, id bool) (string, error) {
 			// attempt records only a few such values. Keep them even when the
 			// cache is full, so a repeat is masked without being charged again.
 			if c.capped == nil {
-				c.capped = make(map[string]struct{})
+				c.capped = make(map[scanCacheKey]struct{})
 			}
-			c.capped[strings.Clone(text)] = struct{}{}
+			capKey.text = strings.Clone(text)
+			c.capped[capKey] = struct{}{}
 		}
 		if cacheable && c.request.reserveKey(len(text)) {
 			if c.results == nil {
@@ -187,7 +189,7 @@ func (c *Cache) scanText(text string, strict, id bool) (string, error) {
 }
 
 // scanTextOnce reports whether the result belongs in the mode-specific cache.
-// ScanText handles the mode-independent per-value limit separately.
+// ScanText caches the per-value limit separately for each detection purpose.
 func scanTextOnce(text string, strict, id bool, budget *recognize.FindingBudget, sign IDTokenSigner) (out string, cacheable bool, limit recognize.Limit) {
 	if scanTooLong(text) {
 		return UnscannableValue, true, recognize.WithinLimits

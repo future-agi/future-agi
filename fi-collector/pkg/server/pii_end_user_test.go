@@ -43,7 +43,7 @@ func piiWrittenByProject(t *testing.T, ch *chBodies, table string) map[string]ma
 }
 
 func TestPIIEndUserAttributesThroughBatchWriters(t *testing.T) {
-	const email, phone = "reader@example.org", "2025550142"
+	const email, phone = "reader@example.org", "+1 415 555 0100"
 	const metadata = `{"contact": "` + email + `"}`
 	sign := piiscrub.NewIDTokenSigner(sha256.Sum256([]byte("tracer.span-row.id-token.v1:" + piiOnProject + "synthetic-secret")))
 	for _, mode := range []string{"no-key", "keyed"} {
@@ -53,7 +53,7 @@ func TestPIIEndUserAttributesThroughBatchWriters(t *testing.T) {
 				for i := 0; i < td.ResourceSpans().Len(); i++ {
 					rs := td.ResourceSpans().At(i)
 					rs.Resource().Attributes().PutStr("project_type", "observe")
-					rs.Resource().Attributes().PutInt("user.id", 42)
+					rs.Resource().Attributes().PutInt("user.id", 123456789)
 					rs.Resource().Attributes().PutStr("langfuse.user.id", email)
 					a := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
 					a.PutStr("user.id", email)
@@ -97,7 +97,7 @@ func TestPIIEndUserAttributesThroughBatchWriters(t *testing.T) {
 						t.Error("stored attributes did not follow the project's ID and content rules")
 					}
 					res, _ := row["resource_attrs"].(map[string]any)
-					if res["user.id"] != float64(42) || res["langfuse.user.id"] != id {
+					if res["user.id"] != float64(123456789) || res["langfuse.user.id"] != id {
 						t.Error("resource ID value or type changed incorrectly")
 					}
 					wantUUID := detid.EndUserID(project, calOrg, id, "").String()

@@ -176,32 +176,39 @@ func (b *FindingBudget) admit(work int) Limit {
 	return WithinLimits
 }
 
+type scanPurpose uint8
+
+const (
+	contentScan scanPurpose = iota
+	idScan
+)
+
 // Redact analyzes valid, length-checked text. Refusal discards the entire
 // partial result, even in best-effort mode. The exact-limit case succeeds if
 // there is no further candidate.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
-	found, reason := b.findings(text)
+	found, reason := b.findings(text, contentScan)
 	if reason != WithinLimits {
 		return UnscannableValue, reason
 	}
 	return Anonymize(text, found), WithinLimits
 }
 
-// RedactID uses the same bounded detector as Redact. Unlike content, each
-// overlapping run is one finding, signed over its entire original text. A
-// nil signer uses plain entity tokens, never the original finding.
+// RedactID uses ID phone boundaries and the same work limits as Redact.
+// Each overlapping run is signed over its entire original text. A nil signer
+// uses plain entity tokens, never the original finding.
 func (b *FindingBudget) RedactID(text string, sign func(string) string) (string, Limit) {
-	found, reason := b.findings(text)
+	found, reason := b.findings(text, idScan)
 	if reason != WithinLimits {
 		return UnscannableValue, reason
 	}
 	return anonymizeID(text, found, sign), WithinLimits
 }
 
-func (b *FindingBudget) findings(text string) ([]Finding, Limit) {
+func (b *FindingBudget) findings(text string, purpose scanPurpose) ([]Finding, Limit) {
 	work := 0
 	var reason Limit
-	found, ok := collectCandidates(text, func() bool {
+	found, ok := purpose.collectCandidates(text, func() bool {
 		reason = b.admit(work)
 		if reason != WithinLimits {
 			return false
@@ -234,7 +241,7 @@ func findCandidates(text string) []Finding {
 // collectCandidates is the streaming ingest path. Unlike Analyze, it must
 // be able to stop *before* checking a candidate or growing a result slice.
 // Use the same patterns, validators, match order and body offsets as Analyze.
-func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+func (purpose scanPurpose) collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 	if text == "" {
 		return nil, true
 	}
@@ -360,7 +367,7 @@ func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 	if strings.ContainsAny(text, "-_") && !pattern(apiKeyRE, EntityAPIKey, func(string) float64 { return apiKeyScore }) {
 		return nil, false
 	}
-	return collectPhones(text, out, admit)
+	return purpose.collectPhones(text, out, admit)
 }
 
 // collectPhones streams the union of qualifying windows. At each digit group
@@ -368,7 +375,7 @@ func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
 // suffixes ending there. A single pending range thus suffices even for a long
 // chain of overlapping windows. Subtract protected ranges as each union range
 // closes; neither a phone list nor a list of its fragments is built up front.
-func collectPhones(text string, other []Finding, admit func() bool) ([]Finding, bool) {
+func (purpose scanPurpose) collectPhones(text string, other []Finding, admit func() bool) ([]Finding, bool) {
 	digitCount := 0
 	for _, r := range text {
 		if unicode.IsDigit(r) {
@@ -455,6 +462,14 @@ func collectPhones(text string, other []Finding, admit func() bool) ([]Finding, 
 			gap := text[window[n-1].end:start]
 			if gap == "" || !phoneJoinable(gap) || strings.ContainsAny(text[start:baseEnd], "+＋") {
 				n, digits = 0, 0
+			}
+		}
+		if purpose == idScan && idPhonePart(text, start, baseEnd, end) {
+			// A preceding +country group marks this as a dial string even
+			// when the national number is a single attached digit run.
+			if n == 0 || !strings.ContainsAny(text[window[0].start:window[0].end], "+＋") {
+				n, digits = 0, 0
+				continue
 			}
 		}
 		g := group{start: start}
