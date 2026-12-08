@@ -344,16 +344,13 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		holder = &lastEventHolder{}
 	}
 
-	// fail ends a stream that stopped early, telling the client why unless
-	// the client is the one that left.
-	fail := func(err error) {
+	reportError := func(err error) {
 		if holder != nil {
 			writeAndFlush(w, flusher, holder.flush(nil))
 		}
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			writeGenAIStreamError(w, flusher, rc, apiErr)
 		}
-		finalize(ctx.Err() != nil)
 	}
 
 	// Relay the stream one event at a time, each as it arrived, so a failure
@@ -366,11 +363,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			// The event the error cut off is not forwarded: run into the error
 			// chunk, it would hide that chunk from the client's parser.
 			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", readErr)
-			fail(readErr)
-			return
+			reportError(readErr)
+			break
 		}
-		if apiErr := genaiStreamError(ev.Raw); apiErr != nil {
-			rc.AddError(apiErr)
+		if apiErr := nativeStreamError(ev.Name, ev.Data()); apiErr != nil {
+			reportError(apiErr)
+			if readErr == nil {
+				collectRemainingUsage(ctx, events, usage.Write)
+			}
+			break
 		}
 		out := ev.Raw
 		if holder != nil {
@@ -385,18 +386,19 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			flusher.Flush()
 		}
-		switch {
-		case readErr == io.EOF:
+		if readErr == io.EOF {
 			finalize(false)
 			if holder != nil {
 				writeAndFlush(w, flusher, holder.flush(streamMetadata(rc)))
 			}
 			return
-		case ctx.Err() != nil:
-			fail(ctx.Err())
-			return
+		}
+		if ctx.Err() != nil {
+			reportError(ctx.Err())
+			break
 		}
 	}
+	finalize(ctx.Err() != nil)
 }
 
 // writeAndFlush sends bytes a stream has already committed to, if there are

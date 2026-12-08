@@ -172,6 +172,26 @@ func TestAssistantsRunIsChargedOnTheStreamItFinishesOn(t *testing.T) {
 	}
 }
 
+func TestAssistantsRunLastErrorIsMappedAndUsageIsCharged(t *testing.T) {
+	const head = "event: thread.run.created\ndata: " + runQueued + "\n\n"
+	const step = "event: thread.run.step.expired\ndata: " + `{"object":"thread.run.step","last_error":{"message":"provider-only detail"}}` + "\n\n"
+	const terminal = "event: thread.run.failed\ndata: " + `{"id":"run_1","object":"thread.run","status":"failed","usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}` + "\n\n"
+	capture := &capturePlugin{}
+	gateway := gatewayForEventStream(t, head+step+terminal+"event: done\ndata: [DONE]\n\n", capture)
+
+	status, body := assistantsCall(t, gateway, http.MethodPost, "/v1/threads/thread_1/runs", "creator", `{"assistant_id":"asst_1","stream":true}`, nil)
+	if status != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200", status)
+	}
+	assertMappedStreamError(t, body, head, "error", "upstream_error", "provider-only detail")
+	if got := capture.usage.Load(); got == nil || got.TotalTokens != 15 {
+		t.Errorf("run usage = %+v, want 15 tokens", got)
+	}
+	if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+		t.Errorf("post-plugins: %d runs, status %d; want one failure", capture.runs.Load(), capture.status.Load())
+	}
+}
+
 // A run stream that reaches its deadline ends with an error event, as every
 // other stream does.
 func TestAssistantsRunStreamAtDeadlineEndsWithAnError(t *testing.T) {
