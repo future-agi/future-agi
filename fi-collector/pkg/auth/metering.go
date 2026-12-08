@@ -91,8 +91,9 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 
 // CheckUsage checks if an org can perform a billable action. A nil Metering
 // (no Redis configured) and an unknown event type allow it. When the quota
-// backend cannot answer (the quota script or the pause flag read fails), the
-// action is refused with Unavailable set, until the backend answers again.
+// backend cannot answer (the org's plan cannot be read from the Redis cache or
+// PostgreSQL, or the quota script or the pause flag read fails), the action is
+// refused with Unavailable set, until the backend answers again.
 func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amount int64) CheckResult {
 	if m == nil {
 		return CheckResult{Allowed: true}
@@ -104,7 +105,11 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		return CheckResult{Allowed: true}
 	}
 
-	plan := m.getCachedPlan(ctx, orgID)
+	plan, err := m.getCachedPlan(ctx, orgID)
+	if err != nil {
+		m.log.Warn("plan lookup failed, refusing", "err", err, "org", orgID)
+		return quotaUnavailable(dimension)
+	}
 
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
@@ -155,19 +160,25 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	return CheckResult{Allowed: true, Dimension: dimension}
 }
 
-// getCachedPlan returns the org's billing plan from Redis cache, falling back to PG.
-func (m *Metering) getCachedPlan(ctx context.Context, orgID string) string {
+// getCachedPlan returns the org's billing plan from the Redis cache, reading
+// PostgreSQL on a cache miss. An org without a subscription row is on "free".
+// A failed read (Redis other than a missing key, or PostgreSQL) returns an
+// error and caches nothing, so the next check reads the plan again.
+func (m *Metering) getCachedPlan(ctx context.Context, orgID string) (string, error) {
 	cacheKey := fmt.Sprintf("plan:%s", orgID)
 
 	getCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 	cached, err := m.rdb.Get(getCtx, cacheKey).Result()
 	cancel()
-	if err == nil && cached != "" {
-		return cached
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return "", fmt.Errorf("plan cache read: %w", err)
+	}
+	if cached != "" {
+		return cached, nil
 	}
 
 	if m.pg == nil {
-		return "free"
+		return "free", nil
 	}
 
 	const q = `SELECT plan FROM usage_organizationsubscription
@@ -179,9 +190,7 @@ func (m *Metering) getCachedPlan(ctx context.Context, orgID string) string {
 	pgCancel()
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			m.log.Warn("plan lookup failed", "err", err, "org", orgID)
-			// Apply the fallback to this check, but retry the lookup next time.
-			return "free"
+			return "", fmt.Errorf("plan lookup: %w", err)
 		}
 		plan = "free"
 	}
@@ -190,5 +199,5 @@ func (m *Metering) getCachedPlan(ctx context.Context, orgID string) string {
 	_ = m.rdb.SetEx(setCtx, cacheKey, plan, 5*time.Minute).Err()
 	setCancel()
 
-	return plan
+	return plan, nil
 }

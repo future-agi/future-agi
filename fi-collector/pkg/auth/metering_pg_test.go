@@ -45,10 +45,24 @@ func TestPostgresPlanLookupErrorDoesNotCacheFallback(t *testing.T) {
 	rdb := newTestRedis(t)
 	m := NewMetering(rdb, pool, slog.Default())
 	ctx := context.Background()
-	if got := m.CheckUsage(ctx, "org", "tracing_event", 50001); got.Allowed || got.ErrorCode != "FREE_TIER_LIMIT" {
-		t.Fatalf("failed plan lookup: got %+v, want free-tier limit", got)
+	got := m.CheckUsage(ctx, "org", "tracing_event", 50001)
+	if got.Allowed || !got.Unavailable || got.ErrorCode != "QUOTA_UNAVAILABLE" {
+		t.Fatalf("failed plan lookup: got %+v, want QUOTA_UNAVAILABLE", got)
 	}
 	if n, err := rdb.Exists(ctx, "plan:org").Result(); err != nil || n != 0 {
-		t.Fatalf("fallback should be retried, not cached: exists = %d, err = %v", n, err)
+		t.Fatalf("a failed plan lookup must not be cached: exists = %d, err = %v", n, err)
+	}
+
+	// The next check reads the plan again once PostgreSQL can answer.
+	if _, err := pool.Exec(ctx, `CREATE VIEW usage_organizationsubscription AS
+		SELECT organization_id, plan, false AS deleted
+		FROM (VALUES ('org', 'enterprise')) AS plans(organization_id, plan)`); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.CheckUsage(ctx, "org", "tracing_event", 50001); !got.Allowed {
+		t.Fatalf("plan readable again: got %+v, want allowed", got)
+	}
+	if plan, err := rdb.Get(ctx, "plan:org").Result(); err != nil || plan != "enterprise" {
+		t.Fatalf("cached plan = %q, err = %v; want enterprise", plan, err)
 	}
 }

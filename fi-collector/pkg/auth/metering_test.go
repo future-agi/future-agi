@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -228,7 +229,10 @@ func TestGetCachedPlanFromRedis(t *testing.T) {
 	m.rdb.Set(ctx, planKey, "enterprise", time.Minute)
 	defer m.rdb.Del(ctx, planKey)
 
-	plan := m.getCachedPlan(ctx, orgID)
+	plan, err := m.getCachedPlan(ctx, orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if plan != "enterprise" {
 		t.Errorf("plan = %q, want enterprise", plan)
 	}
@@ -240,7 +244,10 @@ func TestGetCachedPlanDefaultsFree(t *testing.T) {
 	ctx := context.Background()
 
 	// No PG pool, no Redis cache → defaults to "free"
-	plan := m.getCachedPlan(ctx, "nonexistent-org-"+time.Now().Format("150405"))
+	plan, err := m.getCachedPlan(ctx, "nonexistent-org-"+time.Now().Format("150405"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if plan != "free" {
 		t.Errorf("plan = %q, want free (default)", plan)
 	}
@@ -410,6 +417,54 @@ func TestCheckUsageRefusesWhenThePauseFlagCannotBeRead(t *testing.T) {
 	m.rdb.Del(ctx, pauseKey)
 	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
 		t.Fatalf("no pause flag: got %+v, want allowed", r)
+	}
+}
+
+// The cached plan cannot be read (here: the plan key holds a hash). The plan
+// is unknown, so the action is refused as unavailable, not checked as free.
+func TestCheckUsageRefusesWhenThePlanCannotBeRead(t *testing.T) {
+	m := newTestMetering(t)
+	ctx := context.Background()
+
+	orgID := "test-org-plan-read-error"
+	planKey := "plan:" + orgID
+	m.rdb.HSet(ctx, planKey, "plan", "enterprise")
+
+	r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
+	if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
+		t.Fatalf("plan cache read error: got %+v, want QUOTA_UNAVAILABLE", r)
+	}
+	if r.Dimension != "tracing_events" {
+		t.Errorf("dimension = %q, want tracing_events", r.Dimension)
+	}
+
+	m.rdb.Del(ctx, planKey)
+	m.rdb.Set(ctx, planKey, "enterprise", time.Minute)
+	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
+		t.Fatalf("plan readable again: got %+v, want allowed", r)
+	}
+}
+
+// PostgreSQL does not answer the plan lookup on a cache miss. The plan is
+// unknown, so the action is refused as unavailable and no plan is cached: the
+// next check reads it again.
+func TestCheckUsageRefusesWhenThePlanLookupFails(t *testing.T) {
+	rdb := newTestRedis(t)
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, "postgres://test@127.0.0.1:1/test?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	m := NewMetering(rdb, pool, slog.Default())
+
+	orgID := "test-org-plan-lookup-error"
+	r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
+	if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
+		t.Fatalf("plan lookup error: got %+v, want QUOTA_UNAVAILABLE", r)
+	}
+	if n, err := rdb.Exists(ctx, "plan:"+orgID).Result(); err != nil || n != 0 {
+		t.Fatalf("a failed plan lookup must not be cached: exists = %d, err = %v", n, err)
 	}
 }
 
