@@ -34,16 +34,21 @@ the same missing and stale checks, and counts the project's span, item and
 trace rows on every replica. Every statement filters on the project and runs
 through ``open_project_executor`` (``readonly = 2``, ``log_queries = 0``,
 statement time, memory and read limits). Counts read every stored row version:
-no FINAL, no projection, and masked rows included. It reports counts only,
-never the project, a scope or an item hash.
+no FINAL, no projection, and masked rows included. A missing item whose every
+reference in a day comes from a span created within ``AUDIT_SETTLE`` of the
+run's start is counted apart, as ``missing_unsettled``, and is not a
+violation: readers treat the items of such recent spans as not yet visible.
+It reports counts only, never the project, a scope or an item hash, and holds
+the ClickHouse driver's loggers at WARNING while it runs.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import timedelta
@@ -473,6 +478,10 @@ PROJECT_MAX_SPANS = 20_000_000
 PROJECT_RUN_BUDGET_S = 3600
 PROJECT_WINDOW_KEY_CAP = 1_000_000
 PROJECT_STATEMENT_TIMEOUT_S = 300
+# Keys per item lookup, and about how many characters their literals may take
+# in one statement, far below ClickHouse's default max_query_size (256 KiB).
+PROJECT_KEYS_PER_LOOKUP = 1000
+PROJECT_LOOKUP_TEXT_BUDGET = 96 * 1024
 # Sent with every project-mode statement by open_project_executor. readonly = 2
 # makes ClickHouse refuse anything but a read (2 rather than 1, so a statement
 # may still carry its own SETTINGS clause). log_queries = 0 keeps these
@@ -550,24 +559,32 @@ _PROJECT_WINDOWS = (
     "FROM {source} WHERE project_id = toUUID(%(project)s) "
     "GROUP BY window_day ORDER BY window_day DESC{settings}"
 )
-# One day's references grouped by key, as _span_refs maps them: a ``p:`` ref
-# to the project scope, any other non-empty ref to the span's item scope when
-# that is set.
+# One day's references grouped by key, with the newest and the oldest span
+# ``created_at`` per key. A ``p:`` ref maps to the project scope and any other
+# non-empty ref to the span's item scope when that is set, as _span_refs maps
+# them, except that a bare ``p:`` (an empty hash) is skipped, as readers skip
+# an empty hash.
 _PROJECT_WINDOW_REFS = (
     "SELECT if(startsWith(item_ref, %(prefix)s), %(project_scope)s, "
     "item_scope_id) AS ref_scope, "
     "if(startsWith(item_ref, %(prefix)s), "
     "substring(item_ref, length(%(prefix)s) + 1), item_ref) AS ref_hash, "
-    "toUnixTimestamp64Micro(max(created_at)) "
+    "toUnixTimestamp64Micro(max(created_at)), "
+    "toUnixTimestamp64Micro(min(created_at)) "
     "FROM {source} "
     "ARRAY JOIN arrayConcat(input_item_hashes, output_item_hashes, "
     "tool_def_hashes, [JSONExtractString(payload_envelope, 'in', 'sh'), "
     "JSONExtractString(payload_envelope, 'out', 'sh')]) AS item_ref "
     "WHERE project_id = toUUID(%(project)s) AND payload_encoding = 'items_v1' "
     "AND toDate(start_time) = toDate(%(day)s) AND item_ref != '' "
+    "AND item_ref != %(prefix)s "
     "AND (startsWith(item_ref, %(prefix)s) OR item_scope_id != '') "
     "GROUP BY ref_scope, ref_hash LIMIT %(limit)s{settings}"
 )
+# The newest stored copy of each key in one batch of a window's keys.
+# ``scope_id IN`` prunes on the primary key, and the key list returns only the
+# keys asked for, never every item of a scope. ``item_hash`` is a
+# FixedString(32), so it is compared as text.
 _PROJECT_ITEM_LOOKUP = (
     "SELECT scope_id, toString(item_hash), "
     "toUnixTimestamp64Micro(max(persisted_at)) "
@@ -575,8 +592,46 @@ _PROJECT_ITEM_LOOKUP = (
     "AND modulo(cityHash64(project_id), 32) = "
     "modulo(cityHash64(toUUID(%(project)s)), 32) "
     "AND scope_id IN %(scopes)s "
+    "AND (scope_id, toString(item_hash)) IN %(keys)s "
     "GROUP BY scope_id, item_hash{settings}"
 )
+
+# Loggers the ClickHouse driver writes from. At DEBUG it logs each statement
+# with its parameters substituted, here the project id and scope ids, and it
+# can log the server's own log lines, which can quote a statement.
+_DRIVER_LOGGERS = (
+    "clickhouse_driver",
+    "clickhouse_driver.client",
+    "clickhouse_driver.connection",
+    "clickhouse_driver.log",
+    "clickhouse_driver.streams.native",
+)
+
+
+@contextmanager
+def _quiet_driver_logs() -> Iterator[None]:
+    """Hold every ClickHouse driver logger at WARNING or above for one run.
+
+    The level is set on each logger, not only on the package logger, because a
+    level set on a child logger overrides its parent. The previous levels are
+    restored afterwards.
+    """
+    names = set(_DRIVER_LOGGERS)
+    names.update(
+        name
+        for name, known in list(logging.Logger.manager.loggerDict.items())
+        if name.startswith("clickhouse_driver.") and isinstance(known, logging.Logger)
+    )
+    loggers = [logging.getLogger(name) for name in sorted(names)]
+    previous = [(driver_logger, driver_logger.level) for driver_logger in loggers]
+    for driver_logger in loggers:
+        if driver_logger.getEffectiveLevel() < logging.WARNING:
+            driver_logger.setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        for driver_logger, level in previous:
+            driver_logger.setLevel(level)
 
 
 def open_project_executor() -> tuple[Execute, Callable[[], None]]:
@@ -642,7 +697,11 @@ def clickhouse_error_reason(exc: BaseException) -> str:
 
 @dataclass
 class ProjectReport:
-    """Counts of one project audit; never the project, a scope or a hash."""
+    """Counts of one project audit; never the project, a scope or a hash.
+
+    ``missing_unsettled`` counts missing keys whose every reference in a day
+    is younger than AUDIT_SETTLE at the run's start. It is not a violation.
+    """
 
     replicas: int = 0
     windows_total: int = 0
@@ -653,6 +712,7 @@ class ProjectReport:
     deleted_rows_max_replica: int = 0
     reference_keys: int = 0
     missing: int = 0
+    missing_unsettled: int = 0
     stale: int = 0
     item_rows_max_replica: int = 0
     item_keys: int = 0
@@ -734,14 +794,72 @@ def _count_project_rows(reads: _ProjectReads, report: ProjectReport) -> None:
         report.trace_rows_max_replica = _replica_max(traces, 1)
 
 
+def _lookup_params(
+    batch: Sequence[tuple[str, str]],
+) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """``(scopes, keys)`` parameters of one item lookup."""
+    keys = tuple(batch)
+    scopes = tuple(sorted({scope for scope, _item_hash in keys}))
+    if len(keys) == 1:
+        # ``(('s', 'h'))`` reads as one tuple, not as a set of one tuple; the
+        # repeated key keeps it a set with the same member.
+        keys = keys * 2
+    return scopes, keys
+
+
+def _lookup_batches(
+    keys: Iterable[tuple[str, str]],
+) -> Iterator[tuple[tuple[str, ...], tuple[tuple[str, str], ...]]]:
+    """``(scopes, keys)`` of each item lookup for one window's keys.
+
+    A batch holds at most PROJECT_KEYS_PER_LOOKUP keys over at most
+    SCOPES_PER_LOOKUP scopes, and their literals stay within about
+    PROJECT_LOOKUP_TEXT_BUDGET characters (each key counts its scope twice:
+    once in the scope list, once in the key list).
+    """
+    batch: list[tuple[str, str]] = []
+    scopes: set[str] = set()
+    size = 0
+    for key in sorted(keys):
+        cost = 2 * len(key[0]) + len(key[1]) + 12
+        if batch and (
+            len(batch) >= PROJECT_KEYS_PER_LOOKUP
+            or size + cost > PROJECT_LOOKUP_TEXT_BUDGET
+            or (key[0] not in scopes and len(scopes) >= SCOPES_PER_LOOKUP)
+        ):
+            yield _lookup_params(batch)
+            batch, scopes, size = [], set(), 0
+        batch.append(key)
+        scopes.add(key[0])
+        size += cost
+    if batch:
+        yield _lookup_params(batch)
+
+
+@dataclass(frozen=True)
+class _WindowCounts:
+    reference_keys: int
+    missing: int
+    missing_unsettled: int
+    stale: int
+
+
 def _read_project_window(
-    reads: _ProjectReads, day: Any, key_cap: int, out_of_time: Callable[[], bool]
-) -> tuple[int, int, int] | None:
-    """``(reference keys, missing, stale)`` for one day, or None when stopped.
+    reads: _ProjectReads,
+    day: Any,
+    key_cap: int,
+    settled_before_us: int,
+    out_of_time: Callable[[], bool],
+) -> _WindowCounts | None:
+    """The counts of one day's references, or None when stopped.
 
     One SELECT groups the day's references by key in ClickHouse, with the
-    newest span ``created_at`` per key. The item lookups then run per batch of
-    SCOPES_PER_LOOKUP scopes, and the comparison is done here. None when the
+    newest and the oldest span ``created_at`` per key. The item lookups then
+    ask for those keys only, in batches (``_lookup_batches``), and the
+    comparison is done here. A missing key whose oldest reference that day is
+    at or after ``settled_before_us`` counts as ``missing_unsettled``: readers
+    treat the items of such recent spans as not yet visible, not as gone. A
+    missing key with an older reference counts as ``missing``. None when the
     day holds more than ``key_cap`` keys or the run time budget runs out.
     """
     rows = reads.read(
@@ -755,29 +873,33 @@ def _read_project_window(
     if len(rows) > key_cap:
         return None
     newest_ref: dict[tuple[str, str], int] = {}
-    for scope_id, item_hash, created_us in rows:
+    oldest_ref: dict[tuple[str, str], int] = {}
+    for scope_id, item_hash, newest_us, oldest_us in rows:
         key = (str(scope_id), str(item_hash))
-        newest_ref[key] = max(newest_ref.get(key, 0), int(created_us))
+        newest_ref[key] = max(newest_ref.get(key, 0), int(newest_us))
+        oldest = int(oldest_us)
+        oldest_ref[key] = min(oldest_ref.get(key, oldest), oldest)
     persisted: dict[tuple[str, str], int] = {}
-    scopes = sorted({key[0] for key in newest_ref})
-    for start in range(0, len(scopes), SCOPES_PER_LOOKUP):
+    for scopes, keys in _lookup_batches(newest_ref):
         if out_of_time():
             return None
-        batch = tuple(scopes[start : start + SCOPES_PER_LOOKUP])
-        found = reads.read(_PROJECT_ITEM_LOOKUP, ITEMS_TABLE, scopes=batch)
-        for scope_id, item_hash, newest_us in found:
+        found = reads.read(_PROJECT_ITEM_LOOKUP, ITEMS_TABLE, scopes=scopes, keys=keys)
+        for scope_id, item_hash, stored_us in found:
             key = (str(scope_id), str(item_hash).rstrip("\x00"))
             if key in newest_ref:
-                persisted[key] = max(persisted.get(key, 0), int(newest_us))
+                persisted[key] = max(persisted.get(key, 0), int(stored_us))
     bound = _us(GC_MARGIN)
-    missing = stale = 0
+    missing = unsettled = stale = 0
     for key, created_us in newest_ref.items():
         stored = persisted.get(key)
         if stored is None:
-            missing += 1
+            if oldest_ref[key] >= settled_before_us:
+                unsettled += 1
+            else:
+                missing += 1
         elif stored < created_us - bound:
             stale += 1
-    return len(newest_ref), missing, stale
+    return _WindowCounts(len(newest_ref), missing, unsettled, stale)
 
 
 def _read_project_windows(
@@ -785,6 +907,7 @@ def _read_project_windows(
     report: ProjectReport,
     span_cap: int,
     key_cap: int,
+    settled_before_us: int,
     out_of_time: Callable[[], bool],
 ) -> None:
     """Read the project's day windows, newest first, until done or a limit.
@@ -808,13 +931,16 @@ def _read_project_windows(
             rows = int(total or 0)
             if spans_read + rows > span_cap:
                 return
-            counts = _read_project_window(reads, day, key_cap, out_of_time)
+            counts = _read_project_window(
+                reads, day, key_cap, settled_before_us, out_of_time
+            )
             if counts is None:
                 return
             spans_read += rows
-            report.reference_keys += counts[0]
-            report.missing += counts[1]
-            report.stale += counts[2]
+            report.reference_keys += counts.reference_keys
+            report.missing += counts.missing
+            report.missing_unsettled += counts.missing_unsettled
+            report.stale += counts.stale
         report.windows_read += 1
 
 
@@ -847,11 +973,12 @@ def run_project_audit(
     """Full-history audit of one project for ``trajectory_audit --project``.
 
     ``project_id`` must be a UUID. SELECT only, and every statement on a data
-    table filters on the project. Statuses: ``ok``; ``absent`` (040 not
-    applied); ``refused`` (topology); ``violations``; ``partial``
-    (``max_spans``, the per-window key cap or the run time budget was reached
-    before every window was read); ``error`` (a ClickHouse error or limit,
-    reported by a stable reason code only).
+    table filters on the project. Statuses: ``ok`` (also with
+    ``missing_unsettled`` above 0); ``absent`` (040 not applied); ``refused``
+    (topology); ``violations``; ``partial`` (``max_spans``, the per-window key
+    cap or the run time budget was reached before every window was read);
+    ``error`` (a ClickHouse error or limit, reported by a stable reason code
+    only). The ClickHouse driver's loggers stay at WARNING during the run.
     """
     project = str(uuid.UUID(str(project_id)))
     span_cap = PROJECT_MAX_SPANS if max_spans is None else int(max_spans)
@@ -864,7 +991,7 @@ def run_project_audit(
 
     report = ProjectReport()
     try:
-        with _project_executor(execute) as run:
+        with _quiet_driver_logs(), _project_executor(execute) as run:
             if not store_present(run):
                 return {"mode": "project", "status": "absent"}
             topology = resolve_topology(run)
@@ -875,12 +1002,19 @@ def run_project_audit(
                     "reason": topology.refusal,
                 }
             report.replicas = topology.hosts if topology.replicated else 1
+            # Server time, as the default audit uses. The items of a key
+            # referenced only by spans created after this cutoff may still be
+            # replicating.
+            settled_before_us = server_now_us(run) - _us(AUDIT_SETTLE)
             reads = _ProjectReads(run, project, topology)
             _count_project_rows(reads, report)
-            _read_project_windows(reads, report, span_cap, key_cap, out_of_time)
-    except Exception as exc:
-        # The error text can hold the statement and so the project id; only a
-        # stable reason code leaves this function.
+            _read_project_windows(
+                reads, report, span_cap, key_cap, settled_before_us, out_of_time
+            )
+    except Exception as exc:  # noqa: BLE001 - boundary; only a reason code leaves
+        # Django's command runner handles only CommandError: any other
+        # exception would be printed with its text, which can hold the
+        # statement and so the project id. Only a stable reason code leaves.
         reason = clickhouse_error_reason(exc)
         return _project_result(report, "error", False, clock() - started, reason)
     complete = report.windows_read == report.windows_total

@@ -23,14 +23,19 @@ rows on every replica. Every statement filters on the project and runs with
 limits. It never reads Postgres, so it also works for a project whose Postgres
 row is gone; it opens no Redis connection and writes no file. It prints one
 JSON line of counts. The output never holds the project id, a scope id or an
-item hash, and no ClickHouse error text is printed. ``--since`` cannot be
-combined with ``--project``.
+item hash, and no ClickHouse error text is printed; the ClickHouse driver's
+loggers stay at WARNING during the run. ``--since`` cannot be combined with
+``--project``. A missing item whose every reference that day comes from a span
+created less than 15 minutes before the run started is counted as
+``missing_unsettled``: its item may still be replicating, so it is not a
+violation. There is no option that changes data.
 
-Project mode exit codes: 0 for ``ok`` (every day read, no violation) or
-``absent`` (the item store is not installed); 1 for ``violations``; 2 for
-``refused`` (topology or usage); 3 for ``partial`` (``--max-spans`` or the run
-time budget was reached first, with no violation found); 4 for ``error`` (a
-ClickHouse error or limit).
+Project mode exit codes: 0 for ``ok`` (every day read, no violation, whatever
+``missing_unsettled`` is) or ``absent`` (the item store is not installed); 1
+for ``violations``; 2 for ``refused`` (topology or usage); 3 for ``partial``
+(``--max-spans``, the per-day key limit or the run time budget was reached
+first, with no violation found); 4 for ``error`` (a ClickHouse error or
+limit).
 """
 
 from __future__ import annotations

@@ -61,6 +61,12 @@ READ_CLAUSES = ("final = 0", "optimize_use_projections = 0", "apply_deleted_mask
 PROJECT_FILTER = "project_id = toUUID(%(project)s)"
 USAGE_REFUSED = {"mode": "project", "reason": "invalid_arguments", "status": "refused"}
 READONLY_CODE = getattr(ErrorCodes, "READONLY", 164)
+SERVER_CLOCK = "SELECT toUnixTimestamp64Micro(now64(6, 'UTC'))"
+# Statements that name no project and read no system table.
+NO_PROJECT_STATEMENTS = ("SELECT currentDatabase()", SERVER_CLOCK)
+# The driver logger that writes each statement, with its values, at DEBUG.
+DRIVER_LOG = logging.getLogger("clickhouse_driver.connection")
+SETTLE_US = int(lifecycle.AUDIT_SETTLE.total_seconds() * 1_000_000)
 
 
 def _refuse(what):
@@ -112,7 +118,7 @@ def _check_sent(calls, project, *, replicated=False):
         assert settings is not None, sql
         assert settings.items() >= PROJECT_SETTINGS.items(), sql
         if "%(project)s" not in sql:
-            assert "FROM system." in sql or sql == "SELECT currentDatabase()", sql
+            assert "FROM system." in sql or sql in NO_PROJECT_STATEMENTS, sql
             continue
         assert PROJECT_FILTER in sql and params["project"] == project, sql
         assert all(clause in sql for clause in READ_CLAUSES), sql
@@ -146,9 +152,11 @@ class FakeProject:
 
     ``spans`` is ``(rows, items_v1 rows, is_deleted rows)``; ``windows`` are
     ``(day, span rows, items_v1 rows)``; ``refs`` maps a day to its grouped
-    ``(scope, hash, newest created_at)`` keys; ``items`` are ``(scope, hash,
-    newest persisted_at)``. ``fail`` is raised by the first statement whose
-    text holds ``fail_on``.
+    ``(scope, hash, newest created_at[, oldest created_at])`` keys, the oldest
+    being the newest when left out; ``items`` are ``(scope, hash, newest
+    persisted_at)``. ``now_us`` is the server clock, far after every
+    ``created_at`` the tests use unless they set it. ``fail`` is raised by the
+    first statement whose text holds ``fail_on``.
     """
 
     def __init__(
@@ -166,9 +174,11 @@ class FakeProject:
         fail=None,
         fail_on="%(project)s",
         on_refs=None,
+        now_us=10**15,
     ):
         self.present = present
         self.distributed = distributed
+        self.now_us = now_us
         self.spans = spans
         self.windows = list(windows)
         self.refs = refs or {}
@@ -187,6 +197,8 @@ class FakeProject:
         self.calls.append((sql, params, settings))
         if self.fail is not None and self.fail_on in sql:
             raise self.fail
+        if sql == SERVER_CLOCK:
+            return [(self.now_us,)]
         if "engine = 'Distributed'" in sql:
             if self.distributed:
                 return [("spans_all", "Distributed('c', 'db', 'spans', rand())")]
@@ -209,10 +221,13 @@ class FakeProject:
         if "ARRAY JOIN" in sql:
             if self.on_refs is not None:
                 self.on_refs()
-            return list(self.refs.get(params["day"], ()))
+            return [
+                (*row, row[2]) if len(row) == 3 else tuple(row)
+                for row in self.refs.get(params["day"], ())
+            ]
         if "max(persisted_at)" in sql:
-            scopes = set(params["scopes"])
-            return [row for row in self.items if row[0] in scopes]
+            keys = set(params["keys"])
+            return [row for row in self.items if (row[0], row[1]) in keys]
         if "uniqExact(" in sql:
             return [(self.item_keys,)]
         if "FROM trajectory_items" in sql:
@@ -233,6 +248,8 @@ def _fake_driver(monkeypatch, fake):
             self.kwargs = kwargs
 
         def execute(self, query, params=None, settings=None):
+            # As the driver does at DEBUG: the statement with its values.
+            DRIVER_LOG.debug("Query: %s %r", query, params)
             return fake.execute(query, params, settings)
 
         def disconnect(self):
@@ -520,6 +537,131 @@ def test_output_never_holds_the_project_a_scope_or_a_hash(monkeypatch):
         assert value not in out.getvalue() and value not in str(found.value)
 
 
+def test_item_lookups_carry_only_the_window_keys(monkeypatch):
+    """Each item lookup names only keys referenced in the day being read, at
+    most PROJECT_KEYS_PER_LOOKUP of them, never every item of a scope."""
+    monkeypatch.setattr(lifecycle, "PROJECT_KEYS_PER_LOOKUP", 2)
+    newer, older = date(2026, 12, 2), date(2026, 12, 1)
+    refs = {
+        newer: [("s1", "a", 10), ("s1", "b", 10), ("__project__", "t", 10)],
+        older: [("s2", "c", 10)],
+    }
+    referenced = [row for rows in refs.values() for row in rows]
+    # Items in the same scopes that no span of either day points at.
+    unreferenced = [("__project__", f"x{n}", 10) for n in range(5)]
+    fake = FakeProject(
+        spans=(4, 4, 0),
+        windows=[(older, 1, 1), (newer, 3, 3)],
+        refs=refs,
+        items=referenced + unreferenced + [("s1", "z", 10)],
+    )
+    _fake_driver(monkeypatch, fake)
+    code, report = _audit_project(str(uuid.uuid4()))
+    assert code == 0, report
+    assert (report["reference_keys"], report["missing"]) == (4, 0)
+    # (day being read, keys asked for) of each lookup, in order.
+    lookups = []
+    day = None
+    for sql, params, _settings in fake.calls:
+        if "ARRAY JOIN" in sql:
+            day = params["day"]
+        elif "max(persisted_at)" in sql:
+            assert "(scope_id, toString(item_hash)) IN %(keys)s" in sql, sql
+            keys = set(params["keys"])
+            assert set(params["scopes"]) == {scope for scope, _hash in keys}
+            lookups.append((day, keys))
+    assert lookups == [
+        (newer, {("__project__", "t"), ("s1", "a")}),
+        (newer, {("s1", "b")}),
+        (older, {("s2", "c")}),
+    ]
+
+
+def test_missing_items_of_recent_spans_are_counted_apart(monkeypatch):
+    """A missing key whose every reference that day is younger than
+    AUDIT_SETTLE at the run's start counts as ``missing_unsettled``, which is
+    not a violation: readers treat those items as not yet visible. A missing
+    key with one older reference counts as ``missing``."""
+    now = 100 * DAY_US
+    fresh, old, edge = now - 60_000_000, now - HOUR_US, now - SETTLE_US
+    day = date(2026, 12, 1)
+    recent_only = FakeProject(
+        now_us=now,
+        spans=(3, 3, 0),
+        windows=[(day, 3, 3)],
+        refs={
+            day: [
+                ("s", "new", fresh, fresh),
+                ("s", "edge", edge, edge),
+                ("s", "kept", fresh, fresh),
+            ]
+        },
+        items=[("s", "kept", fresh)],
+    )
+    _fake_driver(monkeypatch, recent_only)
+    code, report = _audit_project(str(uuid.uuid4()))
+    assert code == 0, report
+    assert report["status"] == "ok" and report["complete"] is True
+    assert report["reference_keys"] == 3
+    assert (report["missing"], report["missing_unsettled"]) == (0, 2)
+    assert report["violations"] == 0
+    assert [sql for sql, _p, _s in recent_only.calls].count(SERVER_CLOCK) == 1
+
+    mixed = FakeProject(
+        now_us=now,
+        spans=(3, 3, 0),
+        windows=[(day, 3, 3)],
+        refs={
+            day: [
+                ("s", "new", fresh, fresh),
+                # A recent and an older reference: the older span's pointer
+                # has dangled for longer than the settle window.
+                ("s", "both", fresh, old),
+                ("s", "gone", old, old),
+            ]
+        },
+    )
+    _fake_driver(monkeypatch, mixed)
+    code, report = _audit_project(str(uuid.uuid4()))
+    assert code == 1, report
+    assert report["status"] == "violations"
+    assert (report["missing"], report["missing_unsettled"]) == (2, 1)
+    assert report["violations"] == 2
+
+
+def test_driver_logs_hold_no_project_or_scope_id(monkeypatch, caplog):
+    """The fake client logs each statement with its values at DEBUG, as the
+    driver does. During a project run the driver's loggers are held at
+    WARNING, so neither the project id nor a scope id is recorded, and their
+    levels are restored afterwards."""
+    pid, scope = str(uuid.uuid4()), f"scope-{uuid.uuid4().hex}"
+    day = date(2026, 12, 1)
+    caplog.set_level(logging.DEBUG)
+    # Set on the emitting logger itself, which a pin on its parent alone
+    # would not override.
+    caplog.set_level(logging.DEBUG, logger=DRIVER_LOG.name)
+    package_level = logging.getLogger("clickhouse_driver").level
+    fake = FakeProject(
+        spans=(1, 1, 0),
+        windows=[(day, 1, 1)],
+        refs={day: [(scope, "k1", 10)]},
+        items=[(scope, "k1", 10)],
+    )
+    _fake_driver(monkeypatch, fake)
+    code, report = _audit_project(pid)
+    assert code == 0 and report["reference_keys"] == 1, report
+    # The client was handed both values, so a DEBUG line would hold them.
+    lookups = [p for sql, p, _s in fake.calls if "max(persisted_at)" in sql]
+    assert lookups and lookups[0]["scopes"] == (scope,)
+    assert any(p.get("project") == pid for _sql, p, _s in fake.calls)
+    assert pid not in caplog.text and scope not in caplog.text
+    assert DRIVER_LOG.level == logging.DEBUG
+    assert logging.getLogger("clickhouse_driver").level == package_level
+    # Outside a run the same logger records at DEBUG.
+    DRIVER_LOG.debug("Query: %s", pid)
+    assert pid in caplog.text
+
+
 def test_absent_store_exits_0(monkeypatch):
     """No 040: ``absent``, exit 0, and no statement on a data table."""
     fake = FakeProject(present=False)
@@ -684,6 +826,7 @@ def test_project_audit_counts_only_its_own_project_in_a_shared_bucket(live):
         "deleted_rows_max_replica": 0,
         "reference_keys": 2,
         "missing": 0,
+        "missing_unsettled": 0,
         "stale": 0,
         "violations": 0,
         "item_rows_max_replica": 2,
@@ -811,6 +954,94 @@ def test_project_audit_follows_envelope_and_project_scope_refs(live):
 
 
 @pytest.mark.integration
+def test_project_audit_maps_a_prefixed_envelope_shape_to_the_project_scope(live):
+    """The collector writes a project-scope shape as ``"sh": "p:<hash>"``. It
+    is looked up under ``__project__``: a copy under the span's own scope does
+    not count, and the copy under ``__project__`` does."""
+    store, sent = live
+    now = store.now_us()
+    pid, shape = str(uuid.uuid4()), _h()
+    store.add_spans(
+        [
+            {
+                "project": pid,
+                "created_us": now - 3 * HOUR_US,
+                "scope": "sess",
+                "envelope": json.dumps({"in": {"sh": "p:" + shape}}),
+            }
+        ]
+    )
+    store.add_items([(pid, "sess", shape, now - 4 * HOUR_US)])
+    code, report = _audit_project(pid)
+    assert code == 1, report
+    assert (report["reference_keys"], report["missing"]) == (1, 1)
+    store.add_items([(pid, "__project__", shape, now - 4 * HOUR_US)])
+    code, report = _audit_project(pid)
+    assert code == 0 and report["status"] == "ok", report
+    assert (report["reference_keys"], report["missing"]) == (1, 0)
+    _check_sent(sent, pid)
+
+
+@pytest.mark.integration
+def test_project_audit_skips_a_bare_project_prefix(live):
+    """A ``p:`` ref with an empty hash, as a tool ref or as a shape, is
+    skipped, as readers skip an empty hash: it is not a missing reference."""
+    store, sent = live
+    now = store.now_us()
+    pid, key = str(uuid.uuid4()), _h()
+    store.add_items([(pid, "sess", key, now - 3 * HOUR_US)])
+    store.add_spans(
+        [
+            {
+                "project": pid,
+                "created_us": now - 2 * HOUR_US,
+                "scope": "sess",
+                "inputs": [key],
+                "tools": ["p:"],
+                "envelope": json.dumps({"out": {"sh": "p:"}}),
+            }
+        ]
+    )
+    code, report = _audit_project(pid)
+    assert code == 0 and report["status"] == "ok", report
+    assert (report["reference_keys"], report["missing"]) == (1, 0)
+    _check_sent(sent, pid)
+
+
+@pytest.mark.integration
+def test_project_audit_counts_recent_missing_items_apart(live):
+    """A span written a minute ago whose item is not stored (yet) is counted
+    as ``missing_unsettled``, not as a violation, so the project stays
+    ``ok``."""
+    store, sent = live
+    now = store.now_us()
+    pid, key = str(uuid.uuid4()), _h()
+    store.add_items([(pid, "sess", key, now - 3 * HOUR_US)])
+    store.add_spans(
+        [
+            {
+                "project": pid,
+                "created_us": now - 60_000_000,
+                "scope": "sess",
+                "inputs": [_h()],
+            },
+            {
+                "project": pid,
+                "created_us": now - 2 * HOUR_US,
+                "scope": "sess",
+                "inputs": [key],
+            },
+        ]
+    )
+    code, report = _audit_project(pid)
+    assert code == 0 and report["status"] == "ok", report
+    assert report["reference_keys"] == 2
+    assert (report["missing"], report["missing_unsettled"]) == (0, 1)
+    assert report["violations"] == 0
+    _check_sent(sent, pid)
+
+
+@pytest.mark.integration
 def test_project_audit_counts_match_what_was_stored(live):
     """A clean project beside another one in its bucket and day: ``ok``, and
     the span, item and trace counts are exactly the project's own rows,
@@ -871,6 +1102,7 @@ def test_project_audit_counts_match_what_was_stored(live):
         "deleted_rows_max_replica": 0,
         "reference_keys": 2,
         "missing": 0,
+        "missing_unsettled": 0,
         "stale": 0,
         "violations": 0,
         "item_rows_max_replica": 4,
