@@ -491,10 +491,10 @@ describe("The candidates table of an attempt", () => {
     state: "no_improvement",
     candidates: [
       {
-        ...fix.candidates[0],
+        ...fix.candidates?.[0],
         outcome: "rejected",
         verdict: {
-          ...fix.candidates[0].verdict,
+          ...fix.candidates?.[0].verdict,
           accepted: false,
           target_pass_rate: [0.25, 0.92],
           held_back_pass_rate: [0.25, 0.25],

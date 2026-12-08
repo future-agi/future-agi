@@ -50,6 +50,8 @@ def pytest_addoption(parser):
     parser.addoption("--ci-collected-ids", metavar="PATH")
     parser.addoption("--ci-eligible-ids", metavar="PATH")
     parser.addoption("--ci-terminal-ids", metavar="PATH")
+    # Full ids of the tests that failed, for the shard's one retry.
+    parser.addoption("--ci-failed-ids", metavar="PATH")
     # The overlay hashes complete IDs from private local receipts. The shared
     # shard receipts retain their bounded display text and existing format.
     parser.addoption("--ci-full-nodeids", action="store_true")
@@ -79,6 +81,8 @@ def pytest_configure(config):
         config.pluginmanager.register(
             TerminalRecorder(path, full_nodeids=config.getoption("--ci-full-nodeids"))
         )
+    if path := config.getoption("--ci-failed-ids"):
+        config.pluginmanager.register(FailedIds(path))
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -363,3 +367,28 @@ class TerminalRecorder:
                     + "\n"
                 )
             del self.phases[report.nodeid]
+
+
+class FailedIds:
+    """Writes the full id of every test with a failed phase, once the session ends.
+
+    Backend CI re-runs these tests once in a new process (backend-ci.yml, Run
+    shard). The receipts cut long ids short, so they cannot name the tests to
+    re-run. A process the HangWatchdog ended never reaches the session's end and
+    writes no file, so a shard with tests that never ran is not retried.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.failed = {}
+
+    def pytest_runtest_logreport(self, report):
+        if report.failed:
+            self.failed[report.nodeid] = None
+
+    def pytest_sessionfinish(self, session, exitstatus):
+        # Under pytest-xdist only the controller holds every worker's reports.
+        if hasattr(session.config, "workerinput"):
+            return
+        with open(self.path, "w", encoding="utf-8", errors="surrogateescape") as out:
+            out.writelines(f"{nodeid}\n" for nodeid in self.failed)

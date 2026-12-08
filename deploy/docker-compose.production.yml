@@ -7,6 +7,7 @@
 
 x-production-backend-env: &production-backend-env
   ENV_TYPE: production
+  BASE_URL: &production-base-url "${BASE_URL:?set BASE_URL to the public HTTPS address of the API, e.g. https://api.example.com}"
   NO_STARTUP_DB_MUTATIONS: "true"
   FI_SKIP_CH25_MIGRATION: "1"
   SECRET_KEY: ${SECRET_KEY:?must be set for production}
@@ -100,6 +101,8 @@ services:
     <<: *production-worker
   worker-tasks-xl:
     <<: *production-worker
+  worker-sql-workbench:
+    <<: *production-worker
   worker-exact-aggregation:
     <<: *production-worker
   worker-trace-ingestion:
@@ -114,6 +117,7 @@ services:
   agentcc-gateway:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:?must be set for production}
     environment:
+      BASE_URL: *production-base-url
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
     restart: always
@@ -127,6 +131,7 @@ services:
   serving:
     image: futureagi/serving:${SERVING_VERSION:?must be set for production}
     environment:
+      BASE_URL: *production-base-url
       ENV_TYPE: production
       SECRET_KEY: ${SECRET_KEY:?must be set for production}
     restart: always

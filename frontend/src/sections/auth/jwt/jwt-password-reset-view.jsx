@@ -7,7 +7,7 @@ import InputAdornment from "@mui/material/InputAdornment";
 import IconButton from "@mui/material/IconButton";
 import { Alert, Box } from "@mui/material";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
-import { paths } from "src/routes/paths";
+import { redirectToLoginWithNotice } from "./password-success-notice";
 import Iconify from "src/components/iconify";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ResetPasswordSchema } from "./validation";
@@ -88,9 +88,8 @@ export default function ResetPasswordView() {
           updateClicked: true,
         },
       });
-      enqueueSnackbar("New password set successfully", { variant: "success" });
       reset();
-      navigate(paths.auth.jwt.login);
+      redirectToLoginWithNotice("reset", enqueueSnackbar, navigate);
     },
     meta: { errorHandled: true },
     onError: (error) => {
