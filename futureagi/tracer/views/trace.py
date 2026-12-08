@@ -7328,14 +7328,14 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
         else:
             # The content replay below needs each page row's root identity.
-            # Root-only metric leaves are compared on that page row, so the
-            # row, its project version and every such leaf are one root; the
-            # count uses the same predicate and counts traces exactly.
-            selected_trace_ids = tuple(query_params.get("trace_ids") or ())
+            # Page and count read each physical root's latest version only.
+            # Root-only metric leaves are compared on that row, so the row,
+            # its project version and every such leaf are one root; other
+            # span leaves match spans of the same project version. The count
+            # uses the same predicates and counts traces exactly.
             query, params = builder.build(
                 include_root_identity=True,
                 root_row_metrics=True,
-                selected_trace_ids=selected_trace_ids,
             )
 
             # Prefix-dedup pagination (Phase 1 fetches the sorted prefix
@@ -7380,7 +7380,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
             count_query, count_params = builder.build_count_query(
                 root_row_metrics=True,
-                selected_trace_ids=selected_trace_ids,
                 exact=True,
             )
             count_result = analytics.execute_ch_query(

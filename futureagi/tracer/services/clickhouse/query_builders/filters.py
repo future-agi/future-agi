@@ -1334,6 +1334,7 @@ class ClickHouseFilterBuilder:
         metric_outer_column: str | None = None,
         eval_relation_root_window: tuple[datetime, datetime] | None = None,
         root_row_metrics: bool = False,
+        span_version_scope: bool = False,
     ) -> None:
         # Observe lists opt into newest-completed tiles. Session/user/dashboard
         # consumers retain matching across all live attempts by default.
@@ -1344,6 +1345,12 @@ class ClickHouseFilterBuilder:
         # matches in its own project version, and every such leaf holds on the
         # same root. Default off keeps the subquery SQL byte-identical.
         self.root_row_metrics = bool(root_row_metrics)
+        # Trace mode only. When True, the ``trace_id IN (...)`` span subquery
+        # of a system-metric leaf also requires ``project_version_id =
+        # %(project_version_id)s``, so a version-scoped list matches only
+        # spans of its own project version. The caller binds that param.
+        # Default off keeps the subquery SQL byte-identical.
+        self.span_version_scope = bool(span_version_scope)
         self.skill_window = skill_window
         # Native planners opt in only after capturing pins on one committed
         # manifest and canonical pre-page candidates. No fallback to the head
@@ -3429,11 +3436,17 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
+        version_filter = (
+            " AND project_version_id = %(project_version_id)s"
+            if self.span_version_scope
+            else ""
+        )
         return (
             f"trace_id IN ("
             f"SELECT trace_id FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
-            f"{self._span_membership_date_filter()} "
+            f"{self._span_membership_date_filter()}"
+            f"{version_filter} "
             f"{candidate_filter} "
             f"{root_clause}"
             f"AND {inner})"

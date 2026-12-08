@@ -1,9 +1,11 @@
 """Prototype trace list for filters the bounded reader cannot plan.
 
 ``tokens`` / ``avg_latency`` with ``col_type`` NORMAL are not latest-state
-filters, so the view reads the page with ``build()``. That page carries the
-root identity the content replay is keyed on, compares root-only metric leaves
-on the page row itself and counts the same rows exactly.
+filters, so the view reads the page with ``build()``. That page reads only the
+latest version of each root, carries the root identity the content replay is
+keyed on, compares root-only metric leaves on the page row itself, matches
+other span leaves within the requested project version and counts the same
+rows exactly.
 """
 
 import json
@@ -40,6 +42,12 @@ _PAGE_ORDER = "ORDER BY start_time DESC, trace_id DESC"
 _SELECT_ITEM = re.compile(r"(?P<expression>.+?)(?:\s+AS\s+(?P<alias>\w+))?")
 _HOUR_EXPRESSION = re.compile(r"toStartOfHour\((?P<column>\w+)\)")
 _COUNT_STATEMENT = re.compile(r"\bAS total\b")
+_REMAP_FINAL = re.compile(
+    r"(?P<relation>\bend_user_id_remap(?:\s+AS\s+\w+)?)\s+FINAL\b"
+)
+_NIL_UUID = "00000000-0000-0000-0000-000000000000"
+USER_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+USER_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -244,6 +252,8 @@ _CHDB_SPAN_COLUMNS = {
     "latency_ms": "Int32",
     "input": "Nullable(String)",
     "output": "Nullable(String)",
+    "end_time": "Nullable(DateTime64(6, 'UTC'))",
+    "end_user_id": "Nullable(UUID)",
 }
 
 
@@ -265,6 +275,8 @@ def _span(trace_id, span_id, minutes_ago, *, version=VERSION, **changes):
         "latency_ms": 500,
         "input": f"input-{span_id}",
         "output": f"output-{span_id}",
+        "end_time": None,
+        "end_user_id": None,
         **changes,
     }
 
@@ -290,9 +302,13 @@ def _execute_spans(engine, spans, query, params):
         context,
     )
     sql = values_where(without_query_settings(query)) % escape_params(params, context)
+    # The fixture remap relation holds final rows already, so read it plainly.
+    sql = _REMAP_FINAL.sub(r"\g<relation>", sql)
+    if sql.lstrip().startswith("WITH"):
+        # Continue the fixture's WITH list with the statement's own entries.
+        sql = "," + sql.lstrip()[len("WITH") :]
     statement = f"""WITH spans AS (
         SELECT *, 'trace-name' AS trace_name, 'ok' AS status,
-            CAST(NULL AS Nullable(DateTime64(6, 'UTC'))) AS end_time,
             0.25 AS cost, 3 AS prompt_tokens, 5 AS completion_tokens,
             'model' AS model, 'provider' AS provider,
             CAST(NULL, 'Nullable(UUID)') AS trace_session_id,
@@ -303,6 +319,9 @@ def _execute_spans(engine, spans, query, params):
     ), traces AS (
         SELECT toUUID('{PROJECT}') AS project_id, 'trace' AS id, '[]' AS tags,
             toUInt64(1) AS _version, toUInt8(0) AS is_deleted
+    ), end_user_id_remap AS (
+        SELECT toUUID('{_NIL_UUID}') AS old_id, toUUID('{_NIL_UUID}') AS new_id
+        WHERE 0
     )
     {sql} SETTINGS max_threads=1, max_memory_usage=536870912
     """
@@ -322,7 +341,7 @@ def _execute_spans(engine, spans, query, params):
 
 
 class _ChdbSpans:
-    """Answer the route's page, count and content reads by executing them."""
+    """Answer the route's page, count, content and user reads by executing them."""
 
     _lock = threading.Lock()
 
@@ -332,13 +351,10 @@ class _ChdbSpans:
         self.count_queries = []
 
     def execute_ch_query(self, query, params, timeout_ms=None, settings=None):
-        if "user_trace_identities" in params:
-            rows = []  # This fixture has no end users.
-        else:
-            if _COUNT_STATEMENT.search(query):
-                self.count_queries.append(query)
-            with self._lock:
-                rows = _execute_spans(self.engine, self.spans, query, params)
+        if _COUNT_STATEMENT.search(query):
+            self.count_queries.append(query)
+        with self._lock:
+            rows = _execute_spans(self.engine, self.spans, query, params)
         return QueryResult(
             data=rows,
             row_count=len(rows),
@@ -347,7 +363,7 @@ class _ChdbSpans:
         )
 
 
-def _list_traces(store, filters, *, page_number=0, page_size=25, trace_ids=()):
+def _list_traces(store, filters, *, page_number=0, page_size=25):
     from tracer.views.trace import TraceView
 
     view = TraceView.__new__(TraceView)
@@ -382,7 +398,6 @@ def _list_traces(store, filters, *, page_number=0, page_size=25, trace_ids=()):
                 "sort_params": [],
                 "page_number": page_number,
                 "page_size": page_size,
-                "trace_ids": list(trace_ids),
             },
         )
 
@@ -561,17 +576,104 @@ def test_root_metric_filters_must_hold_on_one_root_on_chdb(engine):
     assert result[1]["metadata"]["total_rows"] == 1
 
 
-def test_selected_trace_ids_limit_the_page_and_the_total_on_chdb(engine):
+def test_root_whose_latest_version_is_deleted_is_not_listed_on_chdb(engine):
+    leaf = _normal_filter("tokens", 10)
+    _assert_legacy_page_route([leaf])
     store = _ChdbSpans(
         engine,
-        [_span("trace-a", "root-a", 1), _span("trace-b", "root-b", 2)],
+        [
+            _span("trace-live", "root-live", 1),
+            # A live matching version and a newer, not yet merged tombstone.
+            _span("trace-gone", "root-gone", 2),
+            _span("trace-gone", "root-gone", 2, _version=2, is_deleted=1),
+        ],
     )
 
-    result = _list_traces(store, [_normal_filter("tokens", 10)], trace_ids=["trace-b"])
+    result = _list_traces(store, [leaf])
 
     assert result[0] == "ok", result
-    assert [row["trace_id"] for row in result[1]["table"]] == ["trace-b"]
-    assert result[1]["table"][0]["input"] == "input-root-b"
+    assert [row["trace_id"] for row in result[1]["table"]] == ["trace-live"]
+    assert result[1]["table"][0]["input"] == "input-root-live"
+    assert result[1]["metadata"]["total_rows"] == 1
+
+
+def test_only_the_latest_version_of_each_root_is_matched_on_chdb(engine):
+    leaf = _normal_filter("tokens", 10)
+    _assert_legacy_page_route([leaf])
+    store = _ChdbSpans(
+        engine,
+        [
+            # Two unmerged versions with one start time; only the newer matches.
+            _span("trace-newer", "root-newer", 1, total_tokens=2),
+            _span(
+                "trace-newer",
+                "root-newer",
+                1,
+                _version=2,
+                total_tokens=50,
+                input="input-newer",
+            ),
+            # Both versions match; the newer one supplies the row.
+            _span("trace-both", "root-both", 2, input="input-both-older"),
+            _span("trace-both", "root-both", 2, _version=2, input="input-both-newer"),
+            # Only the older version matches, so the root no longer does.
+            _span("trace-older", "root-older", 3),
+            _span("trace-older", "root-older", 3, _version=2, total_tokens=2),
+        ],
+    )
+
+    result = _list_traces(store, [leaf])
+
+    assert result[0] == "ok", result
+    table = result[1]["table"]
+    assert [row["trace_id"] for row in table] == ["trace-newer", "trace-both"]
+    assert [row["input"] for row in table] == ["input-newer", "input-both-newer"]
+    assert result[1]["metadata"]["total_rows"] == 2
+
+
+def _end_time_filter(value):
+    return {
+        "column_id": "end_time",
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "datetime",
+            "filter_op": "greater_than",
+            "filter_value": value,
+        },
+    }
+
+
+def test_span_filter_matches_only_spans_of_the_requested_version_on_chdb(engine):
+    cutoff = NOW - timedelta(minutes=30)
+    leaf = _end_time_filter(cutoff)
+    _assert_legacy_page_route([leaf])
+    store = _ChdbSpans(
+        engine,
+        [
+            _span("trace-match", "root-match", 1, end_time=NOW),
+            # The same trace id in another project version: only that
+            # version's span ends after the cutoff, so this version's
+            # trace is not listed.
+            _span(
+                "trace-shared",
+                "root-shared",
+                40,
+                end_time=NOW - timedelta(minutes=39),
+            ),
+            _span(
+                "trace-shared",
+                "root-shared-other",
+                41,
+                version=OTHER_VERSION,
+                end_time=NOW,
+            ),
+        ],
+    )
+
+    result = _list_traces(store, [leaf])
+
+    assert result[0] == "ok", result
+    assert [row["trace_id"] for row in result[1]["table"]] == ["trace-match"]
     assert result[1]["metadata"]["total_rows"] == 1
 
 
@@ -725,6 +827,43 @@ def test_version_scoped_user_enrichment_reads_only_that_version():
         ["trace-a", "trace-b"], trace_identities=identities
     )
     assert "project_version_id" not in query
+
+
+def test_version_scoped_user_enrichment_returns_that_version_user_on_chdb(engine):
+    store = _ChdbSpans(
+        engine,
+        [
+            _span("trace-shared", "root-shared", 2, end_user_id=USER_A),
+            # The same trace id in another project version, with a later
+            # span and another end user.
+            _span(
+                "trace-shared",
+                "root-shared-other",
+                1,
+                version=OTHER_VERSION,
+                end_user_id=USER_B,
+            ),
+        ],
+    )
+
+    def users(builder):
+        query, params = builder.build_user_id_query(
+            ["trace-shared"], trace_identities=[(PROJECT, "trace-shared")]
+        )
+        rows = store.execute_ch_query(query, params).data
+        return [
+            (row["project_id"], row["trace_id"], row["resolved_end_user_id"])
+            for row in rows
+        ]
+
+    scoped = TraceListQueryBuilderV2(
+        project_id=PROJECT, page_size=2, project_version_id=VERSION
+    )
+    unscoped = TraceListQueryBuilderV2(project_id=PROJECT, page_size=2)
+
+    assert users(scoped) == [(PROJECT, "trace-shared", USER_A)]
+    # Without a version the trace keeps a user: its latest span's user.
+    assert users(unscoped) == [(PROJECT, "trace-shared", USER_B)]
 
 
 @pytest.mark.parametrize(

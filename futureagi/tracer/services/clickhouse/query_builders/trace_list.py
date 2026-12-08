@@ -15,7 +15,6 @@ The two result sets are merged in Python.
 
 import math
 import re
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -5229,18 +5228,35 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             f"          AND {column} < %(end_date)s + INTERVAL 1 DAY"
         )
 
-    @staticmethod
-    def _selected_trace_ids_fragment(
-        selected_trace_ids: Sequence[str], params: dict[str, Any]
-    ) -> str:
-        """Restrict root rows to a non-empty caller selection of trace ids."""
-        selected = tuple(
-            dict.fromkeys(str(value) for value in selected_trace_ids or () if value)
-        )
-        if not selected:
-            return ""
-        params["selected_trace_ids"] = selected
-        return "AND trace_id IN %(selected_trace_ids)s"
+    def _latest_physical_root_fragment(self) -> str:
+        """Keep only the latest stored version of each physical root.
+
+        Unmerged versions of one root share the replacement key the content
+        replay addresses it by. Select the newest version per key before any
+        other predicate, so the deletion, window, project-version and filter
+        predicates of the enclosing statement judge that row: an older live
+        version never stands in for a tombstone or for a newer version that
+        no longer matches. The key buckets ``start_time`` by hour, so the
+        version scan pads the request window by one hour on each side.
+        """
+        return f"""
+          AND (
+              project_id, observation_type, service_name,
+              toStartOfHour(start_time), trace_id, id, _peerdb_version
+          ) IN (
+              SELECT
+                  project_id, observation_type, service_name,
+                  toStartOfHour(start_time), trace_id, id,
+                  max(_peerdb_version)
+              FROM {self.TABLE}
+              WHERE {self.project_filter_sql()}
+                AND (parent_span_id IS NULL OR parent_span_id = '')
+                AND {TIME_FILTER_COLUMN} >= %(start_date)s - INTERVAL 1 HOUR
+                AND {TIME_FILTER_COLUMN} < %(end_date)s + INTERVAL 1 HOUR
+              GROUP BY
+                  project_id, observation_type, service_name,
+                  toStartOfHour(start_time), trace_id, id
+          )"""
 
     # ------------------------------------------------------------------
     # Phase 1: Paginated trace list
@@ -5251,7 +5267,6 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         *,
         include_root_identity: bool = False,
         root_row_metrics: bool = False,
-        selected_trace_ids: Sequence[str] = (),
     ) -> tuple[str, dict[str, Any]]:
         """Build the Phase-1 query for paginated root-span trace data.
 
@@ -5259,10 +5274,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             include_root_identity: Also select ``_root_replay_projection``,
                 the root identity a content replay needs, and the exact
                 ``start_time`` it is keyed on.
-            root_row_metrics: Compare root-only metric filters on the page
-                row itself, in the requested project version, rather than on
-                any root of the same trace id.
-            selected_trace_ids: When non-empty, only these trace ids.
+            root_row_metrics: Read only the latest version of each physical
+                root and compare root-only metric filters on that page row
+                itself, in the requested project version, rather than on any
+                root of the same trace id. Other system-metric span filters
+                then match only spans of the requested project version.
 
         Returns:
             A ``(query_string, params)`` tuple.  The query returns one row
@@ -5292,6 +5308,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
             **({"root_row_metrics": True} if root_row_metrics else {}),
+            **(
+                {"span_version_scope": True}
+                if root_row_metrics and self.project_version_id
+                else {}
+            ),
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -5342,16 +5363,15 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         datetime_fragment = (
             f"\n          AND {datetime_predicate}" if datetime_predicate else ""
         )
+        latest_fragment = (
+            self._latest_physical_root_fragment() if root_row_metrics else ""
+        )
 
         # Optional project_version_id filter (used by prototype tab)
         pv_fragment = ""
         if self.project_version_id:
             pv_fragment = "AND project_version_id = %(project_version_id)s"
             self.params["project_version_id"] = self.project_version_id
-        if selection_fragment := self._selected_trace_ids_fragment(
-            selected_trace_ids, self.params
-        ):
-            pv_fragment = f"{pv_fragment} {selection_fragment}".strip()
 
         # Search filter on trace_name
         search_fragment = ""
@@ -5414,6 +5434,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         # (multi-root traces, un-merged ReplacingMergeTree versions) are
         # rare; the view dedups the returned page by trace_id in Python,
         # keeping the first occurrence — the same row `LIMIT 1 BY` kept.
+        # With root_row_metrics the latest-version selection reads every
+        # root key in the padded window into one set before the top-N.
         query = f"""
         SELECT
             {select_clause}
@@ -5421,7 +5443,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         {self.project_where()}
           AND (parent_span_id IS NULL OR parent_span_id = '')
           AND {TIME_FILTER_COLUMN} >= %(start_date)s
-          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
+          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}{latest_fragment}
           {pv_fragment}
           {search_fragment}
           {filter_fragment}
@@ -5692,15 +5714,13 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         self,
         *,
         root_row_metrics: bool = False,
-        selected_trace_ids: Sequence[str] = (),
         exact: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching traces (for pagination).
 
         Args:
-            root_row_metrics: Count with the same root-row metric predicates
-                as ``build(root_row_metrics=True)``.
-            selected_trace_ids: When non-empty, count only these trace ids.
+            root_row_metrics: Count the same latest root rows with the same
+                predicates as ``build(root_row_metrics=True)``.
             exact: Count distinct traces exactly (``uniqExact``) instead of
                 with the approximate ``uniq``.
 
@@ -5728,6 +5748,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
             **({"root_row_metrics": True} if root_row_metrics else {}),
+            **(
+                {"span_version_scope": True}
+                if root_row_metrics and self.project_version_id
+                else {}
+            ),
         )
         extra_where, extra_params = fb.translate(self.filters)
         # Counts can be requested before a page has populated self.params.
@@ -5757,16 +5782,15 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         datetime_fragment = (
             f"\n          AND {datetime_predicate}" if datetime_predicate else ""
         )
+        latest_fragment = (
+            self._latest_physical_root_fragment() if root_row_metrics else ""
+        )
 
         # Optional project_version_id filter
         pv_fragment = ""
         if self.project_version_id:
             pv_fragment = "AND project_version_id = %(project_version_id)s"
             params["project_version_id"] = self.project_version_id
-        if selection_fragment := self._selected_trace_ids_fragment(
-            selected_trace_ids, params
-        ):
-            pv_fragment = f"{pv_fragment} {selection_fragment}".strip()
 
         # Search filter (reuse from build())
         search_fragment = ""
@@ -5786,7 +5810,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         {self.project_where()}
           AND (parent_span_id IS NULL OR parent_span_id = '')
           AND {TIME_FILTER_COLUMN} >= %(start_date)s
-          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}
+          AND {TIME_FILTER_COLUMN} < %(end_date)s{datetime_fragment}{latest_fragment}
           {pv_fragment}
           {search_fragment}
           {filter_fragment}

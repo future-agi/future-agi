@@ -14,7 +14,7 @@ table on the CH25 connection; annotations retain their own source boundary.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -2759,7 +2759,6 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         self,
         *,
         root_row_metrics: bool = False,
-        selected_trace_ids: Sequence[str] = (),
         exact: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Pagination count.
@@ -2787,7 +2786,6 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             not non_time_filters
             and not self.search
             and not self.project_version_id
-            and not selected_trace_ids
             and self.simulation_filter == SIMULATION_FILTER_INCLUDE
         ):
             # Ensure start_date / end_date are bound even if build() wasn't
@@ -2822,7 +2820,6 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         # Slow path: v1's raw uniq over spans; the mixin rewrites + applies SETTINGS.
         return super().build_count_query(
             root_row_metrics=root_row_metrics,
-            selected_trace_ids=selected_trace_ids,
             exact=exact,
         )
 
