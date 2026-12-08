@@ -28,7 +28,11 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
  * and read for agents here, then the caller opens the drawer on the agents it
  * found, so picking the folder is no longer a drawer screen of its own.
  */
-export default function UploadDropZone({ onScanned, disabled = false }) {
+export default function UploadDropZone({
+  onScanned,
+  disabled = false,
+  unavailableNote = null,
+}) {
   const { role } = useAuthContext();
   const canConnect =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
@@ -41,7 +45,7 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
   // A scan that came back after the user moved on waits here for Open.
   const [ready, setReady] = useState(null);
   // An open drawer only takes the folder picker away; the zone stays as is.
-  const inert = !canConnect;
+  const inert = !canConnect || Boolean(unavailableNote);
   /* A scan can finish after the user has moved on: left the page, or opened
      another way (the zone is then disabled). It never replaces the form
      they're on or pulls them back here: off the page it's dropped, and on
@@ -244,7 +248,8 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
                 Choose a folder or drag &amp; drop it here
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                Up to 200 MB · secrets and dependencies are left out
+                {unavailableNote ||
+                  "Up to 200 MB · secrets and dependencies are left out"}
               </Typography>
             </Box>
             <Button
@@ -279,4 +284,5 @@ export default function UploadDropZone({ onScanned, disabled = false }) {
 UploadDropZone.propTypes = {
   onScanned: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
+  unavailableNote: PropTypes.string,
 };

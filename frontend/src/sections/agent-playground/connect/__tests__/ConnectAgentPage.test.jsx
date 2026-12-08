@@ -392,6 +392,12 @@ describe("ConnectAgentPage", () => {
     expect(
       container.querySelector('input[type="file"][webkitdirectory]'),
     ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Browse folder" }),
+    ).toBeDisabled();
+    expect(
+      within(screen.getByTestId("connect-upload-folder")).getByText(offNote),
+    ).toBeInTheDocument();
 
     const supportedGroup = screen.getByRole("group", {
       name: "Supported now · connect via GitHub or folder upload",
@@ -458,6 +464,14 @@ describe("ConnectAgentPage", () => {
       expect(
         container.querySelector('input[type="file"][webkitdirectory]'),
       ).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Browse folder" }),
+      ).toBeDisabled();
+      expect(
+        within(screen.getByTestId("connect-upload-folder")).getByText(
+          expectedNote,
+        ),
+      ).toBeInTheDocument();
 
       const supportedGroup = screen.getByRole("group", {
         name: "Supported now · connect via GitHub or folder upload",

@@ -119,6 +119,7 @@ export default function ConnectAgentPage() {
           <UploadDropZone
             onScanned={openScanned}
             disabled={drawerOpen || !readingAvailable}
+            unavailableNote={readingNote}
           />
         }
       />
