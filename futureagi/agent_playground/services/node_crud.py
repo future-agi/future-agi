@@ -10,7 +10,7 @@ from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from agent_playground.models.choices import (
@@ -29,6 +29,7 @@ from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.reference_locks import reference_versions
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
 logger = structlog.get_logger(__name__)
@@ -413,43 +414,18 @@ def _resolve_node_template(node_template_id: UUID) -> NodeTemplate:
     return NodeTemplate.no_workspace_objects.get(id=node_template_id)
 
 
-def referenceable_graph_q(
-    organization: Any,
-    workspace: Any,
-    graph_path: str = "graph",
-) -> Q:
-    """Graphs a caller may reference: system templates, or graphs in the
-    caller's organization and active workspace. ``graph_path`` is the lookup
-    path from the filtered model to its Graph. With no organization or no
-    workspace, only system templates match."""
-    organization_id = getattr(organization, "id", None)
-    workspace_id = getattr(workspace, "id", None)
-
-    accessible_graphs = Q(**{f"{graph_path}__is_template": True})
-    if organization_id and workspace_id:
-        accessible_graphs |= Q(
-            **{
-                f"{graph_path}__organization_id": organization_id,
-                f"{graph_path}__workspace_id": workspace_id,
-                f"{graph_path}__workspace__organization_id": organization_id,
-                f"{graph_path}__workspace__is_active": True,
-                f"{graph_path}__is_template": False,
-            }
-        )
-    return accessible_graphs
-
-
 def _resolve_ref_graph_version(
     ref_graph_version_id: UUID,
     owner_version: GraphVersion,
     organization: Any,
     workspace: Any,
 ) -> GraphVersion:
-    ref_version = (
-        GraphVersion.no_workspace_objects.select_related("graph")
-        .filter(referenceable_graph_q(organization, workspace))
-        .get(id=ref_graph_version_id)
-    )
+    organization_id = getattr(organization, "id", None)
+    workspace_id = getattr(workspace, "id", None)
+    accessible = reference_versions(organization_id, workspace_id)
+    if not accessible.filter(pk=owner_version.pk, graph__is_template=False).exists():
+        raise GraphVersion.DoesNotExist
+    ref_version = accessible.select_related("graph").get(pk=ref_graph_version_id)
     ref_graph = ref_version.graph
 
     if ref_version.status not in (
@@ -874,29 +850,33 @@ def _create_default_output_port_from_prompt(
     ).save(skip_validation=True)
 
 
-def resolve_ref_port(
-    ref_port_id: UUID | str | None,
+def _resolve_ref_port(
     node: Node,
+    ref_port_id: UUID | str | None,
     direction: str,
-    organization: Any,
-    workspace: Any,
+    versions: QuerySet[GraphVersion] | None = None,
 ) -> Port | None:
-    """Resolve a matching port within the subgraph's visible child version."""
+    """Fetch a Port by ID for ref_port, raising ValidationError if not found.
+
+    The port must sit on a live node of the subgraph's referenced version and
+    face the same way. ``versions``, when given, further limits that version
+    (for example to the caller's reference scope). Any other port answers
+    like a missing one.
+    """
     if not ref_port_id:
         return None
     not_found = f"Referenced port '{ref_port_id}' not found"
     if node.type != NodeType.SUBGRAPH or not node.ref_graph_version_id:
         raise ValidationError(not_found)
+    ports = Port.no_workspace_objects.using("default").filter(
+        node__graph_version_id=node.ref_graph_version_id,
+        node__deleted=False,
+        direction=direction,
+    )
+    if versions is not None:
+        ports = ports.filter(node__graph_version__in=versions)
     try:
-        return Port.no_workspace_objects.get(
-            referenceable_graph_q(
-                organization, workspace, graph_path="node__graph_version__graph"
-            ),
-            pk=ref_port_id,
-            node__graph_version_id=node.ref_graph_version_id,
-            node__deleted=False,
-            direction=direction,
-        )
+        return ports.get(pk=ref_port_id)
     except Port.DoesNotExist:
         raise ValidationError(not_found) from None
 
@@ -907,9 +887,11 @@ def _create_ports_from_fe_array(
     organization: Any = None,
     workspace: Any = None,
 ) -> None:
-    """Create ports using FE-provided IDs. ``ref_port_id`` is resolved within
-    the caller's scope; with no organization/workspace only system-template
-    ports resolve."""
+    """Create ports using FE-provided IDs. A ``ref_port_id`` resolves only in
+    a version the caller's organization and workspace may reference."""
+    versions = reference_versions(
+        getattr(organization, "id", None), getattr(workspace, "id", None)
+    )
     for pd in ports_data:
         Port(
             id=pd["id"],
@@ -918,8 +900,8 @@ def _create_ports_from_fe_array(
             display_name=pd["display_name"],
             direction=pd["direction"],
             data_schema=pd.get("data_schema", {}),
-            ref_port=resolve_ref_port(
-                pd.get("ref_port_id"), node, pd["direction"], organization, workspace
+            ref_port=_resolve_ref_port(
+                node, pd.get("ref_port_id"), pd["direction"], versions
             ),
         ).save(skip_validation=True)
 

@@ -198,6 +198,86 @@ class TestCustomDateRange:
         assert result["logs"]["results"][0]["eval_id"] == str(other_cfg.id)
 
 
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestHalfOpenCustomRange:
+    """The date picker sends [start, end): a one-day pick ends at the next
+    midnight, which belongs to the next day."""
+
+    def _task_with_runs_at(self, project, organization, workspace, span, times):
+        template = _template(organization=organization, workspace=workspace)
+        cfg = _config(project=project, template=template, name="Toxicity")
+        task = _task(project=project)
+        for index, created_at in enumerate(times):
+            _row(
+                span=span if index == 0 else _fresh_span(span),
+                cfg=cfg,
+                task=task,
+                created_at=created_at,
+                output_bool=True,
+            )
+        return task
+
+    def test_one_day_range_counts_exactly_that_day(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        day = datetime(2026, 8, 12, tzinfo=UTC)
+        next_day = day + timedelta(days=1)
+        task = self._task_with_runs_at(
+            project,
+            organization,
+            workspace,
+            observation_span,
+            [day, day + timedelta(hours=12), next_day],
+        )
+
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                start_date=day.isoformat(),
+                end_date=next_day.isoformat(),
+            )
+        )
+
+        assert result["stats"]["runs_period"] == 2
+        assert result["logs"]["count"] == 2
+        assert _chart_calls(result) == 2
+        assert all(
+            datetime.fromisoformat(point["timestamp"]) < next_day
+            for point in result["chart"]
+        )
+
+    def test_366_day_pick_across_a_clock_change_is_accepted(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        # 366 local days in Los Angeles: daylight time at the start, standard
+        # time at the end, so the span is 366 days and one hour.
+        start = datetime(2027, 11, 6, 7, tzinfo=UTC)
+        end = datetime(2028, 11, 6, 8, tzinfo=UTC)
+        task = self._task_with_runs_at(
+            project,
+            organization,
+            workspace,
+            observation_span,
+            [datetime(2028, 2, 29, 12, tzinfo=UTC)],
+        )
+
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                start_date=start.isoformat(),
+                end_date=end.isoformat(),
+            )
+        )
+
+        assert result["period_used"] == "custom"
+        assert result["stats"]["runs_period"] == 1
+        assert _chart_calls(result) == 1
+
+
 # ── Predefined period bounds ───────────────────────────────────────────
 
 

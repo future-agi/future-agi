@@ -121,12 +121,7 @@ class TestCreateNode:
             "ref_graph_version_id": str(active_referenced_graph_version.id),
         }
 
-        node = create_node(
-            graph_version,
-            node_data,
-            organization=graph_version.graph.organization,
-            workspace=graph_version.graph.workspace,
-        )
+        node = create_node(graph_version, node_data)
 
         assert node.type == NodeType.SUBGRAPH
         assert node.ref_graph_version == active_referenced_graph_version
@@ -245,12 +240,7 @@ class TestCreatePort:
             "ref_port_id": str(child_port.id),
         }
 
-        port = create_port(
-            subgraph_node,
-            port_data,
-            organization=graph_version.graph.organization,
-            workspace=graph_version.graph.workspace,
-        )
+        port = create_port(subgraph_node, port_data)
 
         assert port.ref_port == child_port
         assert port.ref_port_id == child_port.id

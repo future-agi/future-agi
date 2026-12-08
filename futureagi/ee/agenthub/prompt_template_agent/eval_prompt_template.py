@@ -33,6 +33,7 @@ class EvalPromptTemplateLLM:
             self.llm = llm
         else:
             self.llm = LLM(
+                is_judge=True,
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -41,6 +42,7 @@ class EvalPromptTemplateLLM:
         self.check_internet = check_internet
         if self.check_internet:
             self.online_llm = LLM(
+                is_judge=True,
                 model_name=ModelConfigs.INTERNET_SEARCH.model_name,
                 temperature=ModelConfigs.INTERNET_SEARCH.temperature,
                 max_tokens=ModelConfigs.INTERNET_SEARCH.max_tokens,

@@ -40,10 +40,7 @@ import {
   rowSourceLabel,
   unsavedCheckboxProps,
 } from "./scenarios.constants";
-import {
-  FIXED_WIDTHS,
-  useScenarioColumnWidths,
-} from "./scenarioColumnWidths";
+import { FIXED_WIDTHS, useScenarioColumnWidths } from "./scenarioColumnWidths";
 import { personaSubline } from "./personaLabels";
 import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
 
@@ -456,7 +453,8 @@ export default function ScenarioTable({
                   const briefText = row.situation || row.task || "";
                   const passesWhenText = row.outcome || row.expected || "";
                   const namedSuites = row.namedSuites || [];
-                  const hasTags = Array.isArray(row.tags) && row.tags.length > 0;
+                  const hasTags =
+                    Array.isArray(row.tags) && row.tags.length > 0;
 
                   return (
                     <TableRow
@@ -542,7 +540,17 @@ export default function ScenarioTable({
                           verticalAlign: cellVerticalAlign,
                         }}
                       >
-                        <Stack direction="row" alignItems="center" spacing={0.75}>
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          flexWrap="wrap"
+                          columnGap={0.75}
+                          rowGap={0.25}
+                          sx={{
+                            minWidth: 0,
+                            "& > :first-of-type": { maxWidth: "100%" },
+                          }}
+                        >
                           <TruncTooltip title={row.name || row.title}>
                             <Typography
                               noWrap

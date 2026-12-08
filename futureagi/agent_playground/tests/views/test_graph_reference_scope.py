@@ -486,42 +486,56 @@ class TestNodePortReferenceScope:
 
 
 # =====================================================================
-# version_content helpers called without a scope
+# version_content.create_node: scope of the owner graph
 # =====================================================================
 
 
 @pytest.mark.unit
-class TestVersionContentWithoutScope:
-    def test_create_node_resolves_templates_only(
+class TestVersionContentOwnerScope:
+    def test_create_node_resolves_in_owner_graph_scope(
         self,
         graph_version,
         active_referenced_graph_version,
         active_template_graph_version,
+        other_org,
     ):
-        """With no organization/workspace only system-template versions
-        resolve, never a graph version from an organization."""
+        """Called directly, create_node resolves versions in the owner graph's
+        organization and workspace and system templates; a version of another
+        organization answers like a random id."""
 
-        def _subgraph(ref_version):
+        def _subgraph(ref_version_id, name="Subgraph"):
             return {
                 "id": str(uuid.uuid4()),
                 "type": NodeType.SUBGRAPH,
-                "name": "Subgraph",
-                "ref_graph_version_id": str(ref_version.id),
+                "name": name,
+                "ref_graph_version_id": str(ref_version_id),
             }
 
-        with pytest.raises(ValidationError, match="not found"):
-            create_node(
-                graph_version,
-                _subgraph(active_referenced_graph_version),
-                skip_validation=True,
-            )
+        other_ref = other_org["inactive"].id
+        missing_ref = uuid.uuid4()
+        with pytest.raises(ValidationError, match="not found") as other_error:
+            create_node(graph_version, _subgraph(other_ref), skip_validation=True)
+        with pytest.raises(ValidationError, match="not found") as missing_error:
+            create_node(graph_version, _subgraph(missing_ref), skip_validation=True)
 
-        node = create_node(
+        assert other_error.value.messages == [
+            message.replace(str(missing_ref), str(other_ref))
+            for message in missing_error.value.messages
+        ]
+        assert not Node.all_objects.filter(ref_graph_version_id=other_ref).exists()
+
+        own = create_node(
             graph_version,
-            _subgraph(active_template_graph_version),
+            _subgraph(active_referenced_graph_version.id, name="Own Subgraph"),
             skip_validation=True,
         )
-        assert node.ref_graph_version_id == active_template_graph_version.id
+        template = create_node(
+            graph_version,
+            _subgraph(active_template_graph_version.id, name="Template Subgraph"),
+            skip_validation=True,
+        )
+        assert own.ref_graph_version_id == active_referenced_graph_version.id
+        assert template.ref_graph_version_id == active_template_graph_version.id
 
 
 # =====================================================================
