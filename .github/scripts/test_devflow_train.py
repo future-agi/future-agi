@@ -319,7 +319,7 @@ class Globs(unittest.TestCase):
             return c.max_batch, c.max_rollups, c.max_queued_rollups
 
         with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(read(), (6, 4, 12))
+            self.assertEqual(read(), (6, 4, None), "unset: queued_cap derives it")
         with mock.patch.dict(
             os.environ,
             {
@@ -1849,6 +1849,40 @@ class Batching(unittest.TestCase):
         self.assertEqual(train.train_slots(c, building=2, queued=10), 0)
         out = train.plan(data([pr_node(1)], queue=range(100, 116)), REQUIRED, cfg())
         self.assertEqual((out["queue_entries"], out["train_slots"], out["batches"]), (16, 4, [[1]]))
+
+    def test_the_default_open_rollup_cap_never_starves_the_building_slots(self):
+        # 8 Dec 2026: MAX_ROLLUPS 12, a 16-wide queue and the old fixed cap
+        # of 12 gave 0 new rollups with 15 open (3 building, 12 queued).
+        c = cfg(max_rollups=12)
+        self.assertEqual(train.queued_cap(c, 16)[0], 28)
+        self.assertEqual(train.train_slots(c, 3, 12, train.queued_cap(c, 16)[0]), 9)
+        self.assertEqual(train.queued_cap(c, None), (28, "default: max_rollups 12 + 16 (the queue build width was not read)"))
+        self.assertEqual(train.queued_cap(c, 6)[0], 18)
+        # An explicit setting stays what it says, even below that floor.
+        self.assertEqual(train.queued_cap(cfg(max_rollups=12, max_queued_rollups=12), 16),
+                         (12, "DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS"))
+        queued = [rollup_node(70 + i, [(10 + i, sha(10 + i))], in_queue=True) for i in range(12)]
+        members = [pr_node(10 + i, isInMergeQueue=True) for i in range(12)]
+        payload = data([pr_node(n) for n in (1, 2, 3)] + members, queued, queue=range(70, 82))
+        payload["repository"]["mergeQueue"]["configuration"]["maximumEntriesToBuild"] = 16
+        out = train.plan(payload, REQUIRED, cfg(max_rollups=12))
+        self.assertEqual((out["train_slots"], out["batches"]), (12, [[1], [2], [3]]))
+        self.assertIn("open-rollup cap 28 (default: max_rollups 12 + queue build width 16)", out["slots_why"])
+
+    def test_no_free_slot_names_the_binding_limit(self):
+        queued = [rollup_node(70 + i, [(10 + i, sha(10 + i))], in_queue=True) for i in range(4)]
+        members = [pr_node(10 + i, isInMergeQueue=True) for i in range(4)]
+        payload = data([pr_node(1)] + members, queued, queue=range(70, 74))
+        capped = train.plan(payload, REQUIRED, cfg(max_queued_rollups=4))
+        self.assertEqual(capped["train_slots"], 0)
+        self.assertEqual(
+            capped["slots_why"],
+            "no free slot, the open-rollup cap binds: DEVFLOW_TRAIN_MAX_ROLLUPS 4 - 0 building = 4;"
+            " open-rollup cap 4 (DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS) - 4 queued - 0 building = 0",
+        )
+        self.assertIn("- Why: no free slot, the open-rollup cap binds", train.summary({**capped, "mode": "dark"}))
+        full = train.plan(data([pr_node(1)]), REQUIRED, cfg(max_rollups=0))
+        self.assertTrue(full["slots_why"].startswith("no free slot, DEVFLOW_TRAIN_MAX_ROLLUPS binds"))
 
     def test_rollups_in_the_queue_hold_no_slot_and_the_queued_cap_holds(self):
         # Decision 1 (7 Dec): with a queue 2 days deep, queued rollups must

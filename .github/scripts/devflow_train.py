@@ -68,7 +68,9 @@ One tick reads GitHub, plans, and (live mode only) acts:
 3. Batches. As many rollups as the free slots allow (DEVFLOW_TRAIN_MAX_ROLLUPS
    minus the rollups still building or waiting for an approval; a rollup in
    the queue holds no slot, and DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS caps all
-   open rollups) while each keeps MIN_BATCH members; size B =
+   open rollups; unset, that cap is MAX_ROLLUPS plus the queue's build width,
+   or plus 16 if the width is not read) while each keeps MIN_BATCH members;
+   every tick logs both limits, and with no free slot the one that binds; size B =
    min(MAX_BATCH, ceil(eligible / rollups)). A remainder too small for a
    free slot waits up to DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its
    approval and its last check, then goes to the queue alone; with every
@@ -317,8 +319,11 @@ class Config:
         # A rollup in the merge queue holds no slot: with a queue days deep,
         # queued rollups would hold every slot and nothing else would move.
         self.max_rollups = env_int("DEVFLOW_TRAIN_MAX_ROLLUPS", 4)
-        # A safety cap on open rollups, building and queued together.
-        self.max_queued_rollups = env_int("DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS", 12)
+        # A safety cap on open rollups, building and queued together. Unset
+        # (None), it is max_rollups plus the queue's build width (queued_cap):
+        # a fixed default of 12 under 12 slots and a 16-wide queue let no new
+        # rollup start with 15 open (8 Dec 2026).
+        self.max_queued_rollups = env_int("DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS", None)
         # APPROVAL_MODE_TIGHT=1: the minimum final tier is medium.
         self.tight = os.environ.get("APPROVAL_MODE_TIGHT", "") == "1"
         self.train_login = bot_login(
@@ -968,10 +973,50 @@ def round_robin(members: list) -> list:
     return out
 
 
-def train_slots(cfg: Config, building: int, queued: int = 0) -> int:
+# The queue's build width when the rules API gives none: max_entries_to_build
+# of dev's queue ruleset on 8 Dec 2026.
+QUEUE_WIDTH_DEFAULT = 16
+
+
+def queued_cap(cfg: Config, width: int | None = None) -> tuple:
+    """(cap on all open rollups, where it comes from). An explicit
+    DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS wins. Else max_rollups plus the queue's
+    build width (maximumEntriesToBuild from the rules API), or plus
+    QUEUE_WIDTH_DEFAULT when that is not read: every building slot can fill
+    while the queue builds a full round of rollups."""
+    if cfg.max_queued_rollups is not None:
+        return cfg.max_queued_rollups, "DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS"
+    if isinstance(width, int) and width > 0:
+        return cfg.max_rollups + width, f"default: max_rollups {cfg.max_rollups} + queue build width {width}"
+    return (
+        cfg.max_rollups + QUEUE_WIDTH_DEFAULT,
+        f"default: max_rollups {cfg.max_rollups} + {QUEUE_WIDTH_DEFAULT}"
+        " (the queue build width was not read)",
+    )
+
+
+def train_slots(cfg: Config, building: int, queued: int = 0, cap: int | None = None) -> int:
     """New rollups this tick: building ones count against max_rollups, and
-    every open one, queued or not, against max_queued_rollups."""
-    return max(0, min(cfg.max_rollups - building, cfg.max_queued_rollups - queued - building))
+    every open one, queued or not, against the open-rollup cap (queued_cap)."""
+    cap = queued_cap(cfg)[0] if cap is None else cap
+    return max(0, min(cfg.max_rollups - building, cap - queued - building))
+
+
+def slots_reason(cfg: Config, building: int, queued: int, cap: tuple) -> str:
+    """Why train_slots is what it is: both limits with their numbers, and the
+    one that binds when no slot is free."""
+    by_rollups = cfg.max_rollups - building
+    by_cap = cap[0] - queued - building
+    text = (
+        f"DEVFLOW_TRAIN_MAX_ROLLUPS {cfg.max_rollups} - {building} building = {by_rollups};"
+        f" open-rollup cap {cap[0]} ({cap[1]}) - {queued} queued - {building} building = {by_cap}"
+    )
+    if min(by_rollups, by_cap) > 0:
+        return text
+    binding = (
+        "the open-rollup cap" if by_cap < by_rollups else "DEVFLOW_TRAIN_MAX_ROLLUPS"
+    )
+    return f"no free slot, {binding} binds: {text}"
 
 
 def plan_batches(eligible: list, slots: int, max_batch: int, min_batch: int = 1) -> list:
@@ -1669,7 +1714,8 @@ def plan(
         if isinstance(reason, Alone):
             solo.append(solo_entry(m, reason))
     ordered = round_robin(eligible)
-    slots = train_slots(cfg, building, queued)
+    cap = queued_cap(cfg, ((repo.get("mergeQueue") or {}).get("configuration") or {}).get("maximumEntriesToBuild"))
+    slots = train_slots(cfg, building, queued, cap[0])
     stopped = bool(paused) or no_queue or wrong_method
     # Adoption: pull requests waiting in the queue that would ride if they
     # were not queued, back of the queue first, once per head. They fill the
@@ -1732,6 +1778,7 @@ def plan(
         "excluded": excluded,
         "eligible": [m["number"] for m in ordered],
         "train_slots": slots,
+        "slots_why": slots_reason(cfg, building, queued, cap),
         "rollups_building": building,
         "rollups_queued": queued,
         "batches": [[m["number"] for m in b] for b in batches],
@@ -3459,6 +3506,7 @@ def summary(result: dict) -> str:
         + ("" if result.get("no_queue") or result.get("queue_method") == "MERGE" else " (paused: not MERGE)"),
         f"- Queue entries: {result['queue_entries']}; free train slots: {result['train_slots']}"
         f" (rollups building: {result.get('rollups_building')}, in the queue: {result.get('rollups_queued')})",
+        f"- Why: {result.get('slots_why')}",
         f"- Eligible in order: {result['eligible'] or 'none'}",
         f"- Planned batches: {result['batches'] or 'none'}",
         f"- Adoption from the merge queue: {result.get('adoption')}",
@@ -3654,6 +3702,8 @@ def tick(
         data["conflict_deferred"] = dict(live.conflict_deferred) if cfg.conflict_check == "on" else {}
     result = plan(data, required, cfg, failures, dev_red)
     result["failures"] = failures
+    if not result["train_slots"]:
+        print(f"train slots: {result['slots_why']}", flush=True)
     if cfg.conflict_check != "off" and result["batches"]:
         found = check_conflicts(result, data["repository"], cfg)
         if found:
