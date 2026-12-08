@@ -280,7 +280,7 @@ def _layout(embeddings, prev_coords, seed: int) -> np.ndarray:
         prev = np.asarray(prev_coords, dtype=np.float64)
         if prev.shape != (n, 3):
             raise ValueError("prev_coords must have shape (len(embeddings), 3)")
-        known = np.isfinite(prev).all(axis=1)
+        known = np.asarray(np.isfinite(prev).all(axis=1), dtype=bool)
         if known.sum() >= MIN_ALIGN_POINTS:
             unit_prev = np.where(known[:, None], prev, 0.0) / _bounds()
 
