@@ -1113,6 +1113,28 @@ def test_isolation_outage_with_graded_trials_returns_daily_and_target_cap_slots(
     assert retry.status_code == 202
 
 
+def test_an_isolation_outage_above_the_coverage_floor_still_gives_the_place_back(
+    trainer, lock, provider, checkpoint, kicked, settings, monkeypatch
+):
+    # Enough trials were graded that the platform-failure refund does not apply; the outage
+    # alone gives the place back.
+    settings.RL_TEST_EVALUATION_PARALLELISM = 1
+    settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 50
+    _isolation_outage_after(monkeypatch, served=4)
+
+    evaluation = _play_all(_evaluation(_start(trainer)))
+
+    assert (evaluation.state, evaluation.stop_reason) == (
+        "failed",
+        "sandbox_isolation_unavailable",
+    )
+    assert evaluation.graded == 4
+    assert evaluation.graded >= evaluation.total * 0.5
+    assert not rl_evaluations._counted(
+        RlEvaluation.no_workspace_objects.filter(id=evaluation.id)
+    ).exists()
+
+
 def test_playable_stops_when_ready_world_becomes_withheld(
     trainer,
     ready,
