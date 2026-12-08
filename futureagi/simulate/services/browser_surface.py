@@ -943,6 +943,148 @@ def _resolve_media_url(raw_url: str, object_key: str | None = None) -> str:
     return raw_url if _is_safe_media_url(raw_url) else ""
 
 
+def _non_empty_text(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return None
+
+
+def _humanize_scenario_key(value: Any) -> str | None:
+    text = _non_empty_text(value)
+    if not text:
+        return None
+    return re.sub(r"[-_]+", " ", text).strip() or None
+
+
+def _non_empty_persona(value: Any) -> Any:
+    if isinstance(value, Mapping) and value:
+        return value
+    if _non_empty_text(value):
+        return value
+    return None
+
+
+def resolve_source_scenario(call_execution: Any) -> Any | None:
+    """Resolve the per-scenario ``HostedHarnessScenario`` for a call, if any.
+
+    Checks, in order:
+    1. Direct ``source_scenario`` attribute (for callers/tests that attach it).
+    2. ``hosted_harness_execution.source_scenario`` (selected/child harness runs).
+    3. ``hosted_registration`` (direct hosted harness runs).
+
+    Avoids raising ``RelatedObjectDoesNotExist`` when reverse OneToOne rows are absent.
+    """
+    direct = getattr(call_execution, "source_scenario", None)
+    if direct is not None:
+        return direct
+    for relation, nested in (
+        ("hosted_harness_execution", "source_scenario"),
+        ("hosted_registration", None),
+    ):
+        try:
+            target = getattr(call_execution, relation, None)
+        except Exception:
+            target = None
+        if target is None:
+            continue
+        if nested is not None:
+            try:
+                target = getattr(target, nested, None)
+            except Exception:
+                target = None
+        if target is not None:
+            return target
+    return None
+
+
+def extract_source_scenario_task(
+    source_scenario: Any,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Extract the distinct per-scenario task text from a ``HostedHarnessScenario``.
+
+    Reads per-scenario fields before any shared legacy ``Scenarios.description``
+    (which holds the environment's ``one_liner`` for ALK runs).
+    """
+    if source_scenario is not None:
+        for attr in ("situation", "instruction"):
+            text = _non_empty_text(getattr(source_scenario, attr, None))
+            if text:
+                return text
+        surface_task = getattr(source_scenario, "surface_task", None)
+        if isinstance(surface_task, Mapping):
+            for key in ("task", "situation", "instruction", "prompt", "goal"):
+                text = _non_empty_text(surface_task.get(key))
+                if text:
+                    return text
+        for attr in ("goal", "expected_outcome", "tests"):
+            text = _non_empty_text(getattr(source_scenario, attr, None))
+            if text:
+                return text
+        for container_attr in ("payload", "data"):
+            container = getattr(source_scenario, container_attr, None)
+            if isinstance(container, Mapping):
+                for key in (
+                    "situation",
+                    "instruction",
+                    "task",
+                    "goal",
+                    "expected_outcome",
+                    "tests",
+                ):
+                    text = _non_empty_text(container.get(key))
+                    if text:
+                        return text
+
+    if isinstance(call_metadata, Mapping):
+        row_data = call_metadata.get("row_data")
+        if isinstance(row_data, Mapping):
+            for key in ("situation", "instruction", "task", "goal", "outcome"):
+                text = _non_empty_text(row_data.get(key))
+                if text:
+                    return text
+
+    if source_scenario is not None:
+        name = _non_empty_text(getattr(source_scenario, "name", None))
+        if name:
+            return name
+        humanized = _humanize_scenario_key(
+            getattr(source_scenario, "scenario_key", None)
+        )
+        if humanized:
+            return humanized
+
+    return None
+
+
+def _extract_source_scenario_persona(
+    source_scenario: Any,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> Any:
+    if source_scenario is not None:
+        persona = _non_empty_persona(getattr(source_scenario, "persona", None))
+        if persona is not None:
+            return persona
+        for container_attr in ("payload", "data"):
+            container = getattr(source_scenario, container_attr, None)
+            if isinstance(container, Mapping):
+                c_persona = _non_empty_persona(container.get("persona"))
+                if c_persona is not None:
+                    return c_persona
+    if isinstance(call_metadata, Mapping):
+        meta_persona = _non_empty_persona(call_metadata.get("persona"))
+        if meta_persona is not None:
+            return meta_persona
+        row_data = call_metadata.get("row_data")
+        if isinstance(row_data, Mapping):
+            row_persona = _non_empty_persona(row_data.get("persona"))
+            if row_persona is not None:
+                return row_persona
+    return None
+
+
 def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     """Project ALK visual artifacts (video, timeline, screenshots, CUA guards) onto call detail.
 
@@ -1016,22 +1158,36 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             action_counts[act] = action_counts.get(act, 0) + 1
 
     scenario_obj = getattr(call_execution, "scenario", None)
+    source_scenario = resolve_source_scenario(call_execution)
     task_text = (
-        visual_map.get("task")
-        or (timeline.get("task") if isinstance(timeline, Mapping) else None)
-        or getattr(scenario_obj, "prompt", None)
-        or getattr(scenario_obj, "description", None)
+        _non_empty_text(visual_map.get("task"))
+        or (
+            _non_empty_text(timeline.get("task"))
+            if isinstance(timeline, Mapping)
+            else None
+        )
+        or extract_source_scenario_task(source_scenario, meta)
+        or _non_empty_text(getattr(scenario_obj, "prompt", None))
+        or _non_empty_text(getattr(scenario_obj, "description", None))
         or ""
     )
     persona_raw = (
-        visual_map.get("persona")
-        or (timeline.get("persona") if isinstance(timeline, Mapping) else None)
+        _non_empty_persona(visual_map.get("persona"))
+        or _non_empty_persona(
+            timeline.get("persona") if isinstance(timeline, Mapping) else None
+        )
+        or _extract_source_scenario_persona(source_scenario, meta)
         or None
     )
     persona_out: dict[str, Any] | None = None
     if isinstance(persona_raw, Mapping):
         p_name = str(persona_raw.get("name") or persona_raw.get("label") or "").strip()
-        p_role = str(persona_raw.get("role") or persona_raw.get("title") or "").strip()
+        p_role = str(
+            persona_raw.get("role")
+            or persona_raw.get("title")
+            or persona_raw.get("occupation")
+            or ""
+        ).strip()
         p_desc = str(persona_raw.get("description") or "").strip()
         if p_name or p_role:
             persona_out = {"name": p_name or p_role}

@@ -254,6 +254,26 @@ def _resolve_bundle_paths(raw_bundle: Path) -> tuple[Path, Path]:
     )
 
 
+def _normalize_local_scenario_doc(
+    loaded: dict[str, Any], default_key: str
+) -> dict[str, Any]:
+    doc = dict(loaded)
+    doc.setdefault("scenario_key", default_key)
+    if not str(doc.get("instruction") or "").strip():
+        for alias in ("situation", "task", "prompt", "goal"):
+            candidate = doc.get(alias)
+            if isinstance(candidate, str) and candidate.strip():
+                doc["instruction"] = candidate.strip()
+                break
+    if not str(doc.get("tests") or "").strip():
+        for alias in ("expected_outcome", "outcome"):
+            candidate = doc.get(alias)
+            if isinstance(candidate, str) and candidate.strip():
+                doc["tests"] = candidate.strip()
+                break
+    return doc
+
+
 def _load_scenario_docs(bundle_dir: Path, authoring_dir: Path) -> list[dict[str, Any]]:
     scenarios_root = bundle_dir / "scenarios"
     if not scenarios_root.is_dir() and (authoring_dir / "scenarios").is_dir():
@@ -265,9 +285,7 @@ def _load_scenario_docs(bundle_dir: Path, authoring_dir: Path) -> list[dict[str,
             loaded = _read_json_file(path, required=True)
             if not isinstance(loaded, dict):
                 raise CommandError(f"Expected JSON object in {path}")
-            doc = dict(loaded)
-            doc.setdefault("scenario_key", path.parent.name)
-            docs.append(doc)
+            docs.append(_normalize_local_scenario_doc(loaded, path.parent.name))
 
     if not docs:
         for candidate in (
@@ -280,9 +298,9 @@ def _load_scenario_docs(bundle_dir: Path, authoring_dir: Path) -> list[dict[str,
                     for idx, item in enumerate(loaded, start=1):
                         if not isinstance(item, dict):
                             continue
-                        doc = dict(item)
-                        doc.setdefault("scenario_key", f"scenario-{idx}")
-                        docs.append(doc)
+                        docs.append(
+                            _normalize_local_scenario_doc(item, f"scenario-{idx}")
+                        )
                     if docs:
                         break
 

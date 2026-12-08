@@ -1223,6 +1223,8 @@ class CallExecutionV3DetailView(APIView):
             call_execution_id,
             CallExecution.objects.select_related(
                 "scenario",
+                "hosted_harness_execution__source_scenario",
+                "hosted_registration",
                 "test_execution__run_test",
                 "test_execution__agent_definition",
                 "test_execution__simulator_agent",
