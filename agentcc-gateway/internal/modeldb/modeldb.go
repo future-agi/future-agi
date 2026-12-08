@@ -43,7 +43,7 @@ type ModelInfo struct {
 // Constructed once, swapped atomically on hot-reload.
 type ModelDB struct {
 	models     map[string]*ModelInfo
-	free       map[string]bool // lookup-only index; never exposed by general catalogue operations
+	declared   map[string]priceState // lookup-only index; never exposed by general catalogue operations
 	byProvider map[string][]*ModelInfo
 	// priceOverridden holds the ids whose price comes from a config override,
 	// so a lookup across several names can rank an operator's price above a
@@ -100,19 +100,19 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	}
 
-	free := make(map[string]bool, len(zero))
+	declared := make(map[string]priceState, len(zero))
 	for key, d := range zero {
-		free[key] = d.free
+		declared[key] = d.state
 	}
 	for key, ov := range overrides {
 		d, known := zero[key]
 		if !known && ov.Mode != "" && mapMode(ov.Mode) != ModeChat && mapMode(ov.Mode) != ModeEmbedding {
-			free[key] = false
+			declared[key] = priceUnknown
 		} else if ov.Pricing != nil && (known || bundled[key] == nil) {
-			free[key] = declaresFree(d.raw, ov.Pricing)
+			declared[key] = declaredPrice(d.raw, ov.Pricing)
 		}
 	}
-	return &ModelDB{models: models, byProvider: byProvider, priceOverridden: priceOverridden, free: free}
+	return &ModelDB{models: models, byProvider: byProvider, priceOverridden: priceOverridden, declared: declared}
 }
 
 // Get returns model info by ID. Tries exact match, then strips "provider/"
@@ -142,20 +142,33 @@ func (db *ModelDB) Get(id string) (*ModelInfo, bool) {
 // A provider-specific declaration (including a non-free one) wins over a
 // bare key. Never strip a namespace or use a different entry's final segment.
 func (db *ModelDB) StatedFree(model, provider, table string) bool {
+	return db.statedPrice(model, provider, table) == priceFree
+}
+
+// StatedNonzero includes catalogue declarations excluded from the monetary
+// table, such as a zero-token model with a per-image rate.
+func (db *ModelDB) StatedNonzero(model, provider, table string) bool {
+	return db.statedPrice(model, provider, table) == priceNonzero
+}
+
+func (db *ModelDB) statedPrice(model, provider, table string) priceState {
 	// Do not look past an exact key already selected in the monetary table.
 	if key := db.PriceKey(model, provider, table); db.models[key] != nil {
-		return db.free[key]
+		if db.models[key].Pricing != (PricingInfo{}) {
+			return priceNonzero
+		}
+		return db.declared[key]
 	}
 	for _, name := range []string{provider, table, tableProviderNames[provider]} {
 		if name == "" {
 			continue
 		}
 		key := name + "/" + model
-		if free, exists := db.free[key]; exists || db.models[key] != nil {
-			return free
+		if state, exists := db.declared[key]; exists || db.models[key] != nil {
+			return state
 		}
 	}
-	return db.free[model]
+	return db.declared[model]
 }
 
 // PriceKey is the key the price table lists a model under.

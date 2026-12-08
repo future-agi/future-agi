@@ -1,10 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import axiosInstance, { endpoints } from "src/utils/axios";
 
-/**
- * Application, service and custom tag values seen in recent request logs,
- * used as the options of the filter panel pickers.
- */
+/** Filter picker options observed in recent gateway request logs. */
 export default function useMetadataValues({ enabled = true } = {}) {
   return useQuery({
     queryKey: ["requestLogMetadataValues"],

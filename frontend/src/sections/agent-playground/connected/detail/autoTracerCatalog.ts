@@ -28,7 +28,7 @@ export interface ProjectLinkConflict {
 }
 
 export interface TracingProjectSelection {
-  mode: "create" | "existing";
+  mode: "create" | "existing" | "none";
   projectId?: string | null;
   projectName?: string;
   existingName?: string;
@@ -120,6 +120,9 @@ export const TRACEAI_DOCS_URL = "https://docs.futureagi.com/docs/observe";
 
 export const MOVE_PROJECT_WARNING =
   "Taking one moves it here, and that agent needs a new one.";
+
+export const PROJECT_KEPT_ON_RECONNECT =
+  "This agent is already connected. Its tracing project wasn't changed.";
 
 const DEFAULT_SLUG = "agent";
 const MAX_SLUG_LENGTH = 245;
@@ -441,6 +444,7 @@ export function tracingProjectRequestFields(
   if (!selection) {
     return { reserve_project: true };
   }
+  if (selection.mode === "none") return {};
   if (selection.mode === "existing") {
     if (!selection.projectId) return {};
     return {

@@ -157,20 +157,23 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		model = rc.Model
 	}
 
-	// Check for per-org custom pricing.
+	// Check for per-org custom pricing. The org's config is read once, so the
+	// served-key check below sees the same config as this one.
+	var orgPricing *tenant.CostTrackingConfig
 	if p.tenantStore != nil {
-		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
-		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
-			if orgCfg != nil && orgCfg.CostTracking != nil && orgCfg.CostTracking.Enabled && len(orgCfg.CostTracking.CustomPricing) > 0 {
-				if orgCost, done := p.tryOrgPricing(rc, model, orgCfg.CostTracking); done {
-					if orgCost > 0 {
-						rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
-						rc.Metadata["cost_source"] = CostSourceOrgCustom
-					}
-					return pipeline.ResultContinue()
-				}
+		if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
+			if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil && orgCfg.CostTracking != nil && orgCfg.CostTracking.Enabled {
+				orgPricing = orgCfg.CostTracking
 			}
+		}
+	}
+	if orgPricing != nil && len(orgPricing.CustomPricing) > 0 {
+		if orgCost, done := p.tryOrgPricing(rc, model, orgPricing); done {
+			if orgCost > 0 {
+				rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
+				rc.Metadata["cost_source"] = CostSourceOrgCustom
+			}
+			return pipeline.ResultContinue()
 		}
 	}
 
@@ -195,15 +198,17 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// by: tokens, seconds of audio, or characters of text. A positive amount
 	// with no price is what goes unpriced.
 	var billed float64
-	consultFree, consultRequested := false, false
+	var statedFree bool
 	priceHint := tokenPriceHint
 
 	switch rc.EndpointType {
 	case "embedding":
-		consultFree = true
 		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
 			billed = float64(rc.EmbeddingResponse.Usage.PromptTokens)
 			cost, ok = db.CalculateCost(model, rc.EmbeddingResponse.Usage.PromptTokens, 0, opts)
+			if !ok && billed > 0 {
+				statedFree = embeddingStatedFree(db, rc, orgPricing, served, table)
+			}
 		}
 	case "image":
 		priceHint = imagePriceHint
@@ -265,7 +270,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		// override on any name the call goes by is never shadowed.
 		cost, ok = db.CalculateDecisionCostAny(decisionModelNames(rc), usage.PromptTokens, usage.CompletionTokens)
 	default: // "chat" or empty
-		consultFree = true
+		var consultRequested bool
 		if rc.Response == nil || rc.Response.Usage == nil {
 			return pipeline.ResultContinue()
 		}
@@ -304,6 +309,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 				}
 			}
 		}
+		if !ok && billed > 0 {
+			statedFree = db.StatedFree(served, rc.Provider, table) || (consultRequested && db.StatedFree(rc.Model, rc.Provider, table))
+		}
 	}
 
 	if ok {
@@ -320,7 +328,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		if catalogueOK {
 			rc.Metadata[MetadataCatalogue] = fmt.Sprintf("%.6f", catalogue*factor)
 		}
-	} else if billed > 0 && consultFree && (db.StatedFree(served, rc.Provider, table) || (consultRequested && db.StatedFree(rc.Model, rc.Provider, table))) {
+	} else if statedFree {
 		// A stated zero corrects provenance only. Setting cost here would
 		// change budget and header behavior for previously unpriced requests.
 		rc.Metadata["cost_source"] = CostSourceCatalogue
@@ -346,6 +354,44 @@ func (p *Plugin) aliasCostFactor(rc *models.RequestContext) float64 {
 		}
 	}
 	return 1
+}
+
+// embeddingStatedFree runs only after the alias could not be charged. Prices
+// on the configured target or wire model veto either free declaration; they
+// never supply a charge. Use the same org snapshot that was checked for the alias.
+func embeddingStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, orgPricing *tenant.CostTrackingConfig, alias, table string) bool {
+	wire := rc.EmbeddingServedModel
+	targetPriced := func(name string) bool {
+		if orgPricing != nil && orgPricing.CustomPricing[name] != nil {
+			return true
+		}
+		// Include the ordinary calculator's fallbacks, as on a direct call.
+		_, priced := db.CalculateCost(db.PriceKey(name, rc.Provider, table), 0, 0, modeldb.CostOptions{})
+		return priced || db.StatedNonzero(name, rc.Provider, table)
+	}
+	if req := rc.EmbeddingRequest; req != nil && req.Model != "" && req.Model != wire && targetPriced(req.Model) {
+		return false
+	}
+	if wire != "" && targetPriced(wire) {
+		return false
+	}
+	if wire == "" || rc.Provider == "" {
+		return db.StatedFree(alias, rc.Provider, table)
+	}
+	if db.StatedNonzero(alias, rc.Provider, table) {
+		return false
+	}
+	if m, ok := db.Get(db.PriceKey(alias, rc.Provider, table)); ok && m.Pricing != (modeldb.PricingInfo{}) {
+		return false
+	}
+	wireTable := table
+	if rc.EmbeddingPriceTable != "" {
+		wireTable = rc.EmbeddingPriceTable
+		if db.StatedNonzero(wire, rc.Provider, wireTable) {
+			return false
+		}
+	}
+	return db.StatedFree(alias, rc.Provider, table) || db.StatedFree(wire, rc.Provider, wireTable)
 }
 
 // reportedVendor is the vendor whose stated cost the plugin may record for

@@ -18,7 +18,7 @@ import (
 func TestInspectedDirectCompletionPreservesOpenOrgCircuit(t *testing.T) {
 	srv, wire, _ := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy("enforce", "block", "pii-detection", nil))})
 	defer srv.asyncWorker.Stop()
-	key := srv.keyStore.Get("key_1")
+	key := srv.keyStore.Get("cfg_1")
 	key.KeyType = "managed"
 	key.SetBalanceMicros(10_000_000)
 	org := srv.TenantStore.Get("org-r2")
