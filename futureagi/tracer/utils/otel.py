@@ -1789,7 +1789,7 @@ def _alias_values(attributes: dict, key: str):
     """The flat value of key, then its nested-dict value."""
     if key in attributes:
         yield attributes[key]
-    current = attributes
+    current: Any = attributes
     for part in key.split("."):
         if not isinstance(current, dict):
             return
