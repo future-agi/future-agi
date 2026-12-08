@@ -4,7 +4,11 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, IconButton, Menu, MenuItem, Stack, Tab, TextField, Tooltip, Typography } from "@mui/material";
 
-import { useDiscardSkillDraft, useSkillsLimits } from "src/api/skills";
+import {
+  getSkillErrorCode,
+  useDiscardSkillDraft,
+  useSkillsLimits,
+} from "src/api/skills";
 import { useSkillTestingOptions } from "src/api/skills/testing";
 import { paths } from "src/routes/paths";
 import Iconify from "src/components/iconify";
@@ -62,6 +66,8 @@ const contextGridSx = {
   gridTemplateRows: { xs: `minmax(${contextEditorLayout.phoneRow}px, 1fr)`, md: 'minmax(0, 1fr) auto', lg: 'minmax(0, 1fr)' },
 };
 const savingState = (session) => session.dirty || session.status === 'saving';
+// Opening or closing AI assistance only rewrites these params on the editor's own route; the session stays mounted, so no edits are at risk.
+const ASSIST_PARAMS = ['assist', 'run', 'case'];
 const contextReadOnly = (path) => /^(skills|\.futureagi)(\/|$)/i.test(path);
 const contextReserved = (path) => contextReadOnly(path) || /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i.test(path);
 
@@ -87,6 +93,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const [hasEdited, setHasEdited] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
+  const [discardConflict, setDiscardConflict] = useState(false);
   const [publishDraft, setPublishDraft] = useState(null);
   const [preparing, setPreparing] = useState(false);
   const [operationError, setOperationError] = useState(null);
@@ -116,7 +123,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const latestSession = useRef(session);
   const deletionCheckpoint = useRef(null);
   latestSession.current = session;
-  const guard = useUnsavedNavigation(session.dirty || session.status === 'saving');
+  const guard = useUnsavedNavigation(session.dirty || session.status === 'saving', { ownedParams: ASSIST_PARAMS });
   const [selectedPath, setSelectedPath] = useState(root);
   const [mode, setMode] = useState('edit');
   const [target, setTarget] = useState(null);
@@ -170,10 +177,14 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     setPreparing(true);
     try {
       if (isContext) await resourceApi.discardDraft({ revision: session.revision });
-      else await legacyDiscard.mutateAsync();
+      else await legacyDiscard.mutateAsync({ revision: session.revision });
       enqueueSnackbar('Draft discarded.', { variant: 'success' });
       guard.allow(() => navigate(detailPath));
-    } catch { enqueueSnackbar("Couldn't discard the draft. Your edits are still here.", { variant: 'error' }); }
+    } catch (error) {
+      // A newer save from another tab wins: nothing was discarded, so resolve it like a save conflict.
+      if (!isContext && getSkillErrorCode(error) === 'draft_conflict') { setDiscardOpen(false); setDiscardConflict(true); setConflictOpen(true); }
+      else enqueueSnackbar("Couldn't discard the draft. Your edits are still here.", { variant: 'error' });
+    }
     finally { setPreparing(false); }
   };
   const deleteFile = async (path) => {
@@ -309,7 +320,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     {isContext && conflictOpen ? <Stack spacing={1.5}>
       <Button onClick={refreshConflict}>Load current server draft</Button>
       <RecoverableDraftChanges scopeKey={scopeKey} session={session} baseFiles={contextControls.baseFiles} serverDraft={serverDraft} onReload={(draft) => { session.reload(draft); setConflictOpen(false); }} />
-    </Stack> : !isContext && <DraftConflictDialog open={conflictOpen} onClose={() => setConflictOpen(false)} refetch={refetchDraft} onOverwrite={session.save} onReload={(draft) => { if (draft) session.reload(draft); else guard.allow(() => navigate(detailPath)); }} />}
+    </Stack> : !isContext && <DraftConflictDialog open={conflictOpen} onClose={() => { setConflictOpen(false); setDiscardConflict(false); }} refetch={refetchDraft}
+      description={discardConflict ? "Another tab saved a newer draft, so nothing was discarded. Reload the server draft, or replace it with your files using its current revision." : undefined} onOverwrite={session.save} onReload={(draft) => { if (draft) session.reload(draft); else guard.allow(() => navigate(detailPath)); }} />}
     <ConfirmDialog open={discardOpen} onClose={() => { if (!preparing && !legacyDiscard.isPending) setDiscardOpen(false); }} closeDisabled={preparing || legacyDiscard.isPending} title="Discard draft?" content="This removes your saved draft and unsaved edits. Published versions and labels will not change." action={<Button variant="contained" color="error" disabled={saving || preparing || legacyDiscard.isPending} onClick={discardDraft}>Discard draft</Button>} />
     <ConfirmDialog open={guard.blocked} onClose={guard.cancel} title="Leave with unsaved changes?" content="Your latest edits have not been saved. Stay to save them, or leave without those changes." action={<Button variant="contained" color="error" onClick={guard.proceed}>Leave without saving</Button>} />
     {publishDraft && !isContext && <PublishDialog open onClose={() => setPublishDraft(null)} onDraftChange={session.reload} skill={skill} draft={publishDraft} />}

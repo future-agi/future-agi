@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Box,
+  ButtonBase,
   Stack,
   Typography,
   Tab,
@@ -91,6 +92,8 @@ export default function ChatTranscriptPane({
   hasCustomer,
   focusTurn = null,
   notice = null,
+  errorTurns = null,
+  onOpenLogLine = null,
 }) {
   const [roleFilter, setRoleFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -121,8 +124,13 @@ export default function ChatTranscriptPane({
   const activeFilter =
     roleFilter === "others" && !participants.length ? "all" : roleFilter;
 
+  let agentTurnCount = 0;
   const shown = turns
-    .map((s, index) => ({ ...s, index }))
+    .map((s, index) => {
+      const isAgent = s.role === "agent" || s.role === "assistant";
+      const agentTurnIdx = isAgent ? agentTurnCount++ : -1;
+      return { ...s, index, agentTurnIdx };
+    })
     .filter((s) => {
       if (
         activeFilter === "others"
@@ -257,6 +265,23 @@ export default function ChatTranscriptPane({
             )}
             {Array.isArray(s.toolCalls) &&
               s.toolCalls.map((c, ci) => <ToolCall key={ci} call={c} />)}
+            {s.agentTurnIdx >= 0 &&
+              errorTurns?.[s.agentTurnIdx] &&
+              onOpenLogLine && (
+                <ButtonBase
+                  onClick={() => onOpenLogLine(errorTurns[s.agentTurnIdx])}
+                  sx={{
+                    mt: 0.5,
+                    gap: 0.5,
+                    color: "status.danger.fg",
+                    typography: "s3",
+                    "&:hover": { textDecoration: "underline" },
+                  }}
+                >
+                  <Iconify icon="solar:danger-triangle-linear" width={12} />
+                  Error in log
+                </ButtonBase>
+              )}
           </Box>
         ))}
         {shown.length === 0 && (
@@ -278,6 +303,9 @@ ChatTranscriptPane.propTypes = {
   customerName: PropTypes.string,
   // A turn to bring into view and mark: `{ turn }`, a new object each time it is asked for.
   focusTurn: PropTypes.shape({ turn: PropTypes.number }),
+  // Map of 0-based agent turn index -> log line id for "Error in log" jump links.
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
   // Who took part, as the server says: one with no channel only acted in the world.
   participants: PropTypes.arrayOf(
     PropTypes.shape({

@@ -1,8 +1,11 @@
 """Tests for tracer.utils.pii_scrubber."""
 
+import base64
 import contextlib
 import json
+import time
 import traceback
+from collections import Counter
 from itertools import pairwise
 from unittest import mock
 
@@ -226,6 +229,89 @@ class TestFindPii:
             side_effect=RuntimeError("boom"),
         ):
             assert find_pii(["john@example.com"]) is None
+
+    def test_underscore_separated_suffix_leaves_identifier_unredacted_and_redacts_email(
+        self,
+    ):
+        from tracer.utils.pii_scrubber import find_pii, redact
+
+        # Control: the old base-36 (mx96y18z) and all-digit hex (19987654321) suffixes at
+        # these instants trip Presidio PERSON and PHONE_NUMBER recognizers on this model.
+        old_base36_ask = (
+            "e2e-sim55-refund-0-mx96y18z: my refund never arrived, "
+            "write to e2e-sim55-0-mx96y18z@example.com"
+        )
+        old_hex_ask = (
+            "User: e2e-ask-0-19987654321-a: my refund never arrived, "
+            "write to e2e-0-19987654321@example.com\n"
+            "Agent: I have issued a second refund."
+        )
+        old_results = find_pii([old_base36_ask, old_hex_ask])
+        assert old_results is not None
+        assert any(
+            f.entity == "PERSON" and f.value == "mx96y18z" for f in old_results[0]
+        )
+        assert "e2e-sim55-refund-0-mx96y18z" not in redact(
+            old_base36_ask, old_results[0]
+        )
+        assert any(
+            f.entity == "PHONE_NUMBER" and f.value == "0-19987654321"
+            for f in old_results[1]
+        )
+
+        # Same two millisecond instants plus phone-, card-, and IP-shaped digit runs.
+        instants = (
+            1796401288403,
+            1758913184545,
+            1415555013400,
+            4111111111111,
+            1998765432100,
+            1921680010010,
+        )
+        cases: list[tuple[str, str | None, str]] = []
+        for worker in (0, 12):
+            worker_token = "_".join(str(worker))
+            for ms in instants:
+                suffix = f"{worker_token}-{'_'.join(str(ms))}"
+                refund = f"e2e-sim55-refund-{suffix}"
+                sim55_email = f"e2e-sim55-{suffix}@example.com"
+                cases.append(
+                    (
+                        refund,
+                        sim55_email,
+                        f"{refund}: my refund never arrived, write to {sim55_email}",
+                    )
+                )
+                epoch_name = f"e2e-sim52-{suffix}-0"
+                cases.append(
+                    (
+                        epoch_name,
+                        None,
+                        f"User: {epoch_name}: where is my parcel?\nAgent: It left the depot today.",
+                    )
+                )
+                observe_ask = f"e2e-ask-a-{suffix}"
+                observe_email = f"e2e-{suffix}@example.com"
+                cases.append(
+                    (
+                        observe_ask,
+                        observe_email,
+                        f"{observe_ask}: my refund never arrived, write to {observe_email}",
+                    )
+                )
+                reply = f"e2e-reply-0-{suffix}"
+                cases.append((reply, None, reply))
+
+        results = find_pii([text for _, _, text in cases])
+        assert results is not None
+        for (token, email, text), found in zip(cases, results, strict=True):
+            expected = [("EMAIL_ADDRESS", email)] if email is not None else []
+            assert [(f.entity, f.value) for f in found] == expected
+            redacted = redact(text, found)
+            assert token in redacted
+            if email is not None:
+                assert email not in redacted
+                assert "<EMAIL_ADDRESS>" in redacted
 
 
 # ---------------------------------------------------------------------------
@@ -696,6 +782,89 @@ class TestScrubPiiInSpanBatch:
         assert spans[0]["attributes"]["fi.span.kind"] == "LLM"
         assert "<EMAIL_ADDRESS>" in spans[0]["attributes"]["fi.input.value"]
 
+    @staticmethod
+    def _event_spans():
+        return [
+            {
+                "project_name": "proj",
+                "attributes": {"fi.span.kind": "LLM"},
+                "events": [
+                    {
+                        "name": "gen_ai.choice",
+                        "timestamp": "2026-12-04T10:00:00",
+                        "attributes": {
+                            "index": 0,
+                            "answer": "Write to jane.doe@example.com",
+                        },
+                    },
+                    {
+                        "name": "exception",
+                        "timestamp": "2026-12-04T10:00:01",
+                        "attributes": {
+                            "exception.type": "ValueError",
+                            "exception.message": "No account for jane.doe@example.com",
+                            "exception.stacktrace": (
+                                "Traceback:\nValueError: jane.doe@example.com"
+                            ),
+                        },
+                    },
+                ],
+            }
+        ]
+
+    def test_event_attributes_are_scrubbed_under_any_name(self):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_pii_in_span_batch
+
+        # Event attribute names are free text, so values of other keys are scanned.
+        assert not _is_content_key("answer")
+        assert not _is_content_key("exception.stacktrace")
+        spans = self._event_spans()
+
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        choice, exception = spans[0]["events"]
+        assert choice == {
+            "name": "gen_ai.choice",
+            "timestamp": "2026-12-04T10:00:00",
+            "attributes": {"index": 0, "answer": "Write to <EMAIL_ADDRESS>"},
+        }
+        assert exception["name"] == "exception"
+        assert exception["timestamp"] == "2026-12-04T10:00:01"
+        attributes = exception["attributes"]
+        assert attributes["exception.type"] == "ValueError"
+        assert attributes["exception.message"] == "No account for <EMAIL_ADDRESS>"
+        assert "<EMAIL_ADDRESS>" in attributes["exception.stacktrace"]
+        assert "jane.doe@example.com" not in json.dumps(spans)
+
+    def test_events_of_a_disabled_project_are_unchanged(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = self._event_spans()
+        scrub_pii_in_span_batch(spans, {"proj": False})
+
+        assert spans == self._event_spans()
+
+    def test_event_attributes_that_are_not_a_dict_are_left_as_sent(self):
+        from tracer.utils import pii_scrubber
+
+        def events():
+            return [
+                {"name": "log", "attributes": "mail jane.doe@example.com"},
+                {"name": "log", "attributes": None},
+                {"name": "log"},
+                "mail jane.doe@example.com",
+            ]
+
+        spans = [{"project_name": "proj", "events": events()}]
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string") as scanned,
+        ):
+            pii_scrubber.scrub_pii_in_span_batch(spans, {"proj": True})
+
+        assert spans[0]["events"] == events()
+        scanned.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # bulk_create_observation_span_task — a project name that is not a string
@@ -752,7 +921,13 @@ class TestParsedResourceAttributes:
 
         return KeyValue(key=key, value=AnyValue(string_value=value))
 
-    def _parsed(self):
+    @staticmethod
+    def _int_kv(key, value):
+        from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+
+        return KeyValue(key=key, value=AnyValue(int_value=value))
+
+    def _parsed(self, events=()):
         """A protobuf OTLP export, read the way the ingestion task reads one."""
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
             ExportTraceServiceRequest,
@@ -774,6 +949,7 @@ class TestParsedResourceAttributes:
             start_time_unix_nano=1792024600000000000,
             end_time_unix_nano=1792024601000000000,
             attributes=[self._kv("fi.span.kind", "LLM")],
+            events=list(events),
         )
         resource = Resource(
             attributes=[
@@ -831,6 +1007,89 @@ class TestParsedResourceAttributes:
         stored = converted["observation_span"]["resource_attributes"]
         assert stored["app.support.message"] == "Escalations go to <EMAIL_ADDRESS>"
         assert stored["service.name"] == "support-bot"
+
+    def test_the_converted_span_stores_scrubbed_span_events(self):
+        from types import SimpleNamespace
+
+        from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        events = [
+            Span.Event(
+                time_unix_nano=1792024600500000000,
+                name="gen_ai.choice",
+                attributes=[self._kv("answer", "Write to jane.doe@example.com")],
+            ),
+            Span.Event(
+                time_unix_nano=1792024600600000000,
+                name="exception",
+                attributes=[
+                    self._kv("exception.type", "ValueError"),
+                    self._kv("exception.message", self.RAW),
+                ],
+            ),
+        ]
+        spans = self._parsed(events)
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+
+        stored = converted["observation_span"]["span_events"]
+        assert [event["name"] for event in stored] == ["gen_ai.choice", "exception"]
+        assert stored[0]["attributes"] == {"answer": "Write to <EMAIL_ADDRESS>"}
+        assert stored[1]["attributes"] == {
+            "exception.type": "ValueError",
+            "exception.message": "Escalations go to <EMAIL_ADDRESS>",
+        }
+        assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    def test_integer_span_event_attributes_are_scrubbed_as_integers(self):
+        from types import SimpleNamespace
+
+        from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        # A 10-digit id the phone recogniser accepts as text, and an epoch in
+        # milliseconds; protobuf gives both to the parser as decimal strings.
+        event = Span.Event(
+            time_unix_nano=1792024600500000000,
+            name="user.lookup",
+            attributes=[
+                self._int_kv("user.id", 9876543210),
+                self._int_kv("lookup.at_ms", 1792024600500),
+                self._kv("user.email", "jane.doe@example.com"),
+            ],
+        )
+        spans = self._parsed([event])
+        parsed = spans[0]["events"][0]["attributes"]
+        assert type(parsed["user.id"]) is int
+        assert type(parsed["lookup.at_ms"]) is int
+
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        expected = {
+            "user.id": 9876543210,
+            "lookup.at_ms": 1792024600500,
+            "user.email": "<EMAIL_ADDRESS>",
+        }
+        assert spans[0]["events"][0]["attributes"] == expected
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+        stored = converted["observation_span"]["span_events"]
+        assert stored[0]["attributes"] == expected
+        assert type(stored[0]["attributes"]["user.id"]) is int
 
 
 # ---------------------------------------------------------------------------
@@ -1277,3 +1536,910 @@ class TestUnscrubbedBatchRetry:
             b"raw-batch-sentinel"
             not in json.dumps(transport.events, default=str).encode()
         )
+
+
+# ---------------------------------------------------------------------------
+# OTel GenAI attributes that hold text or personal data
+# ---------------------------------------------------------------------------
+# The adapter keeps every ``gen_ai.*`` attribute; these groups hold model or
+# user text.
+GENAI_TEXT_KEY_GROUPS = {
+    "transcripts": (
+        "gen_ai.audio.transcript",
+        "gen_ai.voice.transcript",
+        "gen_ai.voice.summary",
+    ),
+    "retrieval": ("gen_ai.retrieval.query", "gen_ai.retrieval.documents"),
+    "reranker": (
+        "gen_ai.reranker.query",
+        "gen_ai.reranker.input_documents",
+        "gen_ai.reranker.output_documents",
+    ),
+    "computer_use": ("gen_ai.computer_use.text", "gen_ai.computer_use.result"),
+    "evaluation_and_guardrail": (
+        "gen_ai.evaluation.explanation",
+        "gen_ai.guardrail.result",
+        "gen_ai.guardrail.modified_output",
+    ),
+    "descriptions": (
+        "gen_ai.agent.description",
+        "gen_ai.tool.description",
+        "gen_ai.tool.definitions",
+    ),
+}
+# The phone numbers of the two ends of a voice call.
+GENAI_PHONE_KEYS = ("gen_ai.voice.from_number", "gen_ai.voice.to_number")
+# Structural attributes are stored as sent.
+GENAI_STRUCTURAL_KEYS = (
+    "gen_ai.choice.index",
+    "gen_ai.choice.finish_reason",
+    "gen_ai.request.model",
+    "gen_ai.usage.input_tokens",
+    "gen_ai.response.id",
+)
+# Names other conventions use for text-bearing attributes covered above.
+GENAI_TEXT_KEY_ALIASES = (
+    "llm.tools",
+    "audio.transcript",
+    "retrieval.documents",
+    "reranker.query",
+    "reranker.input_documents",
+    "reranker.output_documents",
+)
+# Caller ids the analyser does not recognise as a phone number.
+UNRECOGNISED_CALLER_IDS = ("anonymous", "ext 42")
+
+
+class TestGenAiTextKeys:
+    """A project with redaction on stores each text-bearing ``gen_ai.*``
+    attribute as its token, and its structural ones as sent."""
+
+    RAW = "Escalations go to jane.doe@example.com"
+    SCRUBBED = "Escalations go to <EMAIL_ADDRESS>"
+    PHONE = "555-123-4567"
+
+    @staticmethod
+    def _scrubbed(attributes):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = [{"project_name": "proj", "attributes": dict(attributes)}]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        return spans[0]["attributes"]
+
+    @pytest.mark.parametrize(
+        "keys",
+        list(GENAI_TEXT_KEY_GROUPS.values()),
+        ids=list(GENAI_TEXT_KEY_GROUPS),
+    )
+    def test_each_key_in_the_group_is_stored_as_its_token(self, keys):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert all(_is_content_key(key) for key in keys)
+        stored = self._scrubbed(
+            {**dict.fromkeys(keys, self.RAW), "gen_ai.operation.name": "chat"}
+        )
+
+        assert stored == {
+            **dict.fromkeys(keys, self.SCRUBBED),
+            "gen_ai.operation.name": "chat",
+        }
+
+    def test_choice_message_is_scrubbed_in_batch_and_single_spans(self):
+        from tracer.utils.pii_scrubber import scrub_span_attributes
+
+        key = "gen_ai.choice"
+        message = {"role": "assistant", "content": self.RAW}
+        attributes = {key: json.dumps(message)}
+        expected = {**message, "content": self.SCRUBBED}
+
+        stored = self._scrubbed(attributes)
+        single = scrub_span_attributes(attributes, strict=True)
+
+        assert json.loads(stored[key]) == expected
+        assert json.loads(single[key]) == expected
+
+    def test_document_lists_are_stored_as_tokens(self):
+        keys = (
+            "gen_ai.retrieval.documents",
+            "gen_ai.reranker.input_documents",
+            "gen_ai.reranker.output_documents",
+        )
+        documents = json.dumps([{"content": self.RAW, "score": 0.9}])
+        stored = self._scrubbed(dict.fromkeys(keys, documents))
+
+        for key in keys:
+            assert "<EMAIL_ADDRESS>" in stored[key]
+            assert "jane.doe@example.com" not in stored[key]
+
+    @pytest.mark.parametrize("alias", GENAI_TEXT_KEY_ALIASES)
+    def test_alias_names_are_stored_as_tokens(self, alias):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert _is_content_key(alias)
+        stored = self._scrubbed({alias: self.RAW})
+
+        assert stored == {alias: self.SCRUBBED}
+
+    # A bare number with no separators or context is masked as well.
+    @pytest.mark.parametrize("number", [PHONE, "5551234567"])
+    def test_call_phone_numbers_are_stored_as_tokens(self, number):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert all(_is_content_key(key) for key in GENAI_PHONE_KEYS)
+        stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, number))
+
+        assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
+
+    @pytest.mark.parametrize("caller_id", UNRECOGNISED_CALLER_IDS)
+    def test_unrecognised_caller_ids_are_stored_as_tokens(self, caller_id):
+        from tracer.utils.pii_scrubber import scrub_pii_in_string
+
+        # A scan leaves the value as sent, so only the phone-number rule masks it.
+        assert scrub_pii_in_string(caller_id, strict=True) == caller_id
+        stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, caller_id))
+
+        assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
+
+    def test_structural_keys_are_stored_as_sent(self):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert not any(_is_content_key(key) for key in GENAI_STRUCTURAL_KEYS)
+        # Values a scan would change, so an unchanged value shows it was skipped.
+        attributes = dict.fromkeys(GENAI_STRUCTURAL_KEYS, self.RAW)
+        stored = self._scrubbed({**attributes, "gen_ai.retrieval.query": self.RAW})
+
+        assert stored == {**attributes, "gen_ai.retrieval.query": self.SCRUBBED}
+
+
+# ---------------------------------------------------------------------------
+# Exact content keys in any letter case
+# ---------------------------------------------------------------------------
+class TestExactContentKeysInAnyCase:
+    RAW = "Escalations go to jane.doe@example.com"
+    SCRUBBED = "Escalations go to <EMAIL_ADDRESS>"
+
+    def test_every_exact_key_is_lower_case(self):
+        from tracer.utils.pii_scrubber import _CONTENT_KEYS_EXACT
+
+        assert all(key == key.lower() for key in _CONTENT_KEYS_EXACT)
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "Query",
+            "RESPONSE",
+            "RAW.INPUT",
+            "Raw.Output",
+            "FI.LLM.INPUT",
+            "Fi.Llm.Output",
+            "GEN_AI.CHOICE",
+            "GEN_AI.TOOL.CALL.ARGUMENTS",
+            "Gen_AI.Tool.Call.Result",
+            "GEN_AI.System_Instructions",
+        ],
+    )
+    def test_mixed_case_exact_keys_are_scrubbed(self, key):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_pii_in_span_batch
+
+        assert _is_content_key(key) is True
+        spans = [
+            {
+                "project_name": "proj",
+                "attributes": {key: self.RAW, "fi.span.kind": "LLM"},
+            }
+        ]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        assert spans[0]["attributes"] == {key: self.SCRUBBED, "fi.span.kind": "LLM"}
+
+
+# ---------------------------------------------------------------------------
+# Integers that could be a phone or card number
+# ---------------------------------------------------------------------------
+class TestIntegerLeaves:
+    KEY = "gen_ai.tool.call.arguments"
+    CARD = 4111111111111111
+    PHONE = 14155550134
+
+    def _batch(self, arguments):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = [{"project_name": "proj", "attributes": {self.KEY: arguments}}]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        return spans[0]["attributes"][self.KEY]
+
+    @pytest.mark.parametrize(
+        "number, scanned",
+        [
+            (4111111111111111, True),  # a test card number
+            (14155550134, True),  # a phone number with its country code
+            (98765432101234567, True),  # seventeen digits, outside every window
+            (4155550134, False),  # ten digits: no country code, not scanned
+            (9123456789, False),  # ten digits: an id
+            (4102444800, False),  # ten digits: seconds after 2038
+            (999999999, False),  # nine digits: an id
+            (1767261600, False),  # epoch seconds
+            (1767261600000, False),  # epoch milliseconds
+            (1767261600000000, False),  # epoch microseconds
+            (1767261600000000000, False),  # epoch nanoseconds
+            (2147483647, False),  # the largest signed 32-bit time
+            (-14155550134, False),
+            (10**19, False),  # twenty digits
+        ],
+    )
+    def test_which_integers_are_scanned(self, number, scanned):
+        from tracer.utils.pii_scrubber import _may_be_pii_number
+
+        assert _may_be_pii_number(number) is scanned
+
+    def test_a_card_number_as_a_json_integer_is_tokenised(self):
+        arguments = json.dumps({"card": self.CARD, "quantity": 2})
+
+        stored = self._batch(arguments)
+
+        assert json.loads(stored) == {"card": "<CREDIT_CARD>", "quantity": 2}
+        assert str(self.CARD) not in stored
+
+    def test_a_phone_number_as_a_json_integer_is_tokenised(self):
+        from tracer.utils import pii_scrubber
+
+        digits = str(self.PHONE)
+
+        def scan(text, *, strict):
+            assert strict
+            return "<PHONE_NUMBER>" if text == digits else text
+
+        arguments = json.dumps({"to": self.PHONE, "retries": 3})
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan),
+        ):
+            stored = self._batch(arguments)
+
+        assert json.loads(stored) == {"to": "<PHONE_NUMBER>", "retries": 3}
+        assert digits not in stored
+
+    def test_timestamps_ids_counts_and_floats_stay_numbers(self):
+        from tracer.utils import pii_scrubber
+
+        values = {
+            "sent_at": 1767261600,
+            "sent_at_ms": 1767261600000,
+            "sent_at_us": 1767261600000000,
+            "sent_at_ns": 1767261600000000000,
+            "expires_at": 2147483647,
+            "order_id": 987654321,
+            "account_id": 9123456789,
+            "valid_until": 4102444800,
+            "count": 42,
+            "cost_usd": 0.0042,
+            "score": 0.87,
+            "amount": 4111111111111111.0,
+            "done": True,
+        }
+        arguments = json.dumps(values)
+        with mock.patch.object(
+            pii_scrubber, "scrub_pii_in_string", wraps=pii_scrubber.scrub_pii_in_string
+        ) as scanned:
+            stored = self._batch(arguments)
+
+        texts = {call.args[0] for call in scanned.call_args_list}
+        assert not texts & {str(value) for value in values.values()}
+        assert stored == arguments
+        parsed = json.loads(stored)
+        assert parsed == values
+        assert {key: type(value) for key, value in parsed.items()} == {
+            key: type(value) for key, value in values.items()
+        }
+
+    def test_a_scanned_integer_with_no_pii_stays_a_number(self):
+        from tracer.utils import pii_scrubber
+
+        number = 98765432101234567
+        arguments = json.dumps({"ref": number, "note": "ok"}, separators=(",", ":"))
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(
+                pii_scrubber, "scrub_pii_in_string", side_effect=lambda t, **_: t
+            ) as scanned,
+        ):
+            stored = self._batch(arguments)
+            native = pii_scrubber.scrub_pii_in_value(number, strict=True)
+
+        scans = Counter(call.args[0] for call in scanned.call_args_list)
+        assert scans[str(number)] == 2  # once in the batch, once on its own
+        assert stored == arguments
+        assert type(json.loads(stored)["ref"]) is int
+        assert native == number
+        assert type(native) is int
+
+    def test_a_native_integer_keeps_its_type(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_value
+
+        for number in (1767261600, 1767261600000, 987654321, 9123456789, 42):
+            result = scrub_pii_in_value(number, strict=True)
+            assert result == number
+            assert type(result) is int
+
+
+# ---------------------------------------------------------------------------
+# JSON-encoded string values
+# ---------------------------------------------------------------------------
+class TestJsonStringValues:
+    KEY = "fi.input.value"
+
+    def _batch(self, value):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = [{"project_name": "proj", "attributes": {self.KEY: value}}]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        return spans[0]["attributes"][self.KEY]
+
+    def test_a_pii_free_json_string_comes_back_byte_identical(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_value
+
+        text = (
+            '{"city":"Zürich",  "greeting" : "¡Hola! 你好",\n'
+            ' "values": [1, 2.50, 1767261600000], "escaped": "caf\\u00e9"}'
+        )
+
+        assert self._batch(text) == text
+        assert scrub_pii_in_value(text, strict=True) is text
+
+    def test_redacted_json_keeps_non_ascii_text_unescaped(self):
+        text = '{"to": "jane.doe@example.com", "greeting": "¡Hola, José! 你好"}'
+
+        stored = self._batch(text)
+
+        assert json.loads(stored) == {
+            "to": "<EMAIL_ADDRESS>",
+            "greeting": "¡Hola, José! 你好",
+        }
+        assert "¡Hola, José! 你好" in stored
+        assert "\\u" not in stored
+
+    def test_a_repeated_key_cannot_hide_a_value_from_the_scrub(self):
+        # Parsing keeps the last value of a repeated key; the original text must
+        # not come back with the earlier one.
+        text = '{"note": "mail jane.doe@example.com", "note": "all good"}'
+
+        stored = self._batch(text)
+
+        assert "jane.doe@example.com" not in stored
+        assert json.loads(stored) == {"note": "all good"}
+
+    def test_a_lone_surrogate_is_escaped_when_redacted_json_is_encoded(self):
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+        text = '{"note": "\\ud800 mail jane.doe@example.com"}'
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan),
+        ):
+            stored = self._batch(text)
+
+        stored.encode("utf-8")
+        assert json.loads(stored) == {"note": "\ud800 mail <EMAIL_ADDRESS>"}
+
+    REFUSED = {
+        "integer-past-digit-limit": '{"n": ' + "7" * 5000 + ', "to": "%s"}',
+        "nesting-past-recursion-limit": "[" * 5000 + '"%s"' + "]" * 5000,
+    }
+    # An address written with JSON escapes, as an encoder may write "@".
+    ESCAPED = "jane.doe\\u0040example.com"
+
+    @pytest.mark.parametrize("shape", sorted(REFUSED))
+    @pytest.mark.parametrize(
+        "address", ["jane.doe@example.com", ESCAPED], ids=["plain", "escaped"]
+    )
+    def test_json_the_parser_refuses_keeps_nothing_in_a_strict_scrub(
+        self, shape, address
+    ):
+        from tracer.utils import pii_scrubber
+
+        text = self.REFUSED[shape] % address
+        scan = mock.Mock(side_effect=lambda text, *, strict: text)
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", scan),
+        ):
+            stored = self._batch(text)
+
+        assert stored == pii_scrubber.UNSCANNABLE_VALUE
+        scan.assert_not_called()
+
+    @pytest.mark.parametrize("shape", sorted(REFUSED))
+    def test_json_the_parser_refuses_is_scanned_as_text_when_best_effort(self, shape):
+        from tracer.utils import pii_scrubber
+
+        text = self.REFUSED[shape] % "jane.doe@example.com"
+
+        def scan(text, *, strict):
+            return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+        with mock.patch.object(
+            pii_scrubber, "scrub_pii_in_string", side_effect=scan
+        ) as patched:
+            stored = pii_scrubber.scrub_pii_in_value(text)
+
+        patched.assert_called_once_with(text, strict=False)
+        assert "jane.doe@example.com" not in stored
+
+    def test_text_that_is_not_json_is_still_scanned_in_a_strict_scrub(self):
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+        text = '{"to": jane.doe@example.com'  # not JSON
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan),
+        ):
+            stored = self._batch(text)
+
+        assert stored == '{"to": <EMAIL_ADDRESS>'
+
+
+# ---------------------------------------------------------------------------
+# scrub_pii_in_span_batch — results cached for one call only
+# ---------------------------------------------------------------------------
+class TestBatchScrubCache:
+    REDACTED = "mail jane.doe@example.com"
+    CLEAN = "mail jane.doe at example dot com"
+
+    @staticmethod
+    def _scan(text, *, strict):
+        assert strict
+        return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+    def _scrub(self, spans, settings):
+        from tracer.utils import pii_scrubber
+
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(
+                pii_scrubber, "scrub_pii_in_string", side_effect=self._scan
+            ) as scanned,
+        ):
+            pii_scrubber.scrub_pii_in_span_batch(spans, settings)
+        return Counter(call.args[0] for call in scanned.call_args_list)
+
+    def test_each_record_gets_the_result_for_its_own_text(self):
+        spans = [
+            {"project_name": "proj", "attributes": {"fi.input.value": text}}
+            for text in (self.REDACTED, self.CLEAN, self.REDACTED, self.CLEAN)
+        ]
+
+        scans = self._scrub(spans, {"proj": True})
+
+        assert [span["attributes"]["fi.input.value"] for span in spans] == [
+            "mail <EMAIL_ADDRESS>",
+            self.CLEAN,
+            "mail <EMAIL_ADDRESS>",
+            self.CLEAN,
+        ]
+        # Identical text is scanned once; different text gets its own scan.
+        assert scans == Counter({self.REDACTED: 1, self.CLEAN: 1})
+
+    def test_repeated_text_inside_json_is_scanned_once(self):
+        value = json.dumps({"first": self.REDACTED, "second": self.REDACTED})
+        spans = [{"project_name": "proj", "attributes": {"fi.input.value": value}}]
+
+        scans = self._scrub(spans, {"proj": True})
+
+        stored = json.loads(spans[0]["attributes"]["fi.input.value"])
+        assert stored == {
+            "first": "mail <EMAIL_ADDRESS>",
+            "second": "mail <EMAIL_ADDRESS>",
+        }
+        assert scans[self.REDACTED] == 1
+
+    def test_identical_event_text_is_scanned_once(self):
+        text = self.REDACTED
+
+        def exception():
+            return {"name": "exception", "attributes": {"exception.message": text}}
+
+        spans = [
+            {
+                "project_name": "proj",
+                "attributes": {"fi.input.value": text},
+                "events": [exception(), exception()],
+            },
+            {"project_name": "proj", "events": [exception()]},
+        ]
+
+        scans = self._scrub(spans, {"proj": True})
+
+        stored = [event["attributes"] for span in spans for event in span["events"]]
+        assert stored == [{"exception.message": "mail <EMAIL_ADDRESS>"}] * 3
+        assert spans[0]["attributes"]["fi.input.value"] == "mail <EMAIL_ADDRESS>"
+        # Span attributes and events of one project share the batch's results.
+        assert scans == Counter({text: 1})
+
+    def test_nothing_is_shared_across_projects_or_calls(self):
+        def spans():
+            return [
+                {"project_name": name, "attributes": {"fi.input.value": self.REDACTED}}
+                for name in ("proj-a", "proj-b")
+            ]
+
+        settings = {"proj-a": True, "proj-b": True}
+        first, second = spans(), spans()
+
+        assert self._scrub(first, settings) == Counter({self.REDACTED: 2})
+        assert self._scrub(second, settings) == Counter({self.REDACTED: 2})
+        for span in first + second:
+            assert span["attributes"]["fi.input.value"] == "mail <EMAIL_ADDRESS>"
+
+
+# ---------------------------------------------------------------------------
+# Inline media: a whole base64 data URI whose content matches its declared type
+# ---------------------------------------------------------------------------
+def _b64(size: int, signature: bytes = b"") -> str:
+    """Standard base64 of *size* bytes that start with *signature*: no padding
+    when *size* is a multiple of 3, "==" when it leaves 1 over and "=" when it
+    leaves 2."""
+    filler = bytes(i % 256 for i in range(size - len(signature)))
+    return base64.b64encode(signature + filler).decode("ascii")
+
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# A complete 1x1 PNG image (67 bytes).
+ONE_PIXEL_PNG = bytes.fromhex(
+    "89504e470d0a1a0a"  # signature
+    "0000000d49484452 0000000100000001 0806000000 1f15c489"  # IHDR
+    "0000000a49444154 789c6300010000050001 0d0a2db4"  # IDAT
+    "0000000049454e44 ae426082"  # IEND
+)
+ONE_PIXEL_PNG_B64 = base64.b64encode(ONE_PIXEL_PNG).decode("ascii")
+
+MEDIA_PAYLOAD = _b64(48, PNG_SIGNATURE)
+# Long enough (256 characters) to be kept as media under a type with no
+# signature checked.
+LONG_MEDIA_PAYLOAD = _b64(192, PNG_SIGNATURE)
+
+# Each payload starts with a genuine signature of its declared type or, for a
+# type with no signature checked, has at least 256 characters.
+MEDIA_DATA_URIS = [
+    f"data:image/png;base64,{MEDIA_PAYLOAD}",
+    f"data:image/png;base64,{ONE_PIXEL_PNG_B64}",
+    f"data:image/PNG;base64,{MEDIA_PAYLOAD}",
+    "data:image/jpeg;base64," + _b64(49, b"\xff\xd8\xff\xe0"),
+    "data:image/gif;base64," + _b64(48, b"GIF89a"),
+    "data:image/webp;base64," + _b64(48, b"RIFF\x28\x00\x00\x00WEBP"),
+    "data:image/bmp;base64," + _b64(48, b"BM"),
+    "data:audio/wav;base64," + _b64(50, b"RIFF\x2a\x00\x00\x00WAVE"),
+    "data:audio/mpeg;base64," + _b64(48, b"ID3\x04"),
+    "data:audio/mpeg;base64," + _b64(48, b"\xff\xfb\x90"),
+    "data:audio/flac;base64," + _b64(48, b"fLaC"),
+    "data:audio/x-m4a;base64," + _b64(48, b"\x00\x00\x00\x1cftypM4A "),
+    "data:video/mp4;base64," + _b64(48, b"\x00\x00\x00\x18ftypmp42"),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x14ftypqt  "),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x08wide"),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x02\x00moov"),
+    "data:video/webm;base64," + _b64(48, b"\x1a\x45\xdf\xa3"),
+    "data:video/x-msvideo;base64," + _b64(48, b"RIFF\x28\x00\x00\x00AVI "),
+    "data:application/octet-stream;base64," + _b64(192),
+    "data:image/heic;base64," + _b64(192),
+    "data:audio/ogg;codecs=opus;base64," + _b64(48, b"OggS"),
+]
+
+
+class TestMediaDataUris:
+    EMAIL = "jane.doe@example.com"
+    TOKEN = "<EMAIL_ADDRESS>"
+
+    @classmethod
+    def _scrub(cls, value, *, strict):
+        """``scrub_pii_in_value`` over a stand-in scan that redacts ``EMAIL``.
+        Returns the result and the scan mock."""
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace(cls.EMAIL, cls.TOKEN)
+
+        with mock.patch.object(
+            pii_scrubber, "scrub_pii_in_string", side_effect=scan
+        ) as scanned:
+            result = pii_scrubber.scrub_pii_in_value(value, strict=strict)
+        return result, scanned
+
+    @classmethod
+    def _assert_kept_as_media(cls, uri, *, strict):
+        """*uri* comes back as the same object and only the part before its
+        payload is scanned."""
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        header = uri.split(",", 1)[0] + ","
+
+        result, scanned = cls._scrub(uri, strict=strict)
+
+        assert _is_media_data_uri(uri) is True
+        assert result is uri
+        assert [call.args[0] for call in scanned.call_args_list] == [header]
+
+    @classmethod
+    def _assert_scanned_as_text(cls, value, *, strict):
+        """*value* is scanned whole, like any other text."""
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        result, scanned = cls._scrub(value, strict=strict)
+
+        assert _is_media_data_uri(value) is False
+        assert result == value
+        scanned.assert_called_once_with(value, strict=strict)
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize("uri", MEDIA_DATA_URIS)
+    def test_a_whole_data_uri_keeps_its_payload_unscanned(self, uri, strict):
+        header = uri.split(",", 1)[0] + ","
+
+        result, scanned = self._scrub(uri, strict=strict)
+
+        assert result is uri
+        assert [call.args[0] for call in scanned.call_args_list] == [header]
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    def test_a_real_png_image_is_kept_byte_for_byte(self, strict):
+        assert len(ONE_PIXEL_PNG) == 67
+
+        self._assert_kept_as_media(
+            f"data:image/png;base64,{ONE_PIXEL_PNG_B64}", strict=strict
+        )
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    def test_a_long_genuine_payload_is_kept_byte_for_byte(self, strict):
+        payload = _b64(6 * 1024, PNG_SIGNATURE)
+        assert len(payload) == 8 * 1024
+
+        self._assert_kept_as_media(f"data:image/png;base64,{payload}", strict=strict)
+
+    def test_only_the_start_of_the_payload_is_decoded(self):
+        from tracer.utils import pii_scrubber
+
+        uri = "data:image/png;base64," + _b64(6 * 1024, PNG_SIGNATURE)
+
+        with mock.patch.object(
+            pii_scrubber.base64, "b64decode", wraps=base64.b64decode
+        ) as decode:
+            assert pii_scrubber._is_media_data_uri(uri) is True
+
+        assert [len(call.args[0]) for call in decode.call_args_list] == [64]
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "data:image/png;base64,4111111111111111",
+            "data:image/jpeg;base64,4111111111111111",
+            "data:image/gif;base64,4111111111111111",
+            "data:audio/wav;base64,4111111111111111",
+            "data:video/mp4;base64,4111111111111111",
+            "data:image/png;base64,+14155550123",
+        ],
+        ids=["png", "jpeg", "gif", "wav", "mp4", "png-phone-number"],
+    )
+    def test_digits_declared_as_media_are_scanned_as_text(self, value, strict):
+        self._assert_scanned_as_text(value, strict=strict)
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize(
+        "mime",
+        [
+            "application/octet-stream",
+            "image/heic",
+            "image/avif",
+            "image/x-icon",
+            "video/x-unlisted",
+        ],
+    )
+    def test_a_type_without_a_signature_is_media_only_when_long(self, mime, strict):
+        long_payload, short_payload = _b64(192), _b64(189)
+        assert (len(long_payload), len(short_payload)) == (256, 252)
+
+        self._assert_kept_as_media(f"data:{mime};base64,{long_payload}", strict=strict)
+        self._assert_scanned_as_text(
+            f"data:{mime};base64,{short_payload}", strict=strict
+        )
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize("mime", ["image/svg+xml", "image/SVG+XML"])
+    def test_an_svg_image_is_scanned_as_text(self, mime, strict):
+        svg = "<svg xmlns='http://www.w3.org/2000/svg'>" + "<rect/>" * 40 + "</svg>"
+        payload = base64.b64encode(svg.encode()).decode("ascii")
+        assert len(payload) >= 256
+
+        self._assert_scanned_as_text(
+            f"data:{mime};charset=utf-8;base64,{payload}", strict=strict
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "data:image/png;base64," + _b64(48, b"GIF89a"),
+            "data:image/png;base64," + _b64(6 * 1024, b"GIF89a"),
+            "data:image/jpeg;base64," + MEDIA_PAYLOAD,
+            "data:image/webp;base64," + _b64(48, b"RIFF\x28\x00\x00\x00WAVE"),
+            "data:audio/wav;base64," + _b64(48, b"RIFF\x28\x00\x00\x00WEBP"),
+            "data:audio/mpeg;base64," + _b64(48, b"\xff\x1f"),
+            "data:video/mp4;base64," + _b64(48, b"ftyp"),
+            "data:video/webm;base64," + _b64(48, b"OggS"),
+            "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x08zzzz"),
+        ],
+        ids=[
+            "gif-declared-png",
+            "long-gif-declared-png",
+            "png-declared-jpeg",
+            "wav-declared-webp",
+            "webp-declared-wav",
+            "mpeg-without-frame-sync",
+            "ftyp-at-the-start",
+            "ogg-declared-webm",
+            "unknown-first-atom-declared-quicktime",
+        ],
+    )
+    def test_a_payload_that_is_not_its_declared_type_is_scanned(self, value):
+        self._assert_scanned_as_text(value, strict=True)
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    def test_a_number_in_the_data_uri_parameters_is_scanned(self, strict):
+        from tracer.utils import pii_scrubber
+
+        uri = f"data:image/png;tel=+1-415-555-0123;base64,{MEDIA_PAYLOAD}"
+
+        def scan(text, *, strict):
+            return text.replace("+1-415-555-0123", "<PHONE_NUMBER>")
+
+        with mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan):
+            result = pii_scrubber.scrub_pii_in_value(uri, strict=strict)
+
+        assert result == f"data:image/png;tel=<PHONE_NUMBER>;base64,{MEDIA_PAYLOAD}"
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "data:image/png,{email}",
+            "data:image/png;base64,AAAA {email}",
+            "data:image/png;base64,{email}",
+            "data:text/plain,Write to {email}",
+            f"data:image/png;base64,{MEDIA_PAYLOAD} {{email}}",
+            f"data:image/png;x={{email}};base64,{MEDIA_PAYLOAD}",
+            "data:image/ hello {email}",
+        ],
+        ids=[
+            "no-base64",
+            "payload-then-text",
+            "invalid-characters",
+            "text-plain",
+            "valid-uri-then-text",
+            "address-in-a-parameter",
+            "prefix-only",
+        ],
+    )
+    def test_text_after_a_data_uri_prefix_is_redacted(self, template, strict):
+        value = template.format(email=self.EMAIL)
+
+        result, scanned = self._scrub(value, strict=strict)
+
+        assert result == value.replace(self.EMAIL, self.TOKEN)
+        assert self.EMAIL not in result
+        scanned.assert_called_once_with(value, strict=strict)
+
+    # Each non-empty payload starts with a genuine PNG signature, and each type
+    # outside the accepted list has a payload long enough to be kept as media
+    # if the type were accepted, so only the shape of the value sends it to the
+    # scan.
+    @pytest.mark.parametrize(
+        "value",
+        [
+            f"data:image/png;base64,{MEDIA_PAYLOAD[:-1]}",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}AAAAA",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}AA-_",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}A===",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}AA=A",
+            "data:image/png;base64,",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}\n",
+            f"data:image/png;base64,{MEDIA_PAYLOAD[:32]} {MEDIA_PAYLOAD[32:]}",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}data:image/png;base64,AAAA",
+            f"data:application/pdf;base64,{LONG_MEDIA_PAYLOAD}",
+            f"data:text/plain;base64,{LONG_MEDIA_PAYLOAD}",
+            f"data:image/;base64,{LONG_MEDIA_PAYLOAD}",
+            f"data:image/png;charset;base64,{MEDIA_PAYLOAD}",
+            f"data:application/octet-streamx;base64,{LONG_MEDIA_PAYLOAD}",
+        ],
+        ids=[
+            "length-not-a-multiple-of-4",
+            "five-more-characters",
+            "url-safe-alphabet",
+            "three-padding-characters",
+            "padding-inside",
+            "empty-payload",
+            "trailing-newline",
+            "whitespace-inside",
+            "two-data-uris",
+            "application-pdf",
+            "text-plain",
+            "empty-subtype",
+            "parameter-without-value",
+            "longer-mime-type",
+        ],
+    )
+    def test_anything_but_a_whole_data_uri_is_scanned(self, value):
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        result, scanned = self._scrub(value, strict=True)
+
+        assert _is_media_data_uri(value) is False
+        assert result == value
+        scanned.assert_called_once_with(value, strict=True)
+
+    @pytest.mark.parametrize("encoded", [True, False], ids=["json-text", "native"])
+    @pytest.mark.parametrize("container", ["dict", "list"])
+    def test_a_data_uri_inside_json_is_kept_and_its_sibling_redacted(
+        self, container, encoded
+    ):
+        uri = MEDIA_DATA_URIS[0]
+        note = f"mail {self.EMAIL}"
+        if container == "dict":
+            value = {"image": uri, "note": note}
+            expected = {"image": uri, "note": f"mail {self.TOKEN}"}
+        else:
+            value = [uri, note]
+            expected = [uri, f"mail {self.TOKEN}"]
+
+        result, scanned = self._scrub(
+            json.dumps(value) if encoded else value, strict=True
+        )
+
+        assert (json.loads(result) if encoded else result) == expected
+        assert uri not in {call.args[0] for call in scanned.call_args_list}
+
+    def test_the_batch_scrub_keeps_a_data_uri_and_redacts_its_sibling(self):
+        from tracer.utils import pii_scrubber
+
+        uri = MEDIA_DATA_URIS[-1]
+        value = json.dumps({"image": uri, "note": f"mail {self.EMAIL}"})
+        spans = [{"project_name": "proj", "attributes": {"fi.input.value": value}}]
+
+        def scan(text, *, strict):
+            assert strict
+            return text.replace(self.EMAIL, self.TOKEN)
+
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(
+                pii_scrubber, "scrub_pii_in_string", side_effect=scan
+            ) as scanned,
+        ):
+            pii_scrubber.scrub_pii_in_span_batch(spans, {"proj": True})
+
+        stored = json.loads(spans[0]["attributes"]["fi.input.value"])
+        assert stored == {"image": uri, "note": f"mail {self.TOKEN}"}
+        assert uri not in {call.args[0] for call in scanned.call_args_list}
+
+    def test_a_multi_megabyte_value_is_matched_in_linear_time(self):
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        # A PNG signature, then 4 MiB of base64 (zero bytes).
+        payload = _b64(12, PNG_SIGNATURE) + "A" * (4 * 1024 * 1024)
+        started = time.perf_counter()
+
+        assert _is_media_data_uri(f"data:image/png;base64,{payload}") is True
+        assert _is_media_data_uri(f"data:image/png;base64,{payload}A") is False
+        assert (
+            _is_media_data_uri(f"data:image/png;base64,{payload} {self.EMAIL}") is False
+        )
+        # Many parameters and no payload: no ";base64," to find.
+        params = ";a=b" * 20_000
+        assert _is_media_data_uri(f"data:image/png{params};base64") is False
+        with_params = f"data:image/png{params};base64,{MEDIA_PAYLOAD}"
+        assert _is_media_data_uri(with_params) is True
+        # A linear match takes milliseconds here; the bound is loose on purpose.
+        elapsed = time.perf_counter() - started
+        assert elapsed < 5.0, f"data URI matching took {elapsed:.2f}s"

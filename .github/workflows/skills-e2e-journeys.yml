@@ -18,7 +18,9 @@ permissions:
 
 jobs:
   worker:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # !cancelled(): the calling job's ancestors include E2E CI's queue-pool job,
+    # skipped on every run without the merge-queue opt-in.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 185
     permissions:

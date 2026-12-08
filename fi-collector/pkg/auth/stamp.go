@@ -83,11 +83,17 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 	if err := a.ResolveProjectsForKey(ctx, cacheKey, result, names); err != nil {
 		return 0, fmt.Errorf("stamp: resolve projects: %w", err)
 	}
+	versions, err := a.resolveProjectVersions(ctx, cacheKey, result, rss)
+	if err != nil {
+		return 0, err
+	}
 
 	// Stamp resolvable spans, collect unresolvable project names.
 	unresolvable := make(map[string]struct{})
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()
+		// Only the scoped resolver may set the internal stamp; clear every repeated copy.
+		attrs.RemoveIf(func(k string, _ pcommon.Value) bool { return k == "fi.project_version_id" })
 		projectName := getStrAttr(attrs, "project_name")
 		projectID, ok := result.GetProjectInWorkspace(result.WorkspaceID, projectName)
 		if !ok || projectID == "" {
@@ -98,6 +104,9 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 		attrs.PutStr("fi.project_id", projectID)
 		attrs.PutStr("fi.org_id", result.OrgID)
 		stampObserveProjectType(attrs, result, projectID)
+		if err := a.stampProjectVersion(result, projectID, attrs, versions); err != nil {
+			return 0, err
+		}
 	}
 
 	if len(unresolvable) == 0 {

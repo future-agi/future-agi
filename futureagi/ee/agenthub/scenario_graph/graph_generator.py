@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-import requests
 from django.utils import timezone
 from ee.agenthub.scenario_graph.prompt import (
     VOICE_GRAPH_PROMPT,
@@ -16,6 +15,7 @@ from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
 from simulate.models import AgentDefinition, Scenarios
 from simulate.models.agent_definition import AgentTypeChoices
 from simulate.models.scenario_graph import ScenarioGraph
+from simulate.utils.script_url import fetch_script, script_info
 
 from ee.agenthub.scenario_graph.graph_refiner import (
     GraphRefiner,
@@ -133,63 +133,17 @@ class ConversationGraphGenerator:
         self.edges: list[GraphEdge] = []
         self.node_positions: dict[str, NodePosition] = {}
 
-        # Download script content if URL is provided
+        # Load the script if a URL is provided. Any failure leaves
+        # script_content None; the reason is only logged.
         if self.script_url:
-            if self._validate_script_url():
-                self.script_content = self._download_script_content()
-            else:
-                print(f"Warning: Invalid script URL format: {self.script_url}")
-                self.script_url = None
-
-    def _validate_script_url(self) -> bool:
-        """Validate that the script URL is properly formatted"""
-        try:
-            if not self.script_url:
-                return False
-
-            # Basic URL validation
-            if not self.script_url.startswith(("http://", "https://")):
-                return False
-
-            # Check for common file extensions that might contain scripts
-            valid_extensions = [".txt", ".json", ".js", ".py", ".md", ".csv", ".xml"]
-            url_lower = self.script_url.lower()
-
-            # If URL doesn't have an extension, assume it's valid (could be an API endpoint)
-            if not any(url_lower.endswith(ext) for ext in valid_extensions):
-                # Still valid if it's a proper URL format
-                return "://" in self.script_url
-
-            return True
-
-        except Exception as e:
-            print(f"Error validating script URL: {e}")
-            return False
+            self.script_content = self._download_script_content()
 
     def _download_script_content(self) -> str | None:
-        """Download and return script content from the provided URL"""
-        try:
-            print(f"Downloading script content from: {self.script_url}")
-
-            # Make request to download the script
-            response = requests.get(self.script_url or "", timeout=30)
-            response.raise_for_status()
-
-            # Get the content
-            content = response.text
-
-            print(
-                f"✓ Successfully downloaded script content ({len(content)} characters)"
-            )
-            return content
-
-        except requests.exceptions.RequestException as e:
-            print(f"Error downloading script from URL {self.script_url}: {e}")
-            return None
-        except Exception as e:
-            print(f"Unexpected error downloading script: {e}")
-            traceback.print_exc()
-            return None
+        """The script at script_url through the guarded fetch, or None. An
+        upload is loaded only when it is the scenario's organization's own."""
+        return fetch_script(
+            self.script_url, getattr(self.scenario, "organization_id", None)
+        )
 
     def generate_graph(self, save_to_db: bool = True) -> dict[str, Any]:
         """
@@ -697,19 +651,13 @@ IMPORTANT: The generated graph should primarily follow the script structure whil
             graph_data["agent_definition_id"] = str(self.agent_definition.id)
             graph_data["agent_name"] = self.agent_definition.agent_name
 
-            # Add script information if available
+            # Add script information if available. A script that could not be
+            # loaded records one generic state, never the reason.
             if self.script_url:
                 graph_data["script_url"] = self.script_url
-
-                if self.script_content:
-                    graph_data["script_info"] = {
-                        # "content_preview": script_info.get("content_preview"),
-                        "has_script": True
-                    }
-                else:
-                    graph_data["script_info"] = {"has_script": False}
-            else:
-                graph_data["script_info"] = {"has_script": False}
+            graph_data["script_info"] = script_info(
+                self.script_url, self.script_content
+            )
 
             # Create or get a scenario for this agent
 

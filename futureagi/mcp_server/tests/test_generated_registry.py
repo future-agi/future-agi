@@ -14,7 +14,7 @@ from mcp_server.generated_registry import (
 def test_committed_generated_registry_loads_all_tools():
     registry = GeneratedToolRegistry.from_manifest()
 
-    assert registry.count() == 218
+    assert registry.count() == 243
     for name in ("run_sql", "get_sql_result", "cancel_sql", "get_sql_catalog"):
         assert registry.get(name).group == "observability"
     for name, group in [
@@ -93,6 +93,14 @@ def test_agents_group_matches_legacy_agents_category():
         "set_production_version",
         "list_agent_runs",
         "get_build_preflight",
+        "find_connected_agent",
+        "check_agent_version_compatibility",
+        "get_agent_connect_availability",
+        "get_agent_version_code_tree",
+        "get_agent_version_code_file",
+        "list_agent_version_code_changes",
+        "compare_agent_version_code",
+        "get_agent_version_code_patches",
         "list_harness_environments",
         "create_environment_build",
         "get_environment_build",
@@ -149,6 +157,23 @@ def test_agents_group_matches_legacy_agents_category():
         "rework_scenario_starting_record",
         "decide_environment_draft_changes",
         "discard_environment_draft",
+        "get_environment_design_review",
+        "edit_environment_design",
+        "undo_environment_design_edit",
+        "get_environment_design_impact",
+        "approve_environment_design",
+        "retry_environment_design_source",
+        "remove_environment_design_source",
+        "discard_environment_design",
+        "get_scratch_design_edits",
+        "edit_scratch_design",
+        "undo_scratch_design_edit",
+        "get_scratch_design_impact",
+        "approve_scratch_design",
+        "retry_environment_build",
+        "list_environment_scenario_tags",
+        "change_environment_scenario_tags",
+        "set_scenario_tags",
         "list_environment_runs",
         "list_run_calls",
         "get_run_analytics",

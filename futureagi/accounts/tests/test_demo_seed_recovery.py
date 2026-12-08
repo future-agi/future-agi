@@ -12,6 +12,7 @@ from accounts.demo_seeding import (
 )
 from accounts.models.demo_seed import DemoSeedRequest, DemoTracePublication
 from accounts.utils import first_signup
+from tfc.tests.app_rollback import unapply_app_from
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -38,6 +39,11 @@ def signup(monkeypatch):
             },
             **kwargs,
         )
+
+
+# The accounts migrations from the publication outbox onwards. Other apps that
+# depend on them stay applied: none points at an accounts table they create.
+PUBLICATION_OUTBOX = ("accounts", "0029_demotracepublication_demoseedrequest")
 
 
 def identities(user):
@@ -299,13 +305,12 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
     from accounts.user_onboard import create_demo_traces_and_spans
 
     user = signup(seed_demo_data=False)
-    old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
     new = ("accounts", "0030_queue_existing_demo_trace_publications")
     executor = MigrationExecutor(connection)
     current_targets = executor.loader.graph.leaf_nodes()
     current_tables = set(connection.introspection.table_names())
     try:
-        executor.migrate([old])
+        unapply_app_from(executor, PUBLICATION_OUTBOX)
         assert (
             "accounts_demotracepublication"
             not in connection.introspection.table_names()
@@ -330,8 +335,7 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
             )
         assert DemoTracePublication.objects.count() == 2
     finally:
-        # Rolling accounts back also unapplies dependent apps, including Skills.
-        # Restore the complete graph, not only the historical accounts target.
+        # Re-apply the accounts range; the app's leaf is in it.
         MigrationExecutor(connection).migrate(current_targets)
         assert not MigrationExecutor(connection).migration_plan(current_targets)
         assert current_tables <= set(connection.introspection.table_names())
@@ -360,7 +364,7 @@ def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup)
     old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
     executor = MigrationExecutor(connection)
     try:
-        executor.migrate([old])
+        unapply_app_from(executor, PUBLICATION_OUTBOX)
         assert (
             "accounts_demotracepublication"
             not in connection.introspection.table_names()

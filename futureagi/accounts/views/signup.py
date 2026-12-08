@@ -37,10 +37,13 @@ from accounts.authentication import (
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
+    PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenType,
 )
 from accounts.models.organization import Organization
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AcceptInvitationPreviewResponseSerializer,
@@ -63,20 +66,27 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services.token_service import issue_tokens
-from accounts.services.two_factor_challenge import clear_account_limits
+from accounts.services.two_factor_challenge import (
+    clear_account_limits,
+    invalidate_challenges,
+)
 from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
     refresh_pending_invite_expiration,
 )
-from accounts.views.workspace_management import clear_user_redis_cache
+from accounts.views.workspace_management import (
+    clear_user_redis_cache,
+    is_last_active_owner,
+)
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
+from tfc.constants.email import SHARED_MAIL_PROVIDER_DOMAINS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
@@ -334,6 +344,11 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    domain_limit = (
+        settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
+        if domain in SHARED_MAIL_PROVIDER_DOMAINS
+        else getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5)
+    )
     # A private address (10/8, 172.16/12, 192.168/16) is what resolution falls
     # back to when it ends on a proxy inside the deployment, such as the
     # ingress pod. Counting it would put every sign-up in one bucket.
@@ -358,7 +373,7 @@ def _reserve_signup_slots(request, email):
         (
             "domain",
             f"signup_created_domain_{domain}",
-            getattr(settings, "SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", 5),
+            domain_limit,
             "SIGNUP_DOMAIN_RATE_LIMITED",
         ),
     )
@@ -485,7 +500,8 @@ def user_signup(request):
                 reason="local environment" if is_local else "oss deployment",
             )
         elif not verify_recaptcha(recaptcha_token, action="signup"):
-            logger.error("recaptcha verification failed")
+            # Client outcome; outages are logged by verify_recaptcha.
+            logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
         else:
             logger.info("recaptcha verification passed")
@@ -822,9 +838,14 @@ def initiate_password_reset(request):
                     auth_type=AuthTokenType.ACCESS.value,
                     is_active=True,
                     last_used_at=timezone.now(),
+                    auth_origin=PASSWORD_RESET_ORIGIN,
                 )
                 token = generate_encrypted_message(
-                    {"user_id": str(user.id), "id": str(access_token.id)}
+                    {
+                        "user_id": str(user.id),
+                        "id": str(access_token.id),
+                        "purpose": PASSWORD_RESET_PURPOSE,
+                    }
                 )
 
                 # Generate uidb64
@@ -925,6 +946,12 @@ def reset_password_confirm(request, uidb64, token):
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
 
+        # Only a token minted for a reset link sets a password here. A sign-in
+        # access or refresh token, or a link minted before links carried a
+        # purpose, gets the same answer as a token that does not decrypt.
+        if decrypted_token_obj.get("purpose") != PASSWORD_RESET_PURPOSE:
+            return _gm.bad_request("Invalid token.")
+
         if not user_id or not token_id:
             return _gm.bad_request("Invalid token.")
 
@@ -976,6 +1003,19 @@ def reset_password_confirm(request, uidb64, token):
                     "New password cannot be the same as the old password."
                 )
 
+            # The link sets a password once. Two uses of it are ordered by the
+            # account lock above; only the first still finds its row active.
+            consumed: int = AuthToken.objects.filter(
+                id=auth_token_obj.id, is_active=True
+            ).update(is_active=False)
+            if consumed != 1:
+                return _gm.forbidden_response("Token has expired.")
+
+            # Mark open second-step challenges as ended before the password
+            # changes: if the mark cannot be written the reset is rolled back.
+            # It is written again after commit, below.
+            invalidate_challenges(user)
+
             # Setting a password never reactivates an account an admin deactivated.
             user.password = make_password(new_password)
             user.save()
@@ -1006,6 +1046,9 @@ def reset_password_confirm(request, uidb64, token):
         # Verification attempts counted before the reset no longer count
         # against the account's second-factor limits.
         clear_account_limits(user)
+        # A sign-in that passed the old password and still waits for its
+        # second factor cannot finish now (marked again, after the commit).
+        invalidate_challenges(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}
@@ -1179,9 +1222,13 @@ def accept_invitation_mail(request, uidb64, token):
                 try:
                     invite.accept(user)
                 except ValueError:
-                    invite.status = InviteStatus.EXPIRED
-                    invite.save(update_fields=["status"])
-                    _activate_memberships(user)
+                    # accept() re-reads the invite under its lock. Only one
+                    # still pending has expired; a cancel or another accept
+                    # committed meanwhile keeps its status and grants nothing.
+                    if invite.status == InviteStatus.PENDING:
+                        invite.status = InviteStatus.EXPIRED
+                        invite.save(update_fields=["status"])
+                        _activate_memberships(user)
             else:
                 _activate_memberships(user)
 
@@ -1264,7 +1311,7 @@ def accept_invitation_mail(request, uidb64, token):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1296,7 +1343,7 @@ def resend_invitation_emails(request):
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
             elif user:
-                logger.info(f"Resending invitation email to {user.email}")
+                logger.info("invite_email_resending", user_id=user_id)
 
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
@@ -1323,16 +1370,20 @@ def resend_invitation_emails(request):
                 )
 
                 if settings.DEBUG:
-                    logger.info(f"Invitation email resent to {user.email}")
+                    logger.info("invite_email_resent", user_id=user_id)
 
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
-        except Exception:
-            logger.exception(
-                "Failed to resend invitation email for user_id=%s", user_id
+        except Exception as e:  # noqa: BLE001 - per-user resend boundary
+            # Mail errors can repeat the address or the link, so log the
+            # failure class only, without the exception text or traceback.
+            logger.error(
+                "invite_email_resend_failed",
+                user_id=user_id,
+                error_type=type(e).__name__,
             )
             responses.append(
                 {"user_id": user_id, "error": "Failed to send invitation."}
@@ -1350,7 +1401,7 @@ def resend_invitation_emails(request):
     },
 )
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1426,7 +1477,7 @@ def delete_users(request):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges])
 @validated_api_request(
     request_serializer=UpdateUserSerializer,
     responses={
@@ -1479,31 +1530,37 @@ def update_user(request):
         if _org_role != OrganizationRoles.OWNER:
             return _gm.bad_request("Only owners can change roles in organization")
 
-        # Prevent demoting the last owner
-        if data["organization_role"] != OrganizationRoles.OWNER:
-            owner_count = User.objects.filter(
-                organization=user.organization,
-                organization_role=OrganizationRoles.OWNER,
-                is_active=True,
-            ).count()
-            if owner_count <= 1 and user.organization_role == OrganizationRoles.OWNER:
-                return _gm.bad_request("Cannot demote the last owner.")
+        # ``user`` is looked up in this organization above, so
+        # User.organization_role here describes this organization.
         user.organization_role = data["organization_role"]
         update_fields.append("organization_role")
 
-    if update_fields:
-        user.save(update_fields=update_fields)
+    with transaction.atomic():
+        # Prevent demoting the last owner, read from the database under the
+        # locks before anything is written (the role set on ``user`` above is
+        # not saved yet and is not what the check reads).
+        if (
+            "organization_role" in data
+            and data["organization_role"] != OrganizationRoles.OWNER
+            and is_last_active_owner(user, user.organization)
+        ):
+            return _gm.bad_request("Cannot demote the last owner.")
 
-    if "organization_role" in data:
-        from accounts.models.organization_membership import OrganizationMembership
+        if update_fields:
+            user.save(update_fields=update_fields)
 
-        new_level = Level.STRING_TO_LEVEL.get(data["organization_role"])
-        if new_level is not None:
-            OrganizationMembership.objects.filter(
-                user=user,
-                organization=user.organization,
-                is_active=True,
-            ).update(level=new_level)
+        if "organization_role" in data:
+            from accounts.models.organization_membership import OrganizationMembership
+
+            # Organization-scope mapping, and the role moves with the level, so
+            # a workspace role string never sets organization Admin here.
+            new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
+            if new_level is not None:
+                OrganizationMembership.objects.filter(
+                    user=user,
+                    organization=user.organization,
+                    is_active=True,
+                ).update(level=new_level, role=Level.to_org_string(new_level))
 
     return _gm.success_response("User updated successfully.")
 

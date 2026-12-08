@@ -3,7 +3,9 @@ from rest_framework import serializers
 
 class JudgeAgreementQuerySerializer(serializers.Serializer):
     user_eval_metric_id = serializers.UUIDField(required=False)
-    source = serializers.ChoiceField(choices=["dataset", "experiment"], required=False)
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=["dataset", "experiment"], required=False
+    )
     include_post = serializers.BooleanField(required=False, default=False)
     limit = serializers.IntegerField(
         required=False, default=2000, min_value=1, max_value=5000

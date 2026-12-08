@@ -24,12 +24,12 @@ import {
 } from "../../panels/scenarioCountRules";
 import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import { PARALLELISM_COPY } from "../../parallelism.constants";
-import { useConnectMode } from "../connectNewAgent";
+import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
+import RefusedValuesForm from "./RefusedValuesForm";
 import {
   BTN_SX,
   INPUT_SX,
-  OUTLINED_BTN_SX,
   ROW_BOX_SX,
   T12,
   chipSx,
@@ -105,6 +105,7 @@ export function Field({
   mono,
   multiline,
   minRows = 2,
+  disabled,
   value,
   onChange,
   placeholder,
@@ -130,6 +131,7 @@ export function Field({
       <TextField
         fullWidth
         size="small"
+        disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -169,6 +171,7 @@ Field.propTypes = {
   mono: PropTypes.bool,
   multiline: PropTypes.bool,
   minRows: PropTypes.number,
+  disabled: PropTypes.bool,
   value: PropTypes.string,
   onChange: PropTypes.func.isRequired,
   placeholder: PropTypes.string,
@@ -536,14 +539,27 @@ function checksOf(result) {
       },
     ];
   }
+  const probes = credentials.probe || [];
+  const aliasesOf = (keep) =>
+    new Set(probes.filter(keep).flatMap((p) => p.aliases || []));
+  const accepted = aliasesOf((p) => p.ok);
+  const rejected = new Set([
+    ...(result.rejected || []).map(String),
+    ...aliasesOf((p) => p.rejected),
+  ]);
+  const presentWord = (name) => {
+    if (rejected.has(name)) return "Rejected";
+    return accepted.has(name) ? "Verified" : "Provided";
+  };
   const requirements = (credentials.requirements || [])
     .filter((r) => r.required || r.status === "configured")
     .map((r) => ({
       key: `req:${r.environment_name}:${r.purpose}`,
       label: r.environment_name,
       detail: `${r.purpose}${r.kind === "file" ? " · Credential file" : ""}`,
-      ok: r.status !== "missing",
-      word: r.status === "missing" ? "Missing" : "Verified",
+      ok: r.status !== "missing" && !rejected.has(r.environment_name),
+      word:
+        r.status === "missing" ? "Missing" : presentWord(r.environment_name),
     }));
   const choices = (credentials.credential_choices || [])
     .filter((c) => !c.satisfied)
@@ -554,13 +570,13 @@ function checksOf(result) {
       ok: false,
       word: "Missing",
     }));
-  const probes = (credentials.probe || []).map((p) => ({
+  const probeRows = probes.map((p) => ({
     key: `probe:${p.provider}:${(p.aliases || []).join(",")}`,
     label: p.label,
     detail: p.message,
     ok: !!p.ok,
   }));
-  return [...requirements, ...choices, ...probes];
+  return [...requirements, ...choices, ...probeRows];
 }
 
 /** The preflight row: a prompt to run it, then what it found. */
@@ -607,10 +623,11 @@ export function PreflightRow({
         </Typography>
         <Button
           size="small"
-          variant="outlined"
+          variant="contained"
+          color="primary"
           disabled={!canRun || running}
           onClick={onRun}
-          sx={OUTLINED_BTN_SX}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Run preflight
         </Button>
@@ -843,6 +860,18 @@ export function FormCard({
   uiOnly = false,
 }) {
   const connect = useConnectMode();
+  // An environment's Connect agent (UI only) finishes with a sample agent.
+  const sampleConnect = connect?.sample ? connect : null;
+  const sample = useUiOnlyBuild(
+    sampleConnect
+      ? [
+          {
+            label: sampleConnect.item.name,
+            detail: "Reached with these details",
+          },
+        ]
+      : [],
+  );
   const { canEdit } = useSimulationAccess();
   const supported = !connect && !uiOnly;
   const reviewingSources = Boolean(build.sources?.selection);
@@ -852,16 +881,20 @@ export function FormCard({
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const countOk = isValidScenarioCount(scenarioCount);
-  const footerHint = !supported
-    ? "This setup is unavailable."
-    : hint ||
-      (!countOk
-        ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
-        : !build.readyToSubmit
-          ? build.status === "done" || build.status === "error"
-            ? "Fix what preflight found, then run it again"
-            : "Run preflight first"
-          : null);
+  const footerHint = sampleConnect
+    ? hint || null
+    : !supported
+      ? "This setup is unavailable."
+      : hint ||
+        (!countOk
+          ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
+          : !build.readyToSubmit
+            ? build.valuesToFix?.length || build.agentValuesToFix?.length
+              ? "Update the values above to continue"
+              : build.status === "done" || build.status === "error"
+                ? "Fix what preflight found, then run it again"
+                : "Run preflight first"
+            : null);
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
 
   return (
@@ -887,6 +920,15 @@ export function FormCard({
         )}
         <Stack spacing={1.75}>{children}</Stack>
         <Stack spacing={1.25} sx={{ mt: 1.75 }}>
+          {sampleConnect && (
+            <PreflightRow
+              build={sample}
+              canRun={canRun && canEdit}
+              blockedReason={blockedReason}
+              onRun={sample.runPreflight}
+              readyTitle="Ready to connect"
+            />
+          )}
           {supported && (
             <>
               <ScenarioRow value={scenarioCount} onChange={onScenarioCount} />
@@ -903,6 +945,7 @@ export function FormCard({
                 blockedReason={blockedReason}
                 onRun={onRun}
               />
+              <RefusedValuesForm build={build} canEdit={canEdit} />
               <CreditExhaustionBanner
                 error={build.creditExhaustion.error}
                 onUpgrade={build.creditExhaustion.onUpgrade}
@@ -953,13 +996,22 @@ export function FormCard({
           variant="contained"
           color="primary"
           disabled={disabled || build.committing}
-          onClick={build.commitBuild}
+          onClick={
+            sampleConnect
+              ? () =>
+                  sampleConnect.onConnected(
+                    sampleAgentFor(sampleConnect.item, sampleConnect.modality),
+                  )
+              : build.commitBuild
+          }
           startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
-          {reviewingSources
-            ? "Review sources"
-            : "Connect and build environment"}
+          {sampleConnect
+            ? "Connect agent"
+            : reviewingSources
+              ? "Review sources"
+              : "Connect and build environment"}
         </Button>
       </Stack>
     </Box>

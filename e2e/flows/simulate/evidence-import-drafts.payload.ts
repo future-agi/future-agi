@@ -55,6 +55,7 @@ export const draftedReview = (importId: string, projectId: string, cases: StubCa
   epoch_blocker: { code: 'e2e_no_epoch', message: 'Epoch is not part of this flow.' },
   epoch_defaults: {
     surfaces: [{ id: 'prompt', label: 'Instructions', allowed: true, reason: null }],
+    locked_paths: [],
     budget_credits: 1500, budget_credits_max: 50000, max_minutes_max: 1440,
     reply_latency_margin_pct: 25, cost_margin_pct: 25,
   },
