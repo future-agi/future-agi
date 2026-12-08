@@ -43,6 +43,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization import Organization
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AcceptInvitationPreviewResponseSerializer,
@@ -499,7 +500,8 @@ def user_signup(request):
                 reason="local environment" if is_local else "oss deployment",
             )
         elif not verify_recaptcha(recaptcha_token, action="signup"):
-            logger.error("recaptcha verification failed")
+            # Client outcome; outages are logged by verify_recaptcha.
+            logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
         else:
             logger.info("recaptcha verification passed")
@@ -1309,7 +1311,7 @@ def accept_invitation_mail(request, uidb64, token):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1395,7 +1397,7 @@ def resend_invitation_emails(request):
     },
 )
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1471,7 +1473,7 @@ def delete_users(request):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges])
 @validated_api_request(
     request_serializer=UpdateUserSerializer,
     responses={

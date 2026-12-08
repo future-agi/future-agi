@@ -55,9 +55,10 @@ class EvalTextLLM:
         if fewshots is None:
             fewshots = []
         if llm:
-            self.llm = llm
+            self.llm = llm.as_judge() if isinstance(llm, LLM) else llm
         else:
             self.llm = LLM(
+                is_judge=True,
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -72,6 +73,7 @@ class EvalTextLLM:
         self.knowledge_base_id = knowledge_base_id
         if self.check_internet:
             self.online_llm = LLM(
+                is_judge=True,
                 model_name=ModelConfigs.INTERNET_SEARCH.model_name,
                 temperature=ModelConfigs.INTERNET_SEARCH.temperature,
                 max_tokens=ModelConfigs.INTERNET_SEARCH.max_tokens,

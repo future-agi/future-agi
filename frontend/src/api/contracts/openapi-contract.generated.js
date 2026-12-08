@@ -7143,6 +7143,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeResponseValidation: false,
         requestBody: null,
         queryParameters: {
+          status_code: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
           page: {
             required: false,
             schema: {
@@ -7190,13 +7197,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           provider: {
-            required: false,
-            schema: {
-              type: "string",
-              minLength: 1,
-            },
-          },
-          status_code: {
             required: false,
             schema: {
               type: "string",
@@ -37129,10 +37129,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           402: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
+          409: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
           429: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           default: {
@@ -44530,6 +44536,186 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessReleaseListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/catalogue/": {
+      get: {
+        operationId: "simulate_api_harness-releases_catalogue",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "chat", "coding", "browser", "mcp"],
+            },
+          },
+          task_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "customer_support",
+                "scheduling",
+                "transactions_billing",
+                "knowledge_search",
+                "claims_intake",
+                "operations_logistics",
+                "coding_terminal",
+                "hr_it_ops",
+                "sales_crm",
+              ],
+            },
+          },
+          category: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "banking",
+                "healthcare",
+                "retail",
+                "travel",
+                "insurance",
+                "logistics",
+                "hr",
+                "it_ops",
+                "sales",
+                "software",
+                "saas",
+                "knowledge",
+                "legal",
+                "energy",
+                "safety",
+                "education",
+                "general",
+              ],
+            },
+          },
+          support: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "ready_to_run",
+                "checks_pending",
+                "discovered_unsupported",
+              ],
+            },
+          },
+          split: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["train", "validation", "test"],
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["futureagi", "public_benchmark", "open_environments"],
+            },
+          },
+          release: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["locked", "preview", "unreleased"],
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["most_used", "name", "tasks", "recent"],
+              default: "most_used",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessCatalogueListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/catalogue/interest/": {
+      post: {
+        operationId: "simulate_api_harness-releases_catalogue_interest",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessCatalogueInterestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessCatalogueInterestResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/catalogue/open-environments/": {
+      post: {
+        operationId:
+          "simulate_api_harness-releases_catalogue_open_environments",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessCatalogueAddLinkRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessCatalogueAddLinkResponse",
+          },
+          201: {
+            $ref: "#/definitions/HarnessCatalogueAddLinkResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -81397,6 +81583,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        use_working_copy: {
+          title: "Use working copy",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     EvalPlayGroundFeedback: {
@@ -82623,7 +82814,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         instructions: {
           title: "Instructions",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         model: {
@@ -82736,6 +82926,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Publish",
           type: "boolean",
           "x-nullable": true,
+        },
+        is_draft: {
+          title: "Is draft",
+          type: "boolean",
+          default: false,
         },
         template_format: {
           title: "Template format",
@@ -87141,6 +87336,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -87157,6 +87353,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+        recovery: {
+          title: "Recovery",
+          description:
+            "Proof blocker awaiting a user decision; never final approval.",
+          type: "object",
+          "x-nullable": true,
+        },
+        ready_environment_id: {
+          title: "Ready environment id",
+          description:
+            "Ready release to use for a fresh adaptation with a revised agent or pairing.",
+          type: "string",
+          format: "uuid",
         },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",
@@ -87956,6 +88166,84 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         fix_groups: {
           $ref: "#/definitions/HarnessCapabilityFixGroups",
+        },
+      },
+    },
+    HarnessCatalogueAddLinkRequest: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 1024,
+        },
+      },
+    },
+    HarnessCatalogueAddLinkResponse: {
+      required: ["entry", "created"],
+      type: "object",
+      properties: {
+        entry: {
+          $ref: "#/definitions/HarnessCatalogueEntry",
+        },
+        created: {
+          title: "Created",
+          type: "boolean",
+        },
+      },
+    },
+    HarnessCatalogueInterestRequest: {
+      required: ["entry_key"],
+      type: "object",
+      properties: {
+        entry_key: {
+          title: "Entry key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    HarnessCatalogueInterestResponse: {
+      required: ["entry_key", "requested", "interest_count"],
+      type: "object",
+      properties: {
+        entry_key: {
+          title: "Entry key",
+          type: "string",
+          minLength: 1,
+        },
+        requested: {
+          title: "Requested",
+          type: "boolean",
+        },
+        interest_count: {
+          title: "Interest count",
+          type: "integer",
+        },
+      },
+    },
+    HarnessCatalogueListResponse: {
+      required: ["results", "total", "filtered_total", "facets"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueEntry",
+          },
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        filtered_total: {
+          title: "Filtered total",
+          type: "integer",
+        },
+        facets: {
+          $ref: "#/definitions/HarnessCatalogueFacets",
         },
       },
     },
@@ -90251,6 +90539,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "train",
         "test",
         "test_target",
+        "ready_release",
+        "comparable_with_ready",
       ],
       type: "object",
       properties: {
@@ -90294,6 +90584,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        ready_release: {
+          $ref: "#/definitions/HarnessReadyRelease",
+        },
+        comparable_with_ready: {
+          title: "Comparable with ready",
+          description:
+            "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     HarnessLockRefusal: {
@@ -90303,7 +90603,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error: {
           title: "Error",
           description:
-            "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
+            "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
           type: "string",
           minLength: 1,
         },
@@ -91044,6 +91344,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseFitResponse: {
       required: [
+        "split_coverage",
         "agent",
         "agent_tools",
         "rows",
@@ -91053,6 +91354,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        split_coverage: {
+          $ref: "#/definitions/HarnessReleaseSplitCoverage",
+        },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",
         },
@@ -107577,8 +107881,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         completed_calls: {
           title: "Completed calls",
-          description:
-            "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
+          description: "Number of non-deleted calls with status completed.",
           type: "integer",
           readOnly: true,
         },
@@ -135376,6 +135679,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error details",
           type: "object",
         },
+        ran_working_copy: {
+          title: "Ran working copy",
+          type: "boolean",
+        },
       },
     },
     EvalExplanationSummaryRefreshResult: {
@@ -136286,6 +136593,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "created_by_name",
         "version_count",
         "current_version",
+        "has_unsaved_changes",
         "tags",
         "check_internet",
         "error_localizer_enabled",
@@ -136395,6 +136703,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Current version",
           type: "string",
           minLength: 1,
+        },
+        has_unsaved_changes: {
+          title: "Has unsaved changes",
+          type: "boolean",
         },
         tags: {
           type: "array",
@@ -142142,6 +142454,304 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCatalogueEntry: {
+      required: [
+        "id",
+        "entry_key",
+        "name",
+        "tagline",
+        "description",
+        "source_kind",
+        "source_label",
+        "source_host",
+        "source_url",
+        "agent_type",
+        "agent_type_label",
+        "task_type",
+        "task_type_label",
+        "category",
+        "category_label",
+        "support_status",
+        "support_label",
+        "support_note",
+        "can_run",
+        "tasks_count",
+        "splits",
+        "split_counts",
+        "rl_access",
+        "rl_access_label",
+        "release_version",
+        "release_status",
+        "release_status_label",
+        "usage_count",
+        "interest_count",
+        "user_requested",
+        "is_user_added",
+        "system",
+        "created_at",
+        "release",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        entry_key: {
+          title: "Entry key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        tagline: {
+          title: "Tagline",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          enum: ["futureagi", "public_benchmark", "open_environments"],
+        },
+        source_label: {
+          title: "Source label",
+          type: "string",
+          minLength: 1,
+        },
+        source_host: {
+          title: "Source host",
+          type: "string",
+          minLength: 1,
+        },
+        source_url: {
+          title: "Source url",
+          type: "string",
+          format: "uri",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        agent_type: {
+          title: "Agent type",
+          type: "string",
+          enum: ["voice", "chat", "coding", "browser", "mcp"],
+          "x-nullable": true,
+        },
+        agent_type_label: {
+          title: "Agent type label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        task_type: {
+          title: "Task type",
+          type: "string",
+          enum: [
+            "customer_support",
+            "scheduling",
+            "transactions_billing",
+            "knowledge_search",
+            "claims_intake",
+            "operations_logistics",
+            "coding_terminal",
+            "hr_it_ops",
+            "sales_crm",
+          ],
+          "x-nullable": true,
+        },
+        task_type_label: {
+          title: "Task type label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        category: {
+          title: "Category",
+          type: "string",
+          enum: [
+            "banking",
+            "healthcare",
+            "retail",
+            "travel",
+            "insurance",
+            "logistics",
+            "hr",
+            "it_ops",
+            "sales",
+            "software",
+            "saas",
+            "knowledge",
+            "legal",
+            "energy",
+            "safety",
+            "education",
+            "general",
+          ],
+          "x-nullable": true,
+        },
+        category_label: {
+          title: "Category label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        support_status: {
+          title: "Support status",
+          type: "string",
+          enum: ["ready_to_run", "checks_pending", "discovered_unsupported"],
+        },
+        support_label: {
+          title: "Support label",
+          type: "string",
+          minLength: 1,
+        },
+        support_note: {
+          title: "Support note",
+          type: "string",
+        },
+        can_run: {
+          title: "Can run",
+          type: "boolean",
+        },
+        tasks_count: {
+          title: "Tasks count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        splits: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["train", "validation", "test"],
+          },
+        },
+        split_counts: {
+          title: "Split counts",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        rl_access: {
+          title: "Rl access",
+          type: "string",
+          enum: ["rl_ready", "eval_only", "not_runnable"],
+        },
+        rl_access_label: {
+          title: "Rl access label",
+          type: "string",
+          minLength: 1,
+        },
+        release_version: {
+          title: "Release version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        release_status: {
+          title: "Release status",
+          type: "string",
+          enum: ["locked", "preview", "unreleased"],
+        },
+        release_status_label: {
+          title: "Release status label",
+          type: "string",
+          minLength: 1,
+        },
+        usage_count: {
+          title: "Usage count",
+          type: "integer",
+        },
+        interest_count: {
+          title: "Interest count",
+          type: "integer",
+        },
+        user_requested: {
+          title: "User requested",
+          type: "boolean",
+        },
+        is_user_added: {
+          title: "Is user added",
+          type: "boolean",
+        },
+        system: {
+          title: "System",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        release: {
+          $ref: "#/definitions/HarnessRelease",
+        },
+      },
+    },
+    HarnessCatalogueFacets: {
+      required: [
+        "agent_type",
+        "task_type",
+        "category",
+        "support",
+        "split",
+        "source",
+        "release",
+      ],
+      type: "object",
+      properties: {
+        agent_type: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        task_type: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        category: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        support: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        split: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        source: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+        release: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessCatalogueFacetOption",
+          },
+        },
+      },
+    },
     HarnessCertifiedPairing: {
       required: [
         "bundle_id",
@@ -145521,6 +146131,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessReadyRelease: {
+      required: ["id", "name", "train", "test"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        train: {
+          title: "Train",
+          type: "integer",
+          "x-nullable": true,
+        },
+        test: {
+          title: "Test",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessRefusal: {
       required: ["code", "message"],
       type: "object",
@@ -145992,6 +146629,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessReleaseSplitCoverage: {
+      required: ["train", "test"],
+      type: "object",
+      properties: {
+        train: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+        test: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessRelease: {
       required: [
@@ -148439,6 +149089,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "unlocked_by",
         "train",
         "test",
+        "ready_release",
+        "comparable_with_ready",
       ],
       type: "object",
       properties: {
@@ -148498,6 +149150,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         test: {
           title: "Test",
           type: "integer",
+        },
+        ready_release: {
+          $ref: "#/definitions/HarnessReadyRelease",
+        },
+        comparable_with_ready: {
+          title: "Comparable with ready",
+          description:
+            "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+          type: "boolean",
+          "x-nullable": true,
         },
       },
     },
@@ -169279,8 +169941,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         path_edges: {
           type: "array",
           items: {
-            $ref: "#/definitions/TraceAgentGraphEdge",
+            $ref: "#/definitions/TraceAgentGraphPathEdge",
           },
+        },
+        path_ordering_basis: {
+          title: "Path ordering basis",
+          description:
+            "How path_edges were ordered; set on every computed graph.",
+          type: "string",
+          enum: ["observed_start_order"],
         },
         graph_collapsed: {
           title: "Graph collapsed",
@@ -179889,6 +180558,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCatalogueFacetOption: {
+      required: ["value", "label", "count"],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+      },
+    },
     HarnessCompareScenarioResult: {
       required: [
         "result",
@@ -181197,6 +181886,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -181934,6 +182624,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessReleaseSplitCount: {
+      required: ["runnable", "total"],
+      type: "object",
+      properties: {
+        runnable: {
+          title: "Runnable",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     HarnessReleaseCatalogue: {
       description:
         "Null for a release sealed before catalogue metadata existed.",
@@ -182108,6 +182812,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "scenario_count",
         "origins",
         "policy_profile",
+        "lock",
       ],
       type: "object",
       properties: {
@@ -182136,6 +182841,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         policy_profile: {
           title: "Policy profile",
           type: "object",
+        },
+        lock: {
+          $ref: "#/definitions/HarnessReleaseLock",
         },
       },
     },
@@ -194972,6 +195680,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TraceAgentGraphPathEdge: {
+      required: [
+        "source",
+        "target",
+        "transition_count",
+        "trace_count",
+        "is_self_loop",
+        "ordering_basis",
+      ],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        target: {
+          title: "Target",
+          type: "string",
+          minLength: 1,
+        },
+        transition_count: {
+          title: "Transition count",
+          type: "integer",
+          minimum: 0,
+        },
+        trace_count: {
+          title: "Trace count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        trace_count_exact: {
+          title: "Trace count exact",
+          type: "boolean",
+        },
+        is_self_loop: {
+          title: "Is self loop",
+          type: "boolean",
+        },
+        is_aggregate: {
+          title: "Is aggregate",
+          type: "boolean",
+        },
+        ordering_basis: {
+          title: "Ordering basis",
+          type: "string",
+          enum: ["observed_start_order"],
+        },
+      },
+    },
     CaptureCoverage: {
       required: [
         "scope",
@@ -197946,6 +198705,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        working_copy: {
+          title: "Working copy",
+          type: "boolean",
+        },
         children: {
           type: "array",
           items: {
@@ -199247,6 +200010,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessReleaseLock: {
+      required: [
+        "id",
+        "digest",
+        "locked_at",
+        "train",
+        "test",
+        "scorer_digest",
+        "rl_access",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        locked_at: {
+          title: "Locked at",
+          type: "string",
+          format: "date-time",
+        },
+        train: {
+          title: "Train",
+          type: "integer",
+          minimum: 0,
+        },
+        test: {
+          title: "Test",
+          type: "integer",
+          minimum: 0,
+        },
+        scorer_digest: {
+          title: "Scorer digest",
+          type: "string",
+          minLength: 1,
+        },
+        rl_access: {
+          title: "Rl access",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessSuiteOrigins: {
       required: ["base", "specialized", "custom"],
