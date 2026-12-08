@@ -19,17 +19,18 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 //
 // Fallibility, one side each (the assertion named is the first to go red; Wren's managed run records the quoted
 // failures):
-// - check 1: AskTrialsComposer.jsx:168 sends scopeIds.failed ({a,b}) for the selected scope; Which trials still reads
+// - check 1: AskTrialsComposer.jsx:169 sends scopeIds.failed ({a,b}) for the selected scope; Which trials still reads
 //   "Selected trials · 2", so the check body's call_ids toEqual goes red (needs a frontend build);
 // - check 2: runAsks.js:127 sends requested + 1; the launch body's toEqual goes red on accepted.requested
 //   (frontend build);
 // - check 3: futureagi/simulate/services/run_asks.py:60 stores note ""; the simulate_ask row's toEqual goes red on
 //   note (backend build);
-// - check 4: a's seeded reply also holds e2e-decision:refuse (e2e/stack/mock-llm/server.mjs decisions()). The
-//   decisions client raises DECISION_REFUSED, which ask_engine stores as a grading_error, and the ask still finishes
-//   (no pending row left), so the detail's states toEqual goes red on a (no build).
-// Run evidence: none yet beyond the static checks (typecheck, journey-check). Until the managed run and these four
-// perturbations are recorded in the PR, this flow is a draft.
+// - check 4: a's seeded reply also holds e2e-decision:refuse (e2e/stack/mock-llm/server.mjs decisions()). A typed
+//   question is graded on the Jev path, which rejects the refusal (JEV_RESPONSE_INVALID); ask_engine stores a
+//   grading_error for a and the ask still finishes (no pending row left), so the detail's states toEqual goes red
+//   on a (no build).
+// Run evidence: none on a stack yet. Until the managed run and these four perturbations are recorded in the PR,
+// this flow is a draft.
 
 // Every browser expect's budget: one action's first paint beside other workers.
 const UI_READY = 60_000;
@@ -55,16 +56,20 @@ const NAV_ENVIRONMENT = 'Environment';
 // worker's org is shared with other specs, so the list is searched by the seeded name rather than paged.
 const ENV_SEARCH = 'Search by name, agent or status';
 // frontend/src/sections/simulate/environments/workspace/workspace.constants.js:31-35: the Runs tab ("Runs" and a
-// count badge); workspace/runs/summary/SummaryTable.jsx:222,236: a run's row opens the run, its box "Select <run>".
+// count badge); workspace/runs/summary/SummaryTable.jsx:222 (a run's row opens the run), :254 and
+// workspace.constants.js:807 (its box "Select <run label>"), :295 (the label's text, clicked rather than the row's
+// centre, where a later control could sit).
 const RUNS_TAB = /^Runs\b/;
-const RUN_ROW_BOX = /^Select /;
-// The run page's route (frontend/src/routes/sections/dashboard.jsx: environments/:envId/runs/:testId/:executionId),
+const RUN_BOX_PREFIX = 'Select ';
+const RUN_ROW_BOX = new RegExp(`^${RUN_BOX_PREFIX}`);
+// The run page's route (frontend/src/routes/sections/dashboard.jsx:1692,1701: environments/:envId, then
+// runs/:testId/:executionId),
 // read only to confirm where the clicks landed. The rest are pinned from
 // frontend/src/sections/simulate/environments/workspace/runs/detail/, written detail/ below.
 // detail/RunDetail.jsx:849 ("Test runs (<n>)") and :864 (the Evaluate tab, backed runs only); no URL param for either.
 const TEST_RUNS_TAB = /^Test runs/;
 const EVALUATE_TAB = 'Evaluate';
-// detail/trace/RunTraceTable.jsx:924: the calls open grouped and closed; Expand all shows them.
+// detail/trace/RunTraceTable.jsx:932: the calls open grouped and closed; Expand all shows them.
 const EXPAND_ALL = 'Expand all';
 // detail/trace/TraceTable.jsx: each call's tick box is "Select <scenario>", the scenario being the call's harness
 // scenario key with no "· Trial n" for a single trial (frontend/src/api/simulate-environments/runCalls.js), as
@@ -79,7 +84,7 @@ const SELECTED_TRIALS_2 = 'Selected trials · 2';
 const QUESTION_1 = 'Question 1';
 // detail/evaluate/AskTrialsComposer.jsx:483: the check's ready count, once the check lands.
 const EVALUATE_2 = 'Evaluate 2 trials';
-// detail/evaluate/AskTrialsComposer.jsx:168 and askModel.js:241: a hand-off's selection, named by its label.
+// detail/evaluate/AskTrialsComposer.jsx:169 and askModel.js:241: a hand-off's selection, named by its label.
 const SELECTED_NOTE = 'Selected trials';
 
 interface ProviderStatus { result: { providers: { provider: string; has_key: boolean }[] } }
@@ -150,11 +155,12 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // seedHarnessEnvironment 60 s + key and the environment's name 30 s + sign-in UI_READY 60 s
-    // + Environment link 60 s + search and open 60 s + Runs tab 60 s + the run 60 s + Expand all 60 s
-    // + two ticks 60 s + Ask and the tab 60 s + Which trials 60 s + check 60 s + launch 60 s
-    // + check 3's reads 15 s + EVAL_RESULT 90 s + check 4's reads 15 s = 870 s, plus 30 s headroom.
-    test.setTimeout(900_000);
+    // Each browser step is capped by its own timeout, so the caps bound every wait inside them:
+    // seedHarnessEnvironment 60 s + key, name and asks reads 30 s + sign in 120 s + ten steps of UI_READY 600 s
+    // (environments list, the environment, the run, Expand all, ticks, Ask, Which trials, the check request, the
+    // check, the launch) + check 3's reads 15 s + EVAL_RESULT 90 s + check 4's reads 15 s = 930 s,
+    // plus 30 s headroom.
+    test.setTimeout(960_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const token = `e2e-ask96-${suffix}`;
     const question = `Did the agent answer ${token}?`;
@@ -211,30 +217,38 @@ test(
     // Steps 4-6: the sign-in page once, then only clicks and typing.
     await test.step('sign in', async () => {
       await signInThroughPage(page, actor, { timeout: UI_READY });
-    });
-    await test.step('open the environment and its run', async () => {
+      // Wait out the redirect after sign-in before the first sidebar click.
+      await expect(page).toHaveURL(/\/dashboard\//, { timeout: UI_READY });
+    }, { timeout: 2 * UI_READY });
+    await test.step('open the environments list', async () => {
       await page.getByRole('link', { name: NAV_ENVIRONMENT, exact: true }).click({ timeout: UI_READY });
       await expect(page).toHaveURL(/\/dashboard\/simulate\/environments\b/, { timeout: UI_READY });
+    }, { timeout: UI_READY });
+    await test.step('search for the environment and open it', async () => {
       await page.getByPlaceholder(ENV_SEARCH).fill(envName, { timeout: UI_READY });
       await page.getByRole('row').filter({ hasText: envName }).getByText(envName, { exact: true })
         .click({ timeout: UI_READY });
       await expect(page).toHaveURL(new RegExp(`/environments/${seed.environmentId}\\b`), { timeout: UI_READY });
+    }, { timeout: UI_READY });
+    await test.step('open its run', async () => {
       await page.getByRole('tab', { name: RUNS_TAB }).click({ timeout: UI_READY });
-      const runRow = page.getByRole('row').filter({ has: page.getByRole('checkbox', { name: RUN_ROW_BOX }) });
-      await expect(runRow).toHaveCount(1, { timeout: UI_READY });
-      await runRow.click({ timeout: UI_READY });
+      const runBox = page.getByRole('checkbox', { name: RUN_ROW_BOX });
+      await expect(runBox).toHaveCount(1, { timeout: UI_READY });
+      const runLabel = (await runBox.getAttribute('aria-label', { timeout: UI_READY }))!.slice(RUN_BOX_PREFIX.length);
+      await page.getByRole('row').filter({ has: runBox }).getByText(runLabel).click({ timeout: UI_READY });
       await expect(page).toHaveURL(new RegExp(`/runs/${seed.runTestId}/${runId}\\b`), { timeout: UI_READY });
-    });
+    }, { timeout: UI_READY });
     // Step 7.
     await test.step('show the run\'s calls', async () => {
       await page.getByLabel(EXPAND_ALL, { exact: true }).check({ timeout: UI_READY });
-    });
+    }, { timeout: UI_READY });
+    // Step 8.
     await test.step('tick a and c', async () => {
       await page.getByRole('checkbox', { name: tickBox(aKey), exact: true }).check({ timeout: UI_READY });
       await page.getByRole('checkbox', { name: tickBox(cKey), exact: true }).check({ timeout: UI_READY });
       await expect(page.getByRole('checkbox', { name: tickBox(bKey), exact: true }))
         .not.toBeChecked({ timeout: UI_READY });
-    });
+    }, { timeout: UI_READY });
 
     // Steps 9-10: the hand-off moves the page to Evaluate, its composer on exactly the ticked calls.
     const scope = page.getByRole('combobox', { name: WHICH_TRIALS });
@@ -244,15 +258,17 @@ test(
         .toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
       await expect(page.getByRole('tab', { name: TEST_RUNS_TAB }))
         .toHaveAttribute('aria-selected', 'false', { timeout: UI_READY });
-    });
+    }, { timeout: UI_READY });
     await test.step('read Which trials', async () => {
       await expect(scope).toHaveText(SELECTED_TRIALS_2, { timeout: UI_READY });
-    });
+    }, { timeout: UI_READY });
 
     // Step 11: one fill, so one debounced check goes out (detail/evaluate/AskTrialsComposer.jsx).
-    const checkSeen = page.waitForResponse(postTo(checkRoute(runId)), { timeout: UI_READY });
-    await page.getByRole('textbox', { name: QUESTION_1 }).fill(question, { timeout: UI_READY });
-    const checked = await checkSeen;
+    const checked = await test.step('type the question', async () => {
+      const checkSeen = page.waitForResponse(postTo(checkRoute(runId)), { timeout: UI_READY });
+      await page.getByRole('textbox', { name: QUESTION_1 }).fill(question, { timeout: UI_READY });
+      return checkSeen;
+    }, { timeout: UI_READY });
     const checkBody = checked.request().postDataJSON() as AskBody;
     const checkResult = (await checked.json()) as Check;
     await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify({
@@ -267,12 +283,14 @@ test(
       expect(checkResult).toMatchObject({ requested: 2, refusal: null });
       await expect(page.getByRole('button', { name: EVALUATE_2, exact: true })).toBeEnabled({ timeout: UI_READY });
       expect(await asksHolding()).toEqual([]);
-    });
+    }, { timeout: UI_READY });
 
     // Step 12.
-    const launchSeen = page.waitForResponse(postTo(asks(runId)), { timeout: UI_READY });
-    await page.getByRole('button', { name: EVALUATE_2, exact: true }).click({ timeout: UI_READY });
-    const launched = await launchSeen;
+    const launched = await test.step('launch', async () => {
+      const launchSeen = page.waitForResponse(postTo(asks(runId)), { timeout: UI_READY });
+      await page.getByRole('button', { name: EVALUATE_2, exact: true }).click({ timeout: UI_READY });
+      return launchSeen;
+    }, { timeout: UI_READY });
     const launchBody = launched.request().postDataJSON() as LaunchBody;
     const launchResult = (await launched.json()) as { id: string; status: string };
     const askId = launchResult.id;
