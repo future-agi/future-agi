@@ -1,7 +1,6 @@
 """A connector's reply is read only up to a fixed size: a longer one is
 refused and the rest of it is not read, on the sync and the async path."""
 
-import gzip
 import json
 import uuid
 from types import SimpleNamespace
@@ -10,8 +9,9 @@ import httpx
 import pytest
 from asgiref.sync import async_to_sync
 
-from ee.falcon_ai import outbound
+from ee.falcon_ai import oauth_client, outbound
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+from ee.falcon_ai.models import MCPConnector
 
 SERVER_URL = "https://mcp.example.com/mcp"
 JSON = {"content-type": "application/json"}
@@ -82,11 +82,13 @@ def server(monkeypatch):
         return state.handler(request)
 
     transport = httpx.MockTransport(handle)
+
+    def mock_client(*, allow_private, **kwargs):
+        return httpx.Client(transport=transport, **kwargs)
+
     monkeypatch.setattr(MCPConnectorProxy, "_session_cache", {})
     monkeypatch.setattr(outbound, "MAX_RESPONSE_BYTES", LIMIT)
-    monkeypatch.setattr(
-        outbound, "client", lambda timeout: httpx.Client(transport=transport)
-    )
+    monkeypatch.setattr(outbound, "pinned_client", mock_client)
     monkeypatch.setattr(
         outbound,
         "async_client",
@@ -126,20 +128,20 @@ class TestToolReplies:
         assert outbound.RESPONSE_TOO_LARGE in result["content"]
         assert body.pulled == 0
 
-    def test_compressed_reply_is_counted_after_decoding(self, server, mode):
-        packed = gzip.compress(b"x" * (LIMIT * 40))
-        assert len(packed) < LIMIT
-        body = Body([packed])
+    @pytest.mark.parametrize("encoding", ["gzip", "zstd", "gzip, gzip", "unknown"])
+    def test_encoded_reply_is_refused_before_reading(self, server, mode, encoding):
+        body = Body([b"unread"])
 
         def reply(request):
-            headers = {**JSON, "content-encoding": "gzip"}
+            headers = {**JSON, "content-encoding": encoding}
             return httpx.Response(200, headers=headers, stream=body)
 
         server.handler = reply
         result = _call(mode, _connector())
 
+        assert body.pulled == 0
         assert result["is_error"]
-        assert outbound.RESPONSE_TOO_LARGE in result["content"]
+        assert outbound.RESPONSE_ENCODED in result["content"]
 
     def test_reply_within_the_limit_is_read_across_chunks(self, server, mode):
         data = json.dumps(_found({"id": 1}))
@@ -148,7 +150,8 @@ class TestToolReplies:
         body = Body(raw[i : i + 7] for i in range(0, len(raw), 7))
 
         def reply(request):
-            return httpx.Response(200, headers=SSE, stream=body)
+            headers = {**SSE, "content-encoding": "Identity"}
+            return httpx.Response(200, headers=headers, stream=body)
 
         server.handler = reply
         result = _call(mode, _connector())
@@ -174,6 +177,7 @@ class TestToolReplies:
         notice_body = _endless()
 
         def reply(request):
+            assert request.headers["accept-encoding"] == "identity"
             request_body = json.loads(request.content)
             if request_body["method"] == "initialize":
                 return httpx.Response(200, headers=SESSION, stream=init_body)
@@ -184,7 +188,12 @@ class TestToolReplies:
             return httpx.Response(200, json=_found(request_body))
 
         server.handler = reply
-        result = _call(mode, _connector())
+        connector = _connector()
+        # Even a saved custom header cannot change the negotiated encoding.
+        connector.auth_type = "api_key"
+        connector.auth_header_name = "aCcEpT-EnCoDiNg"
+        connector.auth_header_value = "synthetic"
+        result = _call(mode, connector)
 
         assert result == {"content": "found", "is_error": False}
         assert [r["method"] for r in server.requests] == [
@@ -205,3 +214,71 @@ def test_connection_check_reports_an_oversized_reply(server):
     result = MCPConnectorProxy().test_connection_sync(_connector())
 
     assert result == {"success": False, "error": outbound.RESPONSE_TOO_LARGE}
+
+
+@pytest.mark.django_db
+def test_authenticate_detects_oauth_without_reading_any_body(
+    server,
+    auth_client,
+    user,
+    workspace,
+    monkeypatch,
+):
+    connector = MCPConnector.objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        name="Docs",
+        server_url=SERVER_URL,
+        created_by=user,
+    )
+    redirect_body, challenge_body = _endless(), _endless()
+    responses = []
+
+    def reply(request):
+        assert request.method == "GET"
+        assert request.headers["accept"] == "text/event-stream"
+        if request.url.path == "/mcp":
+            response = httpx.Response(
+                302,
+                headers={"location": "/events"},
+                stream=redirect_body,
+            )
+        else:
+            assert request.url.path == "/events"
+            response = httpx.Response(401, stream=challenge_body)
+        responses.append(response)
+        return response
+
+    server.handler = reply
+    monkeypatch.setattr(
+        oauth_client,
+        "build_authorization_url",
+        lambda *_: "https://auth.example.test/authorize",
+    )
+    result = auth_client.post(
+        f"/falcon-ai/mcp-connectors/{connector.id}/authenticate/",
+        {},
+        format="json",
+    )
+
+    assert result.status_code == 200, result.content
+    assert result.json()["auth_type"] == "oauth"
+    assert len(responses) == 2
+    assert redirect_body.pulled == challenge_body.pulled == 0
+    assert all(response.is_closed for response in responses)
+
+
+def test_status_probe_stops_at_the_redirect_limit(server):
+    bodies = []
+
+    def reply(request):
+        body = Body([b"unread"])
+        bodies.append(body)
+        return httpx.Response(307, headers={"location": "/again"}, stream=body)
+
+    server.handler = reply
+    with pytest.raises(httpx.TooManyRedirects):
+        outbound.status_of(SERVER_URL, timeout=10)
+
+    assert len(bodies) == outbound.MAX_REDIRECTS + 1
+    assert all(body.pulled == 0 for body in bodies)

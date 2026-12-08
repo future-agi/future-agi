@@ -137,43 +137,65 @@ def redirecting_client(timeout: float) -> httpx.Client:
     )
 
 
-def _declared_too_large(response: httpx.Response, limit: int) -> bool:
-    """Whether the response's Content-Length already says it is too long."""
+def status_of(url: str, *, timeout: float) -> int:
+    """Probe the connector without consuming its event stream or redirect bodies."""
+    with client(timeout) as http:
+        request = http.build_request(
+            "GET",
+            url,
+            headers={"Accept": "text/event-stream", "Accept-Encoding": "identity"},
+        )
+        for _ in range(MAX_REDIRECTS + 1):
+            # Automatic redirects would read each intermediate body, even in
+            # streaming mode. Send the prepared next request on the pinned client.
+            response = http.send(request, stream=True, follow_redirects=False)
+            try:
+                if response.next_request is None:
+                    return response.status_code
+                request = response.next_request
+            finally:
+                response.close()
+        raise httpx.TooManyRedirects("Too many connector redirects.", request=request)
+
+
+def _check_body_headers(response: httpx.Response, limit: int) -> None:
+    """Check the encoding and declared length before httpx starts decoding."""
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    if encoding not in _UNENCODED:
+        raise ResponseEncoded()
     try:
         declared = int(response.headers.get("content-length", ""))
     except ValueError:
-        return False
-    return declared > limit
+        return  # Unknown length; the iterator still enforces the limit.
+    if declared > limit:
+        raise ResponseTooLarge()
 
 
 def read_body(response: httpx.Response) -> bytes:
     """The body of a response opened with ``client(...).stream(...)``.
 
-    Raises ``ResponseTooLarge`` as soon as the body passes
-    ``MAX_RESPONSE_BYTES``, or before reading it when its Content-Length
-    does; the rest is never read.
+    Refuses encoded replies before reading. Raises ``ResponseTooLarge`` if
+    the body or its declared length exceeds ``MAX_RESPONSE_BYTES``.
     """
     limit = MAX_RESPONSE_BYTES
-    if _declared_too_large(response, limit):
-        raise ResponseTooLarge()
+    _check_body_headers(response, limit)
     body = bytearray()
     for chunk in response.iter_bytes():
-        body.extend(chunk)
-        if len(body) > limit:
+        if len(body) + len(chunk) > limit:
             raise ResponseTooLarge()
+        body.extend(chunk)
     return bytes(body)
 
 
 async def aread_body(response: httpx.Response) -> bytes:
     """``read_body`` for a response opened with ``async_client(...).stream``."""
     limit = MAX_RESPONSE_BYTES
-    if _declared_too_large(response, limit):
-        raise ResponseTooLarge()
+    _check_body_headers(response, limit)
     body = bytearray()
     async for chunk in response.aiter_bytes():
-        body.extend(chunk)
-        if len(body) > limit:
+        if len(body) + len(chunk) > limit:
             raise ResponseTooLarge()
+        body.extend(chunk)
     return bytes(body)
 
 
@@ -190,6 +212,8 @@ def failure_message(exc: BaseException) -> str:
         return "Could not reach the MCP server."
     if isinstance(exc, ResponseTooLarge):
         return RESPONSE_TOO_LARGE
+    if isinstance(exc, ResponseEncoded):
+        return RESPONSE_ENCODED
     if isinstance(exc, ValueError):
         return "The MCP server's answer could not be read."
     return "The request to the MCP server failed."

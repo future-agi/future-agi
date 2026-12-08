@@ -643,6 +643,7 @@ class MCPConnectorProxy:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
+            "Accept-Encoding": "identity",
         }
         if connector.auth_type == "api_key":
             if outbound.header_name_allowed(connector.auth_header_name):
