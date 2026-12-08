@@ -23,7 +23,13 @@ import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import WidgetCanvas from "./WidgetCanvas";
 import ImagineChatPanel from "./ImagineChatPanel";
 import SuggestedPrompts from "./SuggestedPrompts";
-import { consolidateAnalysisPrompts } from "./consolidatePrompts";
+import {
+  consolidateAnalysisPrompts,
+  withoutAnalysisContent,
+} from "./consolidatePrompts";
+import { viewKeyOf } from "./imagineViews";
+
+const NO_WIDGETS = [];
 
 /**
  * Imagine with AI — horizontal split tab inside the trace detail drawer.
@@ -42,8 +48,10 @@ export default function ImagineTab({
   entityType = "trace",
   suggestedPrompts,
 }) {
-  const widgets = useImagineStore((s) => s.widgets);
-  const replaceAll = useImagineStore((s) => s.replaceAll);
+  // This tab's own view's widgets. The store keeps each view's apart, so a
+  // drawer open on another view never shows or replaces them.
+  const viewKey = viewKeyOf(savedViewId);
+  const widgets = useImagineStore((s) => s.viewWidgets[viewKey] ?? NO_WIDGETS);
   const [chatWidth, setChatWidth] = useState(360);
   const [showChat, setShowChat] = useState(!readOnly);
 
@@ -51,28 +59,32 @@ export default function ImagineTab({
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
 
-  // Load saved widgets when tab changes (savedViewId changes)
-  const prevViewIdRef = useRef(savedViewId);
+  // Open this tab's view. The store outlives the tab (it unmounts while
+  // another drawer tab is shown) and keeps Falcon's changes to each view, so a
+  // view starts from its saved widgets only while it holds none.
   useEffect(() => {
-    const viewChanged = savedViewId !== prevViewIdRef.current;
-    prevViewIdRef.current = savedViewId;
-
-    if (savedWidgets?.length && (viewChanged || widgets.length === 0)) {
-      replaceAll(savedWidgets);
+    const store = useImagineStore.getState();
+    // The chat moves to this view's own conversation, or to none for a view
+    // saved without one, so a message never continues another view's thread.
+    if (
+      store.conversationViewKey !== viewKey ||
+      (!store.conversationId && savedConversationId)
+    ) {
+      const previous = store.conversationId;
+      store.openViewConversation(viewKey, savedConversationId || null);
+      const falcon = useFalconStore.getState();
+      if (
+        previous &&
+        !savedConversationId &&
+        falcon.currentConversationId === previous
+      ) {
+        falcon.setCurrentConversation(null);
+      }
     }
-    if (savedConversationId) {
-      useImagineStore.getState().setConversationId(savedConversationId);
+    if (!widgets.length && savedWidgets?.length) {
+      store.setViewWidgets(viewKey, savedWidgets);
     }
-    if (savedViewId) {
-      useImagineStore.getState().setSavedViewId(savedViewId);
-    }
-  }, [
-    savedViewId,
-    savedWidgets,
-    savedConversationId,
-    widgets.length,
-    replaceAll,
-  ]);
+  }, [viewKey, savedWidgets, savedConversationId, widgets.length]);
 
   // Handle prompt chip selection — sends directly to chat
   const handlePromptSelect = useCallback((text) => {
@@ -147,7 +159,11 @@ export default function ImagineTab({
     }
     const name = saveName.trim() || suggestedName;
     const messages = useFalconStore.getState().messages;
-    const consolidatedWidgets = consolidateAnalysisPrompts(widgets, messages);
+    // A saved view's analysis runs on each trace it is opened on: save the
+    // prompts, not the analysis Falcon wrote for this or another trace.
+    const consolidatedWidgets = withoutAnalysisContent(
+      consolidateAnalysisPrompts(widgets, messages),
+    );
 
     createSavedView(
       {
@@ -160,10 +176,11 @@ export default function ImagineTab({
         },
       },
       {
-        onSuccess: () => {
+        onSuccess: (response) => {
           enqueueSnackbar("View saved as new tab", { variant: "success" });
           setSaveAnchorEl(null);
-          onSaved?.();
+          // The drawer opens the new view, where its analysis can run.
+          onSaved?.(response?.data?.result?.id ?? null);
         },
         onError: () => {
           enqueueSnackbar("Failed to save view", { variant: "error" });
@@ -320,6 +337,8 @@ export default function ImagineTab({
             emptyState={emptyState}
             chatRef={chatRef}
             traceId={traceId}
+            projectId={projectId}
+            savedViewId={savedViewId}
           />
         </Box>
 
@@ -369,6 +388,7 @@ export default function ImagineTab({
                 ref={chatRef}
                 traceId={traceId}
                 projectId={projectId}
+                savedViewId={savedViewId}
                 entityType={entityType}
               />
             </Box>

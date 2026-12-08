@@ -452,11 +452,13 @@ const VoiceDetailDrawerV2 = ({
               activeTabConfig?.conversation_id ||
               activeTabConfig?.conversationId
             }
-            onSaved={() =>
+            onSaved={(viewId) => {
               queryClient.invalidateQueries({
                 queryKey: ["saved-views", projectId],
-              })
-            }
+              });
+              // Open the saved view, where its analysis can run.
+              if (viewId) setActiveDrawerTab(viewId);
+            }}
           />
         ) : (
           <>

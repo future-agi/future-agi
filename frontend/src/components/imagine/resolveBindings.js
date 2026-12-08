@@ -433,8 +433,21 @@ function resolveScreenshotBinding(binding, ctx) {
  * @param {Array} widgets
  * @param {Object} traceData
  * @param {Function} [getAnalysisCache] - (widgetId) => cachedContent or null
+ * @param {Object} [options]
+ * @param {boolean} [options.canRunAnalysis=true] - false for an unsaved view,
+ *   where fresh analysis cannot run because it needs a saved view.
+ * @param {string} [options.projectId] - the project of the trace shown.
+ * @param {string} [options.traceId] - the trace being shown.
+ * @param {Object} [options.contentOrigins] - unsaved views only:
+ *   { widgetId: { projectId, traceId, content } }, the project and trace of
+ *   the request Falcon returned each analysis content for.
  */
-export function resolveBindings(widgets, traceData, getAnalysisCache) {
+export function resolveBindings(
+  widgets,
+  traceData,
+  getAnalysisCache,
+  { canRunAnalysis = true, projectId, traceId, contentOrigins } = {},
+) {
   if (!widgets?.length) return widgets;
 
   const ctx = buildContext(traceData);
@@ -454,6 +467,25 @@ export function resolveBindings(widgets, traceData, getAnalysisCache) {
           resolved.config = { content: cached };
           return resolved;
         }
+      }
+      // Unsaved view: analysis cannot run yet, so show only the content
+      // Falcon returned for a request on this project and trace. When there
+      // is none, or its origin is another or unknown, ask the user to save
+      // the view.
+      if (!canRunAnalysis) {
+        const origin = contentOrigins?.[widget.id];
+        const ownContent =
+          !!resolved.config.content &&
+          !!projectId &&
+          !!traceId &&
+          origin?.content === resolved.config.content &&
+          origin.projectId === projectId &&
+          origin.traceId === traceId;
+        if (!ownContent) {
+          resolved.config = {};
+          resolved._analysisNeedsSave = true;
+        }
+        return resolved;
       }
       // No cache for this trace — needs analysis run
       resolved._needsAnalysis = true;

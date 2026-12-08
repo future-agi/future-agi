@@ -385,7 +385,10 @@ export default function ErrorFeedTable({
         s.selectedEnvironment ||
         s.selectedStatus ||
         s.selectedSeverity ||
-        s.selectedErrorType
+        s.selectedErrorType ||
+        s.selectedFixLayer ||
+        s.selectedSource ||
+        s.timeRange !== useErrorFeedStore.getInitialState().timeRange
       ),
   );
 

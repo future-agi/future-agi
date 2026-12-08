@@ -6,6 +6,7 @@ import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
 import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
 import useImagineStore from "./useImagineStore";
+import { analysisKey } from "./imagineViews";
 
 const DEFAULT_ROW_HEIGHT = 260;
 
@@ -22,31 +23,57 @@ export default function WidgetCanvas({
   emptyState,
   chatRef,
   traceId,
+  projectId,
+  savedViewId,
 }) {
-  // Cache lookup function for dynamic analysis widgets
+  // Fresh analysis is stored against a saved view, so an unsaved view
+  // cannot run it.
+  const canRunAnalysis = Boolean(savedViewId);
+  // Cache lookup function for dynamic analysis widgets: this view's analysis
+  // of this project's trace.
   const analysisCache = useImagineStore((s) => s.analysisCache);
-  const getAnalysisCache = useMemo(
-    () =>
-      traceId
-        ? (widgetId) =>
-            analysisCache[`${traceId}::${widgetId}`]?.content || null
-        : null,
-    [traceId, analysisCache],
-  );
+  const getAnalysisCache = useMemo(() => {
+    if (!savedViewId || !traceId) return null;
+    const scope = { viewId: savedViewId, projectId, traceId };
+    return (widgetId) =>
+      analysisCache[analysisKey(scope, widgetId)]?.content || null;
+  }, [savedViewId, projectId, traceId, analysisCache]);
+
+  // Unsaved view: the project and trace of the request Falcon returned each
+  // analysis content for, recorded when the reply arrived.
+  const contentOrigins = useImagineStore((s) => s.contentOrigins);
 
   // Resolve data bindings — converts dataBinding → config using live trace data
   const resolvedWidgets = useMemo(
-    () => resolveBindings(widgets, traceData, getAnalysisCache),
-    [widgets, traceData, getAnalysisCache],
+    () =>
+      resolveBindings(widgets, traceData, getAnalysisCache, {
+        canRunAnalysis,
+        projectId,
+        traceId,
+        contentOrigins,
+      }),
+    [
+      widgets,
+      traceData,
+      getAnalysisCache,
+      canRunAnalysis,
+      projectId,
+      traceId,
+      contentOrigins,
+    ],
   );
 
-  // Watch for Falcon WS updates and cache analysis results
-  useDynamicAnalysis(resolvedWidgets, traceData, chatRef, traceId);
+  // Run and cache the analysis the widgets lack, under this canvas's own
+  // saved view and project only.
+  useDynamicAnalysis(resolvedWidgets, traceData, chatRef, traceId, {
+    savedViewId,
+    projectId,
+  });
 
   // Handler for "Run Analysis" / "Rerun" button on dynamic widgets
   const handleRunAnalysis = useCallback(
-    (widget) => runAnalysis(widget, traceId),
-    [traceId],
+    (widget) => runAnalysis(widget, traceId, { savedViewId, projectId }),
+    [traceId, savedViewId, projectId],
   );
 
   if (!resolvedWidgets?.length) {
@@ -125,7 +152,7 @@ export default function WidgetCanvas({
             <WidgetRenderer
               widget={widget}
               traceData={traceData}
-              onRunAnalysis={handleRunAnalysis}
+              onRunAnalysis={canRunAnalysis ? handleRunAnalysis : undefined}
             />
           </Box>
         );
@@ -145,4 +172,6 @@ WidgetCanvas.propTypes = {
   emptyState: PropTypes.node,
   chatRef: PropTypes.object,
   traceId: PropTypes.string,
+  projectId: PropTypes.string,
+  savedViewId: PropTypes.string,
 };

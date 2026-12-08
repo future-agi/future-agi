@@ -29,12 +29,13 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
-import { runSummaryKey } from "src/api/simulate-environments/runCalls";
+import { isFilteredCallsQuery } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
   compareRunsKeyPrefix,
   runAnalyticsKey,
+  runResultsKey,
 } from "src/api/simulate-environments/runEvals";
 import {
   useRerunCallsInRun,
@@ -182,7 +183,8 @@ export default function RunDetail({
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    // A filtered table counts only its own calls, so the header reads the run.
+    callsShown: tab === "tasks" && !isFilteredCallsQuery(tableQuery),
   });
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
@@ -231,7 +233,9 @@ export default function RunDetail({
       (was.executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
-      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      // The header and every calls page, including a filtered one that
+      // stopped polling while the rest of the run was still grading.
+      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
       queryClient.invalidateQueries({
         queryKey: kpisQueryOptions(executionId).queryKey,

@@ -19,7 +19,7 @@ import useImagineStore from "./useImagineStore";
  * Creates a dedicated conversation with trace context.
  */
 const ImagineChatPanel = forwardRef(function ImagineChatPanel(
-  { traceId, projectId, entityType = "trace" },
+  { traceId, projectId, savedViewId, entityType = "trace" },
   ref,
 ) {
   const currentConversationId = useFalconStore((s) => s.currentConversationId);
@@ -78,6 +78,9 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         role: "assistant",
         content: "",
         created_at: new Date().toISOString(),
+        // The widgets Falcon renders in this reply belong to this project,
+        // trace and view, even if the user moves on before they arrive.
+        imagineOrigin: { projectId, traceId, viewId: savedViewId ?? null },
       });
       setStreaming(true, assistantMsgId);
 
@@ -159,6 +162,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       imagineConversationId,
       traceId,
       projectId,
+      savedViewId,
       entityType,
       setImagineConversationId,
       setCurrentConversation,
@@ -226,6 +230,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 ImagineChatPanel.propTypes = {
   traceId: PropTypes.string,
   projectId: PropTypes.string,
+  savedViewId: PropTypes.string,
   entityType: PropTypes.oneOf(["trace", "voice"]),
 };
 
