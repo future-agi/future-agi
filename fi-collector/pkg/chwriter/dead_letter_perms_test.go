@@ -74,7 +74,7 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 			}
 
 			rows := []map[string]any{{"id": 1}}
-			if err := w.appendDeadLetter(rows); err != nil {
+			if err := w.appendDeadLetter(rows, nil); err != nil {
 				t.Fatal(err)
 			}
 			cause := errors.New("insert not confirmed")
@@ -122,7 +122,7 @@ func TestNewRejectsNonCleanDeadLetterFile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("clean relative dead-letter path %q rejected: %v", tc.path, err)
 		}
-		err = w.appendDeadLetter([]map[string]any{{"id": 1}})
+		err = w.appendDeadLetter([]map[string]any{{"id": 1}}, nil)
 		w.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -167,7 +167,7 @@ func TestNewContinuesWhenDeadLetterModeCannotBeRestricted(t *testing.T) {
 	}
 	// Only the file name must not be a symlink; rows still reach a file
 	// under a symlinked parent directory.
-	if err := w.appendDeadLetter([]map[string]any{{"id": 1}}); err != nil {
+	if err := w.appendDeadLetter([]map[string]any{{"id": 1}}, nil); err != nil {
 		t.Fatalf("append under a symlinked directory failed: %v", err)
 	}
 	checkDeadLetterMode(t, filepath.Join(target, "private-marker-spans.jsonl"), 0o600)
@@ -205,7 +205,7 @@ func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
 		var logs strings.Builder
 		w := newWriter(t, path, &logs)
 		checkDeadLetterMode(t, inode, 0o644)
-		if err := w.appendDeadLetter(rows); err != nil {
+		if err := w.appendDeadLetter(rows, nil); err != nil {
 			t.Fatalf("rows must still be appended: %v", err)
 		}
 		checkDeadLetterMode(t, inode, 0o644)
@@ -249,7 +249,7 @@ func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
 		}
 		var logs strings.Builder
 		w := newWriter(t, path, &logs)
-		if err := w.appendDeadLetter(rows); !errors.Is(err, ErrDeadLetterWrite) {
+		if err := w.appendDeadLetter(rows, nil); !errors.Is(err, ErrDeadLetterWrite) {
 			t.Fatal("append followed a symlinked dead-letter file name")
 		}
 		checkDeadLetterMode(t, target, 0o644)
@@ -267,7 +267,7 @@ func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
 		w := newWriter(t, path, &logs)
 		// With no reader, a blocking open would hang here under the
 		// dead-letter lock; the append must fail instead.
-		if err := w.appendDeadLetter(rows); !errors.Is(err, ErrDeadLetterWrite) {
+		if err := w.appendDeadLetter(rows, nil); !errors.Is(err, ErrDeadLetterWrite) {
 			t.Fatal("append used a FIFO as the dead-letter file")
 		}
 	})
