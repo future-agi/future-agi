@@ -2684,6 +2684,7 @@ class StaleQueueRuns(unittest.TestCase):
             r(4, "gone", 90, status="completed"),
             r(5, "gone", 120, status="queued"),
             r(6, "gone", 60, event="push"),
+            {**r(7, "gone", 60), "head_branch": "gh-readonly-queue/main/pr-7-x"},  # another queue
         ]
 
     def test_only_old_unfinished_runs_of_no_current_group_and_oldest_first(self):
@@ -2717,6 +2718,7 @@ class StaleQueueRuns(unittest.TestCase):
         actions = self.Actions(pages, {
             ("GET", "repos/o/r/actions/runs?event=merge_group&status=queued"): (200, queued),
             ("GET", "repos/o/r/actions/runs?event=merge_group&status=in_progress"): (200, running),
+            ("GET", "repos/o/r/actions/runs?event=merge_group&status=in_progress&created"): (200, running),
             ("POST", "repos/o/r/actions/runs/"): (202, None),
         })
         return train.Live("o/r", FakeGitHub({}), actions, cfg()), actions
@@ -2731,9 +2733,32 @@ class StaleQueueRuns(unittest.TestCase):
         cutoff = self.made(train.STALE_RUN_MINUTES)
         listed = [c[1] for c in actions.calls if c[0] == "GET"]
         self.assertEqual(listed, [
-            f"repos/o/r/actions/runs?event=merge_group&status={s}&created=%3C{cutoff}&per_page=100"
+            f"repos/o/r/actions/runs?event=merge_group&status={s}&created=%3C{cutoff}&per_page=100&page=1"
             for s in ("queued", "in_progress")
         ])
+
+    def test_live_runs_filling_a_page_do_not_hide_the_stale_ones(self):
+        live_page = {"workflow_runs": [
+            {"id": 100 + i, "head_sha": "live", "created_at": self.made(30), "status": "in_progress",
+             "event": "merge_group", "head_branch": "gh-readonly-queue/dev/pr-1-x"} for i in range(100)]}
+        stale_page = {"workflow_runs": [
+            {"id": 9, "head_sha": "gone", "created_at": self.made(60), "status": "in_progress",
+             "event": "merge_group", "head_branch": "gh-readonly-queue/dev/pr-9-x"}]}
+
+        def listing(body=None, pages={"n": 0}):
+            pages["n"] += 1
+            return (200, live_page if pages["n"] == 1 else stale_page)
+
+        actions = self.Actions([self.page(["live"])], {
+            ("GET", "repos/o/r/actions/runs?event=merge_group&status=queued"): (200, {"workflow_runs": []}),
+            ("GET", "repos/o/r/actions/runs?event=merge_group&status=in_progress"): listing,
+            ("POST", "repos/o/r/actions/runs/"): (202, None),
+        })
+        live = train.Live("o/r", FakeGitHub({}), actions, cfg())
+        with mock.patch("sys.stdout"):
+            self.assertEqual(live.cancel_stale_queue_runs(self.NOW), 1)
+        self.assertEqual([c[1] for c in actions.calls if c[0] == "POST"], ["repos/o/r/actions/runs/9/cancel"])
+        self.assertTrue(any(c[1].endswith("&page=2") for c in actions.calls if c[0] == "GET"))
 
     def test_an_unread_or_partial_queue_cancels_nothing(self):
         cases = {
@@ -2950,6 +2975,11 @@ class LiveStatus(unittest.TestCase):
         with mock.patch("sys.stdout"):
             self.assertFalse(live.publish_status("x"))
         self.assertIsNone(live.status_issue, "found again on the next tick")
+        live, actions = self.live({("PATCH", "repos/o/r/issues/40"): (404, "gone")})
+        live.status_issue = 40
+        with mock.patch("sys.stdout"):
+            self.assertFalse(live.publish_status("x"))
+        self.assertIsNone(live.status_issue, "a deleted issue is found or filed again")
 
     def test_the_live_loop_publishes_at_start_after_each_tick_and_on_a_failure(self):
         clock, bodies, outcomes = [0.0], [], [None, RuntimeError("GitHub 502"), None]

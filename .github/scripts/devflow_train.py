@@ -326,6 +326,9 @@ WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
 STALE_RUN_MINUTES = 5
 STALE_RUNS_PER_TICK = 30
 STALE_RUN_STATES = ("queued", "in_progress", "waiting", "pending", "requested")
+# Pages of 100 unfinished runs read per status: a 16-wide queue keeps 200 or
+# more live merge_group runs, newest first, ahead of the stale ones.
+STALE_RUN_PAGES = 5
 # Pages of the fresh queue read; more entries than this reads as unknown.
 QUEUE_OID_PAGES = 5
 
@@ -1891,16 +1894,19 @@ def queue_states(repo: dict) -> list:
     """[[position, pull request, state]] of every queue entry, in order."""
     entries = ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
     return [
-        [e.get("position"), e["pullRequest"]["number"], e.get("state")]
+        [e.get("position"), (e.get("pullRequest") or {}).get("number"), e.get("state")]
         for e in sorted(entries, key=lambda e: e.get("position") or 0)
     ]
 
 
 def stale_queue_runs(runs: list, groups: set, now: float, limit: int = STALE_RUNS_PER_TICK) -> list:
-    """The unfinished merge_group runs whose head is no current queue
-    entry's group commit (`groups`) and that started over STALE_RUN_MINUTES
-    ago, oldest first, at most `limit`. A branch name proves nothing: the
-    queue's old gh-readonly-queue/dev/* branches stay."""
+    """The unfinished merge_group runs of dev's queue whose head is no
+    current entry's group commit (`groups`) and that started over
+    STALE_RUN_MINUTES ago, oldest first, at most `limit`. The branch only
+    scopes them to dev's queue: an old gh-readonly-queue/dev/* branch stays,
+    so it never shows a run is live. A run of a group that just landed may
+    still be running a check the queue no longer reads: cancelling it is
+    harmless."""
     out, seen = [], set()
     for r in runs:
         made = iso_seconds(r.get("created_at"))
@@ -1909,6 +1915,7 @@ def stale_queue_runs(runs: list, groups: set, now: float, limit: int = STALE_RUN
         seen.add(r.get("id"))
         if (
             r.get("event") == "merge_group"
+            and (r.get("head_branch") or "").startswith(f"gh-readonly-queue/{BASE}/")
             and r.get("status") in STALE_RUN_STATES
             and r.get("head_sha") not in groups
             and made is not None
@@ -3526,6 +3533,7 @@ class Live:
             return True
         except (*WRITE_ERRORS, KeyError, TypeError) as err:
             print(f"::warning title=train status::not published: {err}", flush=True)
+            self.status_issue = None  # deleted or moved: find or file it again
             return False
 
     def find_status_issue(self, body: str) -> int:
@@ -3592,13 +3600,17 @@ class Live:
         runs = []
         try:
             for status in ("queued", "in_progress"):
-                # Only runs older than the cutoff: newest-first pages of live
-                # groups' runs must not hide the stale ones.
-                runs += (self.actions.call(
-                    "GET",
-                    f"repos/{self.repo}/actions/runs?event=merge_group&status={status}"
-                    f"&created=%3C{cutoff}&per_page=100",
-                ) or {}).get("workflow_runs") or []
+                # Only runs older than the cutoff, page by page: live groups'
+                # runs come first (newest first) and can fill a page.
+                for page in range(1, STALE_RUN_PAGES + 1):
+                    batch = (self.actions.call(
+                        "GET",
+                        f"repos/{self.repo}/actions/runs?event=merge_group&status={status}"
+                        f"&created=%3C{cutoff}&per_page=100&page={page}",
+                    ) or {}).get("workflow_runs") or []
+                    runs += batch
+                    if len(batch) < 100:
+                        break
         except WRITE_ERRORS as err:
             print(f"::warning title=train stale runs::runs not read, nothing cancelled: {err}", flush=True)
             return 0
@@ -4264,7 +4276,9 @@ def run_cmd(args: argparse.Namespace) -> int:
             if live:
                 more = keep_looping(time.monotonic(), deadline, args.interval)
                 live.publish_status(status_body(
-                    f"Tick took {time.time() - began:.0f} s.\n" + summary({**result, "mode": args.mode}),
+                    f"Tick took {time.time() - began:.0f} s."
+                    + ("" if more else " The loop ended here; the next run starts it again.")
+                    + "\n" + summary({**result, "mode": args.mode}),
                     time.time(),
                     time.time() + args.interval if more else None,
                 ))
