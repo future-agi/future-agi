@@ -2662,6 +2662,119 @@ class QueueWipe(unittest.TestCase):
         self.assertEqual(self.act(node)["why"], "missing from the queue with no removal event: re-enqueued")
 
 
+
+class StaleQueueRuns(unittest.TestCase):
+    """TH-13800 (8 Dec 2026): a wiped queue's merge_group runs kept running
+    ahead of live groups. A run whose head is no queue entry's group commit
+    is cancelled; a branch that still exists proves nothing."""
+
+    NOW = 1_800_000_000
+
+    def made(self, minutes_ago):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - minutes_ago * 60))
+
+    def runs(self):
+        def r(i, head, minutes_ago, status="in_progress", event="merge_group"):
+            return {"id": i, "head_sha": head, "created_at": self.made(minutes_ago), "status": status,
+                    "event": event, "head_branch": f"gh-readonly-queue/dev/pr-{i}-x"}
+        return [
+            r(1, "live", 60),
+            r(2, "gone", 60),
+            r(3, "gone", 2),  # too young: a group built after the read
+            r(4, "gone", 90, status="completed"),
+            r(5, "gone", 120, status="queued"),
+            r(6, "gone", 60, event="push"),
+        ]
+
+    def test_only_old_unfinished_runs_of_no_current_group_and_oldest_first(self):
+        stale = train.stale_queue_runs(self.runs(), {"live"}, self.NOW)
+        self.assertEqual([r["id"] for r in stale], [5, 2])
+        self.assertEqual([r["id"] for r in train.stale_queue_runs(self.runs(), {"live"}, self.NOW, limit=1)], [5])
+        self.assertEqual(train.stale_queue_runs(self.runs(), {"live", "gone"}, self.NOW), [])
+
+    class Actions(FakeGitHub):
+        def __init__(self, pages, routes):
+            super().__init__(routes)
+            self.pages = list(pages)
+
+        def graphql(self, query, **variables):
+            self.calls.append(("GRAPHQL", "mergeQueue", variables))
+            page = self.pages.pop(0)
+            if isinstance(page, Exception):
+                raise page
+            return page
+
+    @staticmethod
+    def page(oids, more=False):
+        return {"repository": {"mergeQueue": {"entries": {
+            "pageInfo": {"hasNextPage": more, "endCursor": "c" if more else None},
+            "nodes": [{"headCommit": {"oid": o} if o else None} for o in oids]}}}}
+
+    def live(self, pages):
+        runs = self.runs()
+        queued = {"workflow_runs": [r for r in runs if r["status"] == "queued"]}
+        running = {"workflow_runs": [r for r in runs if r["status"] != "queued"]}
+        actions = self.Actions(pages, {
+            ("GET", "repos/o/r/actions/runs?event=merge_group&status=queued"): (200, queued),
+            ("GET", "repos/o/r/actions/runs?event=merge_group&status=in_progress"): (200, running),
+            ("POST", "repos/o/r/actions/runs/"): (202, None),
+        })
+        return train.Live("o/r", FakeGitHub({}), actions, cfg()), actions
+
+    def test_it_reads_the_queue_now_every_page_and_cancels_the_stale(self):
+        live, actions = self.live([self.page(["x"], more=True), self.page(["live", None])])
+        with mock.patch("sys.stdout"):
+            self.assertEqual(live.cancel_stale_queue_runs(self.NOW), 2)
+        self.assertEqual([c[2]["after"] for c in actions.calls if c[0] == "GRAPHQL"], [None, "c"])
+        cancels = [c[1] for c in actions.calls if c[0] == "POST"]
+        self.assertEqual(cancels, ["repos/o/r/actions/runs/5/cancel", "repos/o/r/actions/runs/2/cancel"])
+        cutoff = self.made(train.STALE_RUN_MINUTES)
+        listed = [c[1] for c in actions.calls if c[0] == "GET"]
+        self.assertEqual(listed, [
+            f"repos/o/r/actions/runs?event=merge_group&status={s}&created=%3C{cutoff}&per_page=100"
+            for s in ("queued", "in_progress")
+        ])
+
+    def test_an_unread_or_partial_queue_cancels_nothing(self):
+        cases = {
+            "no queue": [{"repository": {"mergeQueue": None}}],
+            "forbidden entries": [{"repository": {"mergeQueue": {"entries": None}}}],
+            "error": [RuntimeError("GraphQL errors: FORBIDDEN")],
+            "too many pages": [self.page(["x"], more=True)] * train.QUEUE_OID_PAGES,
+        }
+        for name, pages in cases.items():
+            with self.subTest(name), mock.patch("sys.stdout"):
+                live, actions = self.live(pages)
+                self.assertEqual(live.cancel_stale_queue_runs(self.NOW), 0)
+                self.assertFalse([c for c in actions.calls if c[0] in ("GET", "POST")], "no listing, no cancel")
+
+    def test_an_empty_queue_is_read_and_every_old_run_is_stale(self):
+        live, actions = self.live([self.page([])])
+        with mock.patch("sys.stdout"):
+            self.assertEqual(live.cancel_stale_queue_runs(self.NOW), 3)
+
+    def test_a_failed_listing_or_cancel_only_warns(self):
+        live, actions = self.live([self.page(["live"])])
+        actions.routes[("GET", "repos/o/r/actions/runs?event=merge_group&status=queued")] = (500, "down")
+        with mock.patch("sys.stdout"):
+            self.assertEqual(live.cancel_stale_queue_runs(self.NOW), 0)
+        live, actions = self.live([self.page(["live"])])
+        actions.routes[("POST", "repos/o/r/actions/runs/")] = (403, "no")
+        with mock.patch("sys.stdout"):
+            self.assertEqual(live.cancel_stale_queue_runs(self.NOW), 0)
+
+    def test_a_live_tick_runs_it_and_a_dark_tick_does_not(self):
+        payload = data([pr_node(1)])
+        live = train.Live("o/r", RedReader({}, []), FakeGitHub({}), cfg())
+        live.open_rollup = lambda members, parent=None: {}
+        with mock.patch.object(train.Live, "cancel_stale_queue_runs", return_value=4) as janitor:
+            out = train.tick(RedReader(payload, []), REQUIRED, cfg(), live)
+            self.assertEqual((janitor.call_count, out["stale_queue_runs_cancelled"]), (1, 4))
+            dark = train.tick(RedReader(payload, []), REQUIRED, cfg(), None)
+            self.assertEqual(janitor.call_count, 1)
+        self.assertIn("Stale merge_group runs cancelled: not run", train.summary({**dark, "mode": "dark"}))
+
+
 class LiveStatus(unittest.TestCase):
     """TH-13800 (8 Dec 2026): the loop's job log is not readable while it
     runs, so each tick rewrites ONE status record (an issue body)."""
@@ -5074,7 +5187,9 @@ class ConflictCheck(unittest.TestCase):
         with mock.patch.object(train, "GitMerger", side_effect=AssertionError("git ran")), \
                 mock.patch.object(train, "check_conflicts", side_effect=AssertionError("check ran")):
             out = train.tick(RedReader(payload, []), REQUIRED, cfg(), live)
-        public = {k: v for k, v in out.items() if not k.startswith("_") and k not in ("failures", "api")}
+        # The stale-run count is a live tick's write, not part of the plan.
+        public = {k: v for k, v in out.items()
+                  if not k.startswith("_") and k not in ("failures", "api", "stale_queue_runs_cancelled")}
         self.assertEqual(
             json.dumps(public, sort_keys=True),
             json.dumps({k: v for k, v in want.items() if not k.startswith("_")}, sort_keys=True),

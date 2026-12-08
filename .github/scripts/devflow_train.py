@@ -103,6 +103,12 @@ One tick reads GitHub, plans, and (live mode only) acts:
    git failure leaves the plan as it was. Nothing is pushed: rollups are
    still built by GitHub's merges API.
 
+6. Stale queue runs (live only). After its actions a tick reads the
+   queue's group commits again and cancels up to STALE_RUNS_PER_TICK
+   unfinished merge_group runs, each over STALE_RUN_MINUTES old, whose head
+   is none of them: a wipe or a removal left them running ahead of live
+   groups. An unread queue or run listing cancels nothing.
+
 Dark mode (the default) only prints the plan. Live mode needs the train App
 (TRAIN_APP_ID, TRAIN_APP_PRIVATE_KEY: branch, merges, pull request, labels,
 comments, enqueue, auto-merge, dequeue, close) and GITHUB_TOKEN (GH_TOKEN:
@@ -307,6 +313,19 @@ REFUSED_MERGE = (403, 422)
 # What a GitHub call raises: an error answer, a network failure or timeout
 # (OSError), or a broken HTTP answer.
 WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
+# A merge_group run is stale when its head is no queue entry's group commit:
+# a wipe (a paused queue ruleset) or a removal left it running, ahead of live
+# groups on the runners (8 Dec 2026: 59 of 93 such runs were stale). The
+# loop cancels at most STALE_RUNS_PER_TICK a tick, each older than
+# STALE_RUN_MINUTES (a group built after the queue was read is younger).
+# The CI workflows' own cancel-in-progress (one queue ref, a newer commit)
+# covers a group the queue rebuilds; a wipe re-enqueues on new refs.
+STALE_RUN_MINUTES = 5
+STALE_RUNS_PER_TICK = 30
+STALE_RUN_STATES = ("queued", "in_progress", "waiting", "pending", "requested")
+# Pages of the fresh queue read; more entries than this reads as unknown.
+QUEUE_OID_PAGES = 5
+
 # The live loop's status record: the body of ONE issue with this label,
 # edited once a tick (Live.publish_status). The job log is not readable while
 # the loop runs, so this is where "slow or stuck?" is answered.
@@ -1855,6 +1874,28 @@ def queue_states(repo: dict) -> list:
         [e.get("position"), e["pullRequest"]["number"], e.get("state")]
         for e in sorted(entries, key=lambda e: e.get("position") or 0)
     ]
+
+
+def stale_queue_runs(runs: list, groups: set, now: float, limit: int = STALE_RUNS_PER_TICK) -> list:
+    """The unfinished merge_group runs whose head is no current queue
+    entry's group commit (`groups`) and that started over STALE_RUN_MINUTES
+    ago, oldest first, at most `limit`. A branch name proves nothing: the
+    queue's old gh-readonly-queue/dev/* branches stay."""
+    out, seen = [], set()
+    for r in runs:
+        made = iso_seconds(r.get("created_at"))
+        if r.get("id") in seen:
+            continue
+        seen.add(r.get("id"))
+        if (
+            r.get("event") == "merge_group"
+            and r.get("status") in STALE_RUN_STATES
+            and r.get("head_sha") not in groups
+            and made is not None
+            and now - made >= STALE_RUN_MINUTES * 60
+        ):
+            out.append(r)
+    return sorted(out, key=lambda r: r["created_at"])[:limit]
 
 
 def solo_entry(m: dict, why: str) -> dict:
@@ -3456,6 +3497,67 @@ class Live:
         )
         return made["number"]
 
+    def queue_groups(self) -> set | None:
+        """Every queue entry's group commit, read now (the tick's read can be
+        minutes old). None when the queue is not read whole: no queue, a
+        FORBIDDEN or failed read, or more pages than QUEUE_OID_PAGES."""
+        owner, name = self.repo.split("/")
+        query = REPO_VARS.format(
+            ", $after: String",
+            f'mergeQueue(branch: "{BASE}") {{ entries(first: 100, after: $after) '
+            + PAGE.format("headCommit { oid }")
+            + " }",
+        )
+        groups, after = set(), None
+        try:
+            for _ in range(QUEUE_OID_PAGES):
+                queue = (self.actions.graphql(query, owner=owner, name=name, after=after).get("repository") or {}).get("mergeQueue")
+                if queue is None or queue.get("entries") is None:
+                    return None
+                page = queue["entries"]
+                groups |= {(e.get("headCommit") or {}).get("oid") for e in page["nodes"]} - {None}
+                if not page["pageInfo"]["hasNextPage"]:
+                    return groups
+                after = page["pageInfo"]["endCursor"]
+        except (*WRITE_ERRORS, KeyError, TypeError, AttributeError) as err:
+            print(f"::warning title=train stale runs::queue not read, nothing cancelled: {err}", flush=True)
+            return None
+        return None
+
+    def cancel_stale_queue_runs(self, now: float) -> int:
+        """Cancel the stale merge_group runs (stale_queue_runs); returns how
+        many were asked to cancel. Fails open: an unread queue or listing
+        cancels nothing, and a failed cancel only warns."""
+        groups = self.queue_groups()
+        if groups is None:
+            return 0
+        cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - STALE_RUN_MINUTES * 60))
+        runs = []
+        try:
+            for status in ("queued", "in_progress"):
+                # Only runs older than the cutoff: newest-first pages of live
+                # groups' runs must not hide the stale ones.
+                runs += (self.actions.call(
+                    "GET",
+                    f"repos/{self.repo}/actions/runs?event=merge_group&status={status}"
+                    f"&created=%3C{cutoff}&per_page=100",
+                ) or {}).get("workflow_runs") or []
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train stale runs::runs not read, nothing cancelled: {err}", flush=True)
+            return 0
+        stale = stale_queue_runs(runs, groups, now)
+        done = 0
+        for run in stale:
+            try:
+                # 202: cancel requested; 409: it finished meanwhile.
+                self.actions.call("POST", f"repos/{self.repo}/actions/runs/{run['id']}/cancel", ok=(202, 409))
+                done += 1
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train stale runs::run {run['id']}: {err}", flush=True)
+        if done:
+            print(f"train: cancelled {done} stale merge_group run(s): no queue entry builds their commit", flush=True)
+        return done
+
     def label(self, pr: int, name: str):
         self.app.call(
             "POST", f"repos/{self.repo}/issues/{pr}/labels", {"labels": [name]}
@@ -3595,6 +3697,7 @@ def summary(result: dict) -> str:
         f"- Eligible in order: {result['eligible'] or 'none'}",
         f"- Planned batches: {result['batches'] or 'none'}",
         f"- Adoption from the merge queue: {result.get('adoption')}",
+        f"- Stale merge_group runs cancelled: {result.get('stale_queue_runs_cancelled', 'not run')}",
     ]
     lines += [
         f"- #{a['pr']} adopted from the queue (position {a['position']}): {a.get('done') or 'planned'}"
@@ -3832,6 +3935,7 @@ def tick(
                     live.conflict_deferred[pr] = (head, result["dev_sha"], unit, units)
     if live:
         execute(result, live, red_runs)
+        result["stale_queue_runs_cancelled"] = live.cancel_stale_queue_runs(time.time())
     result["api"] = {
         "calls": reader.calls - before[0],
         "app_calls": (live.app.calls - before[1]) if live else 0,
