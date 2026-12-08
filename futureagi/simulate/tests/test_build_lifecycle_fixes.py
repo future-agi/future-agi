@@ -1177,3 +1177,346 @@ class TestReplayAwaitingDesign:
         schedule.assert_not_called()
         job.refresh_from_db()
         assert job.state == state
+
+
+def _livekit_build(user, workspace, config, *, version=None):
+    job = _failed_build(user, workspace, None)
+    job.payload["agent"] = {
+        "connector": "livekit",
+        "mode": "connect_only",
+        "config": config,
+        "secret_refs": {},
+    }
+    job.agent_version = version
+    job.save(update_fields=["payload", "agent_version"])
+    return job
+
+
+def _pinned_livekit_version(user, workspace, description):
+    from simulate.models import AgentDefinition
+
+    definition = AgentDefinition.objects.create(
+        agent_name="Front desk",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    version = definition.create_version(
+        description=description, commit_message="v1", status="active"
+    )
+    version.configuration_snapshot = {
+        **(version.configuration_snapshot or {}),
+        "livekit_agent_name": "front-desk",
+    }
+    version.save(update_fields=["configuration_snapshot"])
+    return version
+
+
+@pytest.mark.django_db
+class TestRetryChecksTheStoredAgent:
+    @pytest.mark.parametrize(
+        ("config", "code"),
+        [
+            ({"agent_name": "front-desk"}, "agent_prompt_missing"),
+            ({"target_system_prompt": "Greet callers."}, "livekit_agent_name_missing"),
+        ],
+    )
+    def test_a_stored_agent_missing_a_field_is_refused_before_it_is_queued(
+        self, user, workspace, config, code
+    ):
+        job = _livekit_build(user, workspace, config)
+
+        with (
+            patch(AUTHORING),
+            patch(START) as start,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        assert (refused.value.code, refused.value.status_code) == (code, 400)
+        start.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.payload["agent"]["config"] == config
+
+    def test_a_pinned_version_missing_its_prompt_is_named(self, user, workspace):
+        version = _pinned_livekit_version(user, workspace, "")
+        job = _livekit_build(user, workspace, {}, version=version)
+
+        with (
+            patch(AUTHORING),
+            patch(START) as start,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        assert refused.value.code == "agent_prompt_missing"
+        assert refused.value.message.startswith("Version v1 has no prompt")
+        assert refused.value.details["agent_version_id"] == str(version.id)
+        start.assert_not_called()
+
+    def test_a_stored_agent_is_completed_from_its_pinned_version(self, user, workspace):
+        version = _pinned_livekit_version(user, workspace, "Greet callers.")
+        job = _livekit_build(user, workspace, {}, version=version)
+
+        with patch(AUTHORING), patch(START) as start:
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        start.assert_called_once()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        assert job.payload["agent"]["config"] == {
+            "agent_name": "front-desk",
+            "target_system_prompt": "Greet callers.",
+        }
+
+    def test_a_stored_agent_with_no_mode_is_checked_as_its_connected_version_reads(
+        self, user, workspace
+    ):
+        # A block stored before builds wrote the mode, for a version connected on
+        # the Agents page: a new build of the version checks it, and so does a retry.
+        from simulate.models import HarnessAgentVersionRuntime
+
+        version = _pinned_livekit_version(user, workspace, "")
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=version.agent_definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "c" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+            agent_payload={"definition_owner": "connected", "config": {}},
+        )
+        job = _livekit_build(user, workspace, {}, version=version)
+        job.payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+        job.save(update_fields=["payload"])
+
+        with (
+            patch(AUTHORING),
+            patch(START) as start,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        assert refused.value.code == "agent_prompt_missing"
+        assert refused.value.message.startswith("Version v1 has no prompt")
+        assert refused.value.details["agent_version_id"] == str(version.id)
+        start.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+
+    @pytest.mark.parametrize(
+        ("row", "refused"),
+        [
+            # Switched to LiveKit from another provider: the old assistant_id
+            # is that provider's, never a dispatch name.
+            (None, True),
+            ({"provider_type": "vapi", "assistant_id": "asst-old"}, True),
+            # Saved before dispatch names had their own field.
+            ({"provider_type": "livekit", "agent_name": ""}, False),
+        ],
+        ids=["no-row", "vapi-row", "livekit-row"],
+    )
+    def test_a_pinned_assistant_id_is_a_dispatch_name_only_beside_a_livekit_row(
+        self, user, workspace, row, refused
+    ):
+        from simulate.models import AgentVersion, ProviderCredentials
+
+        version = _pinned_livekit_version(user, workspace, "Greet callers.")
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(
+            configuration_snapshot={
+                **version.configuration_snapshot,
+                "livekit_agent_name": "",
+                "assistant_id": "asst-old",
+            }
+        )
+        version.refresh_from_db()
+        if row is not None:
+            ProviderCredentials.objects.create(agent_version=version, **row)
+        job = _livekit_build(
+            user,
+            workspace,
+            {"target_system_prompt": "Greet callers."},
+            version=version,
+        )
+
+        with patch(AUTHORING), patch(START) as start:
+            if refused:
+                with pytest.raises(HostedHarnessError) as failure:
+                    retry_failed_build(job, user=user, base_url=BASE_URL)
+                assert failure.value.code == "livekit_agent_name_missing"
+                start.assert_not_called()
+            else:
+                retry_failed_build(job, user=user, base_url=BASE_URL)
+                start.assert_called_once()
+                job.refresh_from_db()
+                assert job.payload["agent"]["config"]["agent_name"] == "asst-old"
+
+    def test_a_pinned_version_s_stored_settings_complete_the_stored_agent(
+        self, user, workspace
+    ):
+        # The version's description is blank, but the settings it stores hold the
+        # prompt and the dispatch name: a valid version, so the retry goes ahead.
+        from simulate.models import HarnessAgentVersionRuntime
+
+        version = _pinned_livekit_version(user, workspace, "")
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=version.agent_definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "d" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+            agent_payload={
+                "definition_owner": "connected",
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {
+                    "agent_name": "stored-desk",
+                    "target_system_prompt": "Answer from the stored settings.",
+                },
+            },
+        )
+        job = _livekit_build(user, workspace, {}, version=version)
+
+        with patch(AUTHORING), patch(START) as start:
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        start.assert_called_once()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        assert job.payload["agent"]["config"] == {
+            "agent_name": "stored-desk",
+            "target_system_prompt": "Answer from the stored settings.",
+        }
+
+    def test_a_retry_completes_from_the_version_the_build_was_frozen_on(
+        self, user, workspace
+    ):
+        frozen = _pinned_livekit_version(user, workspace, "Greet callers.")
+        # The job's own version link names one with nothing to complete from.
+        other = frozen.agent_definition.create_version(
+            description="", commit_message="v2", status="draft"
+        )
+        job = _livekit_build(user, workspace, {}, version=other)
+        job.payload["metadata"]["build_agent_version_id"] = str(frozen.id)
+        job.save(update_fields=["payload"])
+
+        with patch(AUTHORING), patch(START) as start:
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        start.assert_called_once()
+        job.refresh_from_db()
+        assert job.payload["agent"]["config"] == {
+            "agent_name": "front-desk",
+            "target_system_prompt": "Greet callers.",
+        }
+
+    @pytest.mark.parametrize("check", ["pending", "failed", "discarded"])
+    def test_a_pinned_version_whose_check_has_not_passed_is_not_built_again(
+        self, user, workspace, check
+    ):
+        # Pinned before builds refused such a version: a retry refuses it as a
+        # new build of it is refused, complete settings or not.
+        from simulate.models import HarnessAgentVersionRuntime
+
+        version = _pinned_livekit_version(user, workspace, "Greet callers.")
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=version.agent_definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "e" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+            preflight_status=check,
+            agent_payload={
+                "definition_owner": "connected",
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {
+                    "agent_name": "stored-desk",
+                    "target_system_prompt": "Answer from the stored settings.",
+                },
+            },
+        )
+        job = _livekit_build(user, workspace, {}, version=version)
+
+        with (
+            patch(AUTHORING),
+            patch(START) as start,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        assert refused.value.code == "version_not_ready"
+        start.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.payload["agent"]["config"] == {}
+
+    def test_a_shared_legacy_version_never_lends_another_build_its_number(
+        self, user, workspace
+    ):
+        # A legacy row records the first environment's settings; this build's
+        # own number is missing, so it is refused rather than given that one.
+        from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
+
+        definition = AgentDefinition.objects.create(
+            agent_name="Clinic line",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+        version = definition.create_version(
+            description="Answer clinic calls.", commit_message="v1", status="active"
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=definition,
+            organization=user.organization,
+            workspace=workspace,
+            hash="sha256:" + "f" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PHONE,
+            source={"phone_number": "+14155550100"},
+            trigger=HarnessAgentVersionRuntime.Trigger.BACKFILL,
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.LEGACY,
+            agent_payload={
+                "connector": "phone",
+                "mode": "connect_only",
+                "config": {
+                    "phone_number": "+14155550100",
+                    "target_system_prompt": "Answer clinic calls.",
+                },
+            },
+        )
+        job = _failed_build(user, workspace, None)
+        own = {
+            "connector": "phone",
+            "mode": "connect_only",
+            "config": {"target_system_prompt": "Answer clinic calls."},
+            "secret_refs": {},
+        }
+        job.payload["agent"] = own
+        job.agent_version = version
+        job.save(update_fields=["payload", "agent_version"])
+
+        with (
+            patch(AUTHORING),
+            patch(START) as start,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        assert refused.value.code == "phone_number_invalid"
+        start.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.payload["agent"] == own

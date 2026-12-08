@@ -472,6 +472,45 @@ def collector_filter():
     return textwrap.dedent(step.split("        run: |\n", 1)[1])
 
 
+class MergeQueueOnlyE2E(unittest.TestCase):
+    def check(self, event, base_ref, opt_in="", standalone=False):
+        flags = {"any": True, "backend": True}
+        moved = scope["merge_queue_only_e2e"](
+            flags, event, base_ref, opt_in, standalone
+        )
+        return moved, flags
+
+    def test_a_pull_request_into_dev_leaves_e2e_to_the_queue(self):
+        moved, flags = self.check("pull_request", "dev")
+        self.assertTrue(moved)
+        self.assertFalse(flags["any"])
+        self.assertTrue(flags["backend"])  # only E2E moves
+
+    def test_everything_else_keeps_e2e(self):
+        for args in (
+            ("merge_group", "dev"),
+            ("push", ""),
+            ("schedule", ""),
+            ("workflow_dispatch", ""),
+            ("pull_request", "main"),
+            ("pull_request", "release/1.2"),
+            ("pull_request", "feature/x"),
+            ("pull_request", "dev", "on"),
+            ("pull_request", "dev", "", True),
+        ):
+            with self.subTest(args=args):
+                moved, flags = self.check(*args)
+                self.assertFalse(moved)
+                self.assertTrue(flags["any"])
+
+    def test_the_workflow_passes_the_switch_and_explains_the_skip(self):
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        self.assertIn(
+            "E2E_ON_PULL_REQUESTS: ${{ vars.E2E_ON_PULL_REQUESTS }}", text
+        )
+        self.assertIn("the merge queue runs E2E for every entry", text)
+
+
 class CandidateScope(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
