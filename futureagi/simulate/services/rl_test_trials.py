@@ -420,7 +420,6 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         # The episode is over: the sweep deletes its sandbox now, not after the idle timeout.
         _safe_close(trial)
     except _Wait as wait:
-        trial.refresh_from_db(fields=["session"])
         session = trial.session
         updates: dict[str, Any] = {
             "state": Trial.State.PENDING,
@@ -431,19 +430,20 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
         if wait.busy:
             updates["busy_waits"] = trial.busy_waits + 1
         if _fenced(trial, claimed_at, **updates) and session is not None:
+            session.refresh_from_db(fields=["grading", "finished_at"])
             rl_sessions.emit_interrupted_usage(session)
         _safe_close(trial)
     except _Ungraded as ungraded:
         _settle(trial, claimed_at, reward=None, code=ungraded.code)
         _safe_close(trial)
     except _Stop as stop:
-        trial.refresh_from_db(fields=["session"])
         session = trial.session
         if (
             _settle(trial, claimed_at, reward=None, code=_code_for(stop.reason))
             and session is not None
             and stop.reason != "release_removed"
         ):
+            session.refresh_from_db(fields=["grading", "finished_at"])
             rl_sessions.emit_interrupted_usage(session)
         _safe_close(trial)
         _stop(evaluation.id, stop.reason)
