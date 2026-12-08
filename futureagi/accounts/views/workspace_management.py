@@ -75,6 +75,7 @@ from accounts.services.member_role_service import (
 )
 from accounts.services.workspace_membership import (
     create_workspace_membership,
+    end_workspace_memberships,
     resolve_org_membership,
 )
 from accounts.utils import (
@@ -1922,14 +1923,14 @@ class DeactivateUserAPIView(APIView):
                 # Clear Redis cache for immediate logout
                 clear_user_redis_cache(target_user_id)
 
+                # Workspace memberships in this org, while the org membership
+                # is still active: active rows are turned off and kept, rows
+                # already off are deleted.
+                end_workspace_memberships(target_user.pk, organization.id)
+
                 # Deactivate organization membership for this org
                 OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, organization=organization
-                ).update(is_active=False)
-
-                # Deactivate all workspace memberships for this user in this org
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=target_user, workspace__organization=organization
                 ).update(is_active=False)
 
                 # Only deactivate user globally if they have no other active
@@ -2749,9 +2750,7 @@ class ManageTeamView(APIView):
                     )
             else:
                 # Remove from all workspaces and organization (full removal)
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=member, workspace__organization=organization
-                ).update(is_active=False)
+                end_workspace_memberships(member.pk, organization.id)
 
                 # Clear Redis cache for immediate logout before deleting user
                 clear_user_redis_cache(member.id)
@@ -2793,10 +2792,10 @@ class ManageTeamView(APIView):
                             f"Invited member is not part of workspace '{workspace.name}'"
                         )
                 else:
-                    # Remove from all workspaces and organization invitation
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=member, workspace__organization=organization
-                    ).update(is_active=False)
+                    # Remove from all workspaces and organization invitation,
+                    # the workspace memberships while the org membership is
+                    # still active.
+                    end_workspace_memberships(member.pk, organization.id)
                     membership.delete()
                     return self._gm.success_response(
                         {

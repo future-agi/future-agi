@@ -29,11 +29,11 @@ class DeactivateUserTool(BaseTool):
 
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
-        from accounts.models.workspace import WorkspaceMembership
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
         )
+        from accounts.services.workspace_membership import end_workspace_memberships
         from accounts.views.workspace_management import clear_user_redis_cache
         from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
@@ -75,18 +75,17 @@ class DeactivateUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        # As DeactivateUserAPIView does: the memberships in this organization
-        # go inactive, and the account goes off only when no other
-        # organization membership is active. Lock order: the account row,
-        # then its membership rows.
+        # As DeactivateUserAPIView does: the active memberships in this
+        # organization go inactive, workspace memberships already off are
+        # deleted while the organization membership is still active, and the
+        # account goes off only when no other organization membership is
+        # active. Lock order: the account row, then its membership rows.
         clear_user_redis_cache(target_user.id)
         with transaction.atomic():
             target_user.lock_row()
+            end_workspace_memberships(target_user.pk, org.id)
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
-            ).update(is_active=False)
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=target_user, workspace__organization=org
             ).update(is_active=False)
             has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, is_active=True

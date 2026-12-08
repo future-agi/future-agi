@@ -47,6 +47,7 @@ from accounts.services.invite_grants import (
 )
 from accounts.services.member_role_service import _revocable_workspace_ids
 from accounts.services.workspace_members import list_workspace_members
+from accounts.services.workspace_membership import end_workspace_memberships
 from accounts.utils import (
     build_invite_links,
     existing_member_access_will_change,
@@ -1216,25 +1217,16 @@ class MemberRemoveAPIView(APIView):
                     workspace__organization=organization,
                 ).update(is_active=False, deleted=True, deleted_at=now)
             else:
+                # Workspace memberships in every workspace of the organization,
+                # whatever workspace this request is in, while the org
+                # membership is still active: active rows are turned off and
+                # kept, rows already off are deleted.
+                end_workspace_memberships(target_membership.user_id, organization.id)
+
                 # Soft-deactivate org membership (row preserved for audit trail
                 # and future re-invite via update_or_create).
                 target_membership.is_active = False
                 target_membership.save(update_fields=["is_active"])
-
-                # Soft-deactivate workspace memberships linked via org_membership FK
-                WorkspaceMembership.objects.filter(
-                    organization_membership=target_membership,
-                    is_active=True,
-                ).update(is_active=False)
-
-                # Also deactivate ws memberships not linked via org_membership FK
-                # (covers legacy rows where organization_membership was never set)
-                if target_user:
-                    WorkspaceMembership.objects.filter(
-                        user=target_user,
-                        workspace__organization=organization,
-                        is_active=True,
-                    ).update(is_active=False)
 
                 # Removal ends any invite still open for this person here, so
                 # a later invite starts fresh and brings a removed member back.

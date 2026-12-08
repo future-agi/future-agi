@@ -10,7 +10,10 @@ a manager which call sites bypass) — see
 coding-standards/03-architecture-and-layers.
 """
 
+from uuid import UUID
+
 import structlog
+from django.utils import timezone
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
@@ -125,3 +128,31 @@ def create_workspace_membership(
     if granted_by is not None:
         fields["granted_by"] = granted_by
     return manager.create(**fields)
+
+
+def end_workspace_memberships(user_id: UUID | str, organization_id: UUID | str) -> int:
+    """Turn off a user's workspace memberships in an organization they leave.
+
+    Every path that removes a user from an organization calls this before it
+    turns their organization membership off, and gets back how many active rows
+    were turned off. Rows in every workspace of the organization are covered,
+    whatever workspace the request is in.
+
+    An active row is turned off and kept, not deleted, so Reactivate can turn it
+    back on. A row that is already off while the organization membership is
+    still active, as a Workspace Admin's removal from that one workspace leaves
+    it, is deleted: once the user has left the organization that workspace stays
+    closed to them, and a key of theirs bound to it is refused. When the
+    organization membership is already off, the user left earlier and the rows
+    already off are left as they are.
+    """
+    rows = WorkspaceMembership._base_manager.filter(
+        user_id=user_id, workspace__organization_id=organization_id, deleted=False
+    )
+    leaving = OrganizationMembership._base_manager.filter(
+        user_id=user_id, organization_id=organization_id, is_active=True, deleted=False
+    ).exists()
+    if leaving:
+        rows.filter(is_active=False).update(deleted=True, deleted_at=timezone.now())
+    turned_off: int = rows.filter(is_active=True).update(is_active=False)
+    return turned_off

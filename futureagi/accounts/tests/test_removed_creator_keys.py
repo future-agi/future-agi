@@ -7,6 +7,11 @@ organization Admin they act there only while a membership row of that workspace
 is kept, not deleted, and at no more than its level. Member, invite, API key,
 workspace and organization management stay closed to them, and no request
 creates or reactivates a membership row. System keys keep their own rule.
+
+A Workspace Admin's removal from one workspace turns that row off and keeps it,
+so Reactivate can turn it back on while the user stays in the organization. The
+organization removal deletes every row already off and turns the active ones
+off, in every workspace of the organization.
 """
 
 from datetime import timedelta
@@ -34,6 +39,7 @@ from accounts.services.key_acting import (
     clear_key_acting,
     get_key_acting,
     reset_key_acting,
+    resolve_key_scope,
     set_key_acting,
 )
 from accounts.services.workspace_membership import create_workspace_membership
@@ -53,6 +59,7 @@ LIST_DATASETS = "/model-hub/develops/get-datasets/"
 SECRET_KEYS = "/accounts/key/get_secret_keys/"
 USER_INFO = "/accounts/user-info/"
 ORGANIZATION_REMOVE = "/accounts/organization/members/remove/"
+ORGANIZATION_REACTIVATE = "/accounts/organization/members/reactivate/"
 NOT_A_MEMBER = "You're not a member of this organization."
 KEY_ACTING_MIDDLEWARE = "tfc.middleware.key_acting.KeyActingMiddleware"
 
@@ -198,6 +205,55 @@ def _delete_workspace_member(owner, member, workspace):
     response = _send(owner, "delete", path)
     assert response.status_code == status.HTTP_200_OK, response.data
     return response
+
+
+def _workspace_admin_session(organization, workspace):
+    """A signed-in organization Member who is Workspace Admin of ``workspace``."""
+    admin = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=Level.LEVEL_TO_ORG_STRING[Level.MEMBER],
+        org_level=Level.MEMBER,
+        ws_role=Level.to_ws_role(Level.WORKSPACE_ADMIN),
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="workspace-admin",
+    )
+    return _session(admin, organization, workspace)
+
+
+def _viewer_with_member_row(organization, workspace, *, prefix):
+    """An active organization Viewer who holds Workspace Member in ``workspace``."""
+    return _make_workspace_user(
+        organization,
+        workspace,
+        org_role=Level.LEVEL_TO_ORG_STRING[Level.VIEWER],
+        org_level=Level.VIEWER,
+        ws_role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix=prefix,
+    )
+
+
+def _remove_from_managed_workspace(admin, member):
+    """Remove ``member`` through the members endpoint as a Workspace Admin below
+    organization Admin: only the rows in the workspaces they administer go off."""
+    response = _send(admin, "delete", ORGANIZATION_REMOVE, {"user_id": str(member.id)})
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert response.data["result"]["message"] == "Member removed from workspace."
+
+
+def _reactivate_in_managed_workspace(admin, member):
+    """Reactivate ``member`` through the members endpoint as a Workspace Admin
+    below organization Admin: their rows in those workspaces come back on."""
+    body = {"user_id": str(member.id)}
+    response = _send(admin, "post", ORGANIZATION_REACTIVATE, body)
+    assert response.status_code == status.HTTP_200_OK, response.data
+
+
+def _row(member, workspace):
+    """Whether ``member``'s row of ``workspace`` is active, and whether deleted."""
+    row = WorkspaceMembership._base_manager.get(user=member, workspace=workspace)
+    return row.is_active, row.deleted
 
 
 def _mcp_write(key, name):
@@ -633,6 +689,134 @@ def test_a_workspace_member_delete_deletes_the_row_and_the_key_stays_refused(
     # The workspace whose membership was kept still works for that key.
     assert kept_read.status_code == status.HTTP_200_OK, kept_read.data
     assert _memberships(member) == before
+
+
+def test_an_organization_removal_deletes_a_row_a_workspace_admin_turned_off(
+    organization, workspace, user
+):
+    managed = _workspace(organization, user, "Managed")
+    kept = _workspace(organization, user, "Kept")
+    viewer = _member(organization, managed, level=Level.VIEWER, prefix="managed")
+    _join(viewer, kept)
+    key = _key(organization, viewer, managed)
+    kept_key = _key(organization, viewer, kept)
+    admin = _workspace_admin_session(organization, managed)
+    _remove_from_managed_workspace(admin, viewer)
+    turned_off = _row(viewer, managed)
+
+    _remove_from_organization(_session(user, organization, workspace), viewer)
+    before = _memberships(viewer)
+    read = _send(_key_client(key), "get", LIST_DATASETS)
+    kept_read = _send(_key_client(kept_key), "get", LIST_DATASETS)
+
+    assert turned_off == (False, False)
+    assert _row(viewer, managed) == (False, True)
+    assert _row(viewer, kept) == (False, False)
+    assert read.status_code == status.HTTP_403_FORBIDDEN, read.data
+    assert read.data["detail"] == NOT_A_MEMBER
+    # The workspace whose row the organization removal turned off still works.
+    assert kept_read.status_code == status.HTTP_200_OK, kept_read.data
+    assert _memberships(viewer) == before
+
+
+def test_reactivate_turns_back_on_a_row_a_workspace_admin_turned_off(
+    organization, user
+):
+    managed = _workspace(organization, user, "Managed")
+    kept = _workspace(organization, user, "Kept")
+    viewer = _member(organization, managed, level=Level.VIEWER, prefix="restored")
+    _join(viewer, kept)
+    _dataset(organization, managed, "In the managed workspace")
+    key = _key(organization, viewer, managed)
+    client = _key_client(key)
+    admin = _workspace_admin_session(organization, managed)
+    _remove_from_managed_workspace(admin, viewer)
+    refused = _send(client, "get", LIST_DATASETS)
+
+    _reactivate_in_managed_workspace(admin, viewer)
+    read = _send(client, "get", LIST_DATASETS)
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.data
+    assert refused.data["detail"] == BOUND_KEY_WORKSPACE_UNAVAILABLE
+    assert _row(viewer, managed) == (True, False)
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=viewer, organization=organization
+    )
+    assert membership.is_active is True
+    assert read.status_code == status.HTTP_200_OK, read.data
+    assert "In the managed workspace" in _dataset_names(read)
+
+
+def test_an_organization_removal_keeps_active_rows_for_the_key_at_the_cap(
+    organization, workspace, user
+):
+    own = _workspace(organization, user, "Key workspace")
+    member = _member(organization, own, prefix="active-rows")
+    key = _key(organization, member, own)
+
+    _remove_from_organization(_session(user, organization, workspace), member)
+    row = _row(member, own)
+    response = _create_dataset(_key_client(key), "Written after removal at the cap")
+
+    assert row == (False, False)
+    assert response.status_code == status.HTTP_200_OK, response.data
+    dataset_id = response.data["result"]["dataset_id"]
+    assert Dataset.no_workspace_objects.get(id=dataset_id).workspace_id == own.id
+
+
+def test_an_organization_removal_covers_rows_outside_the_removers_workspace(
+    organization, workspace, user
+):
+    managed = _workspace(organization, user, "Managed")
+    second = _workspace(organization, user, "Second")
+    elsewhere = _workspace(organization, user, "Remover's workspace")
+    viewer = _member(organization, managed, level=Level.VIEWER, prefix="spread")
+    _join(viewer, second)
+    _join(viewer, workspace)
+    admin = _workspace_admin_session(organization, managed)
+    _remove_from_managed_workspace(admin, viewer)
+
+    # The remover's request is in a workspace the member holds no row of.
+    _remove_from_organization(_session(user, organization, elsewhere), viewer)
+    rows = WorkspaceMembership._base_manager.filter(
+        user=viewer, workspace__organization=organization
+    )
+    stored = {row.workspace_id: (row.is_active, row.deleted) for row in rows}
+
+    assert stored == {
+        managed.id: (False, True),
+        second.id: (False, False),
+        workspace.id: (False, False),
+    }
+
+
+def test_an_organization_viewer_acts_as_viewer_in_a_workspace_member_row(
+    organization, workspace, user
+):
+    own = _workspace(organization, user, "Member row")
+    viewer = _viewer_with_member_row(organization, own, prefix="capped-viewer")
+    key = _key(organization, viewer, own)
+    _dataset(organization, own, "In the member row workspace")
+    client = _key_client(key)
+
+    _remove_from_organization(_session(user, organization, workspace), viewer)
+    scope = resolve_key_scope(key, viewer)
+    read = _send(client, "get", LIST_DATASETS)
+    write = _create_dataset(client, "Written by a capped viewer")
+    over_mcp = _mcp_write(key, "Written over MCP by a capped viewer")
+
+    assert _row(viewer, own) == (False, False)
+    # The workspace level is capped at the kept organization level, Viewer.
+    assert scope is not None
+    assert scope.acting.level == Level.VIEWER
+    assert scope.acting.workspace_level == Level.WORKSPACE_VIEWER
+    assert read.status_code == status.HTTP_200_OK, read.data
+    assert "In the member row workspace" in _dataset_names(read)
+    assert write.status_code == status.HTTP_403_FORBIDDEN, write.data
+    assert write.data["detail"] == WORKSPACE_WRITE_DENIED
+    assert over_mcp == status.HTTP_403_FORBIDDEN
+    assert not _written("Written by a capped viewer")
+    assert not _written("Written over MCP by a capped viewer")
 
 
 def _delete_key(key, member, organization):

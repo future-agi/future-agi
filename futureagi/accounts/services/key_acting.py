@@ -156,8 +156,15 @@ def _kept_workspace_level(
     that level capped at Member. An organization Admin or Owner reached every
     workspace, so acts at ``level``. Below Admin the user must keep a
     membership row of ``workspace`` that is not deleted, active or not; the
-    level is that row's, capped at Member and at ``level``. ``None`` when there
-    is no such row or the row grants nothing.
+    level is that row's, capped at Member and at ``level``. The cap at
+    ``level`` is intended: an organization Viewer who held Workspace Member
+    there acts as Workspace Viewer, reading but not writing. ``None`` when
+    there is no such row or the row grants nothing.
+
+    A Workspace Admin's removal from one workspace leaves that row off but not
+    deleted while the user stays in the organization, so Reactivate can turn it
+    back on; the organization removal that follows deletes it, so the key is
+    refused there.
     """
     from accounts.models.workspace import WorkspaceMembership
 
