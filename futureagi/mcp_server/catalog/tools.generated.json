@@ -18440,7 +18440,8 @@
       },
       "source": {
         "operationId": "simulate_api_rl_v1_runs_create"
-      }
+      },
+      "requires_api_key": true
     },
     {
       "name": "list_rl_run_episodes",
@@ -18480,7 +18481,8 @@
       },
       "source": {
         "operationId": "simulate_api_rl_v1_runs_episodes_list"
-      }
+      },
+      "requires_api_key": true
     },
     {
       "name": "get_debug_failures",

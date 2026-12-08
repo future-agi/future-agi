@@ -32,8 +32,8 @@ class TestRegistration:
     def test_every_catalog_tool_is_registered_as_a_generated_tool(self):
         for generated in generated_registry.list_all():
             tool = registry.get(generated.name)
-            if generated.request["path"].startswith("/usage/") and not has_ee(
-                "ee.cloud"
+            if generated.requires_api_key or (
+                generated.request["path"].startswith("/usage/") and not has_ee("ee.cloud")
             ):
                 assert tool is None
                 continue
@@ -45,7 +45,8 @@ class TestRegistration:
         catalog_names = {t.name for t in generated_registry.list_all()}
         assert not catalog_names & {t.name for t in native}
         assert registry.count() == len(native) + sum(
-            not t.request["path"].startswith("/usage/") or has_ee("ee.cloud")
+            not t.requires_api_key
+            and (not t.request["path"].startswith("/usage/") or has_ee("ee.cloud"))
             for t in generated_registry.list_all()
         )
 

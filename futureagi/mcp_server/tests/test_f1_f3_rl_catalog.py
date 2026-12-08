@@ -104,7 +104,7 @@ def test_rl_tools_refuse_oauth_without_api_key(
     )
     with pytest.raises(APIExecutionError) as exc_info:
         executor.execute_sync(registry.get(name), arguments, oauth_context)
-    assert exc_info.value.status_code == 401
+    assert exc_info.value.status_code == 403
 
 
 @pytest.mark.django_db
@@ -157,3 +157,113 @@ def test_rl_tools_execute_through_real_mcp_executor_with_api_key(
             keyed_context,
         )
     assert episodes_exc.value.status_code == 404
+
+
+def test_rl_tools_require_api_key_in_catalog(registry):
+    for name in sorted(NAMES):
+        assert registry.get(name).requires_api_key is True
+
+
+def test_falcon_ai_skips_requires_api_key_tools():
+    from ai_tools.generated import register_generated_tools
+    from ai_tools.registry import ToolRegistry
+
+    target = ToolRegistry()
+    register_generated_tools(target=target)
+    for name in sorted(NAMES):
+        assert target.get(name) is None
+
+
+@pytest.mark.django_db
+def test_enabled_tools_for_context_hides_requires_api_key_without_key(
+    user, organization, workspace
+):
+    from accounts.models import OrgApiKey
+    from mcp_server.api_executor import MCPRequestContext
+    from mcp_server.mcp_app import _enabled_tools_for_context
+
+    _, without_key = _enabled_tools_for_context(
+        MCPRequestContext(user=user, organization=organization, workspace=workspace)
+    )
+    assert not (NAMES & without_key)
+
+    key = OrgApiKey.objects.create(
+        name="RL context key",
+        type="mcp",
+        user=user,
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        organization=organization,
+        workspace=workspace,
+    )
+    _, with_key = _enabled_tools_for_context(
+        MCPRequestContext(
+            user=user, organization=organization, workspace=workspace, api_key=key
+        )
+    )
+    assert NAMES <= with_key
+
+
+@pytest.mark.django_db
+def test_transport_views_hide_and_refuse_requires_api_key_without_org_api_key(
+    user, organization, workspace
+):
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from mcp_server.views.transport import MCPToolCallView, MCPToolListView
+
+    factory = APIRequestFactory()
+
+    list_req = factory.get("/mcp/tools/")
+    list_req.organization = organization
+    list_req.workspace = workspace
+    force_authenticate(list_req, user=user)
+    list_resp = MCPToolListView.as_view()(list_req)
+    assert list_resp.status_code == 200
+    listed_names = {t["name"] for t in list_resp.data["result"]["tools"]}
+    assert not (NAMES & listed_names)
+
+    call_req = factory.post(
+        "/mcp/tools/call/",
+        {"tool_name": "list_rl_run_episodes", "params": {"run_id": str(uuid4())}},
+        format="json",
+    )
+    call_req.organization = organization
+    call_req.workspace = workspace
+    force_authenticate(call_req, user=user)
+    call_resp = MCPToolCallView.as_view()(call_req)
+    assert call_resp.status_code == 403
+
+
+@pytest.mark.django_db
+def test_executor_blocks_any_requires_api_key_tool_without_key(
+    registry, user, organization, workspace
+):
+    from dataclasses import replace
+
+    from mcp_server.api_executor import (
+        APIExecutionError,
+        DjangoAPIExecutor,
+        MCPRequestContext,
+    )
+
+    non_rl_tool = replace(registry.get("whoami"), requires_api_key=True)
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace, api_key=None
+    )
+    with pytest.raises(APIExecutionError) as exc_info:
+        DjangoAPIExecutor().execute_sync(non_rl_tool, {}, context)
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.django_db
+def test_trainer_view_refuses_authenticated_caller_without_org_api_key(user):
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from simulate.views.rl_front_door import RunEpisodesView
+
+    factory = APIRequestFactory()
+    request = factory.get(f"/simulate/api/rl/v1/runs/{uuid4()}/episodes/")
+    force_authenticate(request, user=user)
+    response = RunEpisodesView.as_view()(request, run_id=str(uuid4()))
+    assert response.status_code == 403

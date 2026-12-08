@@ -1035,11 +1035,13 @@ tools:
     open_world: true
     idempotent: true
     idempotency_header: true
+    requires_api_key: true
   - name: list_rl_run_episodes
     group: simulation
     description: Return an RL run's episodes and state.
     operation: {method: GET, path: "/simulate/api/rl/v1/runs/{run_id}/episodes/"}
     access: read
+    requires_api_key: true
   # epoch: Debug failures, evidence imports and Epoch, the loop from a failing run
   # to a shipped change. `entitlement` hides a tool from organizations whose plan
   # lacks the feature its REST view checks.

@@ -54,6 +54,7 @@ class GeneratedTool:
     response: dict[str, Any]
     source: dict[str, Any]
     entitlement: str | None = None
+    requires_api_key: bool = False
 
     @cached_property
     def validator(self) -> Draft7Validator:
@@ -94,6 +95,9 @@ class GeneratedTool:
                 raise ValueError("Every mapped header must be an explicit input.")
         except (ValueError, KeyError, TypeError) as exc:
             raise GeneratedToolRegistryError("Invalid request header mapping.") from exc
+        requires_api_key = value.get("requires_api_key", False)
+        if not isinstance(requires_api_key, bool):
+            raise GeneratedToolRegistryError("Invalid requires_api_key flag.")
         return cls(
             name=value["name"],
             description=value["description"],
@@ -104,6 +108,7 @@ class GeneratedTool:
             response=value["response"],
             source=value["source"],
             entitlement=value.get("entitlement"),
+            requires_api_key=requires_api_key,
         )
 
     def to_mcp_tool(self) -> Tool:

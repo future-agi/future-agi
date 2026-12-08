@@ -489,6 +489,11 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             if not isinstance(entry["entitlement"], str) or not entry["entitlement"]:
                 raise ToolGenerationError(f"Invalid entitlement for {name}")
             tool["entitlement"] = entry["entitlement"]
+        if "requires_api_key" in entry:
+            if not isinstance(entry["requires_api_key"], bool):
+                raise ToolGenerationError(f"Invalid requires_api_key for {name}")
+            if entry["requires_api_key"]:
+                tool["requires_api_key"] = True
         generated_tools.append(tool)
 
     # A fingerprint of the tool NAMES, not of the whole contract. The manifest

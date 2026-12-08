@@ -202,12 +202,12 @@ class DjangoAPIExecutor:
         # a view reads less for a token that holds only a coding agent's tools.
         cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
-        # RL routes bind runs to an API key so key-revocation sweeps can stop them;
-        # OAuth and browser-session bearer callers have no API key and must fail closed.
-        if path.startswith("/simulate/api/rl/") and context.api_key is None:
+        # Tools that bind runs to an API key must fail closed when called without one
+        # (e.g. OAuth or browser-session bearer callers).
+        if tool.requires_api_key and context.api_key is None:
             raise APIExecutionError(
                 "RL tools require API key authentication; OAuth and browser-session bearer tokens are not accepted.",
-                status_code=401,
+                status_code=403,
             )
 
         # Reuse the existing workspace membership and write-access checks, then
