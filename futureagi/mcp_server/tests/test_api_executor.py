@@ -1,13 +1,23 @@
+import asyncio
 import json
+import threading
 import uuid
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, sentinel
 
 import pytest
+from asgiref.sync import ThreadSensitiveContext
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.generated_registry import registry
+from tfc.middleware.workspace_context import (
+    get_current_organization,
+    get_current_user,
+    get_current_workspace,
+    set_workspace_context,
+)
 from tracer.serializers.observation_span import SpanObserveListQuerySerializer
 from tracer.serializers.trace import TraceObserveListQuerySerializer
 from tracer.services.clickhouse.v2.query_builders.filters import (
@@ -27,6 +37,80 @@ async def test_executor_calls_existing_django_api(user, workspace):
     result = await executor.execute(registry.get("whoami"), {}, context)
 
     assert str(result["id"]) == str(user.id)
+
+
+def current_context():
+    return get_current_workspace(), get_current_organization(), get_current_user()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_execute_restores_cancelled_caller_context(monkeypatch, user, workspace):
+    context = MCPRequestContext(user, user.organization, workspace)
+    loop = asyncio.get_running_loop()
+    release = threading.Event()
+    released = []
+
+    def view(request):
+        assert current_context() == (workspace, context.organization, user)
+        loop.call_soon_threadsafe(task.cancel)
+        released.append(release.wait(timeout=10))
+        return Response({"result": {"ok": True}})
+
+    async def call():
+        set_workspace_context(workspace=None, organization=None, user=sentinel.caller)
+        caller = current_context()
+        try:
+            await executor.execute(registry.get("whoami"), {}, context)
+        finally:
+            assert current_context() == caller
+
+    match = SimpleNamespace(func=view, args=(), kwargs={})
+    monkeypatch.setattr("mcp_server.api_executor.resolve", lambda path: match)
+    # Join the worker after releasing it, before the database fixtures tear down.
+    async with ThreadSensitiveContext():
+        task = asyncio.create_task(call())
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=5)
+        finally:
+            release.set()
+    assert released == [True]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("exit_path", ["return", "before_view", "in_view"])
+def test_execute_sync_restores_caller_context(monkeypatch, user, workspace, exit_path):
+    context = MCPRequestContext(user, user.organization, workspace)
+    observed = []
+
+    def view(request):
+        observed.append(current_context())
+        if exit_path == "in_view":
+            raise RuntimeError("view unavailable")
+        return Response({"result": {"ok": True}})
+
+    def refuse(request, context):
+        observed.append(current_context())
+        raise PermissionDenied("workspace unavailable")
+
+    match = SimpleNamespace(func=view, args=(), kwargs={})
+    monkeypatch.setattr("mcp_server.api_executor.resolve", lambda path: match)
+    set_workspace_context(workspace=None, organization=context.organization, user=None)
+    caller = current_context()
+    tool = registry.get("whoami")
+    if exit_path == "before_view":
+        monkeypatch.setattr(executor, "_require_authenticated_tenant", refuse)
+        with pytest.raises(APIExecutionError, match="workspace unavailable"):
+            executor.execute_sync(tool, {}, context)
+    elif exit_path == "in_view":
+        with pytest.raises(RuntimeError, match="view unavailable"):
+            executor.execute_sync(tool, {}, context)
+    else:
+        executor.execute_sync(tool, {}, context)
+
+    assert observed == [(workspace, context.organization, user)]
+    assert current_context() == caller
 
 
 def test_executor_renders_and_quotes_path_parameters():
