@@ -29,12 +29,18 @@ func loadSpendSummary(url, token, period string) *tenant.SpendSummary {
 	}
 }
 
-func seedGlobalOrgSpend(tracker *budget.Tracker, period string, summary *tenant.SpendSummary) {
+// seedGlobalOrgSpend seeds the global org level with every org's summed spend.
+// period is the canonical period the summary was loaded for; levelPeriod is
+// the org level's configured period name, which the tracker keys it by. The
+// window is checked and written at one instant, so a period rollover between
+// the two cannot put last period's spend into the new window.
+func seedGlobalOrgSpend(tracker *budget.Tracker, period, levelPeriod string, summary *tenant.SpendSummary) {
 	if summary == nil || len(summary.Orgs) == 0 {
 		return
 	}
+	now := time.Now().UTC()
 	start, err := time.Parse(time.RFC3339, summary.PeriodStart)
-	if err != nil || summary.Period != period || !start.Equal(budget.PeriodStart(period, time.Now().UTC())) {
+	if err != nil || summary.Period != period || !start.Equal(budget.PeriodStart(period, now)) {
 		slog.Warn("global spend seed outside the current budget window", "period", period)
 		return
 	}
@@ -46,5 +52,5 @@ func seedGlobalOrgSpend(tracker *budget.Tracker, period string, summary *tenant.
 			perModel[model] += spend
 		}
 	}
-	tracker.SeedSpend("org", "", total, perModel)
+	tracker.SeedSpendAt("org", "", levelPeriod, now, total, perModel)
 }

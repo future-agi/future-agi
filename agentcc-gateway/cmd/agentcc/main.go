@@ -226,7 +226,16 @@ func main() {
 						globalPeriod = budgetpkg.CanonicalPeriod(org.Period)
 						globalSummary = load(globalPeriod)
 					}
-					seedGlobalOrgSpend(tracker, globalPeriod, globalSummary)
+					// The tracker keys the org level by its configured period
+					// name, with the same fallbacks as NewTracker.
+					levelPeriod := org.Period
+					if levelPeriod == "" {
+						levelPeriod = cfg.Budgets.DefaultPeriod
+					}
+					if levelPeriod == "" {
+						levelPeriod = "monthly"
+					}
+					seedGlobalOrgSpend(tracker, globalPeriod, levelPeriod, globalSummary)
 				}
 			}()
 		}
