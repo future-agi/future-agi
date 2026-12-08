@@ -6,7 +6,7 @@ import inspect
 import json
 from dataclasses import dataclass
 from typing import Any, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -26,6 +26,8 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    restored_workspace_context,
+    restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
@@ -82,6 +84,7 @@ class APIExecutionError(RuntimeError):
     def __init__(self, message: str, *, status_code: int = 500, data: Any = None):
         super().__init__(message)
         self.status_code = status_code
+        self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
 
 
@@ -120,10 +123,18 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
-        return await sync_to_async(self.execute_sync, thread_sensitive=True)(
-            tool, arguments, context
-        )
+        # On cancellation, sync_to_async can copy the worker's context back
+        # before execute_sync leaves the view and restores its bindings.
+        with restored_workspace_context(
+            workspace=get_current_workspace(),
+            organization=get_current_organization(),
+            user=get_current_user(),
+        ):
+            return await sync_to_async(self.execute_sync, thread_sensitive=True)(
+                tool, arguments, context
+            )
 
+    @restores_workspace_context
     def execute_sync(
         self,
         tool: GeneratedTool,
@@ -196,6 +207,12 @@ class DjangoAPIExecutor:
             raise APIExecutionError(
                 f"Generated API route no longer resolves: {method} {path}"
             ) from exc
+        # Match encoded segments first, then give the view their original text.
+        # A slash in a value is data, not a separator selecting another route.
+        match.kwargs = {
+            name: unquote(value) if isinstance(value, str) else value
+            for name, value in match.kwargs.items()
+        }
         request.resolver_match = match
         request.mcp_response = True
         # The tool groups an OAuth token was granted (None for any other credential):
