@@ -15,6 +15,8 @@ from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.model_price_key import claude_price_key
 from tracer.utils.content_attributes import content_attribute
 from tracer.utils.normalization import (
     CONTRACT,
@@ -1003,6 +1005,7 @@ def convert_otel_span_to_observation_span(
             model=cost_model,
             organization_id=organization_id,
             project_type=project.trace_type,
+            workspace=getattr(project, "workspace", None),
         )
         user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
             "llm.cost.prompt"
@@ -1027,6 +1030,7 @@ def convert_otel_span_to_observation_span(
                 model=cost_model,
                 organization_id=organization_id,
                 project_type=project.trace_type,
+                workspace=getattr(project, "workspace", None),
             )
 
         # Use AttributeRegistry for provider (supports multiple conventions)
@@ -1685,6 +1689,7 @@ def _convert_single_span(
         model=pricing_model,
         organization_id=organization_id,
         project_type=project.trace_type,
+        workspace=getattr(project, "workspace", None),
     )
     user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
         "llm.cost.prompt"
@@ -1709,6 +1714,7 @@ def _convert_single_span(
             model=pricing_model,
             organization_id=organization_id,
             project_type=project.trace_type,
+            workspace=getattr(project, "workspace", None),
         )
 
     # Use AttributeRegistry for provider (supports multiple conventions)
@@ -1846,6 +1852,7 @@ def calculate_cost(
     organization_id: Optional[str] = None,
     *,
     project_type: str = "",
+    workspace: Workspace | None = None,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
@@ -1907,6 +1914,7 @@ def calculate_cost(
         model=model,
         organization_id=organization_id,
         project_type=project_type,
+        workspace=workspace,
     )
     if track_cost:
         attributes.setdefault("fi.cost.kind", "estimated" if value else "unknown")
@@ -1928,6 +1936,91 @@ def _model_name_hash(model: Any, organization_id: Any) -> str:
     return salted_hmac(salt, text, algorithm="sha256").hexdigest()[:16]
 
 
+def _in_organization(workspace, organization_id) -> bool:
+    try:
+        expected = uuid.UUID(str(organization_id))
+        return uuid.UUID(str(workspace.organization_id)) == expected
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
+    """The organization's rate for ``model`` as visible from ``workspace``.
+
+    The query and both hit and miss cache entries use the workspace's
+    visibility scope, so one workspace's rate or miss never prices another
+    workspace's span. Without a workspace in the organization nothing is read.
+    A cache failure is a miss and never stops pricing.
+    """
+    if organization_id is None or workspace is None:
+        return None
+    if not _in_organization(workspace, organization_id):
+        return None
+    # The model name is text the sender chose and can hold personal data: only
+    # its keyed digest reaches the cache key and the log. Keys of the earlier
+    # forms, holding the name or an unkeyed digest of it, are never read.
+    model_hash = _model_name_hash(model, organization_id)
+    cache_key = f"custom_model_pricing:v3:{organization_id}:{workspace.pk}:{model_hash}"
+    custom_pricing: dict | None
+    try:
+        custom_pricing = cache.get(cache_key)
+    except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
+        logger.warning("custom_model_pricing_cache_read_failed", error=str(e))
+        custom_pricing = None
+    if custom_pricing is None:
+        try:
+            # Read only the two rates: building the model would decrypt its
+            # saved credentials, which pricing never needs.
+            rates = (
+                CustomAIModel.no_workspace_objects.filter(
+                    workspace_scope_q(CustomAIModel, workspace),
+                    organization_id=organization_id,
+                    user_model_id=model,
+                )
+                .values("input_token_cost", "output_token_cost")
+                .get()
+            )
+            custom_pricing = {
+                "input_cost": float(rates["input_token_cost"] or 0),
+                "output_cost": float(rates["output_token_cost"] or 0),
+            }
+        except CustomAIModel.DoesNotExist:
+            logger.warning(
+                "custom_model_pricing_not_found",
+                organization_id=str(organization_id),
+                model_hash=model_hash,
+            )
+            custom_pricing = {"not_found": True}
+        try:
+            cache.set(cache_key, custom_pricing, 86400)  # 24 hours
+        except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
+            logger.warning("custom_model_pricing_cache_write_failed", error=str(e))
+    if custom_pricing.get("not_found"):
+        return None
+    return custom_pricing
+
+
+def _catalogue_key(model: str) -> str | None:
+    """The exact catalogue key, else the name with its Claude version dashed."""
+    if model_cost.get(model):
+        return model
+    price_key = claude_price_key(model)
+    if price_key != model and model_cost.get(price_key):
+        return price_key
+    return None
+
+
+def _provider_prefixed_key(model: str) -> str | None:
+    """The bare Claude key of a "provider/model" name, if it is that provider's."""
+    if "claude-" not in model:
+        return None
+    provider, _, bare = claude_price_key(model).partition("/")
+    entry = model_cost.get(bare) if provider and bare else None
+    if isinstance(entry, dict) and entry.get("litellm_provider") == provider:
+        return bare
+    return None
+
+
 def calculate_cost_from_tokens(
     prompt_tokens: Optional[int],
     completion_tokens: Optional[int],
@@ -1935,9 +2028,13 @@ def calculate_cost_from_tokens(
     organization_id: Optional[str] = None,
     *,
     project_type: str = "",
+    workspace: Workspace | None = None,
 ):
     """
     Calculates the cost of a model call based on the number of prompt and completion tokens.
+
+    ``workspace`` is the span's project workspace: only a custom rate visible
+    from it applies.
     """
     # A count that is not a number raises NumberFieldError, whose message names
     # the field and never the value.
@@ -1949,80 +2046,27 @@ def calculate_cost_from_tokens(
         completion_tokens = 0
     else:
         completion_tokens = _as_number("completion_tokens", completion_tokens, int)
-    cost = 0
-    if model and (prompt_tokens > 0 or completion_tokens > 0):
-        model_cost_obj = model_cost.get(model)
-        if model_cost_obj:
-            prompt_tokens_cost_usd_dollar, completion_tokens_cost_usd_dollar = (
-                cost_per_token(
-                    model=model,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                )
-            )
-            cost = prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
-        else:
-            if organization_id is not None:
-                # The model name is text the sender chose and can hold personal
-                # data: only its keyed digest reaches the cache key and the log.
-                # v3: keys of the earlier unkeyed digest are never read.
-                model_hash = _model_name_hash(model, organization_id)
-                cache_key = f"custom_model_pricing:v3:{organization_id}:{model_hash}"
-                custom_pricing = cache.get(cache_key)
-                if custom_pricing is None:
-                    try:
-                        custom_model = CustomAIModel.objects.get(
-                            organization_id=organization_id, user_model_id=model
-                        )
-                        input_cost = (
-                            custom_model.input_token_cost
-                            if custom_model.input_token_cost is not None
-                            else 0.0
-                        )
-                        output_cost = (
-                            custom_model.output_token_cost
-                            if custom_model.output_token_cost is not None
-                            else 0.0
-                        )
+    if not model or (prompt_tokens <= 0 and completion_tokens <= 0):
+        return 0
 
-                        # Ensure costs are floats for consistent calculations
-                        if not isinstance(input_cost, float):
-                            input_cost = float(input_cost)
+    custom_pricing = _custom_model_pricing(organization_id, workspace, model)
+    if custom_pricing is not None:
+        # The UI quotes prices per million. Preserve legacy units outside Observe
+        # only for names the catalogue does not price.
+        catalogued = isinstance(model, str) and _catalogue_key(model) is not None
+        unit = 1_000_000 if project_type == "observe" or catalogued else 1_000
+        return prompt_tokens * (custom_pricing["input_cost"] / unit) + (
+            completion_tokens * (custom_pricing["output_cost"] / unit)
+        )
 
-                        if not isinstance(output_cost, float):
-                            output_cost = float(output_cost)
-
-                        custom_pricing = {
-                            "input_cost": input_cost,
-                            "output_cost": output_cost,
-                        }
-                        cache.set(cache_key, custom_pricing, 86400)  # 24 hours
-                    except CustomAIModel.DoesNotExist:
-                        logger.warning(
-                            "custom_model_pricing_not_found",
-                            organization_id=str(organization_id),
-                            model_hash=model_hash,
-                        )
-                        cache.set(cache_key, {"not_found": True}, 86400)  # 24 hours
-                        cost = 0
-                        return cost
-
-                if custom_pricing.get("not_found"):
-                    cost = 0
-                else:
-                    # input_cost/output_cost are entered in the UI as price per
-                    # million tokens ("Input/Output Token Cost Per Million
-                    # Tokens"). Keep the existing unit outside Observe.
-                    unit = 1_000_000 if project_type == "observe" else 1_000
-                    prompt_tokens_cost_usd_dollar = prompt_tokens * (
-                        custom_pricing["input_cost"] / unit
-                    )
-                    completion_tokens_cost_usd_dollar = completion_tokens * (
-                        custom_pricing["output_cost"] / unit
-                    )
-                    cost = (
-                        prompt_tokens_cost_usd_dollar
-                        + completion_tokens_cost_usd_dollar
-                    )
-
-    return cost
+    if not isinstance(model, str):
+        return 0
+    price_key = _catalogue_key(model) or _provider_prefixed_key(model)
+    if price_key is None:
+        return 0
+    input_cost, output_cost = cost_per_token(
+        model=price_key,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+    )
+    return input_cost + output_cost

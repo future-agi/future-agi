@@ -163,7 +163,6 @@ from model_hub.views.utils.evals import run_eval_func, run_eval_func_task
 from sdk.serializers.contracts import SDKEvaluationDenialResponseSerializer
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
-from tfc.settings.settings import BASE_URL
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -186,6 +185,7 @@ from tracer.services.exact_aggregation_cache import (
     read_exact_snapshot,
     read_or_schedule_exact_snapshot,
 )
+from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 logger = structlog.get_logger(__name__)
 
@@ -6156,6 +6156,35 @@ def eval_usage_snapshot_lists_by_source(snapshot) -> bool:
     )
 
 
+# How a Usage payload ends its range: ``end_date`` is exclusive, so a one-day
+# pick has no chart bucket and no run at the next midnight. Every payload this
+# code computes carries it. An older worker read ``end_date`` as inclusive and
+# can still take a refresh job keyed by the new identity during a rolling
+# deploy, so a payload without this value is a cache miss.
+EVAL_USAGE_RANGE_END = "exclusive"
+
+
+def eval_usage_snapshot_is_servable(snapshot) -> bool:
+    """Whether a cached Usage payload was computed under the current rules."""
+
+    return (
+        eval_usage_snapshot_lists_by_source(snapshot)
+        and snapshot.get("range_end") == EVAL_USAGE_RANGE_END
+    )
+
+
+def _public_eval_usage_payload(payload):
+    """A Usage payload as the API returns it: without ``range_end``.
+
+    The marker stays on stored snapshots, where the cache checks it before
+    serving one; it is not part of the response contract.
+    """
+
+    if isinstance(payload, dict) and "range_end" in payload:
+        return {key: value for key, value in payload.items() if key != "range_end"}
+    return payload
+
+
 def _eval_usage_source_project_ids(request, workspace, template_id) -> list[str]:
     """Projects whose trace-attached eval logs the Usage page may list.
 
@@ -6354,6 +6383,10 @@ class EvalUsageStatsView(APIView):
                 # source (TH-4804) dropped logs whose eval config had moved or
                 # been deleted; a new identity never serves them.
                 "trace_logs_by": EVAL_USAGE_TRACE_LOGS_BY,
+                # Snapshots computed while end_date was inclusive count runs
+                # and chart a bucket at the end; a new identity never serves
+                # them.
+                "range_end": EVAL_USAGE_RANGE_END,
                 # Which logs are listed depends on the projects the caller may
                 # read and, for older logs, on the projects running this eval:
                 # a snapshot computed for another scope is never served.
@@ -6363,30 +6396,31 @@ class EvalUsageStatsView(APIView):
             }
             if clickhouse_usage_enabled:
                 previous_exact = read_exact_snapshot("eval-usage", cache_identity)
-                if not eval_usage_snapshot_lists_by_source(previous_exact):
+                if not eval_usage_snapshot_is_servable(previous_exact):
                     previous_exact = None
                 if not getattr(request, "_exact_aggregation_worker", False):
+                    served_payload = read_or_schedule_exact_snapshot(
+                        "eval-usage",
+                        cache_identity,
+                        # Serve the snapshot, refreshing it in the
+                        # background once newer runs exist.
+                        refresh=bool(query["refresh"])
+                        or eval_usage_snapshot_is_stale(
+                            usage_log_model=APICallLog,
+                            organization=organization,
+                            template_id=template_id,
+                            cache_identity=cache_identity,
+                            snapshot=previous_exact,
+                        ),
+                        pending_payload=_pending_eval_usage_payload(
+                            template_id,
+                            page,
+                            page_size,
+                        ),
+                        accept_snapshot=eval_usage_snapshot_is_servable,
+                    )
                     return self._gm.success_response(
-                        read_or_schedule_exact_snapshot(
-                            "eval-usage",
-                            cache_identity,
-                            # Serve the snapshot, refreshing it in the
-                            # background once newer runs exist.
-                            refresh=bool(query["refresh"])
-                            or eval_usage_snapshot_is_stale(
-                                usage_log_model=APICallLog,
-                                organization=organization,
-                                template_id=template_id,
-                                cache_identity=cache_identity,
-                                snapshot=previous_exact,
-                            ),
-                            pending_payload=_pending_eval_usage_payload(
-                                template_id,
-                                page,
-                                page_size,
-                            ),
-                            accept_snapshot=eval_usage_snapshot_lists_by_source,
-                        )
+                        _public_eval_usage_payload(served_payload)
                     )
 
             if period in ("30m", "6h", "1d"):
@@ -6431,8 +6465,9 @@ class EvalUsageStatsView(APIView):
                 if workspace:
                     base_qs = base_qs.filter(workspace=workspace)
                 total_runs = base_qs.count()
+                # Half-open like the ClickHouse read: end_date is exclusive.
                 period_qs = base_qs.filter(
-                    created_at__gte=start_date, created_at__lte=end_date
+                    created_at__gte=start_date, created_at__lt=end_date
                 )
                 runs_period = period_qs.count()
 
@@ -6445,7 +6480,9 @@ class EvalUsageStatsView(APIView):
                     bucket.bucket.isoformat(): bucket for bucket in usage_read.chart
                 }
                 current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
-                while current_bucket <= end_date:
+                # An empty half-open range [t, t) has no bucket, even when t
+                # falls inside one; the fallback below charts none either.
+                while start_date < end_date and current_bucket < end_date:
                     ts_key = current_bucket.isoformat()
                     bucket = chart_by_bucket.get(ts_key)
                     avg_duration = _finite_usage_metric(
@@ -6539,7 +6576,7 @@ class EvalUsageStatsView(APIView):
                 # the SAME function as the per-log keys so they line up.
                 current_bucket = _round_to_usage_bucket(start_date, bucket_minutes)
                 all_bucket_keys = []
-                while current_bucket <= end_date:
+                while current_bucket < end_date:
                     all_bucket_keys.append(current_bucket.isoformat())
                     if bucket_minutes >= 1440:
                         current_bucket += timedelta(days=1)
@@ -6859,7 +6896,7 @@ class EvalUsageStatsView(APIView):
                     request, "_exact_aggregation_worker", False
                 ):
                     return self._gm.success_response(
-                        mark_refresh_failed(previous_exact)
+                        _public_eval_usage_payload(mark_refresh_failed(previous_exact))
                     )
                 return self._gm.custom_error_response(
                     503,
@@ -6871,14 +6908,15 @@ class EvalUsageStatsView(APIView):
             # instead of shipping a drifted shape to the FE.
             serialized = EvalUsageStatsResponseResultSerializer(instance=response).data
             serialized["trace_logs_by"] = EVAL_USAGE_TRACE_LOGS_BY
-            if (
-                getattr(request, "_exact_aggregation_worker", False)
-                or not clickhouse_usage_enabled
-            ):
+            serialized["range_end"] = EVAL_USAGE_RANGE_END
+            if getattr(request, "_exact_aggregation_worker", False):
+                # The worker returns the payload it publishes, marker included.
                 return self._gm.success_response(serialized)
-            return self._gm.success_response(
-                publish_exact_snapshot("eval-usage", cache_identity, serialized)
-            )
+            if clickhouse_usage_enabled:
+                serialized = publish_exact_snapshot(
+                    "eval-usage", cache_identity, serialized
+                )
+            return self._gm.success_response(_public_eval_usage_payload(serialized))
 
         except EvalUsageReadError as exc:
             logger.warning(
@@ -6889,7 +6927,9 @@ class EvalUsageStatsView(APIView):
             if getattr(request, "_exact_aggregation_worker", False):
                 raise
             if previous_exact is not None:
-                return self._gm.success_response(mark_refresh_failed(previous_exact))
+                return self._gm.success_response(
+                    _public_eval_usage_payload(mark_refresh_failed(previous_exact))
+                )
             return self._gm.custom_error_response(
                 503,
                 "Evaluation usage could not be loaded. Please try again later.",
@@ -7915,6 +7955,7 @@ class EvalCodeSnippetAPIView(APIView):
                 model = ModelChoices.TURING_LARGE.value
 
             code = EVAL_PLAYGROUND_PYTHON_CODE.format(
+                sdk_base_url_export(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 eval_template.name,
@@ -7929,14 +7970,14 @@ class EvalCodeSnippetAPIView(APIView):
                 "error_localizer": error_localizer,
             }
             curl_code = EVAL_PLAYGROUND_CURL_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),
             )
 
             js_code = EVAL_PLAYGROUND_JS_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),

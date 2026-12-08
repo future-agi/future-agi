@@ -140,6 +140,8 @@ const LeftPanelSplit = ({
   setVisibleMetrics,
   showAgentGraph,
   onRefresh,
+  traceSummary = null,
+  summaryRootSpanId,
 }) => {
   const [showTimingSpans, setShowTimingSpans] = useState(false);
   const graphSpans = useMemo(() => showTimingSpans ? spans : withoutTimingSpans(spans || []), [spans, showTimingSpans]);
@@ -217,12 +219,16 @@ const LeftPanelSplit = ({
             onRefresh={onRefresh}
             showTimingSpans={showTimingSpans}
             onTimingVisibilityChange={setShowTimingSpans}
+            traceSummary={traceSummary}
+            summaryRootSpanId={summaryRootSpanId}
           />
         ) : (
           <SpanTreeTimeline
             spans={spans}
             selectedSpanId={selectedSpanId}
             onSelectSpan={onSelectSpan}
+            traceSummary={traceSummary}
+            summaryRootSpanId={summaryRootSpanId}
           />
         )}
       </Box>
@@ -279,6 +285,8 @@ LeftPanelSplit.propTypes = {
   setVisibleMetrics: PropTypes.func,
   showAgentGraph: PropTypes.bool,
   onRefresh: PropTypes.func,
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default LeftPanelSplit;

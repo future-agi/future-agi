@@ -80,6 +80,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/tracer/observation-span/bulk_create/",
     # A bulk trace create carries each trace's raw input, output and metadata.
     "/tracer/trace/bulk_create/",
+    # An agent step's detail carries its raw port payloads and error message,
+    # and is polled while the step runs.
+    "/agent-playground/executions/*/nodes/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
@@ -361,7 +364,8 @@ class OTelContextMiddleware:
             if headers:
                 span.set_attribute("http.request.headers", _safe_json(headers))
 
-            # Request body
+            # Request body; the route-relative path, so a deployment mounted
+            # under a script prefix is matched too.
             if (
                 self.capture_request_body
                 and not is_sensitive_body_path(request.path_info, request.method)
@@ -426,6 +430,7 @@ class OTelContextMiddleware:
             self._capture_user_context(span, request)
 
             # Response body; a sensitive path's error can echo its request.
+            # Matched on the route-relative path, as for the request body.
             is_error = response.status_code >= 400
             should_capture = (
                 self.capture_response_body

@@ -1485,8 +1485,11 @@ def test_the_cost_path_logs_and_caches_only_a_keyed_digest_of_the_model(
     unkeyed = hashlib.sha256(model.encode()).hexdigest()[:16]
     assert unkeyed != model_hash
     assert unkeyed not in text
-    cached = cache.get(f"custom_model_pricing:v3:{organization_id}:{model_hash}")
+    # The miss is cached for the span's workspace, under the digest only.
+    scope = f"{organization_id}:{project.workspace_id}"
+    cached = cache.get(f"custom_model_pricing:v3:{scope}:{model_hash}")
     assert cached == {"not_found": True}
+    assert cache.get(f"custom_model_pricing:v2:{scope}:{model}") is None
     assert cache.get(f"custom_model_pricing:v2:{organization_id}:{unkeyed}") is None
     assert cache.get(f"custom_model_pricing:{organization_id}:{model}") is None
     assert organization_id == str(project.organization_id)

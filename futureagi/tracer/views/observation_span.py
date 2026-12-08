@@ -1846,6 +1846,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # The organization of the span's project, which was looked
                     # up in the request organization above.
                     organization_id=observation_span["project"].organization_id,
+                    workspace=observation_span["project"].workspace,
                 )
 
                 observation_span["cost"] = cost
