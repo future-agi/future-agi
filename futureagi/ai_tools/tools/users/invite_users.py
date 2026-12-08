@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -504,7 +504,7 @@ class InviteUsersTool(BaseTool):
 
                     # Each requested workspace at the requested role's level,
                     # the one workspace_role_and_level gave with its role.
-                    workspace_access = [
+                    workspace_access: list[dict[str, Any]] = [
                         {"workspace_id": str(workspace.id), "level": workspace_level}
                         for workspace in workspaces
                     ]
