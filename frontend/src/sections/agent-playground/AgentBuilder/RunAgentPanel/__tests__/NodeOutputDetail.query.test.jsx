@@ -4,13 +4,29 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import useExecutionSync from "../../../hooks/useExecutionSync";
+import { resetWorkflowRunStore, useWorkflowRunStore } from "../../../store";
 import NodeOutputDetail from "../NodeOutputDetail";
 import RunAgentPanel from "../RunAgentPanel";
 
-// Keep the real query hooks and QueryClient; stub the HTTP reads and grid UI.
-vi.mock("src/components/AgentGraph", () => ({ AgentGraph: () => null }));
+// Keep the real query hooks, QueryClient and run store; stub the HTTP reads
+// and grid UI. The graph is a button that selects the sub-agent's inner step.
+vi.mock("src/components/AgentGraph", () => ({
+  AgentGraph: ({ onNodeClick }) => (
+    <button
+      type="button"
+      onClick={(event) => onNodeClick(event, { id: "agent__inner" })}
+    >
+      inner step
+    </button>
+  ),
+}));
 vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
-  default: ({ rightPanel }) => rightPanel,
+  default: ({ leftPanel, rightPanel }) => (
+    <>
+      {leftPanel}
+      {rightPanel}
+    </>
+  ),
 }));
 
 vi.mock("ag-grid-react", async () => {
@@ -47,6 +63,39 @@ const STEP_URL = endpoints.agentPlayground.nodeExecutionDetail(
   "sub-exec",
   "inner-exec",
 );
+// The run's top-level sub-agent step, read through the run's own execution.
+const AGENT_STEP_URL = endpoints.agentPlayground.nodeExecutionDetail(
+  "root-exec",
+  "agent-exec",
+);
+const AGENT_STEP_RUNNING = {
+  data: {
+    result: {
+      node_execution_id: "agent-exec",
+      status: "running",
+      inputs: [],
+      outputs: [],
+    },
+  },
+};
+const ROOT_URL = endpoints.agentPlayground.executionDetail(
+  "graph",
+  "root-exec",
+);
+// The run's own detail: still running, its sub-agent with one inner step.
+const LIVE_RUN = {
+  status: "running",
+  nodes: [
+    {
+      id: "agent",
+      node_execution: { id: "agent-exec", status: "running" },
+      sub_graph: {
+        id: "sub-exec",
+        nodes: [{ id: "inner", node_execution: { id: "inner-exec" } }],
+      },
+    },
+  ],
+};
 
 // The node detail endpoint's response, as axios hands it to the query.
 const answer = (status, output) => ({
@@ -98,6 +147,7 @@ const advanceTime = (ms) =>
 describe("NodeOutputDetail - step reads through the query cache", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    resetWorkflowRunStore();
   });
 
   it("reads a pending step again when it is shown after its run finished", async () => {
@@ -160,55 +210,62 @@ describe("NodeOutputDetail - step reads through the query cache", () => {
   it("shows the child's polled final output without rereading it on later ticks or a refused run refresh", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const client = newClient();
-    const rootUrl = endpoints.agentPlayground.executionDetail(
-      "graph",
-      "root-exec",
-    );
-    const root = {
-      status: "running",
-      nodes: [
-        {
-          id: "agent",
-          node_execution: { id: "agent-exec", status: "running" },
-          sub_graph: {
-            id: "sub-exec",
-            nodes: [{ id: "inner", node_execution: { id: "inner-exec" } }],
-          },
-        },
-      ],
-    };
-    const getRoot = vi.fn().mockResolvedValue({ data: { result: root } });
-    const getStep = vi
-      .fn()
-      .mockResolvedValueOnce(answer("pending"))
-      .mockResolvedValue(answer("success", "final answer"));
+    const getRoot = vi.fn().mockResolvedValue({ data: { result: LIVE_RUN } });
+    // The top-level step stays running; the inner step is pending, then done.
+    let innerReads = 0;
+    const getStep = vi.fn((url) => {
+      if (url === AGENT_STEP_URL) return Promise.resolve(AGENT_STEP_RUNNING);
+      innerReads += 1;
+      return Promise.resolve(
+        innerReads === 1
+          ? answer("pending")
+          : answer("success", "final answer"),
+      );
+    });
+    const readsOf = (url) =>
+      getStep.mock.calls.filter(([read]) => read === url).length;
     vi.spyOn(axios, "get").mockImplementation((url, options) =>
-      url === rootUrl ? getRoot() : getStep(url, options),
+      url === ROOT_URL ? getRoot() : getStep(url, options),
     );
+    // A live run, as the builder starts it.
+    useWorkflowRunStore.getState().startRun();
     const view = render(
       <QueryClientProvider client={client}>
         <LiveRunPanel />
       </QueryClientProvider>,
     );
     try {
+      // While the run is live the panel shows its first top-level step.
+      await waitFor(() =>
+        expect(getStep).toHaveBeenCalledWith(
+          AGENT_STEP_URL,
+          expect.anything(),
+        ),
+      );
+      expect(readsOf(STEP_URL)).toBe(0);
+
+      // Selecting the sub-agent's inner step switches the read to the child
+      // execution.
+      fireEvent.click(screen.getByRole("button", { name: "inner step" }));
       await waitFor(() =>
         expect(client.getQueryData(STEP_KEY)).toEqual(answer("pending")),
       );
-      expect(getStep).toHaveBeenCalledTimes(1);
-      expect(getStep).toHaveBeenCalledWith(STEP_URL, expect.anything());
+      expect(readsOf(STEP_URL)).toBe(1);
+      expect(getStep).toHaveBeenLastCalledWith(STEP_URL, expect.anything());
 
       await advanceTime(2000);
       expect(await screen.findByText(/final answer/)).toBeInTheDocument();
-      expect(getStep).toHaveBeenNthCalledWith(2, STEP_URL, expect.anything());
+      expect(readsOf(STEP_URL)).toBe(2);
+      expect(getStep).toHaveBeenLastCalledWith(STEP_URL, expect.anything());
       await advanceTime(10000);
-      expect(getStep).toHaveBeenCalledTimes(2);
+      expect(readsOf(STEP_URL)).toBe(2);
 
       getRoot.mockRejectedValue({ statusCode: 403 });
       await advanceTime(4000);
       expect(
         await screen.findByText("Failed to load execution details"),
       ).toBeInTheDocument();
-      expect(getStep).toHaveBeenCalledTimes(2);
+      expect(readsOf(STEP_URL)).toBe(2);
     } finally {
       view.unmount();
       client.clear();
@@ -216,38 +273,97 @@ describe("NodeOutputDetail - step reads through the query cache", () => {
     }
   });
 
-  it("polls a running sub-agent step and stops once a read is refused", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const client = newClient();
-    try {
-      const get = vi
-        .spyOn(axios, "get")
-        .mockResolvedValueOnce(answer("running"))
-        .mockRejectedValueOnce({ statusCode: 403 })
-        .mockResolvedValue(answer("running"));
-      render(<InnerStep client={client} runStatus="running" />);
-      await waitFor(() =>
-        expect(client.getQueryData(STEP_KEY)).toEqual(answer("running")),
+  it.each([403, 404])(
+    "stops reading the run and its running step after the first refused run read (%s)",
+    async (statusCode) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const client = newClient();
+      const getRoot = vi.fn().mockResolvedValue({ data: { result: LIVE_RUN } });
+      const getStep = vi.fn().mockResolvedValue(AGENT_STEP_RUNNING);
+      vi.spyOn(axios, "get").mockImplementation((url, options) =>
+        url === ROOT_URL ? getRoot() : getStep(url, options),
       );
+      useWorkflowRunStore.getState().startRun();
+      const view = render(
+        <QueryClientProvider client={client}>
+          <LiveRunPanel />
+        </QueryClientProvider>,
+      );
+      try {
+        // The shown step is still running, so it is being polled.
+        await waitFor(() =>
+          expect(getStep).toHaveBeenCalledWith(
+            AGENT_STEP_URL,
+            expect.anything(),
+          ),
+        );
+        const rootReads = getRoot.mock.calls.length;
+        getRoot.mockRejectedValue({ statusCode });
 
-      await advanceTime(2000);
-      // The timer sends the second read, for the selected sub-agent step.
-      expect(get).toHaveBeenCalledTimes(2);
-      expect(get).toHaveBeenLastCalledWith(STEP_URL, expect.anything());
-      expect(
-        await screen.findByText("Failed to load node details"),
-      ).toBeInTheDocument();
+        await advanceTime(2000);
+        expect(
+          await screen.findByText("Failed to load execution details"),
+        ).toBeInTheDocument();
+        // The refused run read is not retried.
+        expect(getRoot).toHaveBeenCalledTimes(rootReads + 1);
 
-      await advanceTime(10000);
-      expect(get).toHaveBeenCalledTimes(2);
-      expect(
-        screen.queryByRole("button", { name: "Retry" }),
-      ).not.toBeInTheDocument();
-    } finally {
-      client.clear();
-      vi.useRealTimers();
-    }
-  });
+        // Neither the run nor its step is read again on later ticks.
+        const stepReads = getStep.mock.calls.length;
+        await advanceTime(10000);
+        expect(getRoot).toHaveBeenCalledTimes(rootReads + 1);
+        expect(getStep).toHaveBeenCalledTimes(stepReads);
+      } finally {
+        view.unmount();
+        client.clear();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([403, 404])(
+    "polls a running sub-agent step and stops once a read is refused (%s), also when the run then finishes",
+    async (statusCode) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const client = newClient();
+      try {
+        const get = vi
+          .spyOn(axios, "get")
+          .mockResolvedValueOnce(answer("running"))
+          .mockRejectedValueOnce({ statusCode })
+          .mockResolvedValue(answer("running"));
+        const view = render(<InnerStep client={client} runStatus="running" />);
+        await waitFor(() =>
+          expect(client.getQueryData(STEP_KEY)).toEqual(answer("running")),
+        );
+
+        await advanceTime(2000);
+        // The timer sends the second read, for the selected sub-agent step.
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(get).toHaveBeenLastCalledWith(STEP_URL, expect.anything());
+        expect(
+          await screen.findByText("Failed to load node details"),
+        ).toBeInTheDocument();
+
+        await advanceTime(10000);
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(
+          screen.queryByRole("button", { name: "Retry" }),
+        ).not.toBeInTheDocument();
+
+        // The same mounted run finishes: its completion refresh leaves the
+        // refused step alone.
+        view.rerender(<InnerStep client={client} runStatus="success" />);
+        await advanceTime(4000);
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(
+          screen.getByText("Failed to load node details"),
+        ).toBeInTheDocument();
+      } finally {
+        client.clear();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("offers Retry after one automatic retry of a transient failure", async () => {
     const client = newClient();

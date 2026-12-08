@@ -24,7 +24,10 @@ import { useGetNodeExecutionDetail } from "src/api/agent-playground/agent-playgr
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import { formatDuration } from "src/utils/format-time";
 import SvgColor from "src/components/svg-color";
-import { isRefusedRead } from "../../utils/workflowExecution";
+import {
+  isNotRefusedQuery,
+  isRefusedRead,
+} from "../../utils/workflowExecution";
 
 const tryParseJson = (str) => {
   if (typeof str !== "string") return null;
@@ -271,7 +274,7 @@ export default function NodeOutputDetail({
   // one: cached before this view mounted, or answered by a request sent
   // before the run ended. Such a step is read once more when no request for
   // it is in flight; once per step, so a row the run left in progress is
-  // not polled.
+  // not polled. A step whose read was refused is never read again here.
   const queryClient = useQueryClient();
   const wasRunLiveRef = useRef(isRunLive);
   const rereadStepsRef = useRef(new Set());
@@ -281,6 +284,7 @@ export default function NodeOutputDetail({
     if (runJustFinished) {
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "node-execution-detail"],
+        predicate: isNotRefusedQuery,
       });
       return;
     }

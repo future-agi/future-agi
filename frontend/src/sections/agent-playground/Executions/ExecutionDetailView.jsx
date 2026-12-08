@@ -9,7 +9,10 @@ import NodeOutputDetail from "../AgentBuilder/RunAgentPanel/NodeOutputDetail";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
 import useResolvedExecution from "../hooks/useResolvedExecution";
-import { EXECUTION_STATUS } from "../utils/workflowExecution";
+import {
+  EXECUTION_STATUS,
+  isNotRefusedQuery,
+} from "../utils/workflowExecution";
 
 export default function ExecutionDetailView({ graphId, executionId }) {
   const queryClient = useQueryClient();
@@ -44,7 +47,8 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     }
   }, [executionData, graphId, queryClient]);
 
-  // Invalidate node-execution-detail when individual nodes reach terminal status
+  // Invalidate node-execution-detail when individual nodes reach terminal
+  // status, unless its read was refused
   useEffect(() => {
     if (!executionId || !executionData?.nodes) return;
 
@@ -69,6 +73,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
               executionId,
               nodeExecId,
             ],
+            predicate: isNotRefusedQuery,
           });
         }
       }

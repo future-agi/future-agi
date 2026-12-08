@@ -63,6 +63,7 @@ def test_excluded_route_response_body_not_captured(
     assert "http.response.headers" in attributes
 
 
+@pytest.mark.parametrize("script_name", ["", "/api"])
 @pytest.mark.parametrize(
     "capture_all,capture_errors,status",
     [
@@ -77,11 +78,12 @@ def test_excluded_route_response_body_not_captured(
     ],
 )
 def test_an_agent_step_detail_response_body_is_not_captured(
-    settings, capture_all, capture_errors, status
+    settings, capture_all, capture_errors, status, script_name
 ):
     """The routed step detail: it carries the step's raw port payloads and its
     error message, and the builder polls it while the step runs. Every case
-    has a capture flag that would otherwise record this response."""
+    has a capture flag that would otherwise record this response, served at
+    the root and with Django mounted under a script prefix."""
     settings.OTEL_CAPTURE_RESPONSE_BODY = capture_all
     settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = capture_errors
     # The routed "graph-node-execution-detail" path.
@@ -97,7 +99,10 @@ def test_an_agent_step_detail_response_body_is_not_captured(
         },
         status=status,
     )
-    request = RequestFactory().get(path)
+    request = RequestFactory(SCRIPT_NAME=script_name).get(path)
+    # The full path carries the prefix; the route-relative path does not.
+    assert request.path == script_name + path
+    assert request.path_info == path
     request.user = MagicMock(is_authenticated=False)
     span = MagicMock()
     OTelContextMiddleware(lambda req: response)._capture_response(

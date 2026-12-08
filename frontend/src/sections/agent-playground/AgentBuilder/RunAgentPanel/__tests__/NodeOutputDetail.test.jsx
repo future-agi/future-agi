@@ -352,10 +352,12 @@ describe("NodeOutputDetail - polling follows the run", () => {
     expect(invalidateQueries).not.toHaveBeenCalled();
 
     rerender(step("success"));
-    // Prefix key: covers sub-agent steps that are cached but not shown
+    // Prefix key: covers sub-agent steps that are cached but not shown;
+    // the predicate leaves out a step whose read was refused
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ["agent-playground", "node-execution-detail"],
+      predicate: expect.any(Function),
     });
     expect(gridRunning()).toBe("false");
 

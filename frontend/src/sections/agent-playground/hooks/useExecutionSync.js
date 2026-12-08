@@ -14,6 +14,7 @@ import {
 import {
   NODE_EXECUTION_STATE,
   EXECUTION_STATUS,
+  isNotRefusedQuery,
   isRefusedRead,
   mapApiStatusToNodeState,
 } from "../utils/workflowExecution";
@@ -125,7 +126,8 @@ export default function useExecutionSync(graphId, executionId) {
         nodeStatesMap[node.id] = nodeState;
       }
 
-      // Invalidate node detail query when node reaches terminal status
+      // Invalidate node detail query when node reaches terminal status,
+      // unless its read was refused
       const nodeExecId = nodeExecution?.id;
       const prevStatus = nodeStatusesRef.current[node.id];
       if (nodeExecId && currentStatus && currentStatus !== prevStatus) {
@@ -142,6 +144,7 @@ export default function useExecutionSync(graphId, executionId) {
               executionId,
               nodeExecId,
             ],
+            predicate: isNotRefusedQuery,
           });
         }
       }

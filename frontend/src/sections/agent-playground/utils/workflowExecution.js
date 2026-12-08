@@ -37,6 +37,12 @@ export const isRefusedRead = (error) =>
   [403, 404].includes(error?.statusCode ?? error?.response?.status);
 
 /**
+ * Query filter for automatic refreshes (invalidation): leaves out a query
+ * whose last read was refused, so it is not read again.
+ */
+export const isNotRefusedQuery = (query) => !isRefusedRead(query?.state?.error);
+
+/**
  * Map an API execution status string to the corresponding NODE_EXECUTION_STATE.
  * Returns null for unrecognized statuses.
  */
