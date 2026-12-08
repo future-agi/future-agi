@@ -495,9 +495,9 @@ class RuntimeFacts:
         from tracer.services.clickhouse.eval_expressions import EVAL_TRUTHY_OUTPUTS
 
         for member, row in (
-            (member, row)
-            for member in members
-            for row in self.evals_by_trace.get(member, ())
+            (trace_member, eval_row)
+            for trace_member in members
+            for eval_row in self.evals_by_trace.get(trace_member, ())
         ):
             if row["observation_span_id"] and not any(
                 s["id"] == row["observation_span_id"] for s in traces[member]

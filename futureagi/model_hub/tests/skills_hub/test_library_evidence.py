@@ -282,7 +282,7 @@ def test_search_only_through_eligible_tenant_files(
 def test_ordinary_list_does_not_read_evidence(
     organization, workspace, hub_skill, publish_skill
 ):
-    from model_hub.models.skills_hub import HubSkillFile, HubSkillDraft
+    from model_hub.models.skills_hub import HubSkillDraft, HubSkillFile
     from model_hub.models.skills_hub_v11 import HubSkillTestRun
 
     publish_skill(hub_skill)

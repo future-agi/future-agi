@@ -38,7 +38,8 @@ def _bounded_file_ids(files):
         or sum(size for _, _, size in sizes) > limits.MAX_CONTENT_BYTES
     ):
         _overflow()
-    version_sizes, file_counts = Counter(), Counter()
+    version_sizes: Counter[object] = Counter()
+    file_counts: Counter[object] = Counter()
     for _, version_id, size in sizes:
         version_sizes[version_id] += size
         file_counts[version_id] += 1
@@ -79,7 +80,7 @@ def find_latest_content_hits(candidates, scope, phrase, hits):
     number left out for any reason, including a header or .json file that
     does not parse, so the caller can say the search was incomplete.
     """
-    withheld = Counter()
+    withheld: Counter[str] = Counter()
 
     def withhold(reason):
         # safe_search_text reports a release at most once, then stops.

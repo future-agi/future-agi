@@ -772,7 +772,8 @@ class ContentMatch(HubSerializer):
 
 
 class SkillLibraryRow(SkillSummary):
-    content_matches = ContentMatch(many=True, required=False, max_length=1)
+    # DRF forwards max_length to the many=True ListSerializer; stubs omit it.
+    content_matches = ContentMatch(many=True, required=False, max_length=1)  # type: ignore[call-arg]
 
     @swagger_serializer_method(serializer_or_field=s.IntegerField(allow_null=True))
     def get_file_count(self, obj):
