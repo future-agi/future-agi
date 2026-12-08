@@ -1,5 +1,12 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -307,11 +314,13 @@ function Preparing({ jobId, onFailed, onClose }) {
   const current = STEP_OF_STATE[status?.state] ?? (result ? 2 : 0);
   useEffect(() => {
     if (run) {
-      navigate(
-        paths.dashboard.simulate.environments.execution(
-          compositionId,
-          run.run_test_id,
-          run.test_execution_id,
+      startTransition(() =>
+        navigate(
+          paths.dashboard.simulate.environments.execution(
+            compositionId,
+            run.run_test_id,
+            run.test_execution_id,
+          ),
         ),
       );
     } else if (ended) {
@@ -558,8 +567,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
       if (mode === "review") {
         onBusyChange?.(false);
-        navigate(
-          paths.dashboard.simulate.environments.detail(created.job.job_id),
+        startTransition(() =>
+          navigate(
+            paths.dashboard.simulate.environments.detail(created.job.job_id),
+          ),
         );
       } else {
         setJob({ id: created.job.job_id });
@@ -734,9 +745,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                   size="small"
                   color="inherit"
                   onClick={() =>
-                    navigate(
-                      paths.dashboard.simulate.environments.detail(
-                        error.compositionId,
+                    startTransition(() =>
+                      navigate(
+                        paths.dashboard.simulate.environments.detail(
+                          error.compositionId,
+                        ),
                       ),
                     )
                   }
@@ -910,8 +923,10 @@ function CustomizeTab({ world }) {
         idempotency_key: key,
       });
       queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
-      navigate(
-        paths.dashboard.simulate.environments.detail(created.job.job_id),
+      startTransition(() =>
+        navigate(
+          paths.dashboard.simulate.environments.detail(created.job.job_id),
+        ),
       );
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
