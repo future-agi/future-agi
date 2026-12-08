@@ -255,7 +255,9 @@ def _verify_playable_pin(
             )
 
 
-def _verify_run_pin(request, body: Mapping[str, Any], lock: HarnessLockedVersion) -> None:
+def _verify_run_pin(
+    request, body: Mapping[str, Any], lock: HarnessLockedVersion
+) -> None:
     """Enforce optional lock_id / release_digest pinning from headers or request body."""
     raw_lock_id = body.get("lock_id")
     body_lock_id = str(raw_lock_id) if raw_lock_id is not None else None
