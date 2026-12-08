@@ -26,15 +26,18 @@ const CLI_ENV_NOTE = `${CLI_ENV_LOCATION} Builds and runs are billed to your wor
 
 const GRID_SX = (t) => ({
   display: "grid",
-  gridTemplateColumns: "1fr",
+  gridTemplateColumns: "minmax(0, 1fr)",
   [t.breakpoints.up("md")]: {
-    gridTemplateColumns: "repeat(3, 1fr)",
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
     columnGap: 4,
   },
 });
 
 const ROW_SX = {
   width: "100%",
+  minWidth: 0,
+  maxWidth: "100%",
+  overflow: "hidden",
   justifyContent: "flex-start",
   textAlign: "left",
   gap: 1.25,

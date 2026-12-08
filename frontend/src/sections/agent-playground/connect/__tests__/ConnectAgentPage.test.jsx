@@ -787,4 +787,51 @@ describe("ConnectAgentPage", () => {
     expect(params.get("projectId")).toBe("p-from-d");
     expect(params.get("projectName")).toBe("flow-d-proj");
   });
+
+  it("constrains both framework grids and rows so long names truncate without overflowing at md widths", () => {
+    renderPage();
+
+    const supportedGroup = screen.getByRole("group", {
+      name: "Supported now · connect via GitHub or folder upload",
+    });
+    const soonGroup = screen.getByRole("group", { name: "Coming soon" });
+    const collectCss = (rules) =>
+      Array.from(rules || [])
+        .map((rule) =>
+          rule.cssRules
+            ? `${rule.cssText}\n${collectCss(rule.cssRules)}`
+            : rule.cssText,
+        )
+        .join("\n");
+    const renderedCss = [
+      ...Array.from(document.styleSheets).map((sheet) =>
+        collectCss(sheet.cssRules),
+      ),
+      ...Array.from(document.querySelectorAll("style")).map(
+        (node) => node.textContent || "",
+      ),
+    ].join("\n");
+
+    for (const group of [supportedGroup, soonGroup]) {
+      const classes = Array.from(group.classList);
+      const hasResponsiveMinmax = classes.some((cls) =>
+        new RegExp(
+          `\\.${cls}[^}]*grid-template-columns:\\s*repeat\\(3,\\s*minmax\\(0,\\s*1fr\\)\\)`,
+        ).test(renderedCss),
+      );
+      expect(hasResponsiveMinmax).toBe(true);
+      expect(getComputedStyle(group).gridTemplateColumns).toBe(
+        "minmax(0, 1fr)",
+      );
+    }
+
+    const longSoonRow = within(soonGroup).getByRole("button", {
+      name: /^Microsoft Agent Framework/,
+    });
+    for (const btn of [row("LangGraph"), longSoonRow]) {
+      expect(getComputedStyle(btn).minWidth).toMatch(/^0(px)?$/);
+      expect(getComputedStyle(btn).maxWidth).toBe("100%");
+      expect(getComputedStyle(btn).overflow).toBe("hidden");
+    }
+  });
 });
