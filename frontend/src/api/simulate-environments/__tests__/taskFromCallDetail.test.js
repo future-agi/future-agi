@@ -45,7 +45,7 @@ describe("taskFromCallDetail", () => {
       simulationCallType: "text",
       status: "failed",
       executionStatus: "completed",
-      scenario: "Refund request · Trial 2",
+      scenario: "refund-late · Trial 2",
       sourceScenarioKey: "refund-late",
       persona: "Impatient Ian",
       goal: "Get a refund",
@@ -56,6 +56,15 @@ describe("taskFromCallDetail", () => {
       tokens: 1200,
       latencyMs: 850,
       csat: 3.5,
+    });
+  });
+
+  it("prefers the human scenario title when liveViewEnabled is true", () => {
+    const task = taskFromCallDetail(CHAT_DETAIL, { liveViewEnabled: true });
+
+    expect(task).toMatchObject({
+      scenario: "Refund request · Trial 2",
+      sourceScenarioKey: "refund-late",
     });
   });
 

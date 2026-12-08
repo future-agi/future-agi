@@ -3747,8 +3747,27 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
+
+        def _marked_scheduler_unavailable(run: HostedHarnessJob) -> bool:
+            if fail_unscheduled_run(run):
+                return True
+            run.refresh_from_db()
+            return (
+                run.state == HostedHarnessJob.State.FAILED
+                and (run.failure or {}).get("code") == "scheduler_unavailable"
+            )
+
+        def _scheduler_unavailable_response() -> Response:
+            return Response(
+                {"detail": "Hosted harness scheduler is unavailable"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         coder = coding_agent_key(request)
         split = request.validated_data.get("split")
+        child: HostedHarnessJob | None = None
+        created = False
+        retry_dispatch = False
         try:
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
@@ -3820,7 +3839,6 @@ class HostedHarnessProvider:
                 max_credits=request.validated_data.get("max_credits"),
                 apply_policy=True,
             )
-            retry_dispatch = False
             if not created:
                 requeued = requeue_unscheduled_run(child)
                 if requeued is not None:
@@ -3834,26 +3852,8 @@ class HostedHarnessProvider:
             logger.exception(
                 "selected harness Run dispatch failed environment=%s", environment.id
             )
-            if "child" in locals():
-                if fail_unscheduled_run(child):
-                    return Response(
-                        {"detail": "Hosted harness scheduler is unavailable"},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-                child.refresh_from_db()
-                if (
-                    child.state == HostedHarnessJob.State.FAILED
-                    and (child.failure or {}).get("code") == "scheduler_unavailable"
-                ):
-                    return Response(
-                        {"detail": "Hosted harness scheduler is unavailable"},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-            else:
-                return Response(
-                    {"detail": "Hosted harness scheduler is unavailable"},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
+            if child is None or _marked_scheduler_unavailable(child):
+                return _scheduler_unavailable_response()
 
         if created or retry_dispatch:
             retry_cfg = child.payload["retry"]
@@ -3872,33 +3872,16 @@ class HostedHarnessProvider:
                     child.id,
                 )
                 if not live_view_enabled(org=environment.organization):
-                    marked_failed = fail_unscheduled_run(child)
-                    if not marked_failed:
-                        child.refresh_from_db()
-                        marked_failed = (
-                            child.state == HostedHarnessJob.State.FAILED
-                            and (child.failure or {}).get("code")
-                            == "scheduler_unavailable"
-                        )
-                    if marked_failed:
-                        return Response(
-                            {"detail": "Hosted harness scheduler is unavailable"},
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        )
+                    if _marked_scheduler_unavailable(child):
+                        return _scheduler_unavailable_response()
                 else:
                     outcome = classify_dispatch_error(exc)
                     if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
-                        if created:
-                            run_not_created = delete_unstarted_run(child)
-                        else:
-                            run_not_created = fail_unscheduled_run(child)
-                            if not run_not_created:
-                                child.refresh_from_db()
-                                run_not_created = (
-                                    child.state == HostedHarnessJob.State.FAILED
-                                    and (child.failure or {}).get("code")
-                                    == "scheduler_unavailable"
-                                )
+                        run_not_created = (
+                            delete_unstarted_run(child)
+                            if created
+                            else _marked_scheduler_unavailable(child)
+                        )
                         if run_not_created:
                             return Response(
                                 build_error_envelope(
