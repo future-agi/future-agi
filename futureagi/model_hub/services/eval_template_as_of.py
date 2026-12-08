@@ -193,7 +193,8 @@ def template_model(template) -> str | None:
     model field may be empty while its config names one.
     """
     if is_template_version_copy(template):
-        config_model = (getattr(template, "config", None) or {}).get("model")
+        config = getattr(template, "config", None) or {}
+        config_model: str | None = config.get("model")
         if config_model:
             return config_model
     return getattr(template, "model", None)
