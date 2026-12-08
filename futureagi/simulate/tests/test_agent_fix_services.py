@@ -23,6 +23,7 @@ from django.test import TestCase
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 
+from integrations.services import github_app
 from simulate.models import (
     AgentFixCandidate,
     AgentFixRun,
@@ -83,7 +84,12 @@ from simulate.selectors.agent_fix import (
     with_spend,
 )
 from simulate.services import agent_fix_engine as engine
-from simulate.services import agent_fix_github, agent_fix_tree, agent_fix_tree_counts
+from simulate.services import (
+    agent_fix_github,
+    agent_fix_tree,
+    agent_fix_tree_counts,
+    harness_github,
+)
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_runs import (
     close_fix_run,
@@ -1435,6 +1441,31 @@ class TestLaunchTreeLimits:
         github.listing.assert_not_called()
         github.archive.assert_not_called()
 
+    def test_public_run_without_a_workspace_can_launch(self, source_run, user):
+        HostedHarnessJob.no_workspace_objects.filter(
+            id__in=[source_run.id, source_run.environment_id]
+        ).update(workspace_id=None)
+        commit = _pin_github(source_run)
+
+        with _github_lists(_listing(1), stored=_tree()) as github:
+            options = launch_options(source_run)
+            fix_run = _launch(source_run, user)
+
+        assert options.blocked is None
+        assert fix_run.state == State.QUEUED
+        # No workspace budget or installation is borrowed. Both paths look up the
+        # checkout in the original scope; only the launch needs its bytes.
+        github.listing.assert_not_called()
+        assert github.record.call_count == 2
+        for lookup in github.record.call_args_list:
+            assert lookup.kwargs == {
+                "organization_id": source_run.organization_id,
+                "workspace_id": None,
+                "repository": "acme/agent",
+                "commit_sha": commit,
+            }
+        github.archive.assert_called_once_with(github.record.return_value)
+
     def test_a_private_repository_whose_installation_left_is_never_read(
         self, source_run, settings
     ):
@@ -1467,6 +1498,43 @@ class TestLaunchTreeLimits:
         github.listing.assert_not_called()
         github.archive.assert_not_called()
 
+    def test_removing_one_repository_revokes_its_stored_tree(self, source_run, user):
+        installation = str(uuid.uuid4().int)
+        _pin_github(source_run, visibility="private", installation_id=installation)
+        repo = {"id": 1, "full_name": "acme/agent", "private": True}
+        other = {"id": 2, "full_name": "acme/agent-tools", "private": True}
+        with (
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch.object(
+                github_app, "installation_credential", return_value=nullcontext("token")
+            ),
+            patch.object(github_app, "_paged", side_effect=[[repo, other], [other]]),
+            _github_lists(_listing(1), stored=_tree()) as github,
+        ):
+            key = agent_fix_tree_counts.archive_size_key(
+                github.record.return_value.object_key
+            )
+            agent_fix_tree_counts.keep_size(
+                key, agent_fix_tree_counts.TreeSize(1, 1, 2, complete=True)
+            )
+            assert launch_options(source_run).blocked is None
+            # The repository-selection webhook invalidates grants, not the connection
+            # or the archive's cached measurements.
+            github_app.forget_repositories(installation)
+            with patch.object(agent_fix_tree, "kept_size") as counts:
+                blocked = launch_options(source_run).blocked
+                assert blocked.code == "github_repository_not_found"
+                assert _refusal(_launch, source_run, user) == (
+                    "github_repository_not_found",
+                    422,
+                )
+
+        counts.assert_not_called()
+        github.record.assert_called_once()
+        github.listing.assert_not_called()
+        github.archive.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
     def test_a_private_repository_is_listed_with_its_own_installation_only(
         self, source_run, settings
     ):
@@ -1480,9 +1548,10 @@ class TestLaunchTreeLimits:
         with (
             _github_lists(_listing(2)) as github,
             patch.object(agent_fix_tree, "GitHubAppTokenProvider", provider),
+            patch.object(github_app, "installation_connected", return_value=True),
             patch(
-                "integrations.services.github_app.installation_connected",
-                return_value=True,
+                "simulate.services.agent_connect.installation_repository_id",
+                return_value=1,
             ),
         ):
             blocked = agent_fix_tree.tree_blocker(source_run)
@@ -1509,9 +1578,10 @@ class TestLaunchTreeLimits:
                 "from_settings",
                 return_value=provider,
             ),
+            patch.object(github_app, "installation_connected", return_value=True),
             patch(
-                "integrations.services.github_app.installation_connected",
-                return_value=True,
+                "simulate.services.agent_connect.installation_repository_id",
+                return_value=1,
             ),
         ):
             first = agent_fix_tree.listed_tree_size(tree)
@@ -1565,6 +1635,27 @@ class TestLaunchTreeLimits:
         assert refused == ("fix_tree_too_large", 413)
         down.set.assert_called()
         github.archive.assert_not_called()
+
+    def test_a_failed_quota_write_does_not_discard_the_listing(
+        self, source_run, user, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        response = MagicMock(status_code=200, headers={"X-RateLimit-Remaining": "17"})
+        response.json.return_value = _listing(6).body
+
+        with (
+            patch.object(harness_github.requests, "get", return_value=response) as get,
+            patch.object(harness_github, "cache", wraps=harness_github.cache) as cache,
+        ):
+            cache.set.side_effect = ConnectionInterrupted(connection=None)
+            refused = _refusal(_launch, source_run, user)
+
+        cache.incr.assert_called_once()
+        get.assert_called_once()
+        cache.set.assert_called_once_with("harness:gh-remaining:None", 17, 3600)
+        assert refused == ("fix_tree_too_large", 413)
+        assert not AgentFixRun.no_workspace_objects.exists()
 
     def test_with_no_workspace_reads_left_github_is_not_asked(
         self, source_run, user, settings

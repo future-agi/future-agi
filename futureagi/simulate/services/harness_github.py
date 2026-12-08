@@ -298,7 +298,11 @@ def github_get(
             error=type(exc).__name__,
         )
         return GitHubResponse("error")
-    _note_remaining(response, credential, purpose)
+    # Quota telemetry is best effort; a cache write must not hide GitHub's answer.
+    try:
+        _note_remaining(response, credential, purpose)
+    except Exception as exc:
+        logger.warning("harness_github_quota_not_recorded", error=type(exc).__name__)
     code = response.status_code
     if code == 401:
         if credential.anonymous_public:

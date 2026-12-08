@@ -134,20 +134,40 @@ def _listed_size(body: Any) -> TreeSize | None:
     return TreeSize(files, 0, entries, complete=False)
 
 
-def _readable(tree: PinnedTree) -> bool:
-    if not tree.organization_id or not tree.workspace_id:
-        return False
-    if not tree.private:
-        return True
-    if not tree.installation_id:
-        return False
+def _access_blocker(tree: PinnedTree) -> HostedHarnessError | None:
+    if tree.organization_id and not tree.private:
+        return None
     from integrations.services.github_app import installation_connected
+    from simulate.services.agent_connect import installation_repository_id
 
-    return installation_connected(
-        organization_id=tree.organization_id,
-        workspace_id=tree.workspace_id,
-        installation_id=tree.installation_id,
-    )
+    if not (
+        tree.organization_id
+        and tree.workspace_id
+        and tree.installation_id
+        and installation_connected(
+            organization_id=tree.organization_id,
+            workspace_id=tree.workspace_id,
+            installation_id=tree.installation_id,
+        )
+    ):
+        return HostedHarnessError(
+            "github_installation_not_connected",
+            "The source is not connected to this workspace.",
+            status_code=422,
+        )
+    try:
+        # Repository-selection webhooks invalidate this installation's repository list.
+        installation_repository_id(tree.installation_id, tree.repository)
+    except HostedHarnessError as exc:
+        return exc
+    except CACHE_ERRORS:
+        return HostedHarnessError(
+            "source_unreachable",
+            "The installation's repository access could not be checked. Try again.",
+            status_code=503,
+            retryable=True,
+        )
+    return None
 
 
 @contextmanager
@@ -163,7 +183,7 @@ def _listing_credential(tree: PinnedTree) -> Iterator[ReadCredential]:
 
 def listed_tree_size(tree: PinnedTree) -> TreeSize | None:
     """Check the binding before cached counts too. Charge only an uncached request."""
-    if not _readable(tree):
+    if tree.workspace_id is None or _access_blocker(tree):
         return None
     reader = f"private:{tree.installation_id}" if tree.private else "public"
     key = (
@@ -207,7 +227,7 @@ def _archive_counts(body: bytes) -> TreeSize | None:
 class TreeCheck:
     tree: PinnedTree | None
     over: bool | None
-    denied: bool = False
+    denied: HostedHarnessError | None = None
 
     def blocker(self, current: PinnedTree | None) -> HostedHarnessError | None:
         if current != self.tree:
@@ -217,12 +237,10 @@ class TreeCheck:
                 status_code=409,
                 retryable=True,
             )
-        if self.denied or (current is not None and not _readable(current)):
-            return HostedHarnessError(
-                "github_installation_not_connected",
-                "The source is not connected to this workspace.",
-                status_code=422,
-            )
+        if self.denied is not None:
+            return self.denied
+        if current is not None and (blocked := _access_blocker(current)):
+            return blocked
         return tree_too_large() if self.over else None
 
 
@@ -231,8 +249,8 @@ def check_tree(tree: PinnedTree | None, *, read_archive: bool = True) -> TreeChe
     only on launch. An unknown size is not a refusal; missing access is."""
     if tree is None:
         return TreeCheck(None, None)
-    if not _readable(tree):
-        return TreeCheck(tree, None, denied=True)
+    if blocked := _access_blocker(tree):
+        return TreeCheck(tree, None, denied=blocked)
     archive = commit_archive_record(
         organization_id=tree.organization_id,
         workspace_id=tree.workspace_id,
@@ -247,9 +265,9 @@ def check_tree(tree: PinnedTree | None, *, read_archive: bool = True) -> TreeChe
     if listed is not None and listed.over():
         return TreeCheck(tree, True)
     if read_archive and archive is not None:
-        # An installation may have disconnected during the GitHub request.
-        if not _readable(tree):
-            return TreeCheck(tree, None, denied=True)
+        # The installation or its repository grant may have changed during the listing.
+        if blocked := _access_blocker(tree):
+            return TreeCheck(tree, None, denied=blocked)
         body = read_commit_archive(archive)
         counts = _archive_counts(body) if body is not None else None
         if counts is not None:
