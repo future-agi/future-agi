@@ -1004,8 +1004,9 @@ const AddProviderDialog = ({
         newErrors.apiKey = REENTER_KEY_FOR_DESTINATION;
       }
 
-      // An empty list or an explicit key rejection needs a manual model.
-      // A timeout says nothing about the key, and System One is never listed.
+      // An empty list or an explicit key rejection needs a manual model. Any
+      // other failed lookup, such as a timeout, says nothing about the key, and
+      // System One is never listed.
       if (
         !isSystemOne &&
         apiKey.trim() &&
@@ -1107,9 +1108,11 @@ const AddProviderDialog = ({
   };
 
   const modelsLoading = fetchScheduled || fetchModels.isPending;
+  // A hand-entered model needs no listing, so a slow lookup does not hold it.
   const waitingForModels = modelsLoading && !manualModels;
 
-  // A typed key answered with an empty list; hand-entered models lift it.
+  // A typed key answered with an empty list or rejected by the provider;
+  // hand-entered models lift it.
   const typedKeyUnverified = !!keyFetchError && !manualModels;
 
   // The stored credential listed nothing and no replacement key has been typed.
