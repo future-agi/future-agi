@@ -14,6 +14,13 @@ const mocks = vi.hoisted(() => ({
   run: vi.fn(),
   notify: vi.fn(),
   playground: {},
+  panel: {},
+  evalId: "composite-1",
+}));
+
+vi.mock("react-router", async (original) => ({
+  ...(await original()),
+  useParams: () => ({ evalId: mocks.evalId }),
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -109,24 +116,23 @@ vi.mock("../CodeEvalEditor", () => ({ default: () => null }));
 vi.mock("../CompositeDetailPanel", () => {
   // One edit of the form, through the control the page wires to markDirty.
   // And one removal of a child, through the panel's own list.
-  const CompositeDetailPanelStub = ({
-    name,
-    onNameChange,
-    children,
-    onChildrenChange,
-  }) => (
-    <>
-      <button type="button" onClick={() => onNameChange(`${name} (edited)`)}>
-        Edit the name
-      </button>
-      <button
-        type="button"
-        onClick={() => onChildrenChange(children.slice(0, 1))}
-      >
-        Remove the second child
-      </button>
-    </>
-  );
+  const CompositeDetailPanelStub = (props) => {
+    const { name, onNameChange, children, onChildrenChange } = props;
+    mocks.panel = props;
+    return (
+      <>
+        <button type="button" onClick={() => onNameChange(`${name} (edited)`)}>
+          Edit the name
+        </button>
+        <button
+          type="button"
+          onClick={() => onChildrenChange(children.slice(0, 1))}
+        >
+          Remove the second child
+        </button>
+      </>
+    );
+  };
   CompositeDetailPanelStub.propTypes = {
     name: PropTypes.string,
     onNameChange: PropTypes.func,
@@ -209,6 +215,8 @@ const versionsAfterSave = () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.playground = {};
+  mocks.panel = {};
+  mocks.evalId = "composite-1";
   window.history.replaceState({}, "", "/");
   mocks.data = {
     id: "composite-1",
@@ -384,6 +392,87 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
         child_pinned_versions: { "child-1": "child-1-v3" },
       }),
     );
+  });
+
+  it("keeps an unsaved edit when the composite is read again", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+    // As after a Set as Default that answered while the edit was being made.
+    mocks.composite = { ...mocks.composite, name: "Read again" };
+    rerender(<EvalDetailPage />);
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(mocks.updateComposite).toHaveBeenCalledTimes(1));
+    expect(mocks.updateComposite).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Support quality (edited)" }),
+    );
+  });
+
+  it("fills the form from the next composite, unsaved edit or not", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+    // The page stays mounted when it moves to another composite (Duplicate).
+    mocks.evalId = "composite-2";
+    mocks.composite = {
+      ...mocks.composite,
+      id: "composite-2",
+      name: "Another composite",
+    };
+    rerender(<EvalDetailPage />);
+
+    await waitFor(() => expect(mocks.panel.name).toBe("Another composite"));
+  });
+
+  it("marks an edit made just after a Save's re-read as unsaved", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(mocks.playground.unsavedChanges).toBe(false));
+
+    mocks.data = { ...mocks.data };
+    rerender(<EvalDetailPage />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await user.click(screen.getByRole("button", { name: "Edit the name" }));
+
+    expect(mocks.playground.unsavedChanges).toBe(true);
+  });
+
+  it("labels a loaded version's children from the live composite", async () => {
+    mocks.composite = {
+      ...mocks.composite,
+      children: [
+        { ...CHILDREN[0], eval_type: "code" },
+        {
+          ...CHILDREN[1],
+          eval_type: "llm",
+          pinned_version_id: "child-2-v7",
+          pinned_version_number: 7,
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: "View V1" }));
+
+    await waitFor(() =>
+      expect(mocks.panel.children[0].pinned_version_id).toBe("child-1-v1"),
+    );
+    expect(
+      mocks.panel.children.map((c) => [c.eval_type, c.pinned_version_number]),
+    ).toEqual([
+      ["code", null],
+      ["llm", 7],
+    ]);
   });
 
   it("tells the version list when the form has unsaved changes", async () => {
