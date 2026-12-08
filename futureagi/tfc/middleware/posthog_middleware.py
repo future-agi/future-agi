@@ -271,20 +271,18 @@ class PostHogMiddleware:
             properties["view_name"] = resolver_match.view_name or ""
             properties["url_name"] = resolver_match.url_name or ""
 
-        # Groups for org + workspace analytics
+        # Attribute the response to the authenticated request, not a view's model scope.
         groups = {}
-        org = getattr(user, "organization", None)
-        org_id = getattr(org, "id", None) or getattr(user, "organization_id", None)
-        if org_id:
+        organization, workspace = getattr(
+            request, "_authenticated_request_scope", (None, None)
+        )
+        if organization is not None:
+            org_id = organization.id
             groups["organization"] = str(org_id)
             properties["organization_id"] = str(org_id)
-
-        workspace_id = getattr(request, "workspace_id", None) or getattr(
-            user, "default_workspace_id", None
-        )
-        if workspace_id:
-            groups["workspace"] = str(workspace_id)
-            properties["workspace_id"] = str(workspace_id)
+            if workspace is not None and workspace.organization_id == org_id:
+                groups["workspace"] = str(workspace.id)
+                properties["workspace_id"] = str(workspace.id)
 
         # Capture the event — distinct_id is the user id, the same id the
         # frontend passes to posthog.identify(), so both land on one person

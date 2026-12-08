@@ -53,6 +53,7 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.base_viewset import limit_without_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -104,7 +105,8 @@ class AgentVersionListView(APIView):
         Get all versions of a specific agent definition.
         """
         try:
-            agent = AgentDefinition.objects.get(
+            agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+            agent = agents.get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -314,7 +316,8 @@ class AgentVersionDetailView(APIView):
         Get details of a specific agent version.
         """
         try:
-            agent = AgentDefinition.objects.get(
+            agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+            agent = agents.get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -477,7 +480,8 @@ class AgentVersionEvalSummaryView(APIView):
         Get the eval summary of an agent version.
         """
         try:
-            version = AgentVersion.objects.get(
+            candidates = limit_without_workspace(AgentVersion.objects.all(), request)
+            version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
                 organization=getattr(request, "organization", None)
@@ -524,7 +528,8 @@ class AgentVersionCallExecutionView(APIView):
         Get the call executions of an agent version.
         """
         try:
-            version = AgentVersion.objects.get(
+            candidates = limit_without_workspace(AgentVersion.objects.all(), request)
+            version = candidates.get(
                 id=version_id,
                 agent_definition__id=agent_id,
                 organization=getattr(request, "organization", None)
