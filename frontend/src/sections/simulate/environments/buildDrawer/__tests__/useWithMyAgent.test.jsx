@@ -231,6 +231,27 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(run()).toHaveTextContent("Run the 2 measurable cases");
     expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-contained");
+  });
+
+  it("does not make running the main action when most cases can't be measured", () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: {
+        ...FIT,
+        total: 10,
+        unmeasured: Array.from({ length: 9 }, (_, i) => ({
+          key: `case-${i}`,
+          title: `Case ${i}`,
+        })),
+      },
+      isError: false,
+    });
+    render();
+
+    expect(run()).toHaveTextContent("Run the 1 measurable case");
+    expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-outlined");
+    expect(run()).not.toHaveClass("MuiButton-contained");
   });
 
   it("shows the matched pairs on request and counts a changed pairing again", () => {

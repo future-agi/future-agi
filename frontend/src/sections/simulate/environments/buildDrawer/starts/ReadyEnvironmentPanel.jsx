@@ -612,9 +612,14 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     fitQuery.isFetching ||
     Boolean(blocked) ||
     submitting;
+  // Fewer than half the cases measurable: running them is not the main way forward.
+  const fewMeasurable =
+    verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
   const runTip = none
     ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-    : "";
+    : fewMeasurable
+      ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+      : "";
 
   return (
     <StartCard title="Use it with your agent">
@@ -853,9 +858,9 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           <Tooltip arrow title={canEdit && canRun ? runTip : ""}>
             <span>
               <Button
-                variant="contained"
+                variant={fewMeasurable ? "outlined" : "contained"}
                 size="small"
-                color="primary"
+                color={fewMeasurable ? "inherit" : "primary"}
                 disabled={waiting || none || !canEdit || !canRun}
                 onClick={() => start("run")}
                 startIcon={<Iconify icon="solar:play-bold" width={14} />}
