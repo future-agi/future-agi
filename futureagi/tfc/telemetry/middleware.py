@@ -38,6 +38,7 @@ from django.http import HttpRequest, HttpResponse
 
 from tfc.utils.client_ip import get_client_ip as resolve_client_ip
 from tfc.utils.client_ip import trusted_proxies_configured
+from tfc.utils.path_redaction import redact_token_path
 
 from .context import set_request_context, set_user_context
 
@@ -298,11 +299,12 @@ class OTelContextMiddleware:
             or str(uuid.uuid4())
         )
 
-        # Bind context to structlog (flows through all logs in this request)
+        # Bind context to structlog (flows through all logs in this request).
+        # Some link paths carry a token, logged as "[token]".
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=recorded_path(request),
+            http_path=redact_token_path(recorded_path(request)),
             client_ip=self._get_client_ip(request),
         )
 
@@ -341,12 +343,13 @@ class OTelContextMiddleware:
     def _capture_request(self, span, request: HttpRequest) -> None:
         """Capture request details in span."""
         try:
-            # Route/path
-            path = recorded_path(request)
+            # Route/path, with a link token in the path shown as "[token]".
+            path = redact_token_path(recorded_path(request))
             span.set_attribute("http.route", path)
             # Without the query: it can hold a signed link token (unsubscribe
             # links). The masked parameters are recorded just below.
-            span.set_attribute("http.url", request.build_absolute_uri(path))
+            url: str = redact_token_path(request.build_absolute_uri(path))
+            span.set_attribute("http.url", url)
 
             # Query parameters (masked)
             if request.GET:

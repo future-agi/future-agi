@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Optional
 
 from .middleware import recorded_path
 
+from tfc.utils.path_redaction import redact_token_path
+
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
     from opentelemetry.trace import Span
@@ -39,8 +41,9 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         return
 
     try:
-        # Add request path as attribute (useful for filtering)
-        span.set_attribute("http.target", recorded_path(request))
+        # Add request path as attribute (useful for filtering). A link token in
+        # the path is shown as "[token]".
+        span.set_attribute("http.target", redact_token_path(recorded_path(request)))
 
         # Add query string if present (masked)
         if request.GET:
@@ -75,7 +78,8 @@ def django_response_hook(
         if view_name:
             # Update span name to be more descriptive
             method = request.method or "HTTP"
-            path = recorded_path(request)
+            # Before truncating, so no part of a link token is kept.
+            path = redact_token_path(recorded_path(request))
 
             # Truncate long paths
             if len(path) > 50:
