@@ -8,10 +8,10 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     # HostedHarnessJob columns are nullable with db_constraint=False and db_index=False
     # so ALTER TABLE simulate_hosted_harness_job is catalog-only with no table scan.
-    # Its partial index builds concurrently in 0162.
+    # Its partial index builds concurrently in 0163.
     dependencies = [
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
-        ("simulate", "0160_call_execution_snapshot_customer_call_id"),
+        ("simulate", "0161_call_execution_snapshot_customer_call_id"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

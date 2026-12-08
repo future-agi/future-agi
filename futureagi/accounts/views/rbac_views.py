@@ -17,6 +17,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
@@ -172,7 +173,11 @@ class InviteCreateAPIView(APIView):
     Also dual-writes to legacy User/membership records for backward compat.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        RefuseOrgApiKeyChanges,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteCreateSerializer,
@@ -541,7 +546,11 @@ class InviteResendAPIView(APIView):
     Resets expiration and resends the invite email.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        RefuseOrgApiKeyChanges,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteResendSerializer,
@@ -617,7 +626,11 @@ class InviteCancelAPIView(APIView):
     Hard deletes the invite record.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        RefuseOrgApiKeyChanges,
+        IsOrganizationAdminOrWorkspaceAdmin,
+    ]
 
     @validated_request(
         request_serializer=InviteCancelSerializer,
@@ -1043,6 +1056,7 @@ class MemberRoleUpdateAPIView(APIView):
 
     permission_classes = [
         IsAuthenticated,
+        RefuseOrgApiKeyChanges,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
     ]
@@ -1107,6 +1121,7 @@ class MemberRemoveAPIView(APIView):
 
     permission_classes = [
         IsAuthenticated,
+        RefuseOrgApiKeyChanges,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
     ]
@@ -1329,6 +1344,7 @@ class MemberReactivateAPIView(APIView):
 
     permission_classes = [
         IsAuthenticated,
+        RefuseOrgApiKeyChanges,
         IsOrganizationAdminOrWorkspaceAdmin,
         CanManageTargetUser,
     ]
@@ -1623,7 +1639,7 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
     Update a member's workspace role.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRoleUpdateSerializer,
@@ -1727,7 +1743,7 @@ class WorkspaceMemberRemoveAPIView(APIView):
     Remove a member from a workspace only (keeps org membership).
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
 
     @validated_request(
         request_serializer=WorkspaceMemberRemoveSerializer,
