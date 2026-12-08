@@ -224,7 +224,7 @@ def _send_slack_notification(
                 expected_status=200,
             )
         logger.info("monitor_slack_sent", monitor_id=str(monitor.id))
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort; error text can carry the URL
         # Best effort: a delivery failure must not retry the whole alert.
         logger.error("monitor_slack_failed", monitor_id=str(monitor.id))
 
