@@ -1639,6 +1639,47 @@ def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_k
     assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
 
 
+@pytest.mark.parametrize("worker", ["finishes", "lost"])
+def test_a_release_removed_stop_always_ends_the_evaluation(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch, settings, worker
+):
+    # While trials are still running the evaluation stays running with the rest canceled; it
+    # ends CANCELED once each running trial settles, or once a lost worker's trial is recovered.
+    settings.RL_TEST_EVALUATION_PARALLELISM = 2
+    evaluation = _evaluation(_start(trainer))
+    running = _claim(evaluation)
+    assert len(running) == 2
+    monkeypatch.setattr(rl_test_trials, "stop_reason_of", lambda e: "release_removed")
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == ("running", "release_removed")
+    assert evaluation.ended_at is None
+
+    if worker == "finishes":
+        # The cancel closed their sessions, so each worker's next call fails on the platform's
+        # side and settles under the stop.
+        def _session_gone(*args, **kwargs):
+            raise rl_test_trials._PlatformFault("session_closed")
+
+        monkeypatch.setattr(rl_test_trials, "_play", _session_gone)
+        for trial in running:
+            rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    else:
+        old = timezone.now() - rl_test_trials.LOST_AFTER - timedelta(seconds=1)
+        evaluation.trial_rows.filter(state="running").update(claimed_at=old)
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "canceled"
+    assert evaluation.ended_at is not None
+    assert not evaluation.trial_rows.filter(state__in=("pending", "running")).exists()
+    assert set(evaluation.trial_rows.values_list("ungraded_code", flat=True)) == {
+        "canceled"
+    }
+
+
 def test_interrupted_usage_skips_moves_without_customer_turn_and_release_removed_stop(
     trainer, lock, provider, checkpoint, kicked, monkeypatch
 ):
