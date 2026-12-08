@@ -3,13 +3,18 @@
 Pure numpy, scikit-learn and scipy; no database.
 """
 
+import os
+import subprocess
+import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
 
 import numpy as np
 import pytest
 from scipy.spatial import Delaunay
-from sklearn.manifold import TSNE
-from threadpoolctl import threadpool_info
+from threadpoolctl import threadpool_info, threadpool_limits
 
 from ee.agenthub.topics import map_layout
 from ee.agenthub.topics.map_layout import (
@@ -107,26 +112,79 @@ class TestLayout:
         assert np.array_equal(first, second)
         assert layout_version(first, seed=5) == layout_version(second, seed=5)
 
-    def test_numeric_libraries_run_on_one_thread(self, monkeypatch):
-        # Parallel sums can change order between runs, so layout itself keeps
-        # PCA and t-SNE on one thread.
-        seen = []
+    def test_first_layout_runs_on_one_thread(self):
+        env = os.environ.copy()
+        for key in (
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "BLIS_NUM_THREADS",
+            "OMP_NUM_THREADS",
+            "OMP_THREAD_LIMIT",
+        ):
+            env[key] = "2"
+        subprocess.run(
+            [sys.executable, "-m", "ee.agenthub.topics.tests._first_layout"],
+            cwd=Path(map_layout.__file__).resolve().parents[3],
+            env=env,
+            timeout=60,
+            check=True,
+        )
 
-        def recording(original):
-            def wrapper(*args, **kwargs):
-                seen.append(threadpool_info())
-                return original(*args, **kwargs)
+    def test_overlapping_layouts_restore_the_worker_pools(self, monkeypatch):
+        points = np.arange(18.0).reshape(6, 3)
+        layout(points)  # Load the runtimes before setting the worker's limits.
+        first_inside, second_arrived, first_returned = Event(), Event(), Event()
+        original = map_layout._layout
+        seen = {}
 
-            return wrapper
+        # Signal when the second call reaches the held lock, or, without the
+        # guard, when it has already set its limit. The first call exits first.
+        lock = getattr(map_layout, "_LAYOUT_LOCK", None)
+        if lock is not None:
 
-        monkeypatch.setattr(map_layout, "_reduce", recording(map_layout._reduce))
-        monkeypatch.setattr(TSNE, "fit_transform", recording(TSNE.fit_transform))
-        points, _ = blobs()
-        layout(points, seed=5)
-        assert len(seen) == 2
-        for pools in seen:
-            assert any(pool["user_api"] == "openmp" for pool in pools)
-            assert all(pool["num_threads"] == 1 for pool in pools)
+            class WatchedLock:
+                def __enter__(self):
+                    if first_inside.is_set():
+                        second_arrived.set()
+                    return lock.__enter__()
+
+                def __exit__(self, *args):
+                    return lock.__exit__(*args)
+
+            monkeypatch.setattr(map_layout, "_LAYOUT_LOCK", WatchedLock())
+
+        def observed(rows, prev, seed):
+            if seed == 1:
+                first_inside.set()
+                assert second_arrived.wait(10)
+            else:
+                second_arrived.set()
+                assert first_returned.wait(10)
+            seen[seed] = [pool["num_threads"] for pool in threadpool_info()]
+            return original(rows, prev, seed)
+
+        def blas_limits():
+            return {
+                pool["filepath"]: pool["num_threads"]
+                for pool in threadpool_info()
+                if pool["user_api"] == "blas"
+            }
+
+        monkeypatch.setattr(map_layout, "_layout", observed)
+        with threadpool_limits(limits=2, user_api="blas"):
+            before = blas_limits()
+            assert 2 in before.values()
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                first = workers.submit(layout, points, seed=1)
+                assert first_inside.wait(10)
+                second = workers.submit(layout, points, seed=2)
+                try:
+                    first.result(timeout=15)
+                finally:
+                    first_returned.set()
+                second.result(timeout=15)
+            assert blas_limits() == before
+        assert set(seen[1]) == set(seen[2]) == {1}
 
     def test_rerun_from_previous_layout_stays_put(self):
         points, labels = blobs()

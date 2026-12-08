@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from threading import Lock
 
 import numpy as np
 
@@ -46,6 +47,7 @@ _FLAT_TOLERANCE = 1e-9
 # A t-SNE start thinner than this share of its widest direction is filled out
 # with the same share of the data's own PCA axes.
 _RANK_FILL = 1e-2
+_LAYOUT_LOCK = Lock()
 
 
 @dataclass(frozen=True)
@@ -258,7 +260,8 @@ def layout(embeddings, prev_coords=None, seed: int = SEED) -> np.ndarray:
     import sklearn.manifold  # noqa: F401
     from threadpoolctl import threadpool_limits
 
-    with threadpool_limits(limits=1):
+    # Save, set and restore the process-wide BLAS limits one layout at a time.
+    with _LAYOUT_LOCK, threadpool_limits(limits=1):
         return _layout(embeddings, prev_coords, seed)
 
 
