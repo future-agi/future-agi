@@ -207,6 +207,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("attempts", models.PositiveSmallIntegerField(default=0)),
+                ("busy_waits", models.PositiveSmallIntegerField(default=0)),
                 ("not_before", models.DateTimeField(blank=True, null=True)),
                 ("claimed_at", models.DateTimeField(blank=True, null=True)),
                 ("reward", models.FloatField(blank=True, null=True)),
@@ -214,6 +215,7 @@ class Migration(migrations.Migration):
                     "ungraded_code",
                     models.CharField(blank=True, default="", max_length=32),
                 ),
+                ("checkpoint_asked_at", models.DateTimeField(blank=True, null=True)),
                 (
                     "evaluation",
                     models.ForeignKey(
