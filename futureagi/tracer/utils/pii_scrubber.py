@@ -214,6 +214,9 @@ _CONTENT_KEYS_EXACT = frozenset(
         "gen_ai.guardrail.modified_output",
         # A skill name taken from a tool call's arguments, which are content.
         READ_NAME,
+        # Native skill availability under the key it is sent with, which is how
+        # the single-span path stores it; see ``_scrub_skill_metadata``.
+        NATIVE_AVAILABILITY,
         # Names other conventions use for the attributes above.
         "llm.tools",
         "audio.transcript",
@@ -776,6 +779,25 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
     return _scrub_value(value, strict, None)
 
 
+def _scrub_skill_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
+    """The retained external skill metadata with its native availability scrubbed.
+
+    Native skill availability is content wherever it is stored. Batch ingestion
+    keeps it inside this object, and the single-span path stores the object as
+    sent; both scrub it through ``_scrub_attributes``, so they share this rule.
+    The source ids beside it are kept as sent. A value that is not an object is
+    scanned whole: conversion decodes text into the same stored object.
+    """
+    if not isinstance(value, dict):
+        return _scrub_value(value, strict, cache)
+    if NATIVE_AVAILABILITY not in value:
+        return value
+    return {
+        **value,
+        NATIVE_AVAILABILITY: _scrub_value(value[NATIVE_AVAILABILITY], strict, cache),
+    }
+
+
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
@@ -788,17 +810,8 @@ def _scrub_attributes(
             and value
         ):
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
-        elif (
-            key == LANGFUSE_SKILLS
-            and isinstance(value, dict)
-            and NATIVE_AVAILABILITY in value
-        ):
-            scrubbed[key] = {
-                **value,
-                NATIVE_AVAILABILITY: _scrub_value(
-                    value[NATIVE_AVAILABILITY], strict, cache
-                ),
-            }
+        elif key == LANGFUSE_SKILLS:
+            scrubbed[key] = _scrub_skill_metadata(value, strict, cache)
         elif _is_content_key(key):
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:

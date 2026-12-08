@@ -25,6 +25,7 @@ from tracer.utils.skill_attributes import (
     LANGFUSE_SKILLS,
     NATIVE_AVAILABILITY,
     READ_NAME,
+    drop_skill_read_markers,
 )
 
 logger = structlog.get_logger(__name__)
@@ -847,6 +848,8 @@ def convert_otel_span_to_observation_span(
     """
     try:
         normalize_span(otel_span)
+        # This path runs no adapter, so any skill-read marker was sent with it.
+        drop_skill_read_markers(otel_span["attributes"])
         if requires_immutable_admission(otel_span["attributes"]):
             raise ValueError(CONTRACT["admission_error"])
         store_details(otel_span)
