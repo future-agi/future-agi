@@ -1991,15 +1991,22 @@ class TestUpdateSavesVersionPins:
     def test_pin_composite_template_update_creates_no_version(
         self, auth_client, organization, workspace, user
     ):
+        expected_refusal = (
+            "Composite evaluators cannot be updated on this route. "
+            "Update them through the composite evaluator endpoint instead."
+        )
         composite = EvalTemplate.no_workspace_objects.create(
             name="composite-pin-eval",
             organization=organization,
             workspace=workspace,
             owner=OwnerChoices.USER.value,
             template_type=COMPOSITE,
-            config={"output": "Pass/Fail", "template_format": "mustache"},
+            description="Initial composite description",
+            eval_tags=["composite"],
+            config={},
             criteria="",
             model="",
+            pass_threshold=0.5,
             visible_ui=True,
         )
         v1 = EvalTemplateVersion.objects.create_version(
@@ -2012,13 +2019,29 @@ class TestUpdateSavesVersionPins:
             workspace=workspace,
             make_default=True,
         )
+        original_updated_at = composite.updated_at
 
         response = auth_client.put(
             _update_url(composite.id),
-            {"instructions": "Composite row text {{response}}"},
+            {"pass_threshold": 0.85},
             format="json",
         )
-        assert response.status_code == 200, response.data
+        assert response.status_code == 400, response.data
+        assert response.data["status"] is False
+        assert response.data["code"] == "invalid"
+        assert "\n" not in expected_refusal and "\r" not in expected_refusal
+        assert len(expected_refusal.encode("utf-16-le")) // 2 <= 240
+        for field in ("message", "detail", "error", "result"):
+            assert response.data[field] == expected_refusal
+
+        fresh_row = EvalTemplate.no_workspace_objects.get(id=composite.id)
+        assert fresh_row.pass_threshold == 0.5
+        assert fresh_row.config == {}
+        assert fresh_row.criteria == ""
+        assert fresh_row.description == "Initial composite description"
+        assert fresh_row.eval_tags == ["composite"]
+        assert fresh_row.name == "composite-pin-eval"
+        assert fresh_row.updated_at == original_updated_at
         assert [v.id for v in _live_versions(composite.id)] == [v1.id]
 
     def test_pin_invalid_and_refused_updates_create_no_version(
@@ -2318,13 +2341,18 @@ class TestUpdateSavesVersionPins:
     def test_pin_legacy_update_composite_creates_no_version(
         self, auth_client, organization, workspace, user
     ):
+        expected_refusal = (
+            "Composite evaluators cannot be updated on this route. "
+            "Update them through the composite evaluator endpoint instead."
+        )
         composite = EvalTemplate.no_workspace_objects.create(
             name="legacy-update-composite-pin",
             organization=organization,
             workspace=workspace,
             owner=OwnerChoices.USER.value,
             template_type=COMPOSITE,
-            config={"output": "Pass/Fail"},
+            description="Initial legacy composite",
+            config={},
             eval_tags=["composite"],
             criteria="Initial",
             model="turing_large",
@@ -2340,16 +2368,38 @@ class TestUpdateSavesVersionPins:
             workspace=workspace,
             make_default=True,
         )
+        original_updated_at = composite.updated_at
 
-        response = auth_client.post(
-            _LEGACY_UPDATE_URL,
+        for payload in (
             {
                 "eval_template_id": str(composite.id),
                 "criteria": "Updated composite text",
             },
-            format="json",
-        )
-        assert response.status_code == 200, response.data
+            {
+                "eval_template_id": str(composite.id),
+                "description": "Updated composite description",
+                "eval_tags": ["mutated"],
+            },
+        ):
+            response = auth_client.post(
+                _LEGACY_UPDATE_URL,
+                payload,
+                format="json",
+            )
+            assert response.status_code == 400, response.data
+            assert response.data["status"] is False
+            assert response.data["code"] == "invalid"
+            for field in ("message", "detail", "error", "result"):
+                assert response.data[field] == expected_refusal
+
+        fresh_row = EvalTemplate.no_workspace_objects.get(id=composite.id)
+        assert fresh_row.name == "legacy-update-composite-pin"
+        assert fresh_row.description == "Initial legacy composite"
+        assert fresh_row.eval_tags == ["composite"]
+        assert fresh_row.criteria == "Initial"
+        assert fresh_row.model == "turing_large"
+        assert fresh_row.config == {}
+        assert fresh_row.updated_at == original_updated_at
         assert [v.id for v in _live_versions(composite.id)] == [v1.id]
 
     def test_pin_drop_jev_model_from_code_eval_noop_on_healthy_rows(
