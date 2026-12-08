@@ -296,6 +296,7 @@ from tfc.ee_loader import (  # noqa: E402
     ee_feature_enabled,
     has_ee,
     is_cloud_env,
+    topics_explore_setting,
 )
 
 if ee_feature_enabled("ee.falcon_ai"):
@@ -816,6 +817,12 @@ CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
 API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
+
+# The Topics explore reads on a self-hosted install: their APIs answer 404
+# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
+# ignores this and reads the topicsExplore PostHog flag for the organization
+# instead.
+TOPICS_EXPLORE = topics_explore_setting()
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through

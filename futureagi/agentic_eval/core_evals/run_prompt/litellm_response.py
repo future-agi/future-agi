@@ -1031,6 +1031,7 @@ class RunPrompt:
                     model_name=self.model,
                     token_usage=token_usage,
                     fallback_pricing=fallback_pricing,
+                    custom_endpoint=True,
                 )
 
                 metadata = {
