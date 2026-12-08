@@ -1175,11 +1175,66 @@ def test_mid_run_429_before_any_customer_turn_waits_instead_of_failing_trial(
     assert abs((trial.not_before - before).total_seconds() - 12) < 5
 
 
+def test_a_speaking_world_429_wait_requeues_charges_once_and_grades_cleanly(
+    trainer,
+    lock,
+    provider,
+    checkpoint,
+    kicked,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    # A speaking world's turn-1 429 honours Retry-After within the wait budget, charges the
+    # interrupted session once, requeues, and grades cleanly when the checkpoint recovers.
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    emitted = []
+    monkeypatch.setattr(
+        rl_sessions, "_emit_usage_event", lambda **kw: emitted.append(kw)
+    )
+    busy = True
+    orig_post = checkpoint.post
+
+    def _busy_once(url, json=None, headers=None, **kwargs):
+        resp = orig_post(url, json=json, headers=headers, **kwargs)
+        if busy and (json or {}).get("max_tokens") != 1:
+            resp.status_code = 429
+            resp.headers = {"Retry-After": "12"}
+        return resp
+
+    monkeypatch.setattr(checkpoint, "post", _busy_once)
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+    before = timezone.now()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.attempts, trial.busy_waits, trial.session_id) == (
+        "pending",
+        0,
+        1,
+        None,
+    )
+    assert abs((trial.not_before - before).total_seconds() - 12) < 5
+    assert len(emitted) == 1
+
+    busy = False
+    trial.not_before = timezone.now() - timedelta(seconds=1)
+    trial.save(update_fields=["not_before"])
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.reward, trial.ungraded_code) == ("graded", 1.0, "")
+
+
 def test_a_busy_checkpoint_after_the_customer_spoke_ends_the_episode_as_its_fault(
     trainer, lock, provider, checkpoint, kicked, monkeypatch
 ):
-    # Waiting would replay the episode with a second, unbilled customer turn, so a 429 once the
-    # customer spoke ends the trial as the checkpoint's, charged once by the terminal call.
+    # Once the per-trial wait budget is spent, a 429 after the customer spoke ends the trial
+    # as the checkpoint's, charged once by the terminal call.
     monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
     checkpoint.script = [
         _call({"name": "say", "arguments": '{"message": "Hello"}'}),
@@ -1198,6 +1253,8 @@ def test_a_busy_checkpoint_after_the_customer_spoke_ends_the_episode_as_its_faul
     monkeypatch.setattr(checkpoint, "post", _busy_after_first_turn)
     evaluation = _evaluation(_start(trainer))
     trial = _claim(evaluation)[0]
+    trial.busy_waits = rl_test_trials.MAX_CHECKPOINT_WAITS
+    trial.save(update_fields=["busy_waits"])
 
     rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
 

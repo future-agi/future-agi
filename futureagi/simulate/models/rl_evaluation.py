@@ -141,6 +141,8 @@ class RlEvaluationTrial(BaseModel):
     )
     # Platform-failure attempts; waits for capacity or admissions do not count.
     attempts = models.PositiveSmallIntegerField(default=0)
+    # Checkpoint 429 waits; once spent, a busy checkpoint ends the trial as its fault.
+    busy_waits = models.PositiveSmallIntegerField(default=0)
     not_before = models.DateTimeField(null=True, blank=True)
     claimed_at = models.DateTimeField(null=True, blank=True)
     session = models.ForeignKey(
