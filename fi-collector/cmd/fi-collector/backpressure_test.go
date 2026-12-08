@@ -33,34 +33,50 @@ func TestObsoleteYAMLRowBudgetIsRejected(t *testing.T) {
 	}
 }
 
-func TestTrajectoryEnvIsRefusedWhileDormant(t *testing.T) {
-	for _, tc := range []struct{ key, value string }{
-		{"FI_TRAJECTORY_DEDUP_MODE", "on"},
-		{"FI_TRAJECTORY_DEDUP_MODE", "canary"},
-		{"FI_TRAJECTORY_DEDUP_PROJECTS", "11111111-1111-1111-1111-111111111111"},
-		{"FI_COMPACT_SPAN_ATTRS", "true"},
-		{"FI_BILL_DEDUPED_BYTES", "true"},
+// TestTrajectoryEnableSettingsStart: dedup canary or on, a canary project list
+// and the billing flag each start the collector. Dedup stays off unless it is
+// set, and an invalid value still stops the collector.
+func TestTrajectoryEnableSettingsStart(t *testing.T) {
+	const project = "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		name, mode string
+		env        map[string]string
+	}{
+		{"default", "off", nil},
+		{"explicit off", "off", map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "off", "FI_COMPACT_SPAN_ATTRS": "false", "FI_BILL_DEDUPED_BYTES": "false"}},
+		{"on", "on", map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on"}},
+		{"canary with projects", "canary", map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "canary", "FI_TRAJECTORY_DEDUP_PROJECTS": project}},
+		{"on with the billing kill switch", "on", map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on", "FI_BILL_DEDUPED_BYTES": "false"}},
+		{"projects alone", "off", map[string]string{"FI_TRAJECTORY_DEDUP_PROJECTS": project}},
+		{"billing flag alone", "off", map[string]string{"FI_BILL_DEDUPED_BYTES": "true"}},
 	} {
-		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
-			t.Setenv(tc.key, tc.value)
-			err := applyEnvOverrides(slog.New(slog.NewTextHandler(io.Discard, nil)), &rootConfig{})
-			// Standalone compaction is refused in every release (Validate),
-			// before the dormant check; every other setting by the dormant check.
-			want := "disabled in this release"
-			if tc.key == "FI_COMPACT_SPAN_ATTRS" {
-				want = "no longer supported"
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
 			}
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("expected refusal %q for %s=%s, got %v", want, tc.key, tc.value, err)
+			cfg := rootConfig{}
+			cfg.Observed.Mode = "disabled"
+			if err := applyEnvOverrides(slog.New(slog.NewTextHandler(io.Discard, nil)), &cfg); err != nil {
+				t.Fatalf("%v must start the collector: %v", tc.env, err)
+			}
+			if string(cfg.Trajectory.Mode) != tc.mode {
+				t.Fatalf("dedup mode %q, want %q", cfg.Trajectory.Mode, tc.mode)
 			}
 		})
 	}
-	t.Run("defaults start", func(t *testing.T) {
-		t.Setenv("FI_TRAJECTORY_DEDUP_MODE", "off")
-		t.Setenv("FI_COMPACT_SPAN_ATTRS", "false")
-		t.Setenv("FI_BILL_DEDUPED_BYTES", "false")
-		if err := applyEnvOverrides(slog.New(slog.NewTextHandler(io.Discard, nil)), &rootConfig{}); err != nil && strings.Contains(err.Error(), "disabled in this release") {
-			t.Fatalf("explicit off values must be accepted: %v", err)
-		}
-	})
+	for _, tc := range []struct{ key, value, want string }{
+		{"FI_COMPACT_SPAN_ATTRS", "true", "no longer supported"},
+		{"FI_TRAJECTORY_DEDUP_MODE", "shadow", "invalid FI_TRAJECTORY_DEDUP_MODE"},
+		{"FI_TRAJECTORY_MAX_REUSE_AGE", "72h", "max_reuse_age"},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.key, tc.value)
+			cfg := rootConfig{}
+			cfg.Observed.Mode = "disabled"
+			err := applyEnvOverrides(slog.New(slog.NewTextHandler(io.Discard, nil)), &cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected refusal %q for %s=%s, got %v", tc.want, tc.key, tc.value, err)
+			}
+		})
+	}
 }

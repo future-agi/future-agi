@@ -238,24 +238,9 @@ func TestConfigSeenRedisMaxMBOverflow(t *testing.T) {
 	}
 }
 
-func TestRequireDormantAcceptsDefaultsAndKillSwitch(t *testing.T) {
-	f := false
-	for _, ok := range []Config{{}, {Mode: ModeOff}, {BillDedupedBytes: &f}, Config{}.Normalize()} {
-		if err := ok.RequireDormant(); err != nil {
-			t.Fatalf("%+v must be dormant-compatible: %v", ok, err)
-		}
-	}
-	tr := true
-	for _, bad := range []Config{{Mode: ModeOn}, {Mode: ModeCanary}, {BillDedupedBytes: &tr}, {CanaryProjectList: []string{"a"}}, {CompactSpanAttrs: true}} {
-		if err := bad.RequireDormant(); err == nil {
-			t.Fatalf("%+v must be refused while dormant", bad)
-		}
-	}
-}
-
 // TestConfigGateCluster: FI_TRAJECTORY_GATE_CLUSTER replaces gate_cluster,
 // both are trimmed, the default is empty (writer endpoint only), and a
-// cluster alone is not an enable setting (it only adds checks).
+// cluster alone never turns dedup on (it only adds checks).
 func TestConfigGateCluster(t *testing.T) {
 	cfg, err := ConfigFromEnv(Config{}, envOf(nil))
 	if err != nil || cfg.GateCluster != "" {
@@ -269,8 +254,8 @@ func TestConfigGateCluster(t *testing.T) {
 	if err != nil || cfg.GateCluster != "yaml_cluster" {
 		t.Fatalf("a blank env keeps the trimmed YAML cluster: %q %v", cfg.GateCluster, err)
 	}
-	if err := cfg.RequireDormant(); err != nil {
-		t.Fatalf("gate_cluster alone must stay dormant-compatible: %v", err)
+	if cfg.Active() || cfg.Mode != ModeOff {
+		t.Fatalf("gate_cluster alone must leave dedup off: mode %q", cfg.Mode)
 	}
 }
 

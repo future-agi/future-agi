@@ -503,10 +503,9 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		// column is missing); async_insert without wait gives neither.
 		return fmt.Errorf("trajectory dedup requires synchronous ClickHouse inserts; async_insert is unsupported with FI_TRAJECTORY_DEDUP_MODE=%s", c.Trajectory.Mode)
 	}
-	// The store ships dormant: every enable setting stops the collector. The
-	// gate and the rest of the enable path stay wired (trajectoryOptions) for
-	// the release that lifts this.
-	return c.Trajectory.RequireDormant()
+	// Dedup off is the default. With canary or on the collector starts, and a
+	// project is deduplicated only while the gate is open (trajectoryOptions).
+	return nil
 }
 
 // piiScrubConfig reads the authenticated project's scrub mode. Enforce is

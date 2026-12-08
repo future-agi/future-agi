@@ -202,9 +202,11 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: 127.0.0.1:9464
       FI_DEAD_LETTER_FILE: /data/collector/dead_letter.jsonl
-      # Trajectory store dedup (off, canary, on). Off in this release: the
-      # collector refuses to start otherwise. The one collector here keeps
-      # its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off, supervisord).
+      # Trajectory store dedup (off, canary, on); off by default. With canary
+      # or on, a project is deduplicated only while the operator gate key is
+      # set (manage.py trajectory_store_gate --open). The one collector here
+      # keeps its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off,
+      # supervisord).
       FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
