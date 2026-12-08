@@ -17,6 +17,7 @@ import OtherPartyName from "src/components/VoiceDetailDrawerV2/OtherPartyName";
 import WorldActorAction from "src/components/VoiceDetailDrawerV2/WorldActorAction";
 import { DEFAULT_ROLE_LABELS } from "src/components/VoiceDetailDrawerV2/constants";
 import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
+import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
 import { seriesColor } from "src/theme/data-colors";
 import { OutcomeReason } from "./chatDrawerCells";
 
@@ -94,9 +95,14 @@ export default function ChatTranscriptPane({
   notice = null,
   errorTurns = null,
   onOpenLogLine = null,
+  query: heldQuery,
+  onQueryChange,
 }) {
   const [roleFilter, setRoleFilter] = useState("all");
-  const [query, setQuery] = useState("");
+  const [ownQuery, setOwnQuery] = useState("");
+  // The drawer can hold the query, so it survives a visit to another tab.
+  const query = heldQuery ?? ownQuery;
+  const setQuery = onQueryChange ?? setOwnQuery;
   const rowRefs = useRef({});
   // Turn n starts at the caller's nth message; turn 0, before the caller spoke, is the top.
   const focusIndex = !focusTurn
@@ -119,7 +125,7 @@ export default function ChatTranscriptPane({
     setRoleFilter("all");
     setQuery("");
     rowRefs.current[focusIndex]?.scrollIntoView?.({ block: "center" });
-  }, [focusIndex, focusTurn]);
+  }, [focusIndex, focusTurn, setQuery]);
   // The pane stays mounted across calls; the next call may have no others.
   const activeFilter =
     roleFilter === "others" && !participants.length ? "all" : roleFilter;
@@ -254,12 +260,16 @@ export default function ChatTranscriptPane({
             </Typography>
             {s.role === "world_actor" && s.text ? (
               <Box sx={{ mt: 0.25 }}>
-                <WorldActorAction text={s.text} query={query} />
+                <WorldActorAction
+                  text={s.text}
+                  query={query}
+                  renderText={(text) => highlightMatches(text, query)}
+                />
               </Box>
             ) : (
               s.text && (
                 <Typography sx={{ typography: "s1", mt: 0.25 }}>
-                  {s.text}
+                  {highlightMatches(s.text, query)}
                 </Typography>
               )
             )}
@@ -306,6 +316,9 @@ ChatTranscriptPane.propTypes = {
   // Map of 0-based agent turn index -> log line id for "Error in log" jump links.
   errorTurns: PropTypes.object,
   onOpenLogLine: PropTypes.func,
+  // Set both to keep the search outside the pane.
+  query: PropTypes.string,
+  onQueryChange: PropTypes.func,
   // Who took part, as the server says: one with no channel only acted in the world.
   participants: PropTypes.arrayOf(
     PropTypes.shape({
