@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from mcp_server.models.session import MCPSession
@@ -107,6 +108,25 @@ class TestMCPToolCallView:
             "total_pages": 0,
             "total_count": 0,
         }
+
+    def test_disabled_tool_preserves_quota(
+        self, auth_client, mcp_connection, seed_call_counts
+    ):
+        config = mcp_connection.tool_config
+        config.enabled_groups.remove("datasets")
+        config.save(update_fields=["enabled_groups"])
+        minute_key, day_key = seed_call_counts(4999)
+
+        response = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "list_datasets", "params": {}},
+            format="json",
+        )
+
+        assert response.status_code == 403
+        assert "disabled" in response.json()["error"].lower()
+        assert cache.get(day_key) == 4999
+        assert cache.get(minute_key) is None
 
     def test_tool_call_unauthenticated(self, db):
         client = APIClient()
