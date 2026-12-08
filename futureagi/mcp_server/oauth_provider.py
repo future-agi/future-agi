@@ -501,6 +501,7 @@ class FutureAGIOAuthProvider:
             user_id=authorization_code.user_id,
             org_id=authorization_code.organization_id,
             client_id=authorization_code.client_id,
+            scope=authorization_code.scopes,
         )
 
         # Store access token metadata in cache. Each record names the other
@@ -676,6 +677,7 @@ class FutureAGIOAuthProvider:
             user_id=refresh_token.user_id,
             org_id=refresh_token.organization_id,
             client_id=refresh_token.client_id,
+            scope=effective_scopes,
         )
 
         # Store new access token, paired with the new refresh token
