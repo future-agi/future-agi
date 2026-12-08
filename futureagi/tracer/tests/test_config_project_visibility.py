@@ -9,6 +9,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import set_workspace_context
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis_task import TraceErrorAnalysisTask
@@ -40,6 +41,36 @@ def sibling_config(project, user, eval_template):
     )
 
 
+@pytest.fixture
+def legacy_config(project, eval_template):
+    legacy_project = Project.no_workspace_objects.create(
+        name="Legacy settings project",
+        trace_type=project.trace_type,
+        model_type=project.model_type,
+        organization=project.organization,
+    )
+    # A project created before workspaces has no workspace.
+    Project.no_workspace_objects.filter(pk=legacy_project.pk).update(workspace=None)
+    legacy_project = Project.no_workspace_objects.get(pk=legacy_project.pk)
+    assert legacy_project.workspace_id is None
+    return CustomEvalConfig.objects.create(
+        project=legacy_project,
+        eval_template=eval_template,
+        name="Legacy settings eval",
+        mapping={"input": "saved"},
+    )
+
+
+def _request(scope, **fields):
+    """The request as authentication leaves it: attributes and context agree."""
+    set_workspace_context(
+        workspace=scope["workspace"],
+        organization=scope["organization"],
+        user=scope["user"],
+    )
+    return SimpleNamespace(**scope, **fields)
+
+
 def _check_conflict(scope, config):
     data = {
         "project_name": config.project.name,
@@ -52,7 +83,7 @@ def _check_conflict(scope, config):
             },
         ],
     }
-    response = CustomEvalConfigView().check_exists(SimpleNamespace(**scope, data=data))
+    response = CustomEvalConfigView().check_exists(_request(scope, data=data))
     assert response.status_code == 200, response.data
     return response.data["result"]
 
@@ -61,9 +92,9 @@ def _assert_config_access(user, organization, workspace, config, *, visible):
     scope = {"user": user, "organization": organization, "workspace": workspace}
     project = config.project
     view = TraceErrorTaskView()
-    read = view.get(SimpleNamespace(**scope, method="GET", data={}), project.pk)
+    read = view.get(_request(scope, method="GET", data={}), project.pk)
     update = view.post(
-        SimpleNamespace(**scope, method="POST", data={"sampling_rate": 0.25}),
+        _request(scope, method="POST", data={"sampling_rate": 0.25}),
         project.pk,
     )
     conflict = _check_conflict(scope, config)
@@ -152,3 +183,22 @@ def test_eval_conflicts_on_same_named_projects(user, project, sibling_config):
     # The owner with no selected workspace sees both same-named projects.
     scope["workspace"] = None
     assert _check_conflict(scope, sibling_config)["exists"] is True
+
+
+def test_default_workspace_reads_projects_without_a_workspace(
+    user,
+    organization,
+    workspace,
+    sibling_config,
+    legacy_config,
+):
+    assert workspace.is_default
+    # Another workspace of the organization holds only its own projects.
+    _assert_config_access(
+        user,
+        organization,
+        sibling_config.project.workspace,
+        legacy_config,
+        visible=False,
+    )
+    _assert_config_access(user, organization, workspace, legacy_config, visible=True)
