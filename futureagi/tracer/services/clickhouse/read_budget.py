@@ -3,7 +3,7 @@
 import re
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from clickhouse_connect.driver.exceptions import (
     DatabaseError as ClickHouseConnectDatabaseError,
@@ -80,17 +80,56 @@ def _clickhouse_connect_error_code(exc: Exception) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _clickhouse_error_code(exc: Exception) -> int | None:
-    """The server error code of either driver's exception; None otherwise."""
+def clickhouse_error_code(exc: BaseException) -> int | None:
+    """The numeric code of either driver's exception, never its diagnostic text."""
     if isinstance(exc, ClickHouseError):
-        return getattr(exc, "code", None)
+        code = getattr(exc, "code", None)
+        if isinstance(code, int) and not isinstance(code, bool):
+            return int(code)
+        return None
     if isinstance(exc, ClickHouseConnectDatabaseError):
         return _clickhouse_connect_error_code(exc)
     return None
 
 
+# Compatibility for existing classification callers.
+_clickhouse_error_code = clickhouse_error_code
+
+
 class ReadDeadlineExceeded(TimeoutError):
     """A request-owned read pipeline exhausted its single wall deadline."""
+
+
+def clickhouse_read_error_cause(exc: Exception) -> BaseException:
+    """For diagnostics only, recover a timeout normalized by the query service."""
+    if isinstance(exc, ReadDeadlineExceeded) and isinstance(
+        exc.__cause__, (ClickHouseError, ClickHouseConnectDatabaseError, TimeoutError)
+    ):
+        return exc.__cause__
+    return exc
+
+
+ClickHouseReadFailureReason = Literal[
+    "read_deadline", "clickhouse_shape", "clickhouse_unavailable"
+]
+
+
+def clickhouse_read_failure_reason(exc: Exception) -> ClickHouseReadFailureReason:
+    """Name why a read was unavailable, from its type and code only.
+
+    ``read_deadline`` is a request deadline that expired locally, with no
+    ClickHouse code and no wrapped cause. A timeout the query service wrapped
+    (a failed read admission, a driver socket timeout) keeps its cause and is
+    reported as the ClickHouse outcome it was. Direct reads and bounded
+    selector attempts share this so one condition gets one reason.
+    """
+    cause = clickhouse_read_error_cause(exc)
+    code = clickhouse_error_code(cause)
+    if cause is exc and isinstance(exc, TimeoutError) and code is None:
+        return "read_deadline"
+    if code == ErrorCodes.NO_COMMON_TYPE:
+        return "clickhouse_shape"
+    return "clickhouse_unavailable"
 
 
 @dataclass(frozen=True)
@@ -188,7 +227,7 @@ def is_read_budget_error(exc: Exception) -> bool:
 
     if isinstance(exc, (ReadDeadlineExceeded, ClickHouseSocketTimeoutError)):
         return True
-    return _clickhouse_error_code(exc) in _READ_BUDGET_ERROR_CODES
+    return clickhouse_error_code(exc) in _READ_BUDGET_ERROR_CODES
 
 
 def is_clickhouse_overload_error(exc: Exception) -> bool:
@@ -201,7 +240,7 @@ def is_clickhouse_overload_error(exc: Exception) -> bool:
 
     return (
         is_read_budget_error(exc)
-        or _clickhouse_error_code(exc) in _WRITE_BACKPRESSURE_ERROR_CODES
+        or clickhouse_error_code(exc) in _WRITE_BACKPRESSURE_ERROR_CODES
     )
 
 
@@ -214,13 +253,13 @@ def is_clickhouse_query_size_error(exc: Exception) -> bool:
     syntax errors remain programming failures and fail closed.
     """
 
-    return _clickhouse_error_code(exc) == ErrorCodes.SYNTAX_ERROR and bool(
+    return clickhouse_error_code(exc) == ErrorCodes.SYNTAX_ERROR and bool(
         _CLICKHOUSE_MAX_QUERY_SIZE_RE.search(str(exc))
     )
 
 
 def is_clickhouse_unknown_identifier(exc: Exception) -> bool:
-    return _clickhouse_error_code(exc) == int(ErrorCodes.UNKNOWN_IDENTIFIER)
+    return clickhouse_error_code(exc) == int(ErrorCodes.UNKNOWN_IDENTIFIER)
 
 
 def is_clickhouse_query_error(exc: Exception) -> bool:
@@ -275,5 +314,5 @@ def is_clickhouse_api_read_unavailable_error(exc: Exception) -> bool:
     return (
         is_read_budget_error(exc)
         or is_clickhouse_query_error(exc)
-        or _clickhouse_error_code(exc) in _API_READ_UNAVAILABLE_ERROR_CODES
+        or clickhouse_error_code(exc) in _API_READ_UNAVAILABLE_ERROR_CODES
     )

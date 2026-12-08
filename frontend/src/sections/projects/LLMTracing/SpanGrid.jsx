@@ -97,6 +97,7 @@ import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
+import { createListAutoRefreshBackoff } from "./listAutoRefreshBackoff";
 
 const loadSpanObservePage = (params, signal) =>
   readQuery(endpoints.project.getSpansForObserveProject(), {
@@ -414,6 +415,9 @@ const SpanGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Consecutive 503s from the list read slow the automatic refresh down;
+    // a manual reload or a successful read restores the normal cadence.
+    const autoRefreshBackoff = useRef(createListAutoRefreshBackoff());
     // Read through refs only: confirming the source must not rebuild the
     // datasource, which would send the list request again.
     const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
@@ -442,6 +446,8 @@ const SpanGrid = React.forwardRef(
     );
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
+      // A deliberate retry, like a manual reload, starts the cadence over.
+      autoRefreshBackoff.current.reset();
       if (retryServerSideCursorLoad(gridRef?.current?.api)) {
         setContinuationNotice(null);
       }
@@ -471,6 +477,12 @@ const SpanGrid = React.forwardRef(
       () => JSON.stringify({ selectionQueryKey, pageSize }),
       [pageSize, selectionQueryKey],
     );
+    // A different query (filters, project, tab enabled state, compare side or
+    // page size) starts with no backoff: an earlier run of 503s belonged to
+    // the query it replaced.
+    useEffect(() => {
+      autoRefreshBackoff.current.reset();
+    }, [filterRequestKey]);
     const { handoffToFirstPageRequest, transitionLoading } =
       useImmediateGridQueryTransition({
         enabled,
@@ -503,7 +515,11 @@ const SpanGrid = React.forwardRef(
     // Keep the last exact same-query rows during a manual refresh. A query-key
     // change replaces the datasource and shows a neutral loading state.
     useEffect(() => {
-      const manualRefresh = () => refreshGrid(false);
+      // A manual reload is never delayed by the backoff, and clears it.
+      const manualRefresh = () => {
+        autoRefreshBackoff.current.reset();
+        refreshGrid(false);
+      };
       const autoRefresh = () => {
         if (!enabled) return;
         if (page > 1) {
@@ -512,6 +528,8 @@ const SpanGrid = React.forwardRef(
         }
         // A held read has already left the in-flight map; it is still active.
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
+        // The list keeps answering 503: let this tick pass.
+        if (autoRefreshBackoff.current.shouldSkipAutoRefresh()) return;
         refreshGrid(false);
       };
       // A manual "Reload rows" reloads on any page; the timer defers.
@@ -866,6 +884,7 @@ const SpanGrid = React.forwardRef(
               });
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              autoRefreshBackoff.current.recordSuccess();
               setContinuationNotice(null);
             } catch (error) {
               if (isExpectedRequestCancellation(error)) {
@@ -901,6 +920,9 @@ const SpanGrid = React.forwardRef(
                 params.api?.refreshServerSide?.({ purge: true });
                 return;
               }
+              // Only a 503 counts toward the auto-refresh backoff; any other
+              // failure leaves the backoff as it is.
+              autoRefreshBackoff.current.recordFailure(error);
               readStateRef.current = "error";
               setReadState("error");
               failServerSideGridRead({ ...params, fail: finishRequest });
