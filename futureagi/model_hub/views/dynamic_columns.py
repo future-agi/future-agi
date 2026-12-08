@@ -2110,9 +2110,11 @@ class RerunOperationView(APIView):
 
             if operation_type == "vector_db":
                 # Stored columns can keep the provider in a nested config.
-                provider_config = effective_metadata
-                if not provider_config.get("sub_type"):
-                    provider_config = effective_metadata.get("vector_db_config")
+                provider_config = (
+                    effective_metadata
+                    if effective_metadata.get("sub_type")
+                    else effective_metadata.get("vector_db_config")
+                )
                 provider_error = vector_db_config_error(provider_config)
                 if provider_error:
                     return self._gm.bad_request(provider_error)
