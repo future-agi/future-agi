@@ -495,6 +495,32 @@ describe("AddProviderDialog validation", () => {
     ]);
   });
 
+  it("adds a provider with a typed key and a manual model while the lookup is pending", async () => {
+    // The typed key goes out with the save; only its listing is not waited on.
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-slow");
+    expect(
+      screen.getByRole("button", { name: "Loading models..." }).disabled,
+    ).toBe(true);
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Fetching models..."),
+      "my-model{enter}",
+    );
+    const add = screen.getByRole("button", { name: "Add Provider" });
+    expect(add.disabled).toBe(false);
+    await userEvent.click(add);
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_key: "sk-slow",
+      models: ["my-model"],
+    });
+  });
+
   it("blames the API key when the provider returns no models", async () => {
     // An empty 200 used to move nothing but the warning under Models.
     fetchMutate.mockImplementation(
@@ -522,44 +548,57 @@ describe("AddProviderDialog validation", () => {
     );
   });
 
-  it("blocks Save when the stored key can no longer list models", async () => {
-    // Models already saved, so that gate passes — but the key on file no
-    // longer works, and saving would just keep it.
-    fetchMutate.mockImplementation(
-      deferred((_vars, opts) =>
+  it.each([
+    [
+      "comes back empty",
+      (opts) =>
+        opts?.onSuccess?.({
+          models: [],
+          error: "Failed to fetch models from provider",
+        }),
+      "Failed to fetch models from provider",
+    ],
+    [
+      "is rejected by the provider",
+      (opts) =>
         opts?.onError?.({
           code: "provider_auth_rejected",
           message: "Provider denied model lookup.",
         }),
-      ),
-    );
-    renderEditDialog({
-      default_timeout: 30,
-      models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
-    });
+      "Provider denied model lookup.",
+    ],
+  ])(
+    "blocks Save when the stored key's lookup %s",
+    async (_, answer, reason) => {
+      // Models already saved, so that gate passes — but the key on file no
+      // longer works, and saving would just keep it.
+      fetchMutate.mockImplementation(deferred((_vars, opts) => answer(opts)));
+      renderEditDialog({
+        default_timeout: 30,
+        models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
+      });
 
-    expect(
-      await screen.findByText("Provider denied model lookup."),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
-      true,
-    );
-    expect(
-      screen.getByText(/Enter a new API key, or add model IDs manually/i),
-    ).toBeTruthy();
+      expect(await screen.findByText(reason)).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(
+        screen.getByText(/Enter a new API key, or add model IDs manually/i),
+      ).toBeTruthy();
 
-    // A replacement key is the way out, but it has to prove itself.
-    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
-    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+      // A replacement key is the way out, but it has to prove itself.
+      await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
+      await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
 
-    expect(
-      await screen.findByText(/check that it is valid for this provider/i),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
-      true,
-    );
-    expect(updateMutate).not.toHaveBeenCalled();
-  });
+      expect(
+        await screen.findByText(/check that it is valid for this provider/i),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(updateMutate).not.toHaveBeenCalled();
+    },
+  );
 
   it("re-verifies a key typed in edit mode before allowing a save", async () => {
     // Edit mode skipped the auto-fetch, so a key typed here went unchecked.
