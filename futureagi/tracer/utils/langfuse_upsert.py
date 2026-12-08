@@ -131,6 +131,10 @@ def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
     return redacted
 
 
+class LangfuseIdCollisionError(PIIScrubError):
+    """Distinct observation ids cannot be represented in the same redacted batch."""
+
+
 def redact_langfuse_traces(
     assembled_traces: list[dict], project_pk: object
 ) -> list[dict]:
@@ -141,9 +145,9 @@ def redact_langfuse_traces(
     comment, stringValue and a string value, go through the batch ingest path's
     scrubber (strict), whole; a redacted name or model is cut to its columns. The
     provider is guessed from the redacted model. A trace's ``userId``, which the
-    end user and its id are derived from, gets the keyed token the OTLP paths give
-    an end user id of project *project_pk* (``redact_end_user_id``). Raises ``PIIScrubError`` when
-    the engines are unavailable or a value cannot be scrubbed, so the caller
+    end user and its id are derived from, gets the token the OTLP paths give an
+    end user id of project *project_pk* (``redact_end_user_id``). Raises
+    ``PIIScrubError`` if the engines are unavailable or scrubbing fails; the caller
     stores nothing of the request. The error never carries a value.
     """
     if not pii_scrubber._ensure_engines():
@@ -182,6 +186,12 @@ def redact_langfuse_traces(
                             span_ids[value] = redact_span_id(value, project_pk)
                         item[field] = span_ids[value]
             redacted.append(scrubbed)
+        # Upserts group observations by stored id. Refuse an ambiguous mapping
+        # before any trace is passed to the writer, including score references.
+        if len(span_ids) != len({str(stored) for stored in span_ids.values()}):
+            raise LangfuseIdCollisionError(
+                "Two different observation ids would be stored as the same value."
+            )
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored

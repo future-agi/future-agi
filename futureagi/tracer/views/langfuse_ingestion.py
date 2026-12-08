@@ -19,6 +19,7 @@ from tracer.serializers.langfuse_ingestion import (
     LangfuseIngestionResponseSerializer,
 )
 from tracer.utils.langfuse_upsert import (
+    LangfuseIdCollisionError,
     langfuse_pii_redaction_enabled,
     parse_langfuse_timestamp,
     redact_langfuse_traces,
@@ -236,6 +237,15 @@ class LangfuseIngestionView(APIView):
                     workspace=workspace,
                     workspace_id=workspace_id,
                     user=user,
+                )
+            except LangfuseIdCollisionError:
+                return Response(
+                    build_error_envelope(
+                        "Observation ids must remain distinct after redaction; "
+                        "nothing from this request was stored.",
+                        status_code=400,
+                    ),
+                    status=400,
                 )
             except PIIScrubError as exc:
                 # Raised before the first trace is written, so nothing of this

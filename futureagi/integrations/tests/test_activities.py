@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import requests
-from django.utils.crypto import salted_hmac
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from integrations.models import (
@@ -34,6 +34,7 @@ from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
 from tracer.utils import langfuse_upsert, pii_scrubber
 from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
@@ -757,19 +758,6 @@ def _pii_hits(*, text, **_kwargs) -> list[SimpleNamespace]:
     ]
 
 
-# The key behind the keyed id tokens is derived with this purpose and the project.
-PII_ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
-
-
-def _pii_id_token(project_pk, value: str) -> str:
-    """The keyed token that replaces the email *value* in an end user id of the
-    project *project_pk*, worked out independently: HMAC-SHA256 with a key derived
-    from SECRET_KEY, the purpose label and the project, cut to 12 hex digits."""
-    salt = f"{PII_ID_TOKEN_PURPOSE}:{project_pk}"
-    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
-    return f"<EMAIL_ADDRESS:{digest[:12]}>"
-
-
 def _pii_trace(trace_id: str, *, extra: str = "") -> dict:
     """A fetched trace whose input, output, metadata, observation and score
     fields each carry ``PII_EMAIL``."""
@@ -896,6 +884,7 @@ class TestSyncPIIRedaction:
         assert log.status == SyncStatus.SUCCESS
         assert log.traces_fetched == 1
 
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
     def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths(
         self, monkeypatch, sync_env, integration_connection, int_project
     ):
@@ -917,7 +906,7 @@ class TestSyncPIIRedaction:
         sync_integration_connection(str(integration_connection.id))
 
         assert integration_connection.project_id == int_project.pk
-        expected = f"user-{_pii_id_token(int_project.pk, PII_EMAIL)}"
+        expected = f"user-{expected_id_token(int_project, PII_EMAIL)}"
         assert sync_env.upsert.call_count == 2
         for call in sync_env.upsert.call_args_list:
             stored = call.kwargs["assembled_trace"]

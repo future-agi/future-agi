@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 from django.core.cache import cache
 from django.db import IntegrityError, models
+from django.test import override_settings
 from django.utils.crypto import salted_hmac
 from structlog.testing import capture_logs
 
@@ -25,6 +26,7 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.serializers.observation_span import ObservationSpanSerializer
+from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
 from tracer.utils import create_otel_span, pii_scrubber
 from tracer.utils.attribute_accessor import get_span_attributes
 from tracer.utils.otel import calculate_cost_from_tokens
@@ -49,8 +51,6 @@ PLANTED = {
     CARD: "CREDIT_CARD",
     PHONE: "PHONE_NUMBER",
 }
-# The key behind the keyed id tokens is derived with this purpose and the project.
-ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 # The key behind the model name's digest on the cost path, with the organization.
 MODEL_HASH_PURPOSE = "tracer.custom-model-pricing.v3"
 # A value the stand-in analyzer fails on, as a broken engine would.
@@ -66,7 +66,8 @@ def _reset_engines():
     pii_scrubber._analyzer = None
     pii_scrubber._anonymizer = None
     pii_scrubber._INIT_FAILED = False
-    yield
+    with override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET):
+        yield
     pii_scrubber._analyzer = None
     pii_scrubber._anonymizer = None
     pii_scrubber._INIT_FAILED = False
@@ -208,12 +209,7 @@ def _redacted_free_text_fields(project) -> dict:
 
 
 def _id_token(project, entity: str, value: str) -> str:
-    """The keyed token that replaces *value* in an id of *project*'s spans,
-    worked out independently: HMAC-SHA256 with a key derived from SECRET_KEY,
-    the purpose label and the project, cut to 12 hex digits."""
-    salt = f"{ID_TOKEN_PURPOSE}:{project.pk}"
-    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
-    return f"<{entity}:{digest[:12]}>"
+    return expected_id_token(project, value, entity)
 
 
 def _scanned_texts() -> list[str]:
@@ -1052,15 +1048,61 @@ def test_id_tokens_differ_by_value_and_project_and_repeat_for_the_same_value():
     assert first != _stored_id("project-b", f"span-{EMAIL}")
 
 
-def test_an_id_that_cannot_be_scanned_becomes_one_keyed_token():
-    pii_scrubber._analyzer.analyze.side_effect = UnicodeError("undecodable")
-    sign = create_otel_span._id_signer("project-a")
+@pytest.mark.parametrize("secret", [TEST_ID_TOKEN_SECRET, ""], ids=["keyed", "plain"])
+def test_stored_ids_use_only_the_id_token_secret(auth_client, project, trace, secret):
+    _redaction(project, True)
+    long_id = f"{EMAIL}:" + "x" * 300
+    email = expected_id_token(project, EMAIL) if secret else EMAIL_TOKEN
+    phone = expected_id_token(project, PHONE, "PHONE_NUMBER") if secret else PHONE_TOKEN
+    parent = expected_id_token(project, long_id, "LONG_ID") if secret else "<LONG_ID>"
 
-    first = pii_scrubber.scrub_pii_in_id(f"span-{EMAIL}", sign)
-    second = pii_scrubber.scrub_pii_in_id(f"span-{EMAIL_2}", sign)
+    for index, app_key in enumerate(("synthetic-app-a", "synthetic-app-b")):
+        row = _span(project, trace, f"{index}:{PHONE}")
+        row["parent_span_id"] = long_id
+        row["span_attributes"].update(
+            {"user.id": EMAIL, "fi.otel.links": [{"span_id": long_id}]}
+        )
+        with override_settings(ID_TOKEN_SECRET=secret, SECRET_KEY=app_key):
+            response = _post(auth_client, [row])
+        assert response.status_code == 200, response.content
+        stored = _stored(f"{index}:{phone}")
+        assert stored.parent_span_id == parent
+        assert stored.span_attributes["fi.otel.links"] == [{"span_id": parent}]
+        assert stored.span_attributes["user.id"] == email
 
-    assert re.fullmatch(r"<UNSCANNABLE:[0-9a-f]{12}>", first)
-    assert first != second
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_id_collision_refuses_the_entire_bulk_create(auth_client, project, trace):
+    _redaction(project, True)
+    rows = [_span(project, trace, span_id) for span_id in ("keep", EMAIL, EMAIL_2)]
+    response = _post(auth_client, rows)
+
+    assert response.status_code == 400, response.content
+    assert b"two different ids would be stored as the same value" in response.content
+    assert EMAIL.encode() not in response.content
+    assert EMAIL_2.encode() not in response.content
+    assert not ObservationSpan.all_objects.filter(project=project).exists()
+
+
+@pytest.mark.parametrize("secret", [TEST_ID_TOKEN_SECRET, ""], ids=["keyed", "plain"])
+def test_an_unscannable_id_is_stored_as_one_token(auth_client, project, trace, secret):
+    _redaction(project, True)
+    raw = f"span-{EMAIL}"
+    analyze = pii_scrubber._analyzer.analyze.side_effect
+
+    def find(*, text, **kwargs):
+        if text == raw:
+            raise UnicodeError("undecodable")
+        return analyze(text=text, **kwargs)
+
+    pii_scrubber._analyzer.analyze.side_effect = find
+    with override_settings(ID_TOKEN_SECRET=secret):
+        response = _post(auth_client, [_span(project, trace, raw)])
+    assert response.status_code == 200, response.content
+    token = (
+        expected_id_token(project, raw, "UNSCANNABLE") if secret else "<UNSCANNABLE>"
+    )
+    assert _stored(token).id == token
 
 
 def test_two_ids_of_a_request_that_would_be_stored_as_one_are_refused(

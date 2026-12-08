@@ -8,11 +8,12 @@ CH-write path by design; CHSpanReader cannot be applied here.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Iterable
 from typing import Any, cast
 from uuid import UUID
 
 import structlog
+from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models, transaction
 from django.utils.crypto import salted_hmac
@@ -34,8 +35,10 @@ from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import (
     NESTED_KEY_MAX_DEPTH,
+    IdSigner,
     PIIScrubError,
     ScrubCache,
+    id_token,
     require_engines,
     scrub_column_source_values,
     scrub_pii_in_id,
@@ -219,8 +222,8 @@ def _scrub_link(link: object, cache: ScrubCache | None = None) -> object:
     """*link* with its attributes scrubbed by the content-key rule bulk create
     applies to span attributes. Its ids are left for after conversion, which
     keeps a link only when both ids are hex digits and would drop one holding a
-    token, and which resolves the project the keyed tokens need: the linked
-    span's id then gets the rule of a span's own id (``_scrub_stored_links``),
+    token, and resolves the project for id redaction. The linked span's id
+    then gets the rule of a span's own id (``_scrub_stored_links``),
     so an id of decimal digits only is scanned there; the trace id is kept, as
     a span's trace id is. A link that is not a dict,
     or whose attributes are not, is left as sent: conversion then keeps none of
@@ -359,11 +362,10 @@ def scrub_pii_in_otel_spans(
 #   deleted, deleted_at            |
 #   observation_type, status,      | kept once checked: a value outside the
 #   eval_status                    | field's choices refuses the request
-#   id, pk, parent_span_id,        | scrubbed with keyed tokens: each detected
-#   eval_id                        | value becomes <ENTITY:digest>, the same for
-#                                  | the same value in the project and different
-#                                  | for different ones; two different ids that
-#                                  | would be stored as one refuse the request.
+#   id, pk, parent_span_id,        | each finding becomes <ENTITY:digest> with
+#   eval_id                        | an id-token secret, else <ENTITY>. Distinct
+#                                  | sent ids with the same stored value refuse
+#                                  | the bulk create request.
 #                                  | An id or parent_span_id written as OTel
 #                                  | writes one is kept (``_is_otel_hex_id``)
 #   model, provider,               | scrubbed whole (semconv_source has no fixed
@@ -377,7 +379,7 @@ def scrub_pii_in_otel_spans(
 #                                  | adapter keys, and the end user's ids and the
 #                                  | span id of each link (``fi.otel.links``, by
 #                                  | the rule for ``id``; its trace id is kept)
-#                                  | with keyed tokens (as the OTLP paths)
+#                                  | with id tokens (as on the OTLP paths)
 #   resource_attributes            | scrubbed: values of content keys (batch rule)
 #   eval_attributes                | scrubbed: as span_attributes (reads fall back
 #                                  | to it when span_attributes is empty)
@@ -436,14 +438,11 @@ _SPAN_ROW_BATCH_FIELDS = (
 # Attribute dicts the batch scrubber has no slot for, scrubbed by its content-key
 # rule. A value that is not a dict is scrubbed whole instead.
 _SPAN_ROW_ATTRIBUTE_FIELDS = frozenset({"eval_attributes"})
-# Id fields: each detected value becomes a keyed token, so different ids stay
-# different and the same id keeps matching across requests.
+# Compare these fields before and after redaction to refuse ambiguous span ids.
 _SPAN_ROW_ID_FIELDS = ("id", "pk", "parent_span_id", "eval_id")
-# The purpose label of the key behind those tokens. With the project id it scopes
-# the key derived from SECRET_KEY, so a value gets different tokens in different
-# projects.
+# Shared with the collector. The project id completes the salt.
 _ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
-# The name of the one keyed token that replaces a whole id whose tokens would make
+# The name of the one token that replaces a whole id whose tokens would make
 # it longer than its column. No entity has this name.
 _LONG_ID_TOKEN_NAME = "LONG_ID"
 # Fields scrubbed whole. Any key not named above is scrubbed the same way; this
@@ -510,41 +509,31 @@ def _scrub_whole(field: str, value: object, cache: ScrubCache | None = None) -> 
     return scrubbed if limit is None else scrubbed[:limit]
 
 
-# Rotating SECRET_KEY changes the key behind every token: after it, a value gets
-# a new token that differs from the one it got before. Links across the rotation
-# stop matching for ids that hold a token (a child sent after it does not name a
-# parent stored before it, and a span sent again is stored beside its old copy
-# rather than refused). No data becomes unreadable: stored rows keep their old
-# tokens, and a token was never meant to be turned back into its value.
-#
-# A digest is 12 hex digits, 48 bits: after about 2**24 different values in one
-# project, two of them sharing a digest becomes likely. Within a request that is refused
-# (``_check_id_collisions``); across requests the later span is refused as
-# already stored, or a child naming it links to the other parent. Widening the
-# digest changes every token, so links to spans stored before it stop matching,
-# as after a SECRET_KEY rotation.
-def _id_signer(project_pk: object) -> Callable[[str], str]:
-    """The digest of a value redacted from an id of *project_pk*'s spans: an HMAC
-    keyed from SECRET_KEY, ``_ID_TOKEN_PURPOSE`` and the project, cut to 12 hex
-    digits. Neither the key nor the value is ever logged."""
+def _id_signer(project_pk: object) -> IdSigner | None:
+    """Match the collector's per-project digest, or use plain tokens if unset.
+
+    Changing the id-token secret changes future tokens. Stored ids and their
+    references are not rewritten, so links across the change may not match.
+    """
+    secret = settings.ID_TOKEN_SECRET
+    if not secret:
+        return None
     salt = f"{_ID_TOKEN_PURPOSE}:{project_pk}"
 
     def sign(value: str) -> str:
         data = value.encode("utf-8", "surrogatepass")
-        return salted_hmac(salt, data, algorithm="sha256").hexdigest()[:12]
+        digest = salted_hmac(salt, data, secret=secret, algorithm="sha256")
+        return digest.hexdigest()[:12]
 
     return sign
 
 
-def _scrub_id(field: str, value: object, sign: Callable[[str], str]) -> object:
-    """*value* of an id field with each detected value swapped for a keyed token
-    (``scrub_pii_in_id``). An integer id is scrubbed as its text; a value of any
-    other type is scrubbed whole.
+def _scrub_id(field: str, value: object, sign: IdSigner | None) -> object:
+    """Redact findings in an id. Scan integers as text and other non-strings whole.
 
-    An id that scrubbing changed and made longer than its column is never cut:
-    two ids that differ only past the cut would be stored as one. The whole id
-    becomes one keyed token, ``<LONG_ID:digest>``, signed over the full text as
-    sent, which is short and differs for different ids."""
+    If the redacted id would overflow its column, use one LONG_ID token instead
+    of truncating it. When keyed, its digest covers the entire original id.
+    """
     if isinstance(value, int) and not isinstance(value, bool):
         value = str(value)
     if not isinstance(value, str):
@@ -553,7 +542,7 @@ def _scrub_id(field: str, value: object, sign: Callable[[str], str]) -> object:
     limit = _column_length(field)
     if limit is None or scrubbed == value or len(scrubbed) <= limit:
         return scrubbed
-    return f"<{_LONG_ID_TOKEN_NAME}:{sign(value)}>"
+    return id_token(_LONG_ID_TOKEN_NAME, value, sign)
 
 
 def _sent_ids(row: dict) -> dict:
@@ -565,17 +554,25 @@ def _sent_ids(row: dict) -> dict:
     }
 
 
-def _check_id_collisions(rows: list[dict], sent: list[dict]) -> None:
-    """Raise ``SpanIdCollisionError`` when two different ids sent in *rows* (as
-    *sent* records them) are now stored as the same value, in any id field."""
+def _check_id_collisions(ids: Iterable[tuple[str, object, object]]) -> None:
+    """Refuse ambiguous span ids before any row is written, in either token mode."""
     sent_by_stored: dict[str, str] = {}
-    for row, ids in zip(rows, sent, strict=True):
-        for field, raw in ids.items():
-            first = sent_by_stored.setdefault(str(row.get(field)), raw)
-            if first != raw:
-                raise SpanIdCollisionError(
-                    f"{field}: two different ids would be stored as the same value"
-                )
+    for field, raw, stored in ids:
+        raw_text = str(raw)
+        if sent_by_stored.setdefault(str(stored), raw_text) != raw_text:
+            raise SpanIdCollisionError(
+                f"{field}: two different ids would be stored as the same value"
+            )
+
+
+def check_otel_id_collisions(spans: list, parsed: list) -> None:
+    """Compare sent span and parent ids with the ids conversion is about to store."""
+    _check_id_collisions(
+        (field, span[key], result["observation_span"][field])
+        for span, result in zip(spans, parsed, strict=True)
+        for field, key in (("id", "span_id"), ("parent_span_id", "parent_id"))
+        if span.get(key) is not None
+    )
 
 
 def _is_event(entry: object) -> bool:
@@ -607,7 +604,7 @@ def _scrub_row_field(
     field: str,
     value: object,
     view: dict,
-    sign: Callable[[str], str],
+    sign: IdSigner | None,
     cache: ScrubCache | None = None,
 ) -> object:
     """The value of *field* to store, given the batch scrubber's *view* of the row
@@ -645,9 +642,7 @@ def _scrub_row_field(
     return _scrub_whole(field, value, cache)
 
 
-# Attributes conversion reads an end user's ids from. Each detected value becomes
-# a keyed token, as in a span id: one end user keeps one id, and different end
-# users keep different ones.
+# Attributes conversion reads an end user's ids from. Use the span id token rule.
 _END_USER_ID_ATTRIBUTES = (
     SpanAttributes.USER_ID,
     SpanAttributes.USER_ID_HASH,
@@ -655,15 +650,15 @@ _END_USER_ID_ATTRIBUTES = (
 )
 
 
-def _scrub_end_user_id(key: str, value: object, sign: Callable[[str], str]) -> object:
+def _scrub_end_user_id(key: str, value: object, sign: IdSigner | None) -> object:
     """*value*, an end user id sent under *key*, with each detected value swapped
-    for a keyed token (``_scrub_id``). A value nothing was found in is kept as
+    for an id token (``_scrub_id``). A value nothing was found in is kept as
     it is, with its type."""
     scrubbed = _scrub_id(key, value, sign)
     return value if scrubbed == str(value) else scrubbed
 
 
-def _scrub_end_user_ids(attributes: dict, sign: Callable[[str], str]) -> dict:
+def _scrub_end_user_ids(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with the end user's id attributes scrubbed
     (``_scrub_end_user_id``); the dict is not edited."""
     scrubbed = dict(attributes)
@@ -685,11 +680,11 @@ _LINKS_ATTRIBUTE = "fi.otel.links"
 _LINK_ID_KEYS = ("span_id",)
 
 
-def _scrub_link_id(value: object, sign: Callable[[str], str]) -> object:
+def _scrub_link_id(value: object, sign: IdSigner | None) -> object:
     """*value*, a span id of a stored link, by the rule for a span's own id
     (``_scrub_row_field``): kept when written as OTel writes one
-    (``_is_otel_hex_id``), else with each detected value swapped for the keyed
-    token of *sign*'s project (``_scrub_id``), the token the span's own id gets.
+    (``_is_otel_hex_id``), else with each detected value replaced by the same
+    token the span's own id gets (``_scrub_id``).
     A value nothing was found in is kept as it is, with its type."""
     if _is_otel_hex_id("id", value):
         return value
@@ -697,7 +692,7 @@ def _scrub_link_id(value: object, sign: Callable[[str], str]) -> object:
     return value if scrubbed == str(value) else scrubbed
 
 
-def _scrub_link_ids(link: object, sign: Callable[[str], str]) -> object:
+def _scrub_link_ids(link: object, sign: IdSigner | None) -> object:
     """*link*, one stored link, with each id of ``_LINK_ID_KEYS`` scrubbed
     (``_scrub_link_id``); the dict is not edited. An entry that is not a dict
     is left as it is."""
@@ -710,7 +705,7 @@ def _scrub_link_ids(link: object, sign: Callable[[str], str]) -> object:
     return scrubbed
 
 
-def _scrub_stored_links(attributes: dict, sign: Callable[[str], str]) -> dict:
+def _scrub_stored_links(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with each link stored under ``_LINKS_ATTRIBUTE`` scrubbed
     (``_scrub_link_ids``); neither the dict nor the list is edited. A value
     there that is not a list is left as it is."""
@@ -721,10 +716,10 @@ def _scrub_stored_links(attributes: dict, sign: Callable[[str], str]) -> dict:
     return {**attributes, _LINKS_ATTRIBUTE: scrubbed}
 
 
-def _scrub_keyed_ids(attributes: dict, sign: Callable[[str], str]) -> dict:
+def _scrub_keyed_ids(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with the end user's ids (``_scrub_end_user_ids``) and the
-    span ids of the stored links (``_scrub_stored_links``) given the keyed tokens
-    of *sign*'s project; the dict is not edited."""
+    span ids of the stored links (``_scrub_stored_links``) redacted using the
+    same signer, if configured; the dict is not edited."""
     return _scrub_stored_links(_scrub_end_user_ids(attributes, sign), sign)
 
 
@@ -812,17 +807,12 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
     * the adapter keys of ``span_attributes`` (``_ADAPTER_CONTENT_KEY_PREFIXES``),
       as the OTLP path scrubs them;
     * ``eval_attributes``, the legacy copy reads fall back to, by both rules;
-    * the end user's ids in those attributes, and the span id of each link
-      stored there under ``fi.otel.links`` by the rule for ``id`` below, with
-      the keyed tokens the OTLP paths give them (``_scrub_keyed_ids``); a
-      link's trace id is kept, as a span's trace id is;
-    * the ids (``_SPAN_ROW_ID_FIELDS``) with keyed tokens: each detected value
-      becomes ``<ENTITY:digest>``, an HMAC keyed by the project, so the same id
-      gets the same token across requests and different ids different tokens;
-      an id those tokens would make longer than its column becomes one keyed
-      token over the whole id instead of being cut. An id or parent id written
-      as OTel writes one (``_is_otel_hex_id``) is kept, as the OTLP paths keep
-      it;
+    * the end user's ids and each ``fi.otel.links`` span id by the same token
+      rules as the OTLP paths. A link's trace id is kept, as a span's trace id is;
+    * the ids (``_SPAN_ROW_ID_FIELDS``) with ``<ENTITY:digest>`` tokens when
+      signing is configured or ``<ENTITY>`` otherwise. A redacted id longer than
+      its column becomes a LONG_ID token instead of being cut. An id or parent
+      id written as OTel writes one (``_is_otel_hex_id``) is kept;
     * every other field whole, as the Langfuse upsert scrubs input, output and
       metadata, including the model and provider names and a field this module
       does not name. Text that scrubbing changed is cut to its column's length.
@@ -868,7 +858,11 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
         raise PIIScrubError(
             f"PII redaction failed ({type(exc).__name__}); the value is not stored."
         ) from None
-    _check_id_collisions(rows, sent)
+    _check_id_collisions(
+        (field, raw, row[field])
+        for row, ids in zip(rows, sent, strict=True)
+        for field, raw in ids.items()
+    )
 
 
 # Fields of a converted OTLP span that bulk create scrubs (``_scrub_row_field``).
@@ -891,8 +885,8 @@ _END_USER_ID_FIELDS = (
 )
 
 
-def _scrub_converted_keyed_ids(parsed: dict, sign: Callable[[str], str]) -> None:
-    """Give the keyed tokens of *sign*'s project to the end user's ids where
+def _scrub_converted_keyed_ids(parsed: dict, sign: IdSigner | None) -> None:
+    """Apply the project's id-token rule to the end user's ids where
     conversion stored them, in the span's attributes (and their legacy copy) and
     in the end user it built, whose id is derived from its ``user_id``, and to
     the span id of each link conversion stored in those attributes
@@ -969,15 +963,15 @@ def _scrub_converted_attributes(row: dict, cache: ScrubCache | None) -> None:
 def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> None:
     """Scrub, in place, what conversion of a span of a redacting project filled
     from values the scrub before it does not reach, by bulk create's rule:
-    ``_CONVERTED_TEXT_FIELDS`` whole, and ``_CONVERTED_ID_FIELDS`` with the keyed
-    tokens of the span's project that bulk create gives them, so a child still
-    names its parent, whichever path stored either. An id written as OTel writes
+    ``_CONVERTED_TEXT_FIELDS`` whole, and ``_CONVERTED_ID_FIELDS`` with the same
+    id tokens bulk create gives them, so a child names its parent by the stored
+    token, whichever path stored either. An id written as OTel writes
     one (``_is_otel_hex_id``) is kept as sent. Each text of
     ``_CONVERTED_TEXT_FIELDS`` is then cut to its column's length
     (``_cut_converted_text``), and the attributes those fields are read from are
     scrubbed whole again (``_scrub_converted_attributes``). The end user's ids,
     and the span id of each link stored under ``fi.otel.links`` by the rule for
-    ``id``, get keyed tokens of the same project
+    ``id``, get tokens by the same rule
     (``_scrub_converted_keyed_ids``), so a link to a span whose id holds a token
     names it by that token. *parsed* is the converter's result; the single-span
     and batch paths both call this, so the same span is stored the same way by
@@ -1020,6 +1014,8 @@ def scrub_converted_otel_spans(
         name = _project_name(span) if isinstance(span, dict) else None
         if name is not None and pii_settings.get(name, False):
             scrub_converted_otel_span(result, _batch_cache(caches, name))
+    if any(pii_settings.values()):
+        check_otel_id_collisions(spans, parsed)
 
 
 def _trace_by_id(trace_id) -> Trace | None:

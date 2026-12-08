@@ -321,16 +321,19 @@ def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
         return text
 
 
-def scrub_pii_in_id(text: str, sign: Callable[[str], str]) -> str:
-    """*text*, an identifier, with each value redaction would replace swapped for
-    a keyed token ``<ENTITY:digest>``, where ``sign(value)`` is the digest.
+IdSigner = Callable[[str], str]
 
-    The generic tokens make different values look the same, so two redacted ids
-    could collide. A keyed token is the same for the same value and differs for
-    different ones, so redacted ids stay distinct and keep matching each other.
+
+def id_token(name: str, value: str, sign: IdSigner | None) -> str:
+    """Render an id token. Without a signer, it identifies only the entity."""
+    return f"<{name}>" if sign is None else f"<{name}:{sign(value)}>"
+
+
+def scrub_pii_in_id(text: str, sign: IdSigner | None) -> str:
+    """Replace findings in an id with plain or project-keyed entity tokens.
 
     Strict, like ``scrub_pii_in_string(strict=True)``: text that can never be
-    scanned (too long, undecodable) becomes one keyed token for the whole text,
+    scanned (too long, undecodable) becomes one UNSCANNABLE token,
     and any other failure raises ``PIIScrubError``, as do unavailable engines.
     Neither the log nor the error ever carries the value.
     """
@@ -359,12 +362,11 @@ def scrub_pii_in_id(text: str, sign: Callable[[str], str]) -> str:
                 f"PII redaction failed ({type(exc).__name__}); the value is not stored."
             ) from None
         logger.warning("pii_scrub_value_masked", reason=reason)
-        return f"<UNSCANNABLE:{sign(text)}>"
-    # Overlapping hits are one finding, signed over their joined text. Replaced
-    # from the end, so the earlier findings' offsets still hold.
+        return id_token("UNSCANNABLE", text, sign)
+    # Replace merged findings from the end so earlier offsets remain valid.
     for finding in reversed(_without_overlaps(text, hits)):
         name = finding.replacement.strip("<>")
-        token = f"<{name}:{sign(finding.value)}>"
+        token = id_token(name, finding.value, sign)
         text = text[: finding.start] + token + text[finding.end :]
     return text
 

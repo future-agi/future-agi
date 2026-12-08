@@ -230,7 +230,7 @@ def sync_integration_connection(connection_id: str):
         # Read once per run. With redaction on, every trace is stored only as its
         # redacted copy; a settings lookup that fails turns redaction on.
         redact_pii = langfuse_pii_redaction_enabled(connection.project)
-        # The project whose keyed tokens replace values found in end user ids.
+        # Scope end user id tokens to this project when signing is configured.
         project_pk = connection.project_id
         if redact_pii:
             try:

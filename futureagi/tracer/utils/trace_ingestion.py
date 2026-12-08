@@ -29,6 +29,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 from tracer.services.trace_investigation import record_trace_notifications
 from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.create_otel_span import (
+    SpanIdCollisionError,
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
 )
@@ -1209,6 +1210,12 @@ def bulk_create_observation_span_task(
             source="trace_span",
         )
 
+    except SpanIdCollisionError as exc:
+        # Retrying the same ids cannot resolve a collision. The transaction
+        # rolled back; report the rejection without a traceback or any values.
+        logger.warning(
+            "pii_scrub_batch_dropped", attempt=pii_scrub_attempt, error=str(exc)
+        )
     except PIIScrubError as exc:
         # Raised before the first write: the transaction rolled back, nothing is stored.
         _retry_unscrubbed_batch(

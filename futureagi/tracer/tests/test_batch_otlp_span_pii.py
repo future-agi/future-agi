@@ -14,15 +14,17 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from django.utils.crypto import salted_hmac
+from django.test import override_settings
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
+from structlog.testing import capture_logs
 
 from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
 from tracer.utils import pii_scrubber, trace_ingestion
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
@@ -35,8 +37,6 @@ pytestmark = pytest.mark.django_db
 EMAIL = "jane.doe@example.com"
 EMAIL_2 = "john.roe@example.com"
 TOKEN = "<EMAIL_ADDRESS>"
-# The key behind the keyed id tokens is derived with this purpose and the project.
-ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 # As Presidio reads an email, a local part can hold letters and "-", so an id
 # such as "span-<email>" is one email whole. Ids here put ":" before an email.
 _EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -63,6 +63,7 @@ def engines():
     analyzer = mock.Mock()
     analyzer.analyze = mock.Mock(side_effect=_find)
     with (
+        override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET),
         mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
         mock.patch.object(pii_scrubber, "_analyzer", analyzer),
         mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=_scrub),
@@ -180,15 +181,6 @@ def test_serialized_nested_attributes_reach_both_stored_columns(
     expected = [{"query": TOKEN if redact else EMAIL, "note": EMAIL}]
     assert stored.span_attributes["turns"] == expected
     assert stored.eval_attributes["turns"] == expected
-
-
-def _id_token(project, value):
-    """The keyed token that replaces the email *value* in an id of *project*'s
-    spans, worked out independently: HMAC-SHA256 with a key derived from
-    SECRET_KEY, the purpose label and the project, cut to 12 hex digits."""
-    salt = f"{ID_TOKEN_PURPOSE}:{project.pk}"
-    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
-    return f"<EMAIL_ADDRESS:{digest[:12]}>"
 
 
 def _bulk_stored(project, field, value):
@@ -318,7 +310,8 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
     parsed = _converted([span], organization, workspace)
     ids, rows = trace_ingestion._resolve_end_user_ids(parsed, str(organization.id))
 
-    user_id = f"user:{_id_token(project, EMAIL)}" if redaction else f"user:{EMAIL}"
+    value = expected_id_token(project, EMAIL) if redaction else EMAIL
+    user_id = f"user:{value}"
     metadata = {"contact": TOKEN if redaction else EMAIL}
     attributes = parsed[0]["observation_span"]["span_attributes"]
     assert attributes["user.id"] == user_id
@@ -333,6 +326,49 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
     assert list(ids.values()) == [end_user_id]
 
 
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_id_collision_refuses_the_otlp_batch(
+    organization, workspace, user, monkeypatch
+):
+    project = _project(organization, workspace, redaction=True)
+    request = ExportTraceServiceRequest()
+    resource = request.resource_spans.add()
+    for key, value in (("project_name", project.name), ("project_type", "observe")):
+        resource.resource.attributes.add(key=key).value.string_value = value
+    scope = resource.scope_spans.add()
+    ids = ("4111111111111111", "5555555555554444")
+    for raw in ids:
+        scope.spans.add(
+            trace_id=uuid.uuid4().bytes,
+            span_id=bytes.fromhex(raw),
+            name="span id check",
+            start_time_unix_nano=1_700_000_000_000_000_000,
+            end_time_unix_nano=1_700_000_001_000_000_000,
+        )
+
+    def find(*, text, **kwargs):
+        if text in ids:
+            hit = SimpleNamespace(entity_type="CREDIT_CARD", start=0, end=16, score=1)
+            return [hit]
+        return _find(text=text, **kwargs)
+
+    pii_scrubber._analyzer.analyze.side_effect = find
+    payload = request.SerializeToString()
+    monkeypatch.setattr(trace_ingestion.payload_storage, "retrieve", lambda _: payload)
+    with capture_logs() as logs:
+        trace_ingestion.bulk_create_observation_span_task._original_func(
+            "id-collision",
+            str(organization.pk),
+            str(user.pk),
+            str(workspace.pk),
+            "protobuf",
+        )
+    (dropped,) = [e for e in logs if e["event"] == "pii_scrub_batch_dropped"]
+    assert dropped["error"] == "id: two different ids would be stored as the same value"
+    assert not dropped.get("exc_info")
+    assert not ObservationSpan.all_objects.filter(project=project).exists()
+
+
 def test_end_users_stay_one_per_user_when_redacting(organization, workspace):
     """The users list groups spans by the end user id: the same user keeps one id
     and two users keep two."""
@@ -345,7 +381,7 @@ def test_end_users_stay_one_per_user_when_redacting(organization, workspace):
     ids, rows = trace_ingestion._resolve_end_user_ids(parsed, str(organization.id))
 
     assert sorted(row.user_id for row in rows) == sorted(
-        [_id_token(project, EMAIL), _id_token(project, EMAIL_2)]
+        [expected_id_token(project, EMAIL), expected_id_token(project, EMAIL_2)]
     )
     assert len(set(ids.values())) == 2
 
@@ -550,8 +586,8 @@ def test_the_single_span_and_batch_paths_store_the_same_ids(
         assert re.fullmatch(r"(<CREDIT_CARD:[0-9a-f]{12}>)+", batch["id"])
         assert batch["parent_span_id"] == parent_id
     else:
-        assert batch["id"] == f"span:{_id_token(project, EMAIL)}"
-        assert batch["parent_span_id"] == f"parent:{_id_token(project, EMAIL)}"
+        assert batch["id"] == f"span:{expected_id_token(project, EMAIL)}"
+        assert batch["parent_span_id"] == f"parent:{expected_id_token(project, EMAIL)}"
     assert batch["trace_id"] == span["trace_id"]
     assert stored.trace_id == uuid.UUID(span["trace_id"])
 

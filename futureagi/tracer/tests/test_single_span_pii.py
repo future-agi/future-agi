@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from django.utils.crypto import salted_hmac
+from django.test import override_settings
 from rest_framework import status
 from structlog.testing import capture_logs
 
@@ -21,6 +21,7 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
 from tracer.utils import create_otel_span as otel_span_module
 from tracer.utils import pii_scrubber
 from tracer.utils.create_otel_span import (
@@ -35,8 +36,6 @@ SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
 BULK_INGEST = "/tracer/observation-span/bulk_create/"
 # Where the endpoint looks up the span conversion and store it calls.
 VIEW = "tracer.views.observation_span"
-# The key behind the keyed id tokens is derived with this purpose and the project.
-ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 EMAIL = "jane.doe@example.com"
 EMAIL_2 = "john.roe@example.com"
 TOKEN = "<EMAIL_ADDRESS>"
@@ -76,6 +75,7 @@ def engines():
     analyzer = mock.Mock()
     analyzer.analyze = mock.Mock(side_effect=_find)
     with (
+        override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET),
         mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
         mock.patch.object(pii_scrubber, "_analyzer", analyzer),
         mock.patch.object(
@@ -168,14 +168,15 @@ _EVENTS_OF_ANOTHER_TYPE = [
 ]
 
 
-def _as_sent(data, *_args, **_kwargs):
-    """Stands in for the endpoint's conversion: the span as it reached it."""
-    return data
+def _convert_stub(data, *_args, **_kwargs):
+    """Stand in for conversion without changing the sent ids."""
+    row = {"id": data["span_id"], "parent_span_id": data.get("parent_id")}
+    return {"observation_span": row}
 
 
 def _store_stub(parsed, *_args):
     """Stands in for the endpoint's store: a stored span with the sent id."""
-    return mock.Mock(id=parsed["span_id"])
+    return mock.Mock(id=parsed["observation_span"]["id"])
 
 
 def _ingest(project, organization, user, workspace):
@@ -607,7 +608,7 @@ def test_the_endpoint_hands_conversion_events_with_every_value_scrubbed(
     payload[0]["events"] = [_event_with_other_keys(EMAIL)]
 
     with (
-        mock.patch(f"{VIEW}.prepare_otel_span", side_effect=_as_sent) as convert,
+        mock.patch(f"{VIEW}.prepare_otel_span", side_effect=_convert_stub) as convert,
         mock.patch(f"{VIEW}.store_otel_span", side_effect=_store_stub),
     ):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
@@ -916,15 +917,6 @@ def test_the_metadata_attribute_is_a_token_only_when_redacting(
 # --- Converted fields, links and nested content keys --------------------------
 
 
-def _id_token(project, value):
-    """The keyed token that replaces the email *value* in an id of *project*'s
-    spans, worked out independently: HMAC-SHA256 with a key derived from
-    SECRET_KEY, the purpose label and the project, cut to 12 hex digits."""
-    salt = f"{ID_TOKEN_PURPOSE}:{project.pk}"
-    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
-    return f"<EMAIL_ADDRESS:{digest[:12]}>"
-
-
 def _bulk_stored(project, field, value):
     """What bulk create stores in *field* of a span of *project* sent with
     *value*: the result of its own row scrubber."""
@@ -1069,7 +1061,7 @@ def test_a_child_sent_as_a_single_span_names_a_parent_stored_by_bulk_create(
     span = create_single_otel_span(child, *_args(organization, user, workspace))
     span.refresh_from_db()
 
-    stored_parent_id = f"span:{_id_token(project, EMAIL)}"
+    stored_parent_id = f"span:{expected_id_token(project, EMAIL)}"
     assert ObservationSpan.objects.filter(id=stored_parent_id, trace=trace).exists()
     assert span.parent_span_id == stored_parent_id
     assert span.trace_id == trace.id
@@ -1090,7 +1082,7 @@ def test_a_parent_and_its_child_sent_as_single_spans_stay_linked(
     stored_parent = create_single_otel_span(parent, *args)
     stored_child = create_single_otel_span(child, *args)
 
-    stored_parent_id = f"span:{_id_token(project, EMAIL)}"
+    stored_parent_id = f"span:{expected_id_token(project, EMAIL)}"
     assert stored_parent.id == stored_parent_id
     assert stored_parent.parent_span_id is None
     assert stored_child.parent_span_id == stored_parent_id
@@ -1309,7 +1301,8 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
         span = create_single_otel_span(data, *_args(organization, user, workspace))
     span.refresh_from_db()
 
-    user_id = f"user:{_id_token(project, EMAIL)}" if redaction else f"user:{EMAIL}"
+    value = expected_id_token(project, EMAIL) if redaction else EMAIL
+    user_id = f"user:{value}"
     metadata = {"contact": TOKEN if redaction else EMAIL}
     assert span.span_attributes["user.id"] == user_id
     assert span.span_attributes["user.metadata"] == metadata
@@ -1341,8 +1334,8 @@ def test_end_users_stay_one_per_user_when_redacting(
     assert first.end_user_id is not None
     assert first.end_user_id == again.end_user_id
     assert first.end_user_id != other.end_user_id
-    assert first.span_attributes["user.id"] == _id_token(project, EMAIL)
-    assert other.span_attributes["user.id"] == _id_token(project, EMAIL_2)
+    assert first.span_attributes["user.id"] == expected_id_token(project, EMAIL)
+    assert other.span_attributes["user.id"] == expected_id_token(project, EMAIL_2)
 
 
 @pytest.mark.django_db
@@ -1367,8 +1360,8 @@ def test_the_user_id_hash_gets_a_keyed_token_the_same_across_spans(
             stored.append(create_single_otel_span(data, *args))
     rows = [call.kwargs for call in curated.call_args_list]
 
-    token = _id_token(project, EMAIL)
-    hashes = [f"hash:{token}", f"hash:{token}", _id_token(project, EMAIL_2)]
+    token = expected_id_token(project, EMAIL)
+    hashes = [f"hash:{token}", f"hash:{token}", expected_id_token(project, EMAIL_2)]
     for span, row, expected in zip(stored, rows, hashes, strict=True):
         span.refresh_from_db()
         assert span.span_attributes["user.id.hash"] == expected
@@ -1602,14 +1595,17 @@ def test_same_name_batch_uses_one_decision_for_content_and_ids(
             SINGLE_SPAN_INGEST, [first, second], format="json"
         )
     assert response.status_code == 201, response.content
+    user_ids = set()
     for owner, prefix in ((observe, "observe"), (project, "run")):
-        token = _id_token(owner, EMAIL)
+        token = expected_id_token(owner, EMAIL)
         stored = ObservationSpan.no_workspace_objects.get(
             project=owner, id=f"{prefix}:{token}"
         )
         assert stored.input == f"Contact {TOKEN}"
         assert stored.span_attributes["user.id"] == token
         assert stored.eval_attributes["user.id"] == token
+        user_ids.add(stored.span_attributes["user.id"])
+    assert len(user_ids) == 2
 
 
 @pytest.mark.django_db
@@ -1648,10 +1644,24 @@ def test_langfuse_attributes_in_both_stored_copies(
         assert response.status_code == 201, response.content
     stored = ObservationSpan.no_workspace_objects.get(id="langfuse-attributes")
     for attrs in (stored.span_attributes, stored.eval_attributes):
-        assert attrs["langfuse.user.id"] == _id_token(observe_project, EMAIL)
+        assert attrs["langfuse.user.id"] == expected_id_token(observe_project, EMAIL)
         assert attrs["langfuse.trace.tags"] == [TOKEN]
         assert attrs["langfuse.trace.name"] == f"chat for {TOKEN}"
         assert attrs["langfuse.environment"] == f"test for {TOKEN}"
+
+
+@pytest.mark.django_db
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_id_collision_refuses_all_prepared_spans(
+    trace_write_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    spans = [{**_span(project), "span_id": raw} for raw in (EMAIL, EMAIL_2)]
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = trace_write_client.post(SINGLE_SPAN_INGEST, spans, format="json")
+    assert response.status_code == 400, response.content
+    assert b"two different ids would be stored as the same value" in response.content
+    assert not ObservationSpan.all_objects.filter(project=project).exists()
 
 
 @pytest.mark.django_db

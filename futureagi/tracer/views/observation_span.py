@@ -209,6 +209,7 @@ from tracer.utils.bounded_csv import (
 )
 from tracer.utils.create_otel_span import (
     SpanFieldValueError,
+    check_otel_id_collisions,
     prepare_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_rows,
@@ -1973,6 +1974,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     for index, data in enumerate(data_arr)
                 ]
                 parsed_spans = [future.result() for future in prepared]
+                if any(decisions.values()):
+                    check_otel_id_collisions(data_arr, parsed_spans)
                 stored = [
                     executor.submit(store_otel_span, parsed, organization_id)
                     for parsed in parsed_spans

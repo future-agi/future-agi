@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from django.utils.crypto import salted_hmac
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
@@ -22,6 +22,7 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.tests.id_tokens import TEST_ID_TOKEN_SECRET, expected_id_token
 from tracer.utils import langfuse_upsert, pii_scrubber, pii_settings
 from tracer.utils.adapters.base import guess_provider
 from tracer.views import langfuse_ingestion
@@ -568,9 +569,6 @@ def test_redact_langfuse_traces_drops_the_cause():
 # The end user: its row and id are derived from the trace's userId
 # ---------------------------------------------------------------------------
 
-# The key behind the keyed id tokens is derived with this purpose and the project.
-ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
-
 
 def _find_hits(*, text, **_kwargs):
     """Each ``EMAIL`` in *text* as a hit with its place, as the id scrub reads
@@ -583,16 +581,23 @@ def _find_hits(*, text, **_kwargs):
     ]
 
 
-def _id_token(project, value: str) -> str:
-    """The keyed token that replaces the email *value* in an end user id of
-    *project*, worked out independently: HMAC-SHA256 with a key derived from
-    SECRET_KEY, the purpose label and the project, cut to 12 hex digits."""
-    salt = f"{ID_TOKEN_PURPOSE}:{project.pk}"
-    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
-    return f"<EMAIL_ADDRESS:{digest[:12]}>"
+@override_settings(ID_TOKEN_SECRET="")
+def test_colliding_observation_ids_refuse_the_ingestion_request(
+    monkeypatch, api_client, organization, workspace
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    _project(organization, workspace, redact=True)
+    events = _trace_events("trace-1", EMAIL) + _trace_events("trace-2", TOKEN)
+    response = _post(_client(api_client, organization, workspace), events)
+    assert response.status_code == 400, response.content
+    assert b"Observation ids must remain distinct" in response.content
+    assert EMAIL.encode() not in response.content
+    assert _stored(organization) == ([], [])
 
 
 @pytest.mark.parametrize("redact", [True, False])
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
 def test_observation_tree_and_score_keep_their_ids_on_repeat_ingestion(
     monkeypatch, api_client, organization, workspace, redact
 ):
@@ -605,7 +610,7 @@ def test_observation_tree_and_score_keep_their_ids_on_repeat_ingestion(
     events[-1]["body"]["observationId"] = child
     child_body = {"id": child, "traceId": "trace-1", "parentObservationId": parent}
     events.append({"id": "child-event", "type": "span-create", "body": child_body})
-    value = _id_token(project, EMAIL) if redact else EMAIL
+    value = expected_id_token(project, EMAIL) if redact else EMAIL
     parent_id, child_id = f"parent:{value}", f"child:{value}"
     identities = []
     for name in ("first", "second"):
@@ -626,12 +631,11 @@ def test_observation_tree_and_score_keep_their_ids_on_repeat_ingestion(
 
 
 @pytest.mark.parametrize("redact", [True, False])
-def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths_only_when_redacting(
-    monkeypatch, api_client, organization, workspace, redact
+@pytest.mark.parametrize("secret", [TEST_ID_TOKEN_SECRET, ""], ids=["keyed", "plain"])
+def test_the_user_id_matches_the_otlp_paths(
+    monkeypatch, api_client, organization, workspace, redact, secret
 ):
-    """A redacting project stores the userId with the keyed token the OTLP paths
-    give an end user id, the same for the same user, in the end user row, the
-    id derived from it and the spans' user.id; another stores it as sent."""
+    """The stored end user and its span references use the same redacted id."""
     analyzer = _engines(monkeypatch)
     analyzer.analyze.side_effect = _find_hits
     project = _project(organization, workspace, redact=redact)
@@ -639,13 +643,17 @@ def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths_only_when_redacting(
     events = _trace_events("trace-1", "obs-1")
     events[0]["body"]["userId"] = f"user-{EMAIL}"
 
-    with mock.patch.object(
-        langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
-    ) as curated:
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+    ):
         response = _post(client, events)
 
     assert response.status_code == 207, response.content
-    user_id = f"user-{_id_token(project, EMAIL)}" if redact else f"user-{EMAIL}"
+    token = expected_id_token(project, EMAIL) if secret else TOKEN
+    user_id = f"user-{token if redact else EMAIL}"
     row = curated.call_args.kwargs
     assert row["user_id"] == user_id
     end_user_id = deterministic_end_user_id(
