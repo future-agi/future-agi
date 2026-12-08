@@ -1142,18 +1142,19 @@ def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["google", "github"])
 @pytest.mark.parametrize("case", ["other-browser", "forged", "missing"])
 def test_cancel_returns_no_onboarding_token_to_a_browser_that_did_not_start_it(
-    identity_server, view_log, marketplace_onboarding, case
+    identity_server, view_log, marketplace_onboarding, provider, case
 ):
     token, _ = marketplace_onboarding
     started = APIClient()
-    state = start_oauth_login(started, "google", onboarding_token=token)["state"]
+    state = start_oauth_login(started, provider, onboarding_token=token)["state"]
     client, presented = started, state
     if case == "other-browser":
         # Another browser, with a sign-in of its own, presents this state.
         client = APIClient()
-        start_oauth_login(client, "google")
+        start_oauth_login(client, provider)
     elif case == "forged":
         presented = "synthetic-forged-state-value-not-issued-here"
     else:
@@ -1161,18 +1162,25 @@ def test_cancel_returns_no_onboarding_token_to_a_browser_that_did_not_start_it(
     params = {"error": "access_denied"}
     if presented is not None:
         params["state"] = presented
-    response = client.get(reverse("auth0_callback"), params)
+    response = client.get(reverse(CALLBACK_ROUTES[provider]), params)
     _login_page_refusal(response, token)
-    # The refusal and its log line are the plain cancel.
-    assert _denial_message(response) == views.OAUTH_CANCELLED_MESSAGE
-    assert _reason_code(response) == ["authorization_cancelled"]
-    assert _logged(view_log, "error") == []
-    assert _logged(view_log, "warning") == _denied("auth0", "authorization_cancelled")
     assert token not in repr(view_log.calls)
+    if provider == "google":
+        # The refusal and its log line are the plain cancel.
+        assert _denial_message(response) == views.OAUTH_CANCELLED_MESSAGE
+        assert _reason_code(response) == ["authorization_cancelled"]
+        assert _logged(view_log, "error") == []
+        cancelled = _denied("auth0", "authorization_cancelled")
+        assert _logged(view_log, "warning") == cancelled
+    else:
+        # GitHub's refusal without a code is the plain failure, with no reason code.
+        assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
+        assert _reason_code(response) is None
     # None of these used the state up for the browser that started it.
     _onboarding_redirect(
         started.get(
-            reverse("auth0_callback"), {"error": "access_denied", "state": state}
+            reverse(CALLBACK_ROUTES[provider]),
+            {"error": "access_denied", "state": state},
         ),
         token,
     )

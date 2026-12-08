@@ -100,21 +100,45 @@ export const MARKETPLACE_RESUME_NOTICE =
   "Your Google Cloud Marketplace sign-up is still open. To finish it, continue with Google or GitHub again, or sign up with your name and email.";
 export const MARKETPLACE_OTHER_ACCOUNT_NOTICE =
   "Your Google Cloud Marketplace sign-up is still open. To finish it, continue with a different Google or GitHub account, or sign up with a different email address.";
+export const MARKETPLACE_UNVERIFIED_NOTICE =
+  "Your Google Cloud Marketplace sign-up is still open. To finish it, verify the address with your provider and then continue with Google or GitHub again, or sign up with your name and email.";
+// Beside the sign-up page's sign-in link during a Google Marketplace sign-up.
+export const MARKETPLACE_SIGN_IN_NOTICE =
+  "Signing in to an existing account won't finish your Google Cloud Marketplace sign-up.";
 // Next step on the login page when the onboarding could not be kept.
 export const MARKETPLACE_LINK_NOTICE =
   "To finish your Google Cloud Marketplace sign-up, go back to Google Cloud Marketplace and open your sign-up link again. Signing in here won't finish it.";
 
 const DENIAL_PARAMS = ["denied", "reason", "reason_code"];
+// The Google Marketplace onboarding token. Only the sign-up page accepts it,
+// so its sign-in link does not carry it on. An AWS Marketplace onboarding
+// token stays in the query, as before: the login page's sign-up link carries
+// it back to the sign-up page.
+const ONBOARDING_PARAMS = ["onboarding_gcp_token"];
+const SIGN_IN_DROPPED_PARAMS = [...DENIAL_PARAMS, ...ONBOARDING_PARAMS];
+// What the sign-up page's sign-in link carries in place of a Google
+// Marketplace onboarding token: only that the buyer came from one.
+const MARKETPLACE_SIGN_IN_PARAM = "marketplace";
+const MARKETPLACE_SIGN_IN = "gcp";
 
-// A page's query without its refusal, for a link to another page: the refusal
-// belongs to the page that shows it. Any other query is kept as it is.
-export const withoutDenial = (search) => {
+// The sign-up page's query for its link to the login page. The refusal stays
+// with the page that shows it, and a Google Marketplace onboarding token is
+// not carried; such a sign-up leaves only its marker. Any other query is kept
+// as it is.
+export const signInSearch = (search) => {
   const params = new URLSearchParams(search);
-  if (!DENIAL_PARAMS.some((key) => params.has(key))) return search;
-  DENIAL_PARAMS.forEach((key) => params.delete(key));
+  if (!SIGN_IN_DROPPED_PARAMS.some((key) => params.has(key))) return search;
+  const marketplace = !!params.get("onboarding_gcp_token");
+  SIGN_IN_DROPPED_PARAMS.forEach((key) => params.delete(key));
+  if (marketplace) params.set(MARKETPLACE_SIGN_IN_PARAM, MARKETPLACE_SIGN_IN);
   const query = params.toString();
   return query ? `?${query}` : "";
 };
+
+// True on a login page opened from the sign-up page's sign-in link during a
+// Google Marketplace sign-up.
+export const marketplaceSignInLink = (params) =>
+  params.get(MARKETPLACE_SIGN_IN_PARAM) === MARKETPLACE_SIGN_IN;
 
 const SOCIAL_PROVIDER_KEY = "oauthProvider";
 const SOCIAL_PROVIDERS = new Set(["google", "github"]);

@@ -46,12 +46,14 @@ import {
   CONTACT_US_URL,
   MARKETPLACE_OTHER_ACCOUNT_NOTICE,
   MARKETPLACE_RESUME_NOTICE,
+  MARKETPLACE_SIGN_IN_NOTICE,
+  MARKETPLACE_UNVERIFIED_NOTICE,
   OAUTH_DENIAL,
   WORK_ACCOUNT_SOCIAL_NOTICE,
   getOAuthDenial,
   rememberMarketplaceSignup,
   rememberSocialProvider,
-  withoutDenial,
+  signInSearch,
 } from "./social-signup";
 import RecaptchaAlert, { RECAPTCHA_UNAVAILABLE_MESSAGE } from "./recaptcha-alert";
 
@@ -88,6 +90,17 @@ const OTHER_ACCOUNT_DENIALS = new Set([
   OAUTH_DENIAL.accountExists,
   OAUTH_DENIAL.accountInactive,
 ]);
+
+// The next step for a refused Marketplace sign-up. An unverified address must
+// be verified before the same account can finish it; any other refusal can be
+// tried again as it was.
+const marketplaceNextStep = (kind) => {
+  if (OTHER_ACCOUNT_DENIALS.has(kind)) return MARKETPLACE_OTHER_ACCOUNT_NOTICE;
+  if (kind === OAUTH_DENIAL.emailUnverified) {
+    return MARKETPLACE_UNVERIFIED_NOTICE;
+  }
+  return MARKETPLACE_RESUME_NOTICE;
+};
 
 // A refused Google Marketplace sign-up comes back to this page with its
 // onboarding token while the sign-up can still finish here. No other refusal
@@ -668,9 +681,7 @@ export default function JwtRegisterView() {
           <Box>{errorMsg}</Box>
           {shownMarketplaceDenial && (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
-              {OTHER_ACCOUNT_DENIALS.has(shownMarketplaceDenial)
-                ? MARKETPLACE_OTHER_ACCOUNT_NOTICE
-                : MARKETPLACE_RESUME_NOTICE}
+              {marketplaceNextStep(shownMarketplaceDenial)}
             </Typography>
           )}
         </Alert>
@@ -842,6 +853,16 @@ export default function JwtRegisterView() {
           </>
         )}
 
+        {/* The sign-in link leaves the onboarding token behind, so leaving
+            this page for it is never silent. */}
+        {onboarding_gcp_token && (
+          <Typography
+            variant="s1"
+            sx={{ color: "text.secondary", textAlign: "center" }}
+          >
+            {MARKETPLACE_SIGN_IN_NOTICE}
+          </Typography>
+        )}
         <Typography
           fontSize={"12px"}
           fontWeight={"fontWeightMedium"}
@@ -852,7 +873,7 @@ export default function JwtRegisterView() {
           <Link
             variant="subtitle2"
             component={RouterLink}
-            to={paths.auth.jwt.login + withoutDenial(search)}
+            to={paths.auth.jwt.login + signInSearch(search)}
             sx={{ color: "primary.main" }}
           >
             {" "}

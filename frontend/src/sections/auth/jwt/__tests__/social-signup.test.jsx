@@ -10,6 +10,8 @@ import {
   MARKETPLACE_LINK_NOTICE,
   MARKETPLACE_OTHER_ACCOUNT_NOTICE,
   MARKETPLACE_RESUME_NOTICE,
+  MARKETPLACE_SIGN_IN_NOTICE,
+  MARKETPLACE_UNVERIFIED_NOTICE,
   WORK_ACCOUNT_SOCIAL_NOTICE,
 } from "../social-signup";
 
@@ -588,6 +590,11 @@ describe("social sign-up from the register page", () => {
       "Your account is inactive. Please contact your administrator.",
       MARKETPLACE_OTHER_ACCOUNT_NOTICE,
     ],
+    [
+      "email_unverified",
+      "Your provider has not verified this account's email address, so we cannot sign you in with it.",
+      MARKETPLACE_UNVERIFIED_NOTICE,
+    ],
   ])(
     "shows a refused Marketplace sign-up (%s) where it can still finish",
     async (code, message, notice) => {
@@ -605,12 +612,15 @@ describe("social sign-up from the register page", () => {
       expect(
         screen.queryByText(/Synthetic planted text/),
       ).not.toBeInTheDocument();
-      // The sign-in link leaves the refusal behind; the rest of the query is
-      // kept as it was.
-      expect(screen.getByRole("link", { name: /Sign In/ })).toHaveAttribute(
+      // The sign-in link leaves the refusal and the onboarding token behind,
+      // carries only the Marketplace marker, and says so beside it.
+      const signIn = screen.getByRole("link", { name: /Sign In/ });
+      expect(signIn).toHaveAttribute(
         "href",
-        `${paths.auth.jwt.login}?onboarding_gcp_token=${ONBOARDING_TOKEN}`,
+        `${paths.auth.jwt.login}?marketplace=gcp`,
       );
+      expect(signIn.getAttribute("href")).not.toContain(ONBOARDING_TOKEN);
+      expect(screen.getByText(MARKETPLACE_SIGN_IN_NOTICE)).toBeInTheDocument();
 
       await user.click(
         screen.getByRole("button", { name: /Continue with Google/ }),
@@ -628,6 +638,52 @@ describe("social sign-up from the register page", () => {
     },
   );
 
+  it("sends the sign-in link to a login page that keeps the buyer on the Marketplace path", () => {
+    const { unmount } = renderAt(
+      `/auth/jwt/register?onboarding_gcp_token=${ONBOARDING_TOKEN}&denied=true&reason_code=account_exists`,
+      JwtRegisterView,
+    );
+    const href = screen
+      .getByRole("link", { name: /Sign In/ })
+      .getAttribute("href");
+    expect(href).not.toContain(ONBOARDING_TOKEN);
+    unmount();
+    // The login page that link opens.
+    renderAt(href, JwtLoginView);
+
+    expect(screen.getByText(MARKETPLACE_LINK_NOTICE)).toBeInTheDocument();
+    // Google, GitHub and sign-up would start an account outside the
+    // subscription.
+    expect(
+      screen.queryByRole("button", { name: /Continue with Google/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Continue with Github/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Sign up/ }),
+    ).not.toBeInTheDocument();
+    // Email sign-in reaches only an account that exists, so it stays.
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(window.location.href).not.toContain(ONBOARDING_TOKEN);
+  });
+
+  it("leaves an AWS Marketplace sign-up's sign-in link as it was", () => {
+    renderAt(
+      `/auth/jwt/register?onboarding_token=${ONBOARDING_TOKEN}`,
+      JwtRegisterView,
+    );
+    // The login page's sign-up link carries the AWS onboarding token back to
+    // the sign-up page, so the sign-in link keeps it and adds no marker.
+    expect(screen.getByRole("link", { name: /Sign In/ })).toHaveAttribute(
+      "href",
+      `${paths.auth.jwt.login}?onboarding_token=${ONBOARDING_TOKEN}`,
+    );
+    expect(
+      screen.queryByText(MARKETPLACE_SIGN_IN_NOTICE),
+    ).not.toBeInTheDocument();
+  });
+
   it("finishes the Marketplace sign-up with the email form after a refusal", async () => {
     const user = userEvent.setup();
     mocks.getRecaptchaToken.mockResolvedValue("synthetic-recaptcha");
@@ -636,6 +692,13 @@ describe("social sign-up from the register page", () => {
       `/auth/jwt/register?onboarding_gcp_token=${ONBOARDING_TOKEN}&denied=true&reason_code=account_exists`,
       JwtRegisterView,
     );
+    // The refusal shows until a new attempt replaces it.
+    expect(
+      screen.getByText("An account with this email already exists"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(MARKETPLACE_OTHER_ACCOUNT_NOTICE),
+    ).toBeInTheDocument();
     await user.type(
       screen.getByPlaceholderText("Enter fullname"),
       "Synthetic Buyer",

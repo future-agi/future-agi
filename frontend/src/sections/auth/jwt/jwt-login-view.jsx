@@ -57,6 +57,7 @@ import {
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
+  marketplaceSignInLink,
   marketplaceSignupStarted,
   rememberSocialProvider,
 } from "./social-signup";
@@ -511,15 +512,18 @@ export default function JwtLoginView() {
   const shownDenial =
     denial && errorMsg === denial.message ? denial.kind : null;
 
-  // A refused Google Marketplace sign-up whose onboarding this page cannot
-  // keep: the callback says the onboarding can no longer finish, or this tab
-  // started a Marketplace sign-up and the callback could not tell which
-  // sign-in it ended. For as long as the page holds that refusal, the banner
-  // sends the buyer back to their Marketplace link, under whatever message it
-  // shows, and the page offers no Google or GitHub sign-in and no sign-up:
-  // they would make a separate account outside the Marketplace subscription.
-  // Email, passkey and SSO sign-in only reach accounts that exist.
+  // A Google Marketplace sign-up whose onboarding this page cannot keep: the
+  // callback says the onboarding can no longer finish, or this tab started a
+  // Marketplace sign-up and the callback could not tell which sign-in it
+  // ended, or the buyer followed the sign-up page's sign-in link, which
+  // carries only a marker and never the onboarding token. For as long as the
+  // page holds any of these, it sends the buyer back to their Marketplace
+  // link, under whatever message the banner shows, and offers no Google or
+  // GitHub sign-in and no sign-up: they would make a separate account outside
+  // the Marketplace subscription. Email, passkey and SSO sign-in only reach
+  // accounts that exist.
   const marketplaceRefusal =
+    marketplaceSignInLink(searchParams) ||
     denial?.kind === OAUTH_DENIAL.marketplaceExpired ||
     (!!denial && marketplaceSignupStarted());
   const showSocialSignIn = showSocial && !marketplaceRefusal;
@@ -688,6 +692,18 @@ export default function JwtLoginView() {
               .
             </Typography>
           )}
+        </Alert>
+      )}
+      {/* With no banner to hold it, the Marketplace next step shows on its
+          own. */}
+      {marketplaceRefusal && !errorMsg && (
+        <Alert
+          icon={
+            <Iconify icon="solar:info-circle-linear" color="status.info.fg" />
+          }
+          severity="info"
+        >
+          {MARKETPLACE_LINK_NOTICE}
         </Alert>
       )}
       {recaptchaFailed && (
