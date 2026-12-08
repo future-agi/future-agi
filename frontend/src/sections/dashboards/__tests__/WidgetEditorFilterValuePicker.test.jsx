@@ -832,6 +832,24 @@ describe("dashboard skill value picker", () => {
     expect(screen.getByRole("button", { name: "Select value..." })).toHaveFocus();
   });
 
+  it.each([
+    [{ projectId: null }, "Select one observability project to see skill values."],
+    [{ enabled: false }, "Skill values are unavailable."],
+  ])("closes a message-only popup %j on Escape from the keyboard", async (patch, text) => {
+    // Nothing in this popup takes focus. Open it from the focused chip and
+    // press Escape wherever focus actually is, not on a node inside the popup.
+    const { onClose, update } = mount({ ...patch, open: false });
+    const chip = screen.getByRole("button", { name: "Select value..." });
+    act(() => chip.focus());
+    expect(chip).toHaveFocus();
+    update({ open: true });
+    const message = await screen.findByText(text);
+    await waitFor(() => expect(document.activeElement).toContainElement(message));
+    fireEvent.keyDown(document.activeElement, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(chip).toHaveFocus();
+  });
+
   it("does not replace current results with a late answer for an old search", async () => {
     const old = deferred();
     const get = vi.spyOn(axios, "get").mockReturnValueOnce(old.promise).mockResolvedValueOnce(page());

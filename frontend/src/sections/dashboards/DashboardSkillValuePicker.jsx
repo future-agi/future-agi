@@ -33,9 +33,21 @@ import {
 
 /**
  * The popup shell shared by the generic and the skill value pickers. Escape
- * closes it and returns focus to the control that opened it.
+ * closes it and returns focus to the control that opened it. When the content
+ * has nothing that takes focus on open (a message-only state), the shell takes
+ * focus itself, so Escape still reaches it from the keyboard.
  */
 export function FilterValuePickerFrame({ anchorEl, onClose, children }) {
+  // State, not a ref: the Popper portal mounts the Paper after this
+  // component's own effects have run.
+  const [paper, setPaper] = useState(null);
+
+  useEffect(() => {
+    if (!paper || paper.contains(document.activeElement)) return;
+    // The popup is not positioned yet, so focusing it must not scroll.
+    paper.focus({ preventScroll: true });
+  }, [paper]);
+
   const handleKeyDown = (event) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
@@ -62,9 +74,16 @@ export function FilterValuePickerFrame({ anchorEl, onClose, children }) {
         }}
       >
         <Paper
+          ref={setPaper}
+          tabIndex={-1}
           elevation={8}
           onKeyDown={handleKeyDown}
-          sx={{ width: 300, display: "flex", flexDirection: "column" }}
+          sx={{
+            width: 300,
+            display: "flex",
+            flexDirection: "column",
+            outline: "none",
+          }}
         >
           {children}
         </Paper>
