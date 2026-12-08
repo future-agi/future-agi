@@ -36,6 +36,9 @@ from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
+from simulate.serializers.harness_image_world import (
+    HarnessReleaseContainerImageSerializer,
+)
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -338,6 +341,9 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True, required=False
+    )
     connect = HarnessEnvironmentConnectSerializer(allow_null=True)
 
 
@@ -1147,8 +1153,11 @@ class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSeri
 
     Only the configs that carry a mapping are listed; the rows ingestion
     creates for the harness's own result columns are bound to the run but were
-    never selected. ``runnable`` and ``editable`` are therefore always true
-    here; both are kept so the frontend reads one rule for every eval list.
+    never selected. ``editable`` is therefore always true here. ``runnable`` is
+    false for a saved eval that reads the call recording on an environment whose
+    artifact level keeps none: the row stays listed so it can be removed, and
+    the frontend warns that it cannot run. Both are kept so the frontend reads
+    one rule for every eval list.
     """
 
     id = serializers.UUIDField()
@@ -2237,6 +2246,16 @@ class HarnessAgentPolicyResponseSerializer(serializers.Serializer):
     agent_version = HarnessVersionSerializer(read_only=True, allow_null=True)
 
 
+class HarnessReadyReleaseSerializer(serializers.Serializer):
+    """The ready release whose own train and test split a lock of an environment started
+    from it takes, by its catalogue name."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    train = serializers.IntegerField(allow_null=True)
+    test = serializers.IntegerField(allow_null=True)
+
+
 class HarnessLockedVersionSerializer(serializers.Serializer):
     """A locked environment and suite version pair, with its split counts."""
 
@@ -2252,6 +2271,18 @@ class HarnessLockedVersionSerializer(serializers.Serializer):
     unlocked_by = HarnessVersionPersonSerializer(allow_null=True)
     train = serializers.IntegerField()
     test = serializers.IntegerField()
+    # For an environment started from a ready one: the ready release whose own split the
+    # lock took. Null for any other lock.
+    ready_release = HarnessReadyReleaseSerializer(allow_null=True)
+    comparable_with_ready = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether this lock's scores are comparable with every other lock of the"
+            " ready release: true when the unchanged environment covers its full Test set,"
+            " false for a copy or an edit of them (a new comparison line). Null for"
+            " any other lock."
+        ),
+    )
 
 
 class HarnessRefusalSerializer(serializers.Serializer):
@@ -2272,6 +2303,15 @@ class HarnessLockPreviewSerializer(serializers.Serializer):
     train = serializers.IntegerField(allow_null=True)
     test = serializers.IntegerField(allow_null=True)
     test_target = serializers.IntegerField(allow_null=True)
+    # The ready release whose own split a lock would take, if any.
+    ready_release = HarnessReadyReleaseSerializer(allow_null=True)
+    comparable_with_ready = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether a lock's scores would be comparable with the ready release's"
+            " other locks; null when no ready release's split applies."
+        ),
+    )
 
 
 class HarnessSplitBoardTaskSerializer(serializers.Serializer):
@@ -2353,7 +2393,8 @@ class HarnessLockRefusalSerializer(serializers.Serializer):
     error = serializers.CharField(
         help_text=(
             "lock_not_ready, version_already_locked, lock_too_few_test,"
-            " lock_too_few_train, version_locked, version_conflict or"
+            " lock_too_few_ready_test, lock_too_few_train, version_locked,"
+            " version_conflict or"
             " rebuild_running."
         )
     )

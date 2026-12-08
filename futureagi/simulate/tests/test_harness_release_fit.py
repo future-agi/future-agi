@@ -2094,3 +2094,66 @@ class TestCoarseAgentTool:
         stored = job.payload["metadata"]["adaptation"]["pairing"]
         assert {world: stored[world] for world in pairing} == pairing
         assert stored["list_transactions"] is None
+
+
+@pytest.mark.django_db
+def test_fit_reports_runnable_counts_for_each_published_split(retail, shopmate, fitted):
+    from django.utils import timezone
+
+    from simulate.models import HarnessReleaseLock
+
+    HarnessReleaseLock.no_workspace_objects.create(
+        suite=retail,
+        digest="sha256:" + "f" * 64,
+        locked_at=timezone.now(),
+        document={
+            "splits": {
+                "verify-then-cancel": "train",
+                "policy-question": "train",
+                "reply-by-email": "test",
+                "refuse-politely": "train",
+                "fee-from-the-policy": "train",
+            }
+        },
+    )
+    fit = release_fit(retail, shopmate)
+    assert fit["split_coverage"] == {
+        "train": {"runnable": 4, "total": 4},
+        "test": {"runnable": 0, "total": 1},
+    }
+    edited = release_fit(retail, shopmate, {"cancel_order": None})
+    assert edited["split_coverage"]["train"] == {"runnable": 3, "total": 4}
+    assert edited["split_coverage"]["test"] == {"runnable": 0, "total": 1}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_proof_blocker_waits_for_user_and_never_enables_approval(
+    auth_client, organization, retail, shopmate, fitted
+):
+    job = _reviewed(organization, retail, shopmate, pairing={"cancel_order": None})
+    conversation, _question = _ask(job, "The adaptation needs your input.")
+    recovery = {
+        "kind": "adaptation_recovery",
+        "reason": "The combined tool cannot lock only.",
+        "failed": [
+            {"scenario_key": "lock-only", "reason": "No transaction to dispute"}
+        ],
+        "proved": 10,
+        "unscorable": 88,
+    }
+    conversation.refresh_from_db()
+    conversation.blocking_input = {**conversation.blocking_input, "data": recovery}
+    conversation.save(update_fields=["blocking_input"])
+    response = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+    body = response.json()
+    body = body.get("result", body)
+    assert response.status_code == 200, body
+    assert body["state"] == "needs_input"
+    assert body["recovery"] == recovery
+    assert body["check"] is None
+    assert body["ready_environment_id"] == str(retail.environment_id)
+    response = auth_client.post(f"{ADAPTATIONS}/{job.id}/approve/", {}, format="json")
+    assert response.status_code == 409, response.content
+    assert response.json()["error"] == "adaptation_not_awaiting_approval"
+    job.refresh_from_db()
+    assert not job.payload["metadata"]["adaptation"].get("approved_at")

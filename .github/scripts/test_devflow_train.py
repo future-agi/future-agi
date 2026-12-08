@@ -1237,6 +1237,31 @@ class MigrationClash(unittest.TestCase):
                       "clash": [f"futureagi/tracer/migrations/0147_mine.py vs {where}: 0147_theirs.py"]}],
                 )
 
+    def test_a_rollup_about_to_enqueue_drops_a_member_whose_number_dev_now_has(self):
+        # The clash check ran when the member was batched; dev moved since.
+        # Fails if the rollup enqueues with two migration leaves.
+        mine = pr_node(1, files=(self.FILE,))
+        rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))])
+        out = train.plan(
+            data([mine, pr_node(2)], [rollup], dev_migrations={"futureagi/tracer": ["0147_theirs.py"]}),
+            REQUIRED, cfg(),
+        )
+        self.assertEqual(
+            out["rollup_actions"][0],
+            {"action": "rebuild", "drop": [1], "why": "a member's migration number is on dev now", "rollup": 70},
+        )
+        self.assertEqual([c["pr"] for c in out["migration_clashes"]], [1], "labelled and told once")
+        self.assertNotIn(1, out["eligible"])
+        self.assertIn(2, out["eligible"], "the rest re-batch")
+        # Its own file on dev, or another number: it enqueues.
+        for listing in (["0147_mine.py"], ["0146_a.py"]):
+            with self.subTest(listing=listing):
+                out = train.plan(
+                    data([mine, pr_node(2)], [rollup], dev_migrations={"futureagi/tracer": listing}),
+                    REQUIRED, cfg(),
+                )
+                self.assertEqual(out["rollup_actions"][0]["action"], "enqueue")
+
     def test_a_go_alone_clash_gets_no_auto_merge(self):
         mine = pr_node(1, files=(self.FILE,), isCrossRepository=True)
         out = train.plan(data([mine], dev_migrations={"futureagi/tracer": ["0147_x.py"]}), REQUIRED, cfg())
@@ -1930,6 +1955,89 @@ class RedHandling(unittest.TestCase):
             train.on_red(self.manifest(1, retries=1), "red"),
             {"action": "evict", "pr": 1, "sha": sha(1)},
         )
+
+    def test_a_test_red_splits_or_leaves_with_no_rerun(self):
+        # 7 Dec 2026: 24 rollups closed on a test that failed its in-job
+        # retry too; a re-run of the same head repeats it. Fails if a test
+        # red re-runs.
+        self.assertEqual(
+            train.on_red(self.manifest(6), "test"),
+            {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]},
+        )
+        self.assertEqual(
+            train.on_red(self.manifest(1), "test"), {"action": "evict", "pr": 1, "sha": sha(1)}
+        )
+        # A queue red is still enqueued again once: an entry ahead may be the cause.
+        self.assertEqual(train.on_red(self.manifest(6), "test", "queue"), {"action": "requeue"})
+
+    # A backend shard log (backend-ci.yml's run-shard step) as GitHub serves it.
+    SHARD_HEAD = (
+        "2026-12-07T19:00:00.0000000Z ##[group]Run uv run pytest -q\n"
+        '2026-12-07T19:00:00.0000000Z \x1b[36;1m  echo "::group::Retry of $failed failed test(s)"\x1b[0m\n'
+        "2026-12-07T19:00:00.0000000Z ##[endgroup]\n"
+        "2026-12-07T19:20:00.0000000Z FAILED tracer/tests/test_x.py::test_y - AssertionError\n"
+    )
+    RETRY = (
+        "2026-12-07T19:20:01.0000000Z ##[group]Retry of 1 failed test(s)\n"
+        "2026-12-07T19:21:00.0000000Z FAILED tracer/tests/test_x.py::test_y - AssertionError\n"
+        "2026-12-07T19:21:01.0000000Z ##[endgroup]\n"
+    )
+    PASSED = (
+        "2026-12-07T19:21:02.0000000Z ##[warning]1 test(s) failed, then passed on retry"
+        " (step summary; flaky-tests-x-3.json in junit-results-x-3)\n"
+    )
+    # Far more than the tail classify_failure reads for the infra signatures.
+    TAIL = "2026-12-07T19:21:03.0000000Z 1.20s call tracer/tests/test_z.py::test_slow\n" * (
+        train.LOG_TAIL_LINES + 50
+    ) + "2026-12-07T19:22:00.0000000Z ##[error]Process completed with exit code 1.\n"
+
+    def shard_logs(self, shard_log):
+        """failed_job_logs over a red shard and the terminal inventory job
+        that goes red with it (backend-ci.yml), the aggregate aside."""
+        logs = {
+            1: shard_log,
+            2: "2026-12-07T19:30:00.0000000Z shard 3 failed\n##[error]Process completed with exit code 1.\n",
+        }
+
+        class Jobs(train.GitHub):
+            def call(self, method, path, body=None, ok=(200, 201, 204)):
+                return {"jobs": [
+                    {"id": 1, "name": "Backend shard 3", "conclusion": "failure"},
+                    {"id": 2, "name": "Backend terminal inventory qualification", "conclusion": "failure"},
+                    {"id": 3, "name": "Backend Tests Pass", "conclusion": "failure"},
+                ]}
+
+            def request(self, method, path, body=None, raw=False):
+                return 200, logs[int(path.split("/")[-2])]
+
+        return Jobs("t", "o/r").failed_job_logs([{"id": 9}], REQUIRED)
+
+    def test_a_failed_in_job_retry_anywhere_in_a_log_is_a_test_red(self):
+        sigs = train.parse_signatures(self.SIGNATURES)
+        failed_twice = self.shard_logs(self.SHARD_HEAD + self.RETRY + self.TAIL)
+        self.assertEqual(len(failed_twice), 2)
+        self.assertEqual(
+            train.classify_failure(failed_twice, sigs),
+            "test",
+            "the retry is 450 lines from the end, and the terminal inventory job has no retry",
+        )
+        passed = self.shard_logs(self.SHARD_HEAD + self.RETRY + self.PASSED + self.TAIL)
+        self.assertEqual(train.classify_failure(passed, sigs), "red", "the retry passed: something else failed")
+        self.assertEqual(
+            train.classify_failure(self.shard_logs(self.SHARD_HEAD + self.TAIL), sigs),
+            "red",
+            "the echoed step script names the group with $failed, not a number",
+        )
+        # A dead service fails the retry too: infra in the tail keeps the re-run.
+        reset = "2026-12-07T19:21:59.0000000Z read tcp 10.1.0.4:443: connection reset by peer\n"
+        self.assertEqual(
+            train.classify_failure(self.shard_logs(self.SHARD_HEAD + self.RETRY + self.TAIL + reset), sigs),
+            "red",
+        )
+        # The infra signatures still read only the tail.
+        rate = "2026-12-07T19:10:00.0000000Z Error response from daemon: toomanyrequests: rate limit\n"
+        self.assertEqual(train.classify_failure([rate + self.TAIL], sigs), "red")
+        self.assertEqual(train.classify_failure([self.TAIL + rate], sigs), "infra")
 
     # The shape of .github/ci-infra-signatures.json (ci-gate's registry-retry.sh
     # reads it with grep -Ei): entries copied from its first version, plus the
@@ -2856,6 +2964,77 @@ class LiveWrites(unittest.TestCase):
             "one re-run per head",
         )
 
+    def runs_route(self, runs):
+        return {("GET", f"repos/{self.REPO}/actions/runs?head_sha="): (200, {"workflow_runs": runs})}
+
+    def test_close_cancels_the_unfinished_runs_on_the_rollup_head(self):
+        # 7 Dec 2026: 237 job-hours ran after their rollup was closed.
+        actions = FakeGitHub({
+            **self.runs_route([
+                {"id": 1, "status": "in_progress", "path": ".github/workflows/backend-ci.yml"},
+                {"id": 2, "status": "queued", "path": ".github/workflows/e2e-ci.yml"},
+                {"id": 3, "status": "completed", "conclusion": "failure", "path": ".github/workflows/backend-ci.yml"},
+                # The train's own run is never cancelled.
+                {"id": 4, "status": "in_progress", "path": ".github/workflows/devflow-train.yml"},
+            ]),
+            ("POST", f"repos/{self.REPO}/actions/runs/"): (202, None),
+        })
+        app = FakeGitHub({})
+        rollup = train.rollup_view(rollup_node(70, [(1, sha(1))]), cfg(), REQUIRED)
+        train.Live(self.REPO, app, actions, cfg()).close(rollup, "Closed.")
+        self.assertIn(("PATCH", f"repos/{self.REPO}/pulls/70", {"state": "closed"}), app.calls)
+        self.assertEqual(
+            [c[1] for c in actions.calls],
+            [f"repos/{self.REPO}/actions/runs?head_sha={sha(70)}&per_page=100"]
+            + [f"repos/{self.REPO}/actions/runs/{n}/cancel" for n in (1, 2)],
+        )
+
+    def test_a_failed_cancel_only_warns(self):
+        def timeout(body):
+            raise OSError("timed out")
+
+        running = [{"id": 1, "status": "in_progress"}, {"id": 2, "status": "queued"}]
+        cases = {
+            "listing refused": {("GET", f"repos/{self.REPO}/actions/runs?head_sha="): (500, "down")},
+            "listing timed out": {("GET", f"repos/{self.REPO}/actions/runs?head_sha="): timeout},
+            "one cancel refused": {
+                **self.runs_route(running),
+                ("POST", f"repos/{self.REPO}/actions/runs/1/cancel"): (403, "no"),
+                ("POST", f"repos/{self.REPO}/actions/runs/2/cancel"): (202, None),
+            },
+            "already finished": {
+                **self.runs_route(running),
+                ("POST", f"repos/{self.REPO}/actions/runs/"): (409, None),
+            },
+        }
+        for name, routes in cases.items():
+            with self.subTest(name):
+                app, actions = FakeGitHub({}), FakeGitHub(routes)
+                rollup = train.rollup_view(rollup_node(70, [(1, sha(1))]), cfg(), REQUIRED)
+                with mock.patch("builtins.print") as printed:
+                    train.Live(self.REPO, app, actions, cfg()).close(rollup, "Closed.")
+                self.assertIn(("PATCH", f"repos/{self.REPO}/pulls/70", {"state": "closed"}), app.calls)
+                warned = [c.args[0] for c in printed.call_args_list if "train cancel #70" in c.args[0]]
+                self.assertEqual(len(warned), 0 if name == "already finished" else 1, warned)
+                if name == "one cancel refused":
+                    self.assertIn(("POST", f"repos/{self.REPO}/actions/runs/2/cancel", None), actions.calls)
+
+    def test_a_test_red_splits_in_its_first_tick_with_no_rerun(self):
+        red = green()[:2] + [run("Python Lint Pass", "FAILURE")]
+        opened = []
+
+        class Recorder(train.Live):
+            def open_rollup(self, members, parent=None):
+                opened.append([m["number"] for m in members])
+
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], checks=red)
+        result = train.plan(data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "test"})
+        self.assertEqual(result["rollup_actions"][0]["action"], "split")
+        app, actions = FakeGitHub({}), FakeGitHub({})
+        train.execute(result, Recorder(self.REPO, app, actions, cfg()), {70: [{"id": 5}]})
+        self.assertEqual(opened, [[1], [2]])
+        self.assertFalse([c for c in app.calls + actions.calls if "rerun" in str(c[1])], "no re-run")
+
     def test_a_pass_on_retry_is_recorded_once_in_the_rollup_and_the_summary(self):
         node = rollup_node(70, [(1, sha(1)), (2, sha(2))], retries=1)
         manifest = train.parse_manifest(node["body"])
@@ -3568,7 +3747,7 @@ class Adoption(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {}, clear=True):
             c = train.Config()
-            self.assertEqual((c.adopt_queued, c.max_adopt, c.nonrequired_grace_min), (False, 12, 30))
+            self.assertEqual((c.adopt_queued, c.max_adopt), (False, 12))
         for value, on in (("true", True), ("1", False), ("TRUE", False), ("false", False)):
             with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_ADOPT_QUEUED": value}):
                 self.assertEqual(train.Config().adopt_queued, on, value)
@@ -3915,6 +4094,123 @@ class Reads(FakeGitHub):
         }}
 
 
+class StuckQueue(unittest.TestCase):
+    """7 Dec 2026: two entries whose runs ended startup_failure never reported
+    their checks, and the queue sat 3 h 52 min until a person removed them."""
+
+    NOW = train.iso_seconds("2026-12-07T23:00:00Z")
+    SLACK = {"DEVFLOW_HEARTBEAT": "live", "SLACK_WEBHOOK_URL": "https://hooks.example/x"}
+
+    def plan(self, minutes, state="AWAITING_CHECKS"):
+        """An entry whose group's CI started `minutes` ago."""
+        payload = data(now=self.NOW)
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"state": state, "headCommit": {"oid": sha(800), "committedDate": "2026-12-07T10:00:00Z"},
+             "pullRequest": {"number": 6449}},
+            # Not built yet: GitHub gives no group commit.
+            {"state": "QUEUED", "headCommit": None, "pullRequest": {"number": 7262}},
+        ]
+        payload["ci_started"] = {sha(800): self.NOW - minutes * 60}
+        return train.plan(payload, REQUIRED, cfg())
+
+    def read(self, runs, committed_min_ago=120, entries=1):
+        """attach_ci_starts over a queue whose group commits are old, with the
+        runs API answering `runs` (created_at strings)."""
+        made = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - committed_min_ago * 60))
+        payload = data(now=self.NOW)
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"state": "AWAITING_CHECKS", "headCommit": {"oid": sha(800 + i), "committedDate": made},
+             "pullRequest": {"number": 6449 + i}}
+            for i in range(entries)
+        ] + [{"state": "QUEUED", "headCommit": None, "pullRequest": {"number": 9}}]
+        reader = train.GitHub("t", "o/r")
+        reader.call = mock.Mock(return_value={"workflow_runs": [{"created_at": t} for t in runs]})
+        reader.attach_ci_starts(payload, self.NOW)
+        return payload, reader
+
+    def alerts(self, payload):
+        return train.plan(payload, REQUIRED, cfg())["stuck"]
+
+    def ago(self, minutes):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - minutes * 60))
+
+    def test_an_old_group_commit_whose_ci_started_50_min_ago_does_not_alert(self):
+        # 8 Dec 2026, #7433: commit made 2 h before, runs created 50 min before.
+        payload, _ = self.read([self.ago(50)])
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_ci_started_95_min_ago_alerts_from_the_earliest_run(self):
+        payload, _ = self.read([self.ago(40), self.ago(95)], committed_min_ago=200)
+        self.assertEqual(self.alerts(payload), [{"pr": 6449, "oid": sha(800), "minutes": 95}])
+
+    def test_no_run_on_the_group_commit_does_not_alert(self):
+        payload, _ = self.read([])
+        self.assertEqual(payload["ci_started"], {sha(800): None})
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_one_read_per_old_building_commit_and_none_for_a_young_one(self):
+        _, reader = self.read([], entries=3)
+        self.assertEqual(reader.call.call_count, 3)
+        _, reader = self.read([], committed_min_ago=30, entries=3)
+        reader.call.assert_not_called()
+        payload, reader = self.read([])
+        nodes = payload["repository"]["mergeQueue"]["entries"]["nodes"]
+        nodes.append(dict(nodes[0]))
+        reader.call.reset_mock()
+        reader.attach_ci_starts(payload, self.NOW)
+        self.assertEqual(reader.call.call_count, 1, "the same commit is read once")
+
+    def test_a_failed_read_never_alerts(self):
+        payload, reader = self.read([])
+        reader.call = mock.Mock(side_effect=RuntimeError("502"))
+        with mock.patch("builtins.print"):
+            reader.attach_ci_starts(payload, self.NOW)
+        self.assertEqual(payload["ci_started"], {sha(800): None})
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_95_min_alerts_once_and_30_min_does_not(self):
+        out = self.plan(95)
+        self.assertEqual(out["stuck"], [{"pr": 6449, "oid": sha(800), "minutes": 95}])
+        self.assertEqual(self.plan(30)["stuck"], [])
+        self.assertEqual(self.plan(95, "MERGEABLE")["stuck"], [], "only an entry waiting for its checks")
+        self.assertIn("#6449 has waited 95 min", train.summary({**out, "mode": "dark"}))
+        live = train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg())
+        with mock.patch.dict(os.environ, self.SLACK), mock.patch.object(train, "post_slack") as post:
+            train.execute(self.plan(30), live, {})
+            train.execute(out, live, {})
+            train.execute(self.plan(97), live, {})
+        self.assertEqual(post.call_count, 1, "once per entry")
+        url, text = post.call_args.args
+        self.assertEqual(url, self.SLACK["SLACK_WEBHOOK_URL"])
+        self.assertIn("#6449 has waited 95 min", text)
+        self.assertIn("https://github.com/o/r/pull/6449", text)
+        # Without DEVFLOW_HEARTBEAT=live: no post.
+        with mock.patch.dict(os.environ, {"SLACK_WEBHOOK_URL": "x"}), mock.patch.object(train, "post_slack") as post:
+            train.execute(out, train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg()), {})
+        post.assert_not_called()
+
+    def test_a_failed_post_only_warns(self):
+        live = train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg())
+        with (
+            mock.patch.dict(os.environ, self.SLACK),
+            mock.patch.object(train, "post_slack", side_effect=OSError("slack is down")),
+            mock.patch("builtins.print") as printed,
+        ):
+            train.execute(self.plan(95), live, {})
+        self.assertTrue(any("stuck alert #6449 not posted" in c.args[0] for c in printed.call_args_list))
+        # A broken HTTP answer is not an OSError: it must not stop the loop either.
+        live = train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg())
+        with (
+            mock.patch.dict(os.environ, self.SLACK),
+            mock.patch.object(train, "post_slack", side_effect=train.http.client.IncompleteRead(b"")),
+            mock.patch("builtins.print"),
+        ):
+            train.execute(self.plan(95), live, {})
+
+    def test_the_queue_query_reads_the_group_commit(self):
+        self.assertIn("headCommit { oid committedDate }", train.queue_query())
+
+
 class ReviewFixes(unittest.TestCase):
     """Each test fails without its fix (review items 3, 4b, 5, 6, 8d)."""
 
@@ -3957,54 +4253,41 @@ class ReviewFixes(unittest.TestCase):
     def nonrequired(self, node, red):
         payload = data([pr_node(1), pr_node(2)], [node], now=self.NOW)
         payload["nonrequired_red"] = {70: red}
-        return train.plan(payload, REQUIRED, cfg(nonrequired_grace_min=30))
+        return train.plan(payload, REQUIRED, cfg())
 
     @staticmethod
-    def red(done_at="2026-12-07T11:00:00Z", failed=({"id": 501, "name": "Frontend CI"},), own_red=False, running=False):
+    def red(failed=({"id": 501, "name": "Frontend CI"},), own_red=False, running=False):
         return {
             "failed": list(failed),
             "running": running,
-            "done_at": done_at,
             "own_red": own_red,
             "checks": ["Frontend CI / Frontend Develop Pass"] if failed else [],
         }
 
-    def test_a_red_check_that_is_not_required_reruns_once_then_enqueues_with_one_alert(self):
-        # Decision 2 (7 Dec): never an endless wait on a check GitHub does not
-        # require. Fails if the rollup waits forever or skips the re-run.
+    def test_a_red_check_that_is_not_required_enqueues_in_the_same_tick_with_one_alert(self):
+        # 7 Dec 2026: a re-run of such a check was red again 21 times of 21,
+        # and the re-run plus the 30 min grace held rollups a median 80 min.
+        # Fails if the rollup waits or re-runs anything.
         first = self.nonrequired(self.red_rollup(), self.red())
         act = first["rollup_actions"][0]
-        self.assertEqual((act["action"], act["retry_nonrequired"]), ("wait", [501]))
-        # Waiting for a person does not stop the re-run.
-        unapproved = self.nonrequired(self.red_rollup(approved=False), self.red())["rollup_actions"][0]
-        self.assertEqual((unapproved["why"], unapproved["retry_nonrequired"]), ("an approval of the rollup head", [501]))
-        retried = {"nonrequired_retried_at": "2026-12-07T11:00:00Z"}
-        # Re-run still running: wait, no second re-run.
-        running = self.nonrequired(self.red_rollup(**retried), self.red(running=True))["rollup_actions"][0]
-        self.assertEqual(running["action"], "wait")
-        self.assertNotIn("retry_nonrequired", running)
-        # Re-run finished 11:50, red: wait until 12:20.
-        grace = self.nonrequired(self.red_rollup(**retried), self.red(done_at="2026-12-07T11:50:00Z"))
-        act = grace["rollup_actions"][0]
-        self.assertEqual(act["action"], "wait")
-        self.assertIn("enqueues anyway at 12:20 UTC", act["why"])
-        self.assertNotIn("retry_nonrequired", act)
-        # 30 min after the re-run finished: enqueue, with one alert.
-        late = self.nonrequired(self.red_rollup(**retried), self.red(done_at="2026-12-07T11:30:00Z"))
-        act = late["rollup_actions"][0]
         self.assertEqual(
             (act["action"], act["nonrequired_alert"]),
             ("enqueue", "Frontend CI / Frontend Develop Pass"),
         )
-        self.assertIn("Rollup #70: enqueue", train.summary({**late, "mode": "dark"}))
-        self.assertIn("Frontend CI / Frontend Develop Pass", train.summary({**late, "mode": "dark"}))
-        again = self.nonrequired(
-            self.red_rollup(**retried, nonrequired_alerted=True), self.red(done_at="2026-12-07T11:30:00Z")
-        )["rollup_actions"][0]
+        self.assertEqual(act["why"], "a check that is not required is red: Frontend CI / Frontend Develop Pass")
+        self.assertNotIn("retry_nonrequired", act)
+        self.assertIn("Rollup #70: enqueue", train.summary({**first, "mode": "dark"}))
+        self.assertIn("Frontend CI / Frontend Develop Pass", train.summary({**first, "mode": "dark"}))
+        # Still running: it waits for the run to finish, then names it.
+        running = self.nonrequired(self.red_rollup(), self.red(running=True))["rollup_actions"][0]
+        self.assertEqual(running, {"action": "wait", "why": "a check that is not required is still running", "rollup": 70})
+        unapproved = self.nonrequired(self.red_rollup(approved=False), self.red())["rollup_actions"][0]
+        self.assertEqual(unapproved, {"action": "wait", "why": "an approval of the rollup head", "rollup": 70})
+        again = self.nonrequired(self.red_rollup(nonrequired_alerted=True), self.red())["rollup_actions"][0]
         self.assertEqual(again["action"], "enqueue")
         self.assertNotIn("nonrequired_alert", again, "one alert per rollup")
-        # A required red still splits: the grace is for checks GitHub does not require.
-        red_required = self.red_rollup(**retried)
+        # A required red still splits: only a check GitHub does not require goes in red.
+        red_required = self.red_rollup()
         red_required["_check_runs"] = green()[:2] + [run("Python Lint Pass", conclusion="FAILURE")]
         self.assertNotEqual(self.nonrequired(red_required, self.red())["rollup_actions"][0]["action"], "enqueue")
 
@@ -4028,8 +4311,7 @@ class ReviewFixes(unittest.TestCase):
              "updated_at": "2026-12-07T10:50:00Z"},
         ]
         red = train.red_outside_required(runs)
-        self.assertEqual(([r["id"] for r in red["failed"]], red["own_red"], red["running"], red["done_at"]),
-                         ([4], True, False, "2026-12-07T10:50:00Z"))
+        self.assertEqual(([r["id"] for r in red["failed"]], red["own_red"], red["running"]), ([4], True, False))
 
         class Reader(train.GitHub):
             def call(self, method, path, body=None, ok=(200, 201, 204)):
@@ -4041,18 +4323,11 @@ class ReviewFixes(unittest.TestCase):
         red = Reader("t", "o/r").red_outside_required(sha(70))
         self.assertEqual(red["checks"], ["wf4 / build"])
 
-    def test_execute_reruns_the_red_runs_once_and_alerts_once(self):
+    def test_execute_enqueues_with_one_alert_and_reruns_nothing(self):
         actions, app = FakeGitHub({}), FakeGitHub({})
         first = self.nonrequired(self.red_rollup(), self.red())
         train.execute(first, train.Live("o/r", app, actions, cfg()), {})
-        self.assertIn(("POST", "repos/o/r/actions/runs/501/rerun-failed-jobs", None), actions.calls)
-        body = [c[2]["body"] for c in app.calls if c[:2] == ("PATCH", "repos/o/r/pulls/70")][-1]
-        self.assertIn("nonrequired_retried_at", body)
-        late = self.nonrequired(
-            self.red_rollup(nonrequired_retried_at="2026-12-07T11:00:00Z"), self.red(done_at="2026-12-07T11:00:00Z")
-        )
-        app = FakeGitHub({})
-        train.execute(late, train.Live("o/r", app, FakeGitHub({}), cfg(nonrequired_grace_min=30)), {})
+        self.assertEqual(actions.calls, [], "no re-run")
         self.assertIn(("GRAPHQL", "enqueuePullRequest", {"id": "PR_70", "head": sha(70)}), app.calls)
         comments = [c[2]["body"] for c in app.calls if c[:2] == ("POST", "repos/o/r/issues/70/comments")]
         self.assertEqual(len(comments), 1)

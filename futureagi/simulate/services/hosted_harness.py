@@ -1581,7 +1581,7 @@ def resolve_run_pins(
 
     chosen = picks is not None and picks.chosen
     if not pins_runs(environment):
-        if chosen:
+        if chosen and not release_defaults_picked(environment, picks):
             raise HostedHarnessError(
                 "version_not_pickable",
                 "Versions can't be picked for this environment",
@@ -1689,6 +1689,38 @@ def resolve_run_pins(
         unsealed=unsealed,
         assembly_key=kept.assembly_key if kept is not None else None,
     )
+
+
+def release_defaults_picked(
+    environment: HostedHarnessJob, picks: VersionPicks | None
+) -> bool:
+    """Whether every version picked for a run of an environment started from a prebuilt
+    one is its default: the release-backed pair of the releases it runs, and the agent
+    version its release is bound to. Its runs play those releases, so no other version
+    can be picked, but the run dialog's picks of the defaults still run."""
+    from simulate.services.harness_releases import composition_of
+    from simulate.services.harness_versioning.versions import (
+        default_pair,
+        versioning_enabled,
+    )
+
+    if not versioning_enabled() or picks is None or composition_of(environment) is None:
+        return False
+    pair = default_pair(environment)
+    if pair is None:
+        return False
+    bound = (
+        environment.agent_version_id,
+        getattr(environment.run_test, "agent_version_id", None),
+    )
+    for piece, requested, allowed in (
+        ("agent", picks.agent_version_id, {str(one) for one in bound if one}),
+        ("environment", picks.environment_version_id, {str(pair.environment.id)}),
+        ("suite", picks.suite_version_id, {str(pair.suite.id)}),
+    ):
+        if requested is not None and str(requested) not in allowed:
+            raise not_pickable(piece)
+    return True
 
 
 def default_pair_unsealed(environment: HostedHarnessJob) -> bool:
@@ -3225,6 +3257,7 @@ def _fail_attempt_from_platform(
     code: str,
     message: str,
     retryable: bool = False,
+    details: dict[str, Any] | None = None,
 ) -> None:
     attempt.terminal_stage = "failed"
     attempt.terminal_failure = {
@@ -3233,7 +3266,7 @@ def _fail_attempt_from_platform(
         "code": code,
         "message": message,
         "retryable": retryable,
-        "details": {"set_by": "platform"},
+        "details": {**(details or {}), "set_by": "platform"},
     }
     attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
 
@@ -3242,20 +3275,70 @@ APPROVED_DESIGN_NOT_USED = "approved_design_not_used"
 APPROVED_DESIGN_NOT_USED_MESSAGE = (
     "The build did not use the approved design; try the build again"
 )
+SEED_NOT_ACCEPTED_IN_TIME = "seed_not_accepted_in_time"
+SEED_NOT_ACCEPTED_IN_TIME_MESSAGE = (
+    "The build did not start from the approved design in time; try the build again"
+)
 
 
-def fail_ignored_design(attempt: HostedHarnessAttempt) -> None:
+def fail_ignored_design(
+    attempt: HostedHarnessAttempt, details: dict[str, Any] | None = None
+) -> None:
     _fail_attempt_from_platform(
         attempt,
         stage="understanding_agent",
         code=APPROVED_DESIGN_NOT_USED,
         message=APPROVED_DESIGN_NOT_USED_MESSAGE,
         retryable=True,
+        details=details,
+    )
+
+
+def fail_seed_not_accepted(
+    attempt: HostedHarnessAttempt, details: dict[str, Any] | None = None
+) -> None:
+    """The build command never marked the handed design accepted, so the builder was
+    never asked to build: it would have read the agent itself."""
+    _fail_attempt_from_platform(
+        attempt,
+        stage="understanding_agent",
+        code=SEED_NOT_ACCEPTED_IN_TIME,
+        message=SEED_NOT_ACCEPTED_IN_TIME_MESSAGE,
+        retryable=True,
+        details=details,
+    )
+
+
+BUILD_REQUEST_NOT_SENT = "build_request_not_sent"
+BUILD_REQUEST_NOT_SENT_MESSAGE = (
+    "The build could not be asked to start from the approved design"
+)
+
+
+def fail_build_request_not_sent(
+    attempt: HostedHarnessAttempt, error: HostedHarnessError
+) -> None:
+    """The build request a seeded build owed could not be put into its conversation,
+    so the builder was never asked to build. The error's own code is kept, as a
+    launch keeps it."""
+    _fail_attempt_from_platform(
+        attempt,
+        stage="understanding_agent",
+        code=BUILD_REQUEST_NOT_SENT,
+        message=BUILD_REQUEST_NOT_SENT_MESSAGE,
+        retryable=error.retryable,
+        details={"cause": error.code, "exception_type": type(error).__name__},
     )
 
 
 def design_ignored(attempt: HostedHarnessAttempt) -> bool:
-    return (platform_set_failure(attempt) or {}).get("code") == APPROVED_DESIGN_NOT_USED
+    """A build the platform ended because it did not start from its approved design:
+    the design was not used, or the build was never asked for."""
+    return (platform_set_failure(attempt) or {}).get("code") in {
+        APPROVED_DESIGN_NOT_USED,
+        SEED_NOT_ACCEPTED_IN_TIME,
+        BUILD_REQUEST_NOT_SENT,
+    }
 
 
 # A build whose sandbox stopped reaching the platform: it is failed, not restarted forever.
@@ -4702,7 +4785,12 @@ def _select_platform_evals(
         if getattr(settings, "HARNESS_EVAL_SUGGESTIONS_ENABLED", False):
             store_suggested_evals(job, run_test, list(chosen), modality)
         else:
-            create_selected_eval_configs(run_test, list(chosen), modality)
+            create_selected_eval_configs(
+                run_test,
+                list(chosen),
+                modality,
+                artifact_level=job.artifact_level,
+            )
     except UnknownEvalSelection as unknown:
         raise HostedHarnessError(
             "eval_selection_unknown",
