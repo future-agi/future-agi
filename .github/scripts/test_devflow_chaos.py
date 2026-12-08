@@ -56,7 +56,9 @@ class Mutants(unittest.TestCase):
             m = {**m, "labels": m["labels"] - set(T.HOLD_LABELS)}
             return real(m, *a, **k)
 
-        with mock.patch.object(T, "exclusion", ignore_holds):
+        # Both lines of defence off: the rule, and open_rollup's fresh read.
+        with mock.patch.object(T, "exclusion", ignore_holds), \
+                mock.patch.object(T.Live, "fresh_members", lambda self, numbers: None):
             res = world(p_hold_label=0.5)
         self.assertIn("I4", invs(res))
 
