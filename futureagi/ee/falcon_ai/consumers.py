@@ -785,11 +785,14 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await asyncio.shield(usage_task)
 
         async def save_answer(turn):
+            # A summary made when the history was compacted is stored with any
+            # reply that is saved, a partial one too. A title is generated only
+            # once the run has finished, so a partial reply never carries one.
             return await self._save_assistant_message(
                 conversation_id,
                 turn,
                 mode=turn.get("mode", ""),
-                pending_updates=pending_updates if turn is result else None,
+                pending_updates=pending_updates,
             )
 
         try:
@@ -924,9 +927,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await database_sync_to_async(stream_buffer.cleanup_after_done)()
 
         except asyncio.CancelledError:
-            # User clicked Stop — save partial response if any. Once the
-            # user's access ended or could not be confirmed, nothing is saved;
-            # the spend is still billed.
+            # User clicked Stop — save partial response if any, with the
+            # summary of a compacted history. Once the user's access ended or
+            # could not be confirmed, nothing is saved; the spend is still
+            # billed.
             logger.info("falcon_ai_agent_cancelled", conversation_id=conversation_id)
             if agent is not None:
                 turn = result

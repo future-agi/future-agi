@@ -909,6 +909,81 @@ def test_generated_fields_commit_with_the_answer(
             assert conversation.total_tokens > 0
 
 
+@pytest.mark.parametrize("access", ["allowed", "removed"])
+def test_stop_saves_the_compaction_summary_with_the_partial_answer(
+    access, organization, workspace
+):
+    from ee.falcon_ai.llm_client import FalconLLMClient
+
+    member = _member(organization, [workspace])
+    consumer = _open_socket(member)
+    consumer._emit_chat_usage = MagicMock()
+    conversation = _conversation(member, organization, workspace)
+    for n in range(20):
+        Message.no_workspace_objects.create(
+            conversation=conversation, role="user", content=f"Question {n}"
+        )
+    original = (conversation.context_summary, conversation.total_tokens)
+    summary = "Summary of the earlier questions."
+    summarized = []
+    stops = []
+
+    async def summarize(*args):
+        summarized.append(summary)
+        return summary
+
+    text = {"delta": {"content": PARTIAL}, "finish_reason": None}
+    call = {"index": 0, "id": "call_1", "function": {"name": "synthetic_tool"}}
+    step = {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+
+    async def stream(client, messages, tools=None, **kwargs):
+        # Text, then a step: the agent keeps the text as its partial answer
+        # before it starts the step.
+        yield {"choices": [text]}
+        yield {"choices": [step]}
+
+    async def user_stops_once_the_step_starts(frame):
+        # The step's own check has passed. When access is removed, that
+        # happens just before the Stop, so no check of the socket sees it.
+        if frame["type"] != "tool_call_start":
+            return
+        if access == "removed":
+            await sync_to_async(_end_access)(
+                "workspace_access_removed", member, organization, workspace
+            )
+        stops.append(asyncio.ensure_future(consumer._handle_stop()))
+        await asyncio.Event().wait()
+
+    async def stop_was_answered():
+        await stops[0]
+
+    with (
+        patch.object(FalconLLMClient, "stream_with_retry", stream),
+        patch.object(FalconLLMClient, "generate_summary", summarize),
+    ):
+        sent, statuses = _run_turn(
+            consumer,
+            conversation,
+            None,
+            on_frame=user_stops_once_the_step_starts,
+            after_run=stop_was_answered,
+        )
+
+    assert summarized == [summary]
+    assert "stopped" in sent
+    assert statuses[-1] == "cancelled"
+    conversation.refresh_from_db()
+    if access == "allowed":
+        assert _saved_answers(conversation) == [PARTIAL]
+        assert conversation.context_summary == summary
+        assert conversation.total_tokens > 0
+    else:
+        assert _saved_answers(conversation) == []
+        assert (conversation.context_summary, conversation.total_tokens) == original
+    assert consumer._access_refused() is False
+    consumer.close.assert_not_called()
+
+
 @pytest.mark.parametrize("gateway_only", [True, False])
 def test_refused_chat_bills_the_model_stream(gateway_only, organization, workspace):
     from ee.falcon_ai.llm_client import FalconLLMClient
