@@ -411,7 +411,7 @@ class GoServiceToolchain(unittest.TestCase):
             (runner, subprocess.check_output(["bash", runner, "--help"], text=True)),
         ):
             with self.subTest(source=source):
-                versions = re.findall(r"(?m)^(?:# *)?- Go (\S+)", text)
+                versions = re.findall(r"(?m)^(?:# *)?- Go (\d\S*)", text)
                 self.assertEqual(versions, [f"{minimum}+"])
 
     def test_the_go_stages_keep_the_pinned_toolchain(self):
