@@ -33668,7 +33668,7 @@
             "put": {
                 "operationId": "model-hub_eval-templates_update_update",
                 "summary": "PUT /model-hub/eval-templates/<id>/update/",
-                "description": "Update an eval template. Only user-owned templates can be updated.",
+                "description": "Update an eval template. Only user-owned templates can be updated.\nComposite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.",
                 "parameters": [
                     {
                         "name": "data",
@@ -68180,7 +68180,7 @@
         "/model-hub/update-eval-template/": {
             "post": {
                 "operationId": "model-hub_update-eval-template_create",
-                "description": "",
+                "description": "Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/.",
                 "parameters": [
                     {
                         "name": "data",
