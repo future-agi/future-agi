@@ -65,6 +65,9 @@ type RequestContext struct {
 	Timings       map[string]time.Duration
 	Errors        []error
 
+	// RequestedModel retains the original routing key across access-group alias resolution.
+	RequestedModel string `json:"-"`
+
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
 	// notes from this baseline rather than accumulating stale provider drops.
@@ -265,6 +268,7 @@ func (rc *RequestContext) Release() {
 	rc.StartTime = time.Time{}
 	rc.Model = ""
 	rc.ResolvedModel = ""
+	rc.RequestedModel = ""
 	rc.Provider = ""
 	rc.ServedBy = nil
 	rc.Request = nil

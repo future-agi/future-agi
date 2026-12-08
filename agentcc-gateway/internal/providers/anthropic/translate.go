@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -84,15 +85,8 @@ type anthropicResponse struct {
 	Usage      anthropicUsage          `json:"usage"`
 }
 
-type anthropicUsage struct {
-	InputTokens   int                  `json:"input_tokens"`
-	OutputTokens  int                  `json:"output_tokens"`
-	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
-}
-
-type anthropicServerTool struct {
-	WebSearchRequests int `json:"web_search_requests,omitempty"`
-}
+type anthropicUsage = anthropicfmt.Usage
+type anthropicServerTool = models.ServerToolUsage
 
 // anthropicCitation is one web_search_result_location entry on a text block.
 type anthropicCitation struct {
@@ -626,12 +620,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-			ServerToolUse:    serverToolUsage(resp.Usage.ServerToolUse),
-		},
+		Usage: resp.Usage.Canonical(),
 	}
 }
 
@@ -683,13 +672,6 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 		return nil
 	}
 	return out
-}
-
-func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
-	if u == nil || u.WebSearchRequests == 0 {
-		return nil
-	}
-	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
 }
 
 func mapStopReason(reason string) string {
