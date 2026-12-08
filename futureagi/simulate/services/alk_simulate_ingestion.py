@@ -261,7 +261,7 @@ def is_sdk_owned_execution(test_execution: TestExecution) -> bool:
 
     metadata = test_execution.execution_metadata or {}
     if RESULT_SINK_KEY in metadata:
-        return metadata[RESULT_SINK_KEY] == SDK_RESULT_SINK
+        return bool(metadata[RESULT_SINK_KEY] == SDK_RESULT_SINK)
     has_runner_call = CallExecution._base_manager.filter(
         test_execution_id=test_execution.id,
         deleted=False,
