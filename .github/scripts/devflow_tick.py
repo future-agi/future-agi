@@ -135,6 +135,17 @@ NOT_BASE_SIGNALS = frozenset({
     "backend / Extended overlay cloud tests",
     "Base-health breaker",
 })
+# Two checks read every shard's records: the terminal inventory qualification
+# (each shard's receipt, "unsuccessful producer") and the collection comparison
+# (each shard's collection record, "found 41 records for 42 shards"). Each also
+# fails whenever a shard of its run failed, and that shard is counted itself, so
+# each is left out of a run where a shard failed. Otherwise it counts, a
+# cancelled or timed-out shard included: that shard is not counted itself, and
+# a base that only hangs shards must not go quiet. A shard's hosted rerun (a
+# preempted GCE shard run again) is a shard too.
+INVENTORY_JOB = "Backend terminal inventory qualification"
+SHARD_CHECKS = frozenset({INVENTORY_JOB, "Every shard collected the same tests"})
+SHARD_JOB = re.compile(r" shard \d+(?: \(hosted rerun\))?$")
 BREAKER_LABEL = "base-red"
 BREAKER_TITLE = "Base looks red: "
 VARIABLE_NAME = "APPROVAL_MODE_TIGHT"
@@ -225,11 +236,14 @@ def queue_failures(
     before the newest one."""
     out = []
     for r in runs:
-        for j in jobs_by_run.get(r["id"], []):
+        jobs = jobs_by_run.get(r["id"], [])
+        shard_failed = any(j.get("conclusion") == "failure" and SHARD_JOB.search(j["name"]) for j in jobs)
+        for j in jobs:
             if (
                 j.get("status", "completed") == "completed"
                 and j.get("conclusion") == "failure"
                 and j["name"] not in NOT_BASE_SIGNALS
+                and not (shard_failed and j["name"].removeprefix(GCE_SHARD_PREFIX) in SHARD_CHECKS)
             ):
                 out.append({
                     "job": prefix + j["name"], "pr": None if dev else pr_number(r), "workflow": r.get("path"),
