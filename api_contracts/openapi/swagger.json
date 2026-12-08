@@ -187962,6 +187962,8 @@
                     "enum": [
                         "ok",
                         "warning",
+                        "pending",
+                        "in_progress",
                         "blocked"
                     ],
                     "readOnly": true
