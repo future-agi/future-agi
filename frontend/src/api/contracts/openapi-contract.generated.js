@@ -7143,6 +7143,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeResponseValidation: false,
         requestBody: null,
         queryParameters: {
+          status_code: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
           page: {
             required: false,
             schema: {
@@ -7190,13 +7197,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           provider: {
-            required: false,
-            schema: {
-              type: "string",
-              minLength: 1,
-            },
-          },
-          status_code: {
             required: false,
             schema: {
               type: "string",
@@ -37129,10 +37129,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           402: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
+          409: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
           429: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           default: {
