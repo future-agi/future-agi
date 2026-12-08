@@ -282,16 +282,15 @@ _env_interpolated() { # VAR
   _env_resolve_dollars "$_ENV_VALUE"
 }
 
-# VAR as Compose hands it to a container: exported in the shell (even
-# empty), else .env's value as _env_interpolated reads it. Fails, printing
-# nothing, when .env's value holds a `$` that is not resolved here.
+# Sets _ENV_RESOLVED to VAR as Compose hands it to a container: exported in
+# the shell (even empty), else .env's value as _env_interpolated reads it.
+# Return the value in a variable so trailing newlines are preserved.
 compose_env_interpolated() { # VAR
   if _env_exported "$1"; then
-    printf '%s' "${!1}"
+    _ENV_RESOLVED="${!1}"
     return 0
   fi
-  _env_interpolated "$1" || return 1
-  printf '%s' "$_ENV_RESOLVED"
+  _env_interpolated "$1"
 }
 
 # The Compose project: the environment, then .env, then the compose files'

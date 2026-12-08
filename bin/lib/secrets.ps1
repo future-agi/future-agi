@@ -37,12 +37,26 @@ function Get-ClickHouseRunningPassword {
   param([string]$ProjectName)
   $id = @(Invoke-Probe { docker ps -aq --filter "label=com.docker.compose.project=$ProjectName" --filter 'label=com.docker.compose.service=clickhouse' }) | Select-Object -First 1
   if (-not $id) { return $null }
-  # Never empty for a container (PATH at least): empty means inspect failed.
-  $containerEnv = @(Invoke-Probe { docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $id })
-  if (-not ($containerEnv -join '')) { return $null }
-  $line = $containerEnv | Where-Object { $_ -like 'CLICKHOUSE_PASSWORD=*' } | Select-Object -Last 1
-  if ($line) { return $line.Substring('CLICKHOUSE_PASSWORD='.Length) }
-  return ''
+  # JSON preserves embedded CR/LF; Docker writes UTF-8 regardless of the
+  # native output encoding Windows PowerShell uses to read it.
+  $savedEncoding = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $json = Invoke-Probe { docker inspect --format '{{json .Config.Env}}' $id }
+  } finally {
+    [Console]::OutputEncoding = $savedEncoding
+  }
+  if (-not $json) { return $null }
+  try { $entries = ConvertFrom-Json -InputObject $json -ErrorAction Stop } catch {
+    # Parser diagnostics may quote the input.
+    throw "Could not read the environment of this install's ClickHouse container."
+  }
+  $prefix = 'CLICKHOUSE_PASSWORD='
+  $password = ''
+  foreach ($entry in $entries) {
+    if ($entry.StartsWith($prefix, [StringComparison]::Ordinal)) { $password = $entry.Substring($prefix.Length) }
+  }
+  return $password
 }
 
 # A fresh install (no volumes of this project) gets its own secrets instead
@@ -95,7 +109,7 @@ function Write-Secrets {
       $configuredPassword = Get-ComposeEnvInterpolated 'CH_PASSWORD'
       if ($null -eq $configuredPassword) {
         Warn "CH_PASSWORD in .env holds a `$ the installer does not resolve, so it was not checked against the password this install's ClickHouse runs with."
-      } elseif ($runningPassword -cne $configuredPassword) {
+      } elseif (-not [string]::Equals($runningPassword, $configuredPassword, [StringComparison]::Ordinal)) {
         Fail-Preflight "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres -> ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md > Secrets that must be changed"
       }
     }

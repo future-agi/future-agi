@@ -455,10 +455,17 @@ fi
 
 case "$1" in
   inspect)
-    # The environment of the project's clickhouse container, a line an entry.
-    case " $* " in *".Config.Env"*)
-      for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\n' "$entry"; done
-      exit 0 ;;
+    # Env records, the template's empty terminator, then Docker's own newline.
+    case "$3" in
+      '{{range .Config.Env}}{{printf "%s\x00" .}}{{end}}{{printf "\x00"}}')
+        IFS=' '; set -f
+        for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\0' "$entry"; done
+        printf '\0\n'
+        exit 0 ;;
+      '{{range .Config.Env}}{{println .}}{{end}}')
+        IFS=' '; set -f
+        for entry in $FAGI_STUB_CLICKHOUSE_ENV; do printf '%s\n' "$entry"; done
+        exit 0 ;;
     esac
     case "${last_arg#cid-}" in
       property-catalog-kafka)
@@ -1774,7 +1781,23 @@ def _no_password_in(output: str, *also: str) -> None:
 
 @pytest.mark.parametrize(
     ("container_env", "dot_env_password", "shell_password", "refused"),
-    CLICKHOUSE_PASSWORD_CASES,
+    [
+        *CLICKHOUSE_PASSWORD_CASES,
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD),
+            f'"{RUNNING_PASSWORD}\\0012"',
+            None,
+            True,
+            id="configured-adds-octal-lf",
+        ),
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD + "\n"),
+            RUNNING_PASSWORD,
+            None,
+            True,
+            id="configured-drops-running-lf",
+        ),
+    ],
 )
 def test_a_clickhouse_password_never_changes_an_existing_install_silently(
     tmp_path: Path,
@@ -1823,7 +1846,9 @@ def _power_shell_write_secrets(
             f"$containerEnv = '{container_env}'",
             "function docker {",
             "  if ($args[0] -eq 'ps' -and $containerEnv) { 'cid-clickhouse' }",
-            "  elseif ($args[0] -eq 'inspect') { $containerEnv -split ' ' }",
+            "  elseif ($args[0] -eq 'inspect' -and $args[2] -eq '{{json .Config.Env}}') {",
+            "    ConvertTo-Json -InputObject @($containerEnv -split ' ') -Compress",
+            "  } elseif ($args[0] -eq 'inspect') { $containerEnv -split '[ \\n]' }",
             "}",
             f"Write-Secrets ${str(fresh).lower()} $false 'futureagi'",
         ]
@@ -1871,7 +1896,23 @@ def test_power_shell_installer_writes_the_same_secrets(
 
 @pytest.mark.parametrize(
     ("container_env", "dot_env_password", "shell_password", "refused"),
-    CLICKHOUSE_PASSWORD_CASES,
+    [
+        *CLICKHOUSE_PASSWORD_CASES,
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD + "é"),
+            f'"{RUNNING_PASSWORD}\\0351"',
+            None,
+            True,
+            id="octal-accent-differs-from-decomposed",
+        ),
+        pytest.param(
+            _clickhouse_running(RUNNING_PASSWORD + "\n"),
+            f'"{RUNNING_PASSWORD}\\0012"',
+            None,
+            False,
+            id="running-lf-matches-octal-lf",
+        ),
+    ],
 )
 def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
     tmp_path: Path,
@@ -3844,7 +3885,7 @@ for key in EMPTY UNEXPORTED; do
   compose_env_value "$key" fallback
   printf '\0'
   compose_env_interpolated "$key"
-  printf '\0'
+  printf '%s\0' "$_ENV_RESOLVED"
 done
 """
 

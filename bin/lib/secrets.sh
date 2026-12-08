@@ -45,17 +45,24 @@ INSTALL_SECRETS=(
   CH_PASSWORD
 )
 
-# The password this project's clickhouse container runs with: empty when its
-# environment has none, as on installs whose release ignored CH_PASSWORD.
-# Fails when there is no container to tell by.
+# Sets _CLICKHOUSE_RUNNING_PASSWORD to the container's value, or empty on
+# installs whose release ignored CH_PASSWORD. Fails if it cannot inspect one.
 clickhouse_running_password() { # project
-  local id container_env
+  local id entry
   id=$(docker ps -aq --filter "label=com.docker.compose.project=$1" \
     --filter "label=com.docker.compose.service=clickhouse" 2>/dev/null | head -1)
   [[ -n "$id" ]] || return 1
-  container_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" 2>/dev/null) \
-    || return 1
-  printf '%s\n' "$container_env" | sed -n 's/^CLICKHOUSE_PASSWORD=//p'
+  # Environment entries cannot contain NUL, but can contain any number of LFs.
+  # The final empty record distinguishes a complete result from a failed probe.
+  local format='{{range .Config.Env}}{{printf "%s\x00" .}}{{end}}{{printf "\x00"}}'
+  _CLICKHOUSE_RUNNING_PASSWORD=''
+  while LC_ALL=C IFS= read -r -d '' entry; do
+    case "$entry" in
+      '') return 0 ;;
+      CLICKHOUSE_PASSWORD=*) _CLICKHOUSE_RUNNING_PASSWORD="${entry#*=}" ;;
+    esac
+  done < <(docker inspect --format "$format" "$id" 2>/dev/null || :)
+  return 1
 }
 
 # A fresh install (no volumes of this project) gets its own secrets instead
@@ -69,8 +76,8 @@ clickhouse_running_password() { # project
 # restarts (the distributed stack's Redis takes no password), and the gateway
 # and the app read AGENTCC_WEBHOOK_SECRET afresh on every start.
 write_secrets() { # fresh (0|1), distributed (0|1), project
-  local fresh="$1" distributed="$2" project="$3" var minio_pwd running_password
-  local configured_password
+  local fresh="$1" distributed="$2" project="$3" var minio_pwd
+  local _CLICKHOUSE_RUNNING_PASSWORD _ENV_RESOLVED
   local -a published_defaults=()
   if (( fresh == 1 )); then
     for var in "${INSTALL_SECRETS[@]}"; do
@@ -104,14 +111,12 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
     # ClickHouse takes CH_PASSWORD at every start, while Distributed's PeerDB
     # peer keeps the password it was set up with, and the bootstrap re-creates
     # the dictionaries with a new password but not without one. Neither value
-    # is printed. "|| exit 1" keeps the ERR trap, which the substitution
-    # inherits through set -E, from reporting "no ClickHouse container" as a
-    # failed install. CH_PASSWORD is compared as Compose hands it to the
-    # container, `$$` read as `$`; one that names a variable is not checked.
-    if running_password=$(clickhouse_running_password "$project" || exit 1); then
-      if ! configured_password=$(compose_env_interpolated CH_PASSWORD || exit 1); then
+    # is printed. CH_PASSWORD is compared as Compose hands it to the container,
+    # `$$` read as `$`; one that names a variable is not checked.
+    if clickhouse_running_password "$project"; then
+      if ! compose_env_interpolated CH_PASSWORD; then
         warn "CH_PASSWORD in .env holds a \$ the installer does not resolve, so it was not checked against the password this install's ClickHouse runs with."
-      elif [[ "$running_password" != "$configured_password" ]]; then
+      elif [ "$_CLICKHOUSE_RUNNING_PASSWORD" != "$_ENV_RESOLVED" ]; then
         preflight_fail "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres → ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md › Secrets that must be changed"
       fi
     fi
