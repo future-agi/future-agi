@@ -53,9 +53,19 @@ credentials from the YAML into a deployment.
 
 ```bash
 # Still in fi-collector/; configure the database endpoints and auth first.
-FI_DEAD_LETTER_FILE=./dead_letter.jsonl \
+FI_DEAD_LETTER_FILE=dead_letter.jsonl \
   ./bin/fi-collector --config config/collector.yaml
 ```
+
+`FI_DEAD_LETTER_FILE` must be a clean path. Leading `./` segments are
+accepted and dropped; otherwise the collector refuses to start with any `.`
+or `..` component, or repeated or trailing separators. The collector never
+writes rows through a symlink, FIFO or other non-regular file at the file
+name itself; such a write fails and counts as lost rows. A symlinked parent directory still works. At startup and on the
+first append, a dead-letter file the collector owns with a single link is set
+to `0600`; a file with another owner or several links keeps its mode and still
+receives rows, with a warning. Only the default directory
+(`/var/lib/fi-collector`) is set to `0700` at startup.
 
 Set `FI_AUTH_REDIS_ADDR` for quota enforcement, usage metering, and cache
 invalidation. For self-hosted/local deployments without the Cloud usage-event
@@ -210,6 +220,104 @@ configuration, not automatic runtime enforcement. The root Compose file forwards
 these four TLS variables; mount certificate files read-only at their configured
 container paths using a deployment override. Other deployments must explicitly
 pass the variables and mounts to the collector process/container.
+
+## PII redaction in the collector
+
+`FI_PII_SCRUB=off|enforce` controls redaction for incoming OTLP traces over HTTP
+and gRPC. The default, `enforce`, follows each authenticated project's setting
+before writing spans. Set `off` only on an operator's explicit decision: it
+turns redaction off for every project. Without authentication there is no
+project setting to enforce; the collector binary requires authentication to start.
+
+Settings are read from the **Postgres primary** (`auth.pg_write`), not a read
+replica. A setting becomes stale at `auth.pii_max_age` (default 30 seconds),
+measured from the start of the last successful read. Active projects refresh
+every half that interval (15 seconds by default), leaving the other half for
+scheduling jitter and read latency. Callers that need a new setting share one
+primary read per project, with a 2-second timeout. A failed read does not
+restart the age clock.
+
+| Project setting at the time of the decision | What the collector does in `enforce` mode |
+| --- | --- |
+| The last known setting is on. | Redact, regardless of its age or a failed refresh. |
+| The setting is fresh and off. | Store the content as sent. |
+| An off setting went stale during this request, without a read failure. | Store as sent if its age is less than `auth.pii_max_age` plus the 2-second read timeout. |
+| A refresh failed after a known off setting. | Store as sent and count a grace pass while the last successful read is at most `auth.cache_ttl` old (default 5 minutes). |
+| A known off setting is too old for the applicable limit above. | Redact and count a stale-redact decision for the project. Do not return 503 for age alone. |
+| No setting has been read successfully. | If a setting is unresolved and no project can be accepted, store nothing and return HTTP 503 with `Retry-After: 5` or gRPC `Unavailable` with a 5-second `RetryInfo` delay. Otherwise report the unresolved or deleted spans as OTLP partial success and accept the rest. |
+| The project is no longer in the caller's authentication scope. | Restart authentication rather than use a setting from the old scope. |
+
+Confirmed deletion alone does not trigger a retry. For a live hidden simulation
+project, the fallback read selects redaction if its source settings cannot be checked.
+
+**Redaction work limits.** The default 16 MiB body cap bounds the bytes to
+search, not the number of distinct strings. Separately, the collector admits
+up to 80,000 candidate findings per export attempt and 10,000 per text value, before
+deduplication. At 16 MiB that is about one candidate per 210 bytes. The
+near-limit coding-batch regression fixture needs 65,536 candidates just for
+namespace separators and phone-shaped numeric log fields, before any contact
+details. Denser batches can still hit the limit even without personal data.
+Only candidates submitted for validation or anonymization cost a unit. A
+candidate-free scan costs nothing. A cache hit reuses the result at no cost,
+even after exhaustion. This includes a cached marker for an identical value
+that exceeded the per-value cap; each occurrence still counts as masked.
+Across all projects, an attempt caches at most 65,536 entries and 16 MiB of
+key text. Once the cache is full, new values are still scanned under the same
+limits.
+
+For `N` distinct redacting projects, each gets a reserve of `20,000 / N`
+units, rounded down, with a minimum of one. After spending its reserve, any
+project can use the shared remainder in scan order. With two projects, each
+is guaranteed 10,000 units and either can draw from the other 60,000. All
+resource groups for a project use the same reserve and cache. Projects are
+scanned in ascending order of an estimate of the bytes the redaction walk will
+scan, with ties in request order. The estimate counts the values the walk
+selects (content attribute values, event attribute values, status messages,
+nested map keys and the digits of integers scanned as numbers), each distinct
+text once per project, because the cache scans a repeat only once. It counts
+the whole text of a JSON document, although the walk scans only its keys and
+leaves, and it counts a repeat again once the project's texts reach the cache
+limits, which all projects share. When a project's last resource group has
+been scanned, its unspent reserve returns to the shared remainder, so a small
+project does not hold back units a larger one scanned later needs.
+
+The guarantees are: every project keeps its reserve wherever it falls in the
+order, unspent reserves return to the shared remainder, projects with a smaller
+estimate go first, at most 80,000 candidates are admitted per attempt, and a
+value refused by a limit is masked, never stored unscanned. Bytes only
+approximate candidate counts, so a request whose total demand is within 80,000
+can still see masks: for example, a project with a lot of candidate-free text,
+or with large JSON documents, is scanned after a candidate-dense project with
+fewer bytes, which cannot use the later project's reserve.
+
+An authentication restart discards the old results and scans the original
+request under the new settings with a fresh 80,000-unit allowance. Only one
+restart is permitted: at most 160,000 candidates are admitted across both
+attempts, and only the accepted attempt reports masks.
+
+If another candidate would exceed either limit, its value is replaced with
+`[REDACTED: could not be scanned]`, not stored partially scanned. Both HTTP and
+gRPC return an OTLP `partial_success.error_message`. The warning adds zero to
+`rejected_spans`: the masked spans were accepted and should not be retried.
+The collector logs at most one work-limit warning per minute, without content.
+
+Load [the redaction alert rules](config/pii-alerts.rules.yaml) in the scraping
+Prometheus server's `rule_files`.
+`FiCollectorPIIStaleRedacts` alerts on each increase in
+`fi_collector_pii_project_stale_redacts_total`: check the primary and settings
+refreshes for that project. `FiCollectorPIIRefusals` alerts on a nonzero rate
+of redaction-related 503s and gRPC refusals (`rate(fi_collector_pii_refusals_total[5m]) > 0`).
+Use `fi_collector_pii_never_read_refusals_total` to identify the subset due to
+unavailable settings. Both rules also detect a positive first sample.
+
+**Scope.** Redaction scans content attributes on resources and spans, span
+status messages, and event attribute values. It does not cover:
+
+- Non-content resource and span attributes such as `customer.email`, `user.id`,
+  `session.id` and `user.metadata`. As in the Python scrubber, these are stored as sent.
+- Span names and event names. They are not scrubbed.
+- Data already stored before deployment. It is not rewritten.
+- Dead-letter replay. It replays stored rows without running the scrub again.
 
 ## Pricing Configuration
 
@@ -403,7 +511,7 @@ HTTP gzip is supported and budgeted.
 
 The admin listener (`:9464` by default) also serves `/metrics` in the
 Prometheus text format, always with HTTP 200, even while `/healthz` answers
-503. It has no labels:
+503. The following process-wide series have no labels:
 
 | Series | Type | When |
 |---|---|---|
@@ -418,6 +526,36 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 | `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
 | `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
+
+Redaction counters use the `fi_collector_pii_` prefix. `scrubbed_spans_total`,
+`dropped_spans_total` and `unscannable_values_total` count spans scanned,
+spans rejected through partial success and values masked on scan failure.
+`fi_collector_pii_masked_values_total` breaks that last count down by `reason`:
+`budget` (project's request allowance), `value_cap` (per-text candidate cap),
+or `other` (all other unscannable values). No scanned text is used as a label.
+`grace_passes_total` and `stale_redacts_total` count accepted project decisions,
+not spans. `refusals_total` counts whole requests refused on either transport;
+`never_read_refusals_total` counts the settings-related subset. When a batch has
+both unread and deleted projects but no project to accept, it is retryable
+(HTTP 503 with `Retry-After: 5`, or gRPC `Unavailable`), not partial success.
+
+The `fi_collector_pii_project_` counters expose the same six span, value,
+decision and refusal counts by `project_id` (there is no project-level
+`never_read_refusals_total`). Project refusals count unresolved projects in
+refused requests, so their sum need not equal the request total. The label
+is the authenticated routing ID, not a project name or scanned attribute.
+At most 4,096 buckets per process are tracked, including `other` for overflow.
+The health probe still returns only the process totals.
+
+For the settings policy and Prometheus alert rules, see
+[PII redaction in the collector](#pii-redaction-in-the-collector).
+
+The scrub walk's regression test times 100 spans with distinct 1 KiB message
+arrays and a fresh cache per batch. It fails if the best of three walks takes
+longer than 160 ms, a floor of about 625 KiB of message content per second,
+excluding fixture construction and copying. Under the race detector it times
+25 spans against the same 160 ms limit. This is a test bound, not an
+end-to-end ingestion capacity measurement.
 
 While usage events are enabled, the collector also checks those counters every
 60 seconds and, only when the dropped or failed totals grew, logs one warning
