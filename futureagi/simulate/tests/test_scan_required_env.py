@@ -366,6 +366,37 @@ class TestDetectScanRequiredEnvNames:
             "STRIPE_SECRET_KEY",
         ]
 
+    def test_with_blocks_and_pipecat_services_are_handled_cleanly(self):
+        archive = _archive(
+            {
+                "bot.py": "\n".join(
+                    [
+                        "import os",
+                        "from contextlib import nullcontext",
+                        "from pipecat.services.deepgram.stt import DeepgramSTTService",
+                        "from pipecat.services.cartesia.tts import CartesiaTTSService",
+                        "from pipecat.services.openai.llm import OpenAILLMService",
+                        "",
+                        "def run():",
+                        "    with nullcontext():",
+                        '        tok = os.getenv("PIPELINE_TOKEN")',
+                        "        if not tok:",
+                        '            raise RuntimeError("missing")',
+                        '    DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))',
+                        '    CartesiaTTSService(api_key=os.getenv("CARTESIA_API_KEY"))',
+                        '    OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"))',
+                    ]
+                )
+            }
+        )
+
+        assert detect_scan_required_env_names(archive) == [
+            "CARTESIA_API_KEY",
+            "DEEPGRAM_API_KEY",
+            "OPENAI_API_KEY",
+            "PIPELINE_TOKEN",
+        ]
+
     def test_detects_model_router_sdks_and_ignores_livekit_cloud_inference(self):
         archive = _archive(
             {

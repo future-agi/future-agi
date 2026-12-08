@@ -194,8 +194,38 @@ _LIVEKIT_PLUGIN_ENV: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "cartesia": (("CARTESIA_API_KEY",), ()),
     "elevenlabs": (("ELEVEN_API_KEY",), ("ELEVENLABS_API_KEY",)),
     "openai": (("OPENAI_API_KEY",), ()),
+    "anthropic": (("ANTHROPIC_API_KEY",), ("ANTHROPIC_AUTH_TOKEN",)),
+    "google": (("GEMINI_API_KEY",), ("GOOGLE_API_KEY",)),
+    "groq": (("GROQ_API_KEY",), ()),
+    "assemblyai": (("ASSEMBLYAI_API_KEY",), ()),
+    "gladia": (("GLADIA_API_KEY",), ()),
+    "rime": (("RIME_API_KEY",), ()),
 }
 _LIVEKIT_PLUGIN_CONSTRUCTORS = frozenset({"LLM", "STT", "TTS", "RealtimeModel"})
+
+_PIPECAT_SERVICE_ENV: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "openai": (("OPENAI_API_KEY",), ()),
+    "anthropic": (("ANTHROPIC_API_KEY",), ("ANTHROPIC_AUTH_TOKEN",)),
+    "google": (("GOOGLE_API_KEY",), ("GEMINI_API_KEY",)),
+    "gemini": (("GEMINI_API_KEY",), ("GOOGLE_API_KEY",)),
+    "deepgram": (("DEEPGRAM_API_KEY",), ()),
+    "cartesia": (("CARTESIA_API_KEY",), ()),
+    "elevenlabs": (("ELEVENLABS_API_KEY",), ("ELEVEN_API_KEY",)),
+    "groq": (("GROQ_API_KEY",), ()),
+    "mistral": (("MISTRAL_API_KEY",), ()),
+    "cohere": (("COHERE_API_KEY",), ("CO_API_KEY",)),
+    "together": (("TOGETHER_API_KEY",), ()),
+    "fireworks": (("FIREWORKS_API_KEY",), ()),
+    "deepseek": (("DEEPSEEK_API_KEY",), ()),
+    "openrouter": (("OPENROUTER_API_KEY",), ()),
+    "perplexity": (("PERPLEXITY_API_KEY",), ()),
+    "xai": (("XAI_API_KEY",), ()),
+    "cerebras": (("CEREBRAS_API_KEY",), ()),
+    "assemblyai": (("ASSEMBLYAI_API_KEY",), ()),
+    "gladia": (("GLADIA_API_KEY",), ()),
+    "rime": (("RIME_API_KEY",), ()),
+    "playht": (("PLAYHT_API_KEY",), ()),
+}
 
 # Model-router SDK calls whose provider key comes from a "provider/model" or "provider:model" string.
 _MODEL_ROUTER_CALLS = frozenset(
@@ -458,7 +488,9 @@ def _walk_guarded_getenv_raises(
             _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
         elif isinstance(stmt, ast.ClassDef):
             _walk_guarded_getenv_raises(stmt.body, getenv_names, {}, found)
-        elif isinstance(stmt, (ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)):
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
             _walk_guarded_getenv_raises(stmt.body, getenv_names, env_vars, found)
             _walk_guarded_getenv_raises(stmt.orelse, getenv_names, env_vars, found)
         elif isinstance(stmt, ast.Try):
@@ -467,6 +499,9 @@ def _walk_guarded_getenv_raises(
                 _walk_guarded_getenv_raises(handler.body, getenv_names, env_vars, found)
             _walk_guarded_getenv_raises(stmt.orelse, getenv_names, env_vars, found)
             _walk_guarded_getenv_raises(stmt.finalbody, getenv_names, env_vars, found)
+        elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
+            for case in stmt.cases:
+                _walk_guarded_getenv_raises(case.body, getenv_names, env_vars, found)
 
 
 def _is_optional_annotation(annotation: ast.AST) -> bool:
@@ -805,7 +840,17 @@ def _python_sdk_signals(
                 and parts[2] in _LIVEKIT_PLUGIN_ENV
                 and parts[-1] in _LIVEKIT_PLUGIN_CONSTRUCTORS
             ):
+                if parts[2] == "google" and _has_vertex_enabled(node):
+                    continue
                 spec = _LIVEKIT_PLUGIN_ENV[parts[2]]
+        elif resolved.startswith("pipecat.services."):
+            parts = resolved.split(".")
+            if (
+                len(parts) >= 4
+                and parts[2] in _PIPECAT_SERVICE_ENV
+                and parts[-1].endswith("Service")
+            ):
+                spec = _PIPECAT_SERVICE_ENV[parts[2]]
         elif resolved in _MODEL_ROUTER_CALLS:
             spec = _router_call_spec(node)
 
