@@ -1264,6 +1264,7 @@ def test_boot_fails_session_when_health_lacks_isolation(
     assert second.json()["error"] == "sandbox_isolation_unavailable"
     assert "RL_SESSION_REQUIRE_ISOLATION" not in second.json()["message"]
     assert "E2B" not in second.json()["message"]
+    assert "retry shortly" not in second.json()["message"]
 
 
 def test_boot_fails_session_when_marker_missing(trainer, lock, monkeypatch, settings):
@@ -1285,6 +1286,7 @@ def test_boot_fails_session_when_marker_missing(trainer, lock, monkeypatch, sett
     assert second.json()["error"] == "sandbox_isolation_unavailable"
     assert "RL_SESSION_REQUIRE_ISOLATION" not in second.json()["message"]
     assert "E2B" not in second.json()["message"]
+    assert "retry shortly" not in second.json()["message"]
 
 
 def test_boot_serves_when_health_per_user(trainer, lock, monkeypatch, settings):

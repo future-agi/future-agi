@@ -104,8 +104,8 @@ MAX_LIVE_SANDBOXES_PER_ORGANIZATION = 20
 _SERVER_SESSION = "rl-serve"
 SERVER_COMMAND = "python -m fi.alk.harness.sandbox_server"
 ISOLATION_MESSAGE = (
-    "Sandbox isolation is temporarily unavailable on our infrastructure. "
-    "You have not been charged for this attempt; please retry shortly."
+    "Sandbox isolation is unavailable on this runtime. "
+    "You have not been charged for this attempt; contact support if this persists."
 )
 _ISOLATION_OPERATOR_HINT = (
     "Rebuild the E2B template from an agent-learning-kit release that has the "
