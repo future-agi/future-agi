@@ -5041,5 +5041,351 @@ class GitMergeTree(unittest.TestCase):
             train.GitMerger("")
 
 
+def shard_log(*failed, frames=(), retry_passed=False):
+    """A backend shard log as job_logs returns it: a first pass, then the
+    in-job retry of `failed` (test ids relative to futureagi/)."""
+    stamp = "2026-12-08T09:15:36.0000000Z "
+    out = [
+        stamp + "FAILED accounts/tests/test_flaky.py::test_once - AssertionError",
+        *(stamp + f"FAILED {test} - AssertionError" for test in failed),
+        stamp + f"##[group]Retry of {len(failed) + 1} failed test(s)",
+        stamp + "=================================== FAILURES ===================================",
+        *(stamp + f"\x1b[31m{frame}:12: in helper\x1b[0m" for frame in frames),
+        stamp + "/home/runner/.venv/lib/python3.12/site-packages/django/test/client.py:9: in get",
+        stamp + ".venv/lib/python3.12/site-packages/rest_framework/views.py:5: in dispatch",
+        stamp + "ERROR    ee.licensing.activation_client:activation_client.py:210 activation_failed",
+        stamp + "=========================== short test summary info ============================",
+        *(stamp + f"FAILED {test} - AssertionError" for test in failed),
+        stamp + "##[endgroup]",
+        # A later step's output is not the retry's.
+        stamp + "FAILED tfc/tests/test_later_step.py::test_x - AssertionError",
+        stamp + "tfc/later_step.py:3: in check",
+    ]
+    if retry_passed:
+        out.append(stamp + "##[warning]1 test(s) failed, then passed on retry (step summary)")
+    return "\n".join(out) + "\n"
+
+
+class TickApp(FakeGitHub):
+    """The train App's client for a live tick(): its "api" block reads
+    `calls` as a count and `limits`."""
+
+    class Calls(list):
+        def __sub__(self, before):
+            return 0
+
+    def __init__(self, routes):
+        super().__init__(routes)
+        self.calls, self.limits = self.Calls(), {}
+
+
+# The train App as GraphQL names a comment's or a pull request's author.
+BY_APP = {"__typename": "Bot", "login": APP}
+
+
+class CulpritLog(unittest.TestCase):
+    """DEVFLOW_TRAIN_CULPRIT_MODE=log: a rollup that splits on a test red
+    gets a predicted red member, the halves carry it, and the member that
+    bisection isolates records the outcome. Nothing the train does changes."""
+
+    REPO = "o/r"
+
+    def test_only_the_tests_that_failed_their_retry_are_read(self):
+        log = shard_log(
+            "tracer/tests/services/test_spans.py::TestA::test_b[x y]",
+            "ee/usage/tests/test_meter.py::test_c",
+            frames=("tracer/services/spans.py", "tracer/tests/services/test_spans.py"),
+        )
+        tests, frames = train.failing_tests([log])
+        self.assertEqual(
+            tests,
+            ["futureagi/ee/usage/tests/test_meter.py", "futureagi/tracer/tests/services/test_spans.py"],
+            "the flaky first-pass failure, the captured ERROR log line and site-packages are no suspects",
+        )
+        self.assertEqual(frames, ["futureagi/tracer/services/spans.py"])
+        passed = shard_log("tracer/tests/test_x.py::test_y", retry_passed=True)
+        self.assertEqual(train.failing_tests([passed]), ([], []), "a retry that passed names nothing")
+        self.assertEqual(train.failing_tests(["FAILED tracer/tests/test_x.py::test_y\n"]), ([], []))
+
+    def test_test_scope(self):
+        self.assertEqual(
+            train.test_scope("futureagi/tracer/tests/services/test_spans.py"),
+            ({"futureagi/tracer/tests/services/", "futureagi/tracer/services/"}, "futureagi/tracer/"),
+        )
+        self.assertEqual(
+            train.test_scope("futureagi/accounts/tests/test_signup.py"),
+            ({"futureagi/accounts/tests/"}, "futureagi/accounts/"),
+        )
+        self.assertEqual(
+            train.test_scope("futureagi/ee/usage/tests/test_meter.py"),
+            ({"futureagi/ee/usage/tests/"}, "futureagi/ee/usage/"),
+        )
+        self.assertEqual(train.test_scope("futureagi/tests/test_root.py"), (set(), "futureagi/tests/"))
+
+    def predict(self, members, *failed, frames=(), complete=True):
+        """predict_culprit for a rollup of `members` {pr: files}."""
+        rollup = {
+            "number": 70,
+            "manifest": {"id": "r70", "members": [{"pr": pr} for pr in members]},
+        }
+        views = {pr: {"files": files, "files_complete": complete or pr != 9} for pr, files in members.items()}
+        return train.predict_culprit(rollup, views, [shard_log(*failed, frames=frames)])
+
+    def test_suspect_ranking_on_synthetic_rollups(self):
+        test = "accounts/tests/test_signup.py::test_a"
+        source = "futureagi/accounts/views/signup.py"
+        other_test = "futureagi/accounts/tests/test_other.py"
+        cases = [
+            # (name, members, failed, frames, predicted, confidence)
+            ("one member changed the failing test", {1: ["futureagi/tracer/x.py"], 2: [source, f"futureagi/{test.split('::')[0]}"], 3: ["frontend/a.ts"]},
+             (test,), (), 2, "high"),
+            ("a traceback file beats a package helper", {1: ["futureagi/accounts/tests/helpers.py"], 2: [source]},
+             (test,), ("accounts/views/signup.py",), 2, "medium"),
+            ("a helper in the test's directory beats another test module", {1: [other_test], 2: ["futureagi/accounts/tests/conftest.py"]},
+             (test,), (), 2, "medium"),
+            ("only the app", {1: ["futureagi/tracer/x.py"], 2: ["futureagi/accounts/models.py"]},
+             (test,), (), 2, "low"),
+            ("a tie names nobody", {1: [source], 2: ["futureagi/accounts/models.py"]},
+             (test,), (), None, "none"),
+            ("no match names nobody", {1: ["frontend/a.ts"], 2: ["docs/b.md"]},
+             (test,), (), None, "none"),
+            # Another member's source change on the traceback could be the red one.
+            ("a test-file match beside a traceback match is not high", {1: [source], 2: [f"futureagi/{test.split('::')[0]}"]},
+             (test,), ("accounts/views/signup.py",), 2, "medium"),
+            ("more failing tests matched wins, not high", {1: [f"futureagi/{test.split('::')[0]}"], 2: [f"futureagi/{test.split('::')[0]}", other_test]},
+             (test, "accounts/tests/test_other.py::test_b"), (), 2, "medium"),
+        ]
+        for name, members, failed, frames, predicted, confidence in cases:
+            with self.subTest(name):
+                record = self.predict(members, *failed, frames=frames)
+                self.assertEqual((record["predicted"], record["confidence"]), (predicted, confidence), record["ranked"])
+                self.assertEqual((record["origin"], record["rollup"]), ("r70", 70))
+        cut = self.predict({2: [f"futureagi/{test.split('::')[0]}"], 9: ["futureagi/tracer/x.py"]}, test, complete=False)
+        self.assertEqual((cut["predicted"], cut["confidence"]), (2, "low"), "another member's file list was cut at 100")
+        self.assertIsNone(self.predict({1: [source]}), "no test failed its retry: no prediction")
+
+    def red_rollup(self, members, culprit=None, **over):
+        node = rollup_node(70, [(n, sha(n)) for n in members], checks=RED_CHECKS, **over)
+        if culprit:
+            node["body"] = train.render_manifest({**train.parse_manifest(node["body"]), "culprit": culprit})
+        return node
+
+    def tick(self, mode, nodes, rollup):
+        """One live tick over a rollup red on a test that failed its retry
+        in accounts/tests/test_signup.py; dev's push run is green."""
+        routes = PR_RUN_RED[:2] + dev_push("success") + [
+            ("repos/o/r/actions/jobs/", shard_log("accounts/tests/test_signup.py::test_a")),
+        ]
+        reader = RedReader(data(nodes, [rollup]), routes)
+        built = []
+
+        def merge(body):
+            built.append(f"c{len(built)}")
+            return 201, signed_merge(built[-1])
+
+        app = TickApp({
+            ("GET", "repos/o/r/branches/dev"): (200, {"commit": {"sha": DEV}}),
+            ("POST", "repos/o/r/merges"): merge,
+            ("POST", "repos/o/r/pulls"): lambda body: (
+                201, {"number": 90, "node_id": "PR_90", "head": {"sha": built[-1]}}),
+        })
+        actions = FakeGitHub({})
+        config = cfg(culprit_mode=mode)
+        with mock.patch.object(train.time, "strftime", return_value="20261208000000"), \
+                mock.patch("builtins.print") as printed:
+            result = train.tick(reader, REQUIRED, config, train.Live(self.REPO, app, actions, config))
+        lines = [str(c.args[0]) for c in printed.call_args_list if c.args]
+        return result, reader, app, actions, lines
+
+    @staticmethod
+    def without_culprit(calls):
+        """The calls with each manifest's culprit and each culprit marker taken out."""
+        out = []
+        for method, path, body in calls:
+            if isinstance(body, dict) and train.MANIFEST_MARKER in str(body.get("body")):
+                manifest = train.parse_manifest(body["body"])
+                manifest.pop("culprit", None)
+                body = {**body, "body": train.render_manifest(manifest)}
+            elif isinstance(body, dict) and isinstance(body.get("body"), str):
+                body = {**body, "body": train.CULPRIT_MARKER.sub("", body["body"]).rstrip("\n")}
+            out.append((method, path, body))
+        return out
+
+    def test_log_mode_records_a_prediction_and_never_changes_the_action(self):
+        test_file = "futureagi/accounts/tests/test_signup.py"
+        nodes = [
+            pr_node(1, files=("futureagi/tracer/spans.py",)),
+            pr_node(2, files=(test_file, "futureagi/accounts/views/signup.py")),
+            pr_node(3, files=("frontend/src/a.ts",)),
+            pr_node(4, files=("futureagi/accounts/models.py",)),
+        ]
+        off, off_reader, off_app, off_actions, _ = self.tick("off", nodes, self.red_rollup([1, 2, 3, 4]))
+        log, log_reader, log_app, log_actions, lines = self.tick("log", nodes, self.red_rollup([1, 2, 3, 4]))
+        for key in ("rollup_actions", "batches", "excluded", "label_changes", "solo", "failures"):
+            self.assertEqual(log[key], off[key], key)
+        self.assertEqual(log["rollup_actions"][0]["action"], "split")
+        self.assertEqual(log["failures"], {70: "test"})
+        self.assertEqual(self.without_culprit(log_app.calls), off_app.calls, "the same writes")
+        self.assertEqual(log_actions.calls, off_actions.calls)
+        self.assertEqual(log_reader.paths, off_reader.paths, "no extra read: the logs are kept")
+        logs = [p for p in log_reader.paths if p.endswith("/logs")]
+        self.assertEqual((len(logs), len(set(logs))), (2, 2), "each failed shard's log read once")
+        # Off records nothing.
+        self.assertNotIn("culprit", off)
+        self.assertFalse([c for c in off_app.calls if "culprit" in str(c[2])])
+        # Log records the prediction: the tick's output, its summary, the log
+        # line, and the manifest of each half.
+        record = log["culprit"][70]
+        self.assertEqual((record["predicted"], record["confidence"], record["origin"]), (2, "high", "r70"))
+        self.assertEqual(record["tests"], [test_file])
+        self.assertIn("- Rollup #70: culprit (log mode) predicted #2 (high)", train.summary({**log, "mode": "live"}))
+        self.assertTrue(any(line.startswith("train culprit: rollup #70") for line in lines), lines)
+        halves = [
+            train.parse_manifest(c[2]["body"])
+            for c in log_app.calls
+            if c[:2] == ("POST", "repos/o/r/pulls")
+        ]
+        self.assertEqual([[m["pr"] for m in h["members"]] for h in halves], [[1, 2], [3, 4]])
+        self.assertEqual([h["culprit"] for h in halves], [record, record])
+
+    def test_the_isolated_member_records_the_outcome_and_the_report_counts_it(self):
+        record = {"origin": "r60", "rollup": 60, "predicted": 2, "confidence": "high",
+                  "ranked": [[2, "test", 1], [1, None, 0]], "tests": ["futureagi/accounts/tests/test_signup.py"]}
+        nodes = [pr_node(2, files=("futureagi/accounts/tests/test_signup.py",))]
+        off, _, off_app, _, _ = self.tick("off", nodes, self.red_rollup([2], culprit=record))
+        log, _, log_app, _, lines = self.tick("log", nodes, self.red_rollup([2], culprit=record))
+        self.assertEqual(log["rollup_actions"], off["rollup_actions"])
+        self.assertEqual(log["rollup_actions"][0]["action"], "evict")
+        self.assertEqual(self.without_culprit(log_app.calls), off_app.calls)
+        self.assertNotIn("culprit", off)
+        self.assertEqual((log["culprit"][70]["actual"], log["culprit"][70]["hit"]), (2, True))
+        self.assertTrue(any("isolates #2" in line and "right" in line for line in lines), lines)
+        comment = next(c[2]["body"] for c in log_app.calls if c[1] == "repos/o/r/issues/2/comments")
+        self.assertIn("<!-- devflow-train:red pr=2", comment)
+        self.assertIn("<!-- devflow-train:culprit origin=r60 predicted=2 confidence=high actual=2 -->", comment)
+        off_comment = next(c[2]["body"] for c in off_app.calls if c[1] == "repos/o/r/issues/2/comments")
+        self.assertNotIn("culprit", off_comment)
+        # The report: the leaf rollup's manifest and the member's comments.
+        by_train = {"author": BY_APP}
+        leaf = {**by_train, "body": self.red_rollup([2], culprit=record)["body"]}
+        # A public repo: anyone can comment, even a user named like the App.
+        forged = [
+            {"author": author, "body": "<!-- devflow-train:culprit origin=r99 predicted=5 confidence=high actual=6 -->"}
+            for author in ({"__typename": "User", "login": "mallory"}, {"__typename": "User", "login": APP})
+        ]
+        tally = train.culprit_tally([leaf], {2: [{**by_train, "body": comment}, *forged]}, APP)
+        self.assertEqual(
+            {k: tally[k] for k in ("predictions", "right", "wrong", "named nobody", "unresolved", "share_right")},
+            {"predictions": 1, "right": 1, "wrong": 0, "named nobody": 0, "unresolved": 0, "share_right": 1.0},
+        )
+        self.assertTrue(tally["gate_met"])
+
+    def test_an_outcome_needs_a_test_red_of_the_members_own_checks(self):
+        record = {"origin": "r60", "rollup": 60, "predicted": 2, "confidence": "high"}
+
+        def step(failure, culprit=record, **over):
+            node = self.red_rollup([5], culprit=culprit, **over)
+            result = train.plan(data([pr_node(5)], [node]), REQUIRED, cfg(), {70: failure})
+            self.assertEqual(result["rollup_actions"][0]["action"], "evict")
+            live = train.Live(self.REPO, FakeGitHub({}), FakeGitHub({}), cfg())
+            with mock.patch("builtins.print") as printed:
+                out = train.culprit_step(result, {70: failure}, {}, None, live)
+            return out, live, [c.args[0] for c in printed.call_args_list]
+
+        out, live, lines = step("test")
+        self.assertEqual((out[70]["actual"], out[70]["hit"]), (5, False))
+        self.assertEqual(set(live.culprit_outcomes), {70})
+        self.assertTrue(any("isolates #5" in line and line.endswith("wrong") for line in lines), lines)
+        _, _, lines = step("test", {**record, "predicted": None, "confidence": "none"})
+        self.assertTrue(lines[0].endswith("predicted nobody (none): named nobody"), lines)
+        # After its one re-run, a member red on infra or another red is not
+        # the predicted test's: no outcome.
+        out, live, _ = step("red", retries=1)
+        self.assertEqual((out, live.culprit_outcomes), ({}, {}))
+        # A record not in the shape culprit_step writes is ignored, not trusted.
+        for bad in ({**record, "origin": "x -->"}, {**record, "predicted": "2"}, "r60"):
+            with self.subTest(bad=bad):
+                out, live, _ = step("test", bad)
+                self.assertEqual((out, live.culprit_outcomes), ({}, {}))
+
+    def test_the_report_counts_each_prediction_once(self):
+        def leaf(origin, predicted, members, author=APP):
+            node = rollup_node(80, [(n, sha(n)) for n in members])
+            manifest = {**train.parse_manifest(node["body"]), "culprit": {
+                "origin": origin, "rollup": 50, "predicted": predicted, "confidence": "medium"}}
+            return {"author": {"__typename": "Bot", "login": author}, "body": train.render_manifest(manifest)}
+
+        def marker(origin, predicted, actual):
+            return {"author": {"__typename": "Bot", "login": APP + "[bot]"}, "body": train.culprit_marker(
+                {"origin": origin, "predicted": predicted, "confidence": "medium", "actual": actual})}
+
+        rollups = [
+            leaf("a", 1, [1, 2]), leaf("a", 1, [1]), leaf("a", 1, [2]),  # two halves, one origin
+            leaf("b", 3, [3]), leaf("c", None, [5]), leaf("d", 7, [7]),
+            leaf("e", 8, [8], author="mallory"),
+        ]
+        comments = {
+            1: [marker("a", 1, 1)], 2: [marker("a", 1, 2)],  # two red members: right
+            4: [marker("b", 3, 4)],  # wrong
+            5: [marker("c", None, 5)],  # named nobody
+            # d: nothing isolated yet
+        }
+        tally = train.culprit_tally(rollups, comments, APP)
+        self.assertEqual(
+            {k: tally[k] for k in ("predictions", "right", "wrong", "named nobody", "unresolved", "resolved")},
+            {"predictions": 4, "right": 1, "wrong": 1, "named nobody": 1, "unresolved": 1, "resolved": 3},
+        )
+        self.assertEqual(tally["share_right"], 0.333)
+        self.assertEqual(tally["wrong_calls"], [{"origin": "b", "rollup": 50, "predicted": 3, "isolated": [4]}])
+        self.assertFalse(tally["gate_met"])
+
+    def test_culprit_report_reads_rollups_then_the_leaves_comments(self):
+        record = {"origin": "r60", "rollup": 60, "predicted": 2, "confidence": "high"}
+        leaf = self.red_rollup([2], culprit=record)
+        nodes = [
+            {"number": 71, "state": "CLOSED", "merged": False, "author": BY_APP, "body": leaf["body"]},
+            {"number": 72, "state": "MERGED", "merged": True, "author": BY_APP,
+             "body": self.red_rollup([1], culprit=record)["body"]},
+        ]
+        queries = []
+
+        class Reader(train.GitHub):
+            def graphql(self, query, optional=(), **variables):
+                queries.append((query, variables))
+                if "search(" in query:
+                    return {"search": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}
+                return {"repository": {"pr2": {"number": 2, "comments": {"nodes": [
+                    {"author": BY_APP, "body": train.culprit_marker({**record, "actual": 2})}]}}}}
+
+        out = train.culprit_report(Reader("t", "o/r"), APP, 7, now=1_765_152_000)
+        self.assertEqual(out["since"], "2025-12-01T00:00:00Z")
+        self.assertIn('label:"devflow:rollup" created:>=2025-12-01T00:00:00Z', queries[0][1]["q"])
+        self.assertIn("pr2: pullRequest(number: 2)", queries[1][0], "only the closed, unmerged leaf")
+        self.assertNotIn("pr1:", queries[1][0])
+        self.assertEqual((out["right"], out["rollups_read"], out["members_read"]), (1, 2, 1))
+
+    def test_a_prediction_error_only_warns_and_changes_nothing(self):
+        class Broken:
+            def job_logs(self, jobs):
+                raise RuntimeError("log gone")
+
+        result = train.plan(data([pr_node(1), pr_node(2)], [self.red_rollup([1, 2])]), REQUIRED, cfg(), {70: "test"})
+        live = train.Live(self.REPO, FakeGitHub({}), FakeGitHub({}), cfg())
+        live.culprit_halves = {"stale": {}}
+        with mock.patch("builtins.print") as printed:
+            out = train.culprit_step(result, {70: "test"}, {70: [{"id": 1}]}, Broken(), live)
+        self.assertEqual(out, {})
+        self.assertEqual((live.culprit_halves, live.culprit_outcomes), ({}, {}))
+        self.assertIn("prediction skipped", printed.call_args_list[0].args[0])
+
+    def test_the_mode_reads_off_unless_it_is_log(self):
+        for value, mode in (("", "off"), ("log", "log"), (" log ", "log"), ("on", "off"), ("LOG", "off")):
+            with self.subTest(value), mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_CULPRIT_MODE": value}):
+                self.assertEqual(train.Config().culprit_mode, mode)
+        wf = (SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text()
+        env = wf.split("\nenv:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.assertIn("DEVFLOW_TRAIN_CULPRIT_MODE: ${{ vars.DEVFLOW_TRAIN_CULPRIT_MODE }}", env)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -67,6 +67,8 @@ env:
   DEVFLOW_TRAIN_AUTO_APPROVE: ${{ vars.DEVFLOW_TRAIN_AUTO_APPROVE }}
   # off (default), log or on: devflow_train.check_conflicts.
   DEVFLOW_TRAIN_CONFLICT_CHECK: ${{ vars.DEVFLOW_TRAIN_CONFLICT_CHECK }}
+  # off (default) or log: devflow_train.culprit_step ("on" is reserved).
+  DEVFLOW_TRAIN_CULPRIT_MODE: ${{ vars.DEVFLOW_TRAIN_CULPRIT_MODE }}
   DEVFLOW_APPROVER_BOT: ${{ vars.DEVFLOW_APPROVER_BOT }}
   APPROVAL_MODE_TIGHT: ${{ vars.APPROVAL_MODE_TIGHT }}
 
