@@ -167,6 +167,16 @@ class CredentialSet:
         return sorted({*self.env, *self.files})
 
 
+CredentialComparisonStatus = Literal["new", "unchanged", "different"]
+
+
+@dataclass(frozen=True)
+class CredentialComparison:
+    """Names and statuses only; no credential values or fingerprints cross out."""
+
+    statuses: dict[str, CredentialComparisonStatus]
+
+
 @dataclass(frozen=True)
 class PreflightResult:
     status: str
@@ -462,6 +472,7 @@ _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first
 _RUN_SOURCE_KINDS = (
     HarnessAgentVersionRuntime.SourceKind.GITHUB,
     HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    HarnessAgentVersionRuntime.SourceKind.BUNDLE,
 )
 
 
@@ -846,10 +857,16 @@ def _flat_values(
     secret_set: Any, provider_secrets: Mapping[str, str], errors: str = "strict"
 ) -> dict[str, str]:
     """A credential set's variables, files (decoded) and provider values, by name."""
+    from simulate.services.harness_credentials import encode_credential_file
+
     return {
         **secret_set.env,
         **{
-            alias: one.content.decode("utf-8", errors)
+            alias: (
+                one.content.decode("utf-8", errors)
+                if alias == "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+                else encode_credential_file(alias, one.content)
+            )
             for alias, one in secret_set.files.items()
         },
         **provider_secrets,
@@ -903,12 +920,22 @@ def _resolve_refs(
                 status_code=422,
                 details=_missing_details(alias, ref),
             ) from None
-        if alias in hashing.PROVIDER_CREDENTIAL_ALIASES:
-            provider_secrets[alias] = secret_value
-        elif is_credential_file_ref(ref):
+        if is_credential_file_ref(ref):
+            from simulate.services.harness_credentials import decode_credential_file
+
+            secret_file = decode_credential_file(secret_value)
+            if secret_file is not None and secret_file[0] != alias:
+                raise HostedHarnessError(
+                    "credential_file_invalid",
+                    "Credential file alias does not match",
+                    status_code=422,
+                )
             secret_set.files[alias] = CredentialFile(
-                alias=alias, content=secret_value.encode("utf-8")
+                alias=alias,
+                content=secret_file[1] if secret_file else secret_value.encode("utf-8"),
             )
+        elif alias in hashing.PROVIDER_CREDENTIAL_ALIASES:
+            provider_secrets[alias] = secret_value
         else:
             secret_set.env[alias] = secret_value
     return secret_set, provider_secrets
@@ -1923,9 +1950,13 @@ def staged_credential_files(
         secret_value = resolve_secret_reference(
             organization, TARGET_GOOGLE_ADC_ALIAS, ref, workspace=workspace
         )
+        from simulate.services.harness_credentials import decode_credential_file
+
+        secret_file = decode_credential_file(secret_value)
         secret_files.append(
             CredentialFile(
-                alias=TARGET_GOOGLE_ADC_ALIAS, content=secret_value.encode("utf-8")
+                alias=secret_file[0] if secret_file else TARGET_GOOGLE_ADC_ALIAS,
+                content=secret_file[1] if secret_file else secret_value.encode("utf-8"),
             )
         )
     return secret_files
@@ -1967,6 +1998,50 @@ def _outstanding_request(
     return None
 
 
+def compare_credentials(
+    *, environment: HostedHarnessJob, secret_values: Mapping[str, str]
+) -> CredentialComparison:
+    """Compare against the outstanding request, falling back to the default version.
+
+    Only names and comparison statuses leave this boundary.
+    """
+    import hmac
+
+    version = (
+        AgentVersion.no_workspace_objects.filter(
+            id=environment.agent_version_id,
+            organization_id=environment.organization_id,
+        ).first()
+        if environment.agent_version_id
+        else None
+    )
+    if version is not None:
+        version = _outstanding_request(environment, version) or version
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=version.id if version else None,
+            organization_id=environment.organization_id,
+        )
+        .only("credential_fingerprints")
+        .first()
+    )
+    fingerprints = runtime.credential_fingerprints if runtime else {}
+    statuses: dict[str, CredentialComparisonStatus] = {
+        name: (
+            "new"
+            if name not in fingerprints
+            else "unchanged"
+            if hmac.compare_digest(
+                fingerprints[name],
+                hashing.credential_fingerprint(environment.organization_id, value),
+            )
+            else "different"
+        )
+        for name, value in secret_values.items()
+    }
+    return CredentialComparison(statuses=statuses)
+
+
 def change_credentials(
     environment: HostedHarnessJob,
     *,
@@ -1994,7 +2069,7 @@ def change_credentials(
             if environment.agent_version_id
             else None
         )
-        if parent is not None and activate:
+        if parent is not None:
             parent = _outstanding_request(environment, parent) or parent
     if parent is None:
         raise _agent_versions_unavailable()
@@ -2003,11 +2078,20 @@ def change_credentials(
     values_made_by_environment(names, generated_value_names(parent.id))
     # A rerun's caller checks against the rerun's own pair.
     if activate and not changed_set_runnable(environment, environment, parent, names):
+        from simulate.services.harness_versioning.backfill import effective_runtime
+
+        runtime = effective_runtime(environment, _side_row(parent.id), version=parent)
+        held = set(version_credential_names(runtime)) if runtime is not None else set()
         raise HostedHarnessError(
             "version_not_runnable",
             "These variables can't be used yet: this environment would have to be"
             " prepared again with them, and that's turned off",
             status_code=422,
+            details={
+                "detail": {
+                    "names_added": sorted(set(names) - held),
+                }
+            },
         )
     return create_agent_version(
         parent.agent_definition,
@@ -2069,6 +2153,7 @@ def _payload_source(runtime: HarnessAgentVersionRuntime) -> dict[str, Any]:
     if kind in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        HarnessAgentVersionRuntime.SourceKind.BUNDLE,
     ):
         reach = {
             name: access[name]
@@ -3514,6 +3599,7 @@ def version_build_refusal(
     if runtime.source_kind in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        HarnessAgentVersionRuntime.SourceKind.BUNDLE,
     ):
         return None
     if connected_agent(definition_id) or environment_owned(definition_id):
@@ -4520,6 +4606,7 @@ def _bind_connected_agent(
     if runtime is not None and runtime.source_kind in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+        HarnessAgentVersionRuntime.SourceKind.BUNDLE,
     ):
         access = (runtime.agent_payload or {}).get("source_access") or {}
         source = {

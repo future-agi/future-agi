@@ -546,6 +546,7 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-sealed/",
     "harness-assembled/",
     "harness-bundles/",
+    "harness-bundle-uploads/",
     "harness-releases/",
     "harness-suites/",
     "harness-diagnostics/",

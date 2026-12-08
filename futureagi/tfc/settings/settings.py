@@ -1282,6 +1282,27 @@ DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
 DAYTONA_ORGANIZATION_ID = os.getenv("DAYTONA_ORGANIZATION_ID") or None
+# Bound compressed uploads and their inflated contents independently.
+HARNESS_BUNDLE_UPLOAD_MAX_BYTES = int(
+    os.getenv("HARNESS_BUNDLE_UPLOAD_MAX_BYTES", str(200 * 1024 * 1024))
+)
+HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES = min(
+    HARNESS_BUNDLE_UPLOAD_MAX_BYTES,
+    int(
+        os.getenv(
+            "HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES",
+            str(HARNESS_BUNDLE_UPLOAD_MAX_BYTES),
+        )
+    ),
+)
+# Bundle generator versions supported by the sandbox, not its ALK package version.
+# Comma-separated to allow overlapping compatibility during sandbox rollouts.
+HARNESS_BUNDLE_GENERATOR_VERSIONS = tuple(
+    version.strip()
+    for version in os.getenv("HARNESS_BUNDLE_GENERATOR_VERSIONS", "2").split(",")
+    if version.strip()
+)
+
 ALK_DAYTONA_SNAPSHOT = os.getenv("ALK_DAYTONA_SNAPSHOT", "")
 ALK_DAYTONA_SNAPSHOT_DIGEST = os.getenv("ALK_DAYTONA_SNAPSHOT_DIGEST", "")
 # Local certification escape hatch: Daytona builds an ephemeral sandbox directly from the

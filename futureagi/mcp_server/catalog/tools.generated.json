@@ -10704,6 +10704,7 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
                   "provider"
                 ]
@@ -10782,6 +10783,18 @@
                 "anyOf": [
                   {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid"
                   },
@@ -11356,6 +11369,7 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
                   "provider"
                 ]
@@ -11434,6 +11448,18 @@
                 "anyOf": [
                   {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid"
                   },
