@@ -18365,6 +18365,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/{template_id}/judge-agreement/": {
+      get: {
+        operationId: "model-hub_eval-templates_judge-agreement_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          user_eval_metric_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          source: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["dataset", "experiment"],
+            },
+          },
+          include_post: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 5000,
+              default: 2000,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JudgeAgreementResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/{template_id}/update/": {
       put: {
         operationId: "model-hub_eval-templates_update_update",
@@ -60862,6 +60925,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/why/change-points/": {
+      post: {
+        operationId: "tracer_why_change-points_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhyChangePointsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhyChangePointsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/why/events/": {
       get: {
         operationId: "tracer_why_events_list",
@@ -60901,6 +60998,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/WhyEventsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          402: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/tracer/why/series/": {
+      post: {
+        operationId: "tracer_why_series_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WhySeriesRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WhySeriesResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorResponse",
@@ -98125,6 +98256,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    JudgeAgreementResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/JudgeAgreementResult",
+        },
+      },
+    },
     KnowledgeBase: {
       required: ["name", "chunk_size"],
       type: "object",
@@ -99092,6 +99236,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         status: {
           title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        call_token: {
+          title: "Call token",
           type: "string",
           minLength: 1,
         },
@@ -122978,6 +123127,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyChangePointsRequest: {
+      required: ["points"],
+      type: "object",
+      properties: {
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPoint",
+          },
+        },
+        min_effect: {
+          title: "Min effect",
+          type: "number",
+          default: 0,
+          minimum: 0,
+        },
+        max_breaks: {
+          title: "Max breaks",
+          type: "integer",
+          default: 3,
+          maximum: 3,
+          minimum: 1,
+        },
+        baseline: {
+          title: "Baseline",
+          type: "string",
+          enum: ["same_weekday_4w"],
+          default: "same_weekday_4w",
+        },
+      },
+    },
+    WhyChangePointsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhyChangePointsResult",
+        },
+      },
+    },
     WhyEventsResponse: {
       required: ["result"],
       type: "object",
@@ -122989,6 +123183,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/WhyEventsResult",
+        },
+      },
+    },
+    WhySeriesRequest: {
+      required: ["project_id", "metric", "start", "end"],
+      type: "object",
+      properties: {
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        metric: {
+          $ref: "#/definitions/WhyMetric",
+        },
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        bucket: {
+          title: "Bucket",
+          type: "string",
+          enum: ["hour", "day"],
+          default: "hour",
+        },
+      },
+    },
+    WhySeriesResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/WhySeriesResult",
         },
       },
     },
@@ -150389,6 +150627,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    JudgeAgreementResult: {
+      required: [
+        "template_id",
+        "output_type",
+        "comparable",
+        "reason_if_not",
+        "n_feedback",
+        "n_pairs",
+        "n_skipped",
+        "truncated",
+        "overall",
+        "slices",
+      ],
+      type: "object",
+      properties: {
+        template_id: {
+          title: "Template id",
+          type: "string",
+          minLength: 1,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
+        },
+        comparable: {
+          title: "Comparable",
+          type: "boolean",
+        },
+        reason_if_not: {
+          title: "Reason if not",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        n_feedback: {
+          title: "N feedback",
+          type: "integer",
+        },
+        n_pairs: {
+          title: "N pairs",
+          type: "integer",
+        },
+        n_skipped: {
+          $ref: "#/definitions/JudgeAgreementSkipped",
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        overall: {
+          $ref: "#/definitions/JudgeAgreementOverall",
+        },
+        slices: {
+          $ref: "#/definitions/JudgeAgreementSlices",
+        },
+      },
+    },
     EmbeddingModelOption: {
       required: ["value", "label"],
       type: "object",
@@ -171950,6 +172246,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyPoint: {
+      required: ["t", "value", "n"],
+      type: "object",
+      properties: {
+        t: {
+          title: "T",
+          type: "string",
+          format: "date-time",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          maximum: 1000000000000,
+          minimum: -1000000000000,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    WhyChangePointsResult: {
+      required: ["onset", "segments", "normal_band", "is_noise"],
+      type: "object",
+      properties: {
+        onset: {
+          $ref: "#/definitions/WhyOnset",
+        },
+        segments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhySegment",
+          },
+        },
+        normal_band: {
+          $ref: "#/definitions/WhyBand",
+        },
+        is_noise: {
+          title: "Is noise",
+          type: "boolean",
+        },
+      },
+    },
     WhyEventsResult: {
       required: ["sources", "events"],
       type: "object",
@@ -171965,6 +172305,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/WhyEvent",
           },
+        },
+      },
+    },
+    WhyMetric: {
+      required: ["type", "id"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["system_metric", "eval_metric"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+      },
+    },
+    WhySeriesResult: {
+      required: ["points", "unit"],
+      type: "object",
+      properties: {
+        points: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WhyPoint",
+          },
+        },
+        unit: {
+          title: "Unit",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -184457,6 +184831,89 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Invite link",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    JudgeAgreementOverall: {
+      required: ["n", "accuracy", "cohens_kappa", "categories", "confusion"],
+      type: "object",
+      properties: {
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        accuracy: {
+          title: "Accuracy",
+          type: "number",
+          "x-nullable": true,
+        },
+        cohens_kappa: {
+          title: "Cohens kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        categories: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        confusion: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "integer",
+            },
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    JudgeAgreementSkipped: {
+      required: ["no_cell", "errored_cell", "unparseable", "post"],
+      type: "object",
+      properties: {
+        no_cell: {
+          title: "No cell",
+          type: "integer",
+        },
+        errored_cell: {
+          title: "Errored cell",
+          type: "integer",
+        },
+        unparseable: {
+          title: "Unparseable",
+          type: "integer",
+        },
+        post: {
+          title: "Post",
+          type: "integer",
+        },
+      },
+    },
+    JudgeAgreementSlices: {
+      required: ["by_metric", "by_source", "by_timing"],
+      type: "object",
+      properties: {
+        by_metric: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JudgeAgreementSlice",
+          },
+        },
+        by_source: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JudgeAgreementSlice",
+          },
+        },
+        by_timing: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JudgeAgreementSlice",
+          },
         },
       },
     },
@@ -197265,6 +197722,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WhyBand: {
+      required: ["lo", "hi", "method"],
+      type: "object",
+      properties: {
+        lo: {
+          title: "Lo",
+          type: "number",
+          "x-nullable": true,
+        },
+        hi: {
+          title: "Hi",
+          type: "number",
+          "x-nullable": true,
+        },
+        method: {
+          title: "Method",
+          type: "string",
+          enum: ["same_weekday_4w", "before_change", "none"],
+        },
+      },
+    },
+    WhyOnset: {
+      required: ["t", "direction", "delta", "p"],
+      type: "object",
+      properties: {
+        t: {
+          title: "T",
+          type: "string",
+          format: "date-time",
+        },
+        direction: {
+          title: "Direction",
+          type: "string",
+          enum: ["up", "down"],
+        },
+        delta: {
+          title: "Delta",
+          type: "number",
+        },
+        p: {
+          title: "P",
+          type: "number",
+        },
+      },
+      "x-nullable": true,
+    },
+    WhySegment: {
+      required: ["start", "end", "mean", "ci_lo", "ci_hi"],
+      type: "object",
+      properties: {
+        start: {
+          title: "Start",
+          type: "string",
+          format: "date-time",
+        },
+        end: {
+          title: "End",
+          type: "string",
+          format: "date-time",
+        },
+        mean: {
+          title: "Mean",
+          type: "number",
+        },
+        ci_lo: {
+          title: "Ci lo",
+          type: "number",
+        },
+        ci_hi: {
+          title: "Ci hi",
+          type: "number",
+        },
+      },
+    },
     WhyEvent: {
       required: ["id", "kind", "at", "label", "ramp", "origin", "ref", "diff"],
       type: "object",
@@ -200231,6 +200762,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evidence_id: {
           title: "Evidence id",
           type: "string",
+        },
+      },
+    },
+    JudgeAgreementSlice: {
+      required: ["key", "n", "accuracy", "cohens_kappa"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        accuracy: {
+          title: "Accuracy",
+          type: "number",
+          "x-nullable": true,
+        },
+        cohens_kappa: {
+          title: "Cohens kappa",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },
