@@ -300,7 +300,8 @@ export default function EnvironmentsHome() {
       <TabPanel
         onBuild={() => setBuildWay("")}
         onPickWay={setBuildWay}
-        drawerOpen={buildWay !== null}
+        onBrowseCatalogue={openCatalogue}
+        drawerOpen={drawerOpen}
       />
       <BuildEnvironmentDrawer
         open={drawerOpen}

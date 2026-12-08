@@ -151,16 +151,31 @@ test(
         await page.goto(ENVIRONMENTS);
         await expect(page).toHaveURL(exactPath(ENVIRONMENTS), { timeout: UI_READY });
 
-        await page.getByRole('button', { name: 'Build environment' }).click();
-        await expect(page).toHaveURL(exactPath(`${ENVIRONMENTS}?build=`), {
-          timeout: UI_READY,
+        const buildBtn = page.getByRole('button', {
+          name: 'Build environment',
+          exact: true,
         });
-
-        const browseBtn = page.getByRole('button', {
+        const inlineBrowseBtn = page.getByRole('button', {
           name: /^Browse all(?:\s+\d+)?$/,
         });
-        await expect(browseBtn).toBeVisible({ timeout: UI_READY });
-        await browseBtn.click();
+        await expect(buildBtn.or(inlineBrowseBtn)).toBeVisible({
+          timeout: UI_READY,
+        });
+        if (await buildBtn.isVisible()) {
+          await buildBtn.click();
+          await expect(page).toHaveURL(exactPath(`${ENVIRONMENTS}?build=`), {
+            timeout: UI_READY,
+          });
+          const drawerBrowseBtn = page
+            .locator('.MuiDrawer-paper')
+            .getByRole('button', {
+              name: /^Browse all(?:\s+\d+)?$/,
+            });
+          await expect(drawerBrowseBtn).toBeVisible({ timeout: UI_READY });
+          await drawerBrowseBtn.click();
+        } else {
+          await inlineBrowseBtn.click();
+        }
 
         await expect(page).toHaveURL(
           (url) =>
@@ -492,14 +507,13 @@ test(
           timeout: UI_READY,
         });
         await expect(catalogueDrawer).toBeHidden({ timeout: UI_READY });
-        await expect(
-          page.getByRole('button', { name: /^Browse all(?:\s+\d+)?$/ }),
-        ).toBeVisible({ timeout: UI_READY });
+        const drawerBrowseBtn = page
+          .locator('.MuiDrawer-paper')
+          .getByRole('button', { name: /^Browse all(?:\s+\d+)?$/ });
+        await expect(drawerBrowseBtn).toBeVisible({ timeout: UI_READY });
 
         // Re-open Catalogue inside the drawer and click X Close to return cleanly to EnvironmentsHome.
-        await page
-          .getByRole('button', { name: /^Browse all(?:\s+\d+)?$/ })
-          .click();
+        await drawerBrowseBtn.click();
         await expect(catalogueDrawer).toBeVisible({ timeout: UI_READY });
         await catalogueDrawer.getByRole('button', { name: 'Close' }).click();
         await expect(catalogueDrawer).toBeHidden({ timeout: UI_READY });
