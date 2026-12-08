@@ -1,6 +1,6 @@
 from contextlib import closing, contextmanager
 from tempfile import SpooledTemporaryFile
-from xml.etree.ElementTree import ParseError
+from xml.etree.ElementTree import Element, ParseError
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from defusedxml.ElementTree import iterparse
@@ -35,7 +35,7 @@ def _check_part(stream, part):
     if named_xml and oversized and not sheet_path:
         raise SpreadsheetError(_METADATA_ERROR)
 
-    stack = []
+    stack: list[Element] = []
     root = None
     in_row = False
     rows = cells = row_cells = row_elements = metadata_elements = 0
