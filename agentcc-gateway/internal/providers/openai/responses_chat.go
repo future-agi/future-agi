@@ -178,7 +178,7 @@ func (p *Provider) StreamChatCompletionViaResponses(ctx context.Context, req *mo
 			}
 			var ev responsesStreamEvent
 			if err := json.Unmarshal([]byte(data), &ev); err != nil {
-				slog.Warn("failed to parse responses stream event", "error", err, "provider", p.id)
+				slog.Warn("failed to parse responses stream event", models.ErrorTypeAttr(err), "provider", p.id)
 				continue
 			}
 			out, apiErr := conv.convert(&ev)

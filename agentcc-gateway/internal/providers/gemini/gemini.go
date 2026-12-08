@@ -445,7 +445,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					return
 				}
 				slog.Warn("gemini: error parsing stream data",
-					"error", err,
+					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue
