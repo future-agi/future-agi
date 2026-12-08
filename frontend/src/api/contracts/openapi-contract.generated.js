@@ -107623,8 +107623,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         completed_calls: {
           title: "Completed calls",
-          description:
-            "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
+          description: "Number of non-deleted calls with status completed.",
           type: "integer",
           readOnly: true,
         },
@@ -169386,8 +169385,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         path_edges: {
           type: "array",
           items: {
-            $ref: "#/definitions/TraceAgentGraphEdge",
+            $ref: "#/definitions/TraceAgentGraphPathEdge",
           },
+        },
+        path_ordering_basis: {
+          title: "Path ordering basis",
+          description:
+            "How path_edges were ordered; set on every computed graph.",
+          type: "string",
+          enum: ["observed_start_order"],
         },
         graph_collapsed: {
           title: "Graph collapsed",
@@ -195095,6 +195101,57 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Member count",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    TraceAgentGraphPathEdge: {
+      required: [
+        "source",
+        "target",
+        "transition_count",
+        "trace_count",
+        "is_self_loop",
+        "ordering_basis",
+      ],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        target: {
+          title: "Target",
+          type: "string",
+          minLength: 1,
+        },
+        transition_count: {
+          title: "Transition count",
+          type: "integer",
+          minimum: 0,
+        },
+        trace_count: {
+          title: "Trace count",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        trace_count_exact: {
+          title: "Trace count exact",
+          type: "boolean",
+        },
+        is_self_loop: {
+          title: "Is self loop",
+          type: "boolean",
+        },
+        is_aggregate: {
+          title: "Is aggregate",
+          type: "boolean",
+        },
+        ordering_basis: {
+          title: "Ordering basis",
+          type: "string",
+          enum: ["observed_start_order"],
         },
       },
     },

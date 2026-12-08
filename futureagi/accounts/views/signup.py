@@ -43,6 +43,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization import Organization
+from accounts.permissions import RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AcceptInvitationPreviewResponseSerializer,
@@ -1310,7 +1311,7 @@ def accept_invitation_mail(request, uidb64, token):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1396,7 +1397,7 @@ def resend_invitation_emails(request):
     },
 )
 @api_view(["DELETE"])
-@permission_classes([IsAuthenticated, IsOrganizationAdmin])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin])
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1472,7 +1473,7 @@ def delete_users(request):
     },
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, RefuseOrgApiKeyChanges])
 @validated_api_request(
     request_serializer=UpdateUserSerializer,
     responses={

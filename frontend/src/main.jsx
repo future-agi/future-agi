@@ -1,7 +1,7 @@
 import React from "react";
 import { Suspense } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, useLocation } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import "./utils/apexchartsCompat";
 
@@ -24,6 +24,7 @@ import {
 } from "./config-global";
 import * as Sentry from "@sentry/react";
 import {
+  noteSentryReplayPath,
   samlUrlPrivacyIntegration,
   scrubSamlBreadcrumb,
   scrubSamlSpan,
@@ -35,13 +36,10 @@ import {
   scrubInsightsEvent,
   scrubInsightsSpan,
 } from "./utils/insights-telemetry";
-import {
-  ReplayRouteGuard,
-  applyReplayRouteRule,
-} from "./utils/sentry-replay-routes";
+import { applyReplayRouteRule } from "./utils/sentry-replay-routes";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
-import { initPostHog } from "./utils/PostHog";
+import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
 // Google Ads, Reddit and X (Twitter) pixels are disabled. Google Analytics
 // loads from VITE_GA_ID (googleAnalytics.js) and Google Tag Manager from
 // VITE_GTM_ID (index.html). To restore a pixel, uncomment its import and call
@@ -250,6 +248,18 @@ if (CURRENT_ENVIRONMENT !== "local" && "serviceWorker" in navigator) {
 
 // ----------------------------------------------------------------------
 
+function ReplayRoute() {
+  const { pathname } = useLocation();
+  React.useLayoutEffect(() => {
+    // Remember token-bearing routes even if Replay loads after this commit.
+    noteSentryReplayPath(pathname);
+    syncPostHogReplay(pathname);
+    // Sentry Replay records nothing on Insights and sign-in pages.
+    applyReplayRouteRule(pathname);
+  }, [pathname]);
+  return null;
+}
+
 // Schedule from a committed React tree, then yield the animation frame to paint.
 // Replay only buffers from this point; earlier errors still reach Sentry but
 // cannot include a replay of the interval before the integration was added.
@@ -298,7 +308,7 @@ root.render(
   <HelmetProvider>
     <AfterFirstPaint />
     <BrowserRouter>
-      <ReplayRouteGuard />
+      <ReplayRoute />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>
           <App />
