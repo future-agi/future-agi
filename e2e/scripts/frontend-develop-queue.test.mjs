@@ -21,10 +21,11 @@ test('only frontend quality, build, selection and verdict can run on a merge gro
   assert.equal(workflow.concurrency.group, "frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}");
   assert.equal(workflow.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}");
   const profiling = "github.event_name == 'workflow_dispatch' && inputs.profile_shards";
+  const notDraft = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
   assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, job.if])), {
     changes: undefined,
-    'quality-and-tests': "needs.changes.outputs.frontend == 'true'",
-    'build-check': "needs.changes.outputs.frontend == 'true'",
+    'quality-and-tests': `needs.changes.outputs.frontend == 'true' && ${notDraft}`,
+    'build-check': `needs.changes.outputs.frontend == 'true' && ${notDraft}`,
     'frontend-develop-pass': '${{ always() }}',
     coverage: "github.event_name != 'pull_request' && github.event_name != 'merge_group'",
     'performance-tests': "github.event_name == 'pull_request'",
@@ -49,7 +50,8 @@ test('only frontend quality, build, selection and verdict can run on a merge gro
     assert.equal(checkoutOf(name).with.ref, '${{ github.event.merge_group.head_sha }}');
   }
   // Every PR must report the aggregate, so relevance is decided in the job, not by a trigger filter.
-  assert.deepEqual(workflow.on.pull_request, { types: ['opened', 'synchronize', 'reopened'] });
+  // ready_for_review starts the full run after a draft's run skipped the checks.
+  assert.deepEqual(workflow.on.pull_request, { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] });
   const queuePaths = [...filter.run.matchAll(/^\s*'([^']+)'\s*$/gm)].map(match => match[1]);
   assert.deepEqual(queuePaths, workflow.on.push.paths);
   assert.equal(landed.if, gateEvents);

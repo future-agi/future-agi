@@ -272,7 +272,7 @@ func TestKeyGuardrailPolicyRoutes(t *testing.T) {
 				cfg.Providers["gemini"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
 				cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
 				store := tenant.NewStore()
-				policy := &tenant.KeyGuardrailPolicy{ID: "test", Name: "test", Mode: "enforce", KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block"}}}
+				policy := &tenant.KeyGuardrailPolicy{ID: "test", Name: "test", Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block"}}}
 				store.Set("org-policy", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}})
 				registry := map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)}
 				grEngine := guardrails.NewEngine(cfg.Guardrails, registry)

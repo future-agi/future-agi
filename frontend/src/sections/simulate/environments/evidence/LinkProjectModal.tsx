@@ -145,7 +145,7 @@ export default function LinkProjectModal({
         ) : null}
         {link.error ? (
           <Alert severity="error">
-            {errorMessage(link.error) || HANDOFF_COPY.linkError}
+            {errorMessage(link.error, HANDOFF_COPY.linkError)}
           </Alert>
         ) : null}
       </Stack>

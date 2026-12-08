@@ -746,9 +746,11 @@ class PinPlaceTest(unittest.TestCase):
         jobs = text.split("\njobs:\n", 1)[1]
         plan = jobs[jobs.index("\n  plan:\n") : jobs.index("\n  test:\n")]
         # !cancelled(): queue-pool (runner choice only) is usually skipped.
+        # A draft pull request's run skips plan; marking it ready runs it.
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.result == 'success'"
-            " && needs.changes.outputs.backend == 'true' }}\n",
+            " && needs.changes.outputs.backend == 'true'"
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
             plan,
         )
         step = plan.split(
@@ -2303,7 +2305,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.outputs.any == 'true'"
             " && contains(needs.changes.outputs.db || '',"
-            """ '"restore":true') }}\n""",
+            """ '"restore":true')"""
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
             job,
         )
         # A job's own condition cannot read its matrix: GitHub would refuse
