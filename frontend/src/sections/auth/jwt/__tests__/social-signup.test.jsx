@@ -668,7 +668,7 @@ describe("social sign-up from the register page", () => {
     expect(window.location.href).not.toContain(ONBOARDING_TOKEN);
   });
 
-  it("leaves an AWS Marketplace sign-up's sign-in link as it was", () => {
+  it("keeps an AWS Marketplace onboarding token on the sign-in link", () => {
     renderAt(
       `/auth/jwt/register?onboarding_token=${ONBOARDING_TOKEN}`,
       JwtRegisterView,

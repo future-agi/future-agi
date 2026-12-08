@@ -110,10 +110,10 @@ export const MARKETPLACE_LINK_NOTICE =
   "To finish your Google Cloud Marketplace sign-up, go back to Google Cloud Marketplace and open your sign-up link again. Signing in here won't finish it.";
 
 const DENIAL_PARAMS = ["denied", "reason", "reason_code"];
-// The Google Marketplace onboarding token. Only the sign-up page accepts it,
-// so its sign-in link does not carry it on. An AWS Marketplace onboarding
-// token stays in the query, as before: the login page's sign-up link carries
-// it back to the sign-up page.
+// The Google Marketplace onboarding token. The sign-up page's sign-in link
+// does not carry it: on the login page a Google Marketplace buyer is sent back
+// to their Marketplace link. An AWS Marketplace onboarding token stays in the
+// query, so the login page's sign-up link carries it back to the sign-up page.
 const ONBOARDING_PARAMS = ["onboarding_gcp_token"];
 const SIGN_IN_DROPPED_PARAMS = [...DENIAL_PARAMS, ...ONBOARDING_PARAMS];
 // What the sign-up page's sign-in link carries in place of a Google

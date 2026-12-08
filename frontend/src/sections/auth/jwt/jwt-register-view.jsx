@@ -853,8 +853,8 @@ export default function JwtRegisterView() {
           </>
         )}
 
-        {/* The sign-in link leaves the onboarding token behind, so leaving
-            this page for it is never silent. */}
+        {/* The sign-in link leaves a Google Marketplace onboarding token
+            behind, so leaving this page for it is never silent. */}
         {onboarding_gcp_token && (
           <Typography
             variant="s1"
