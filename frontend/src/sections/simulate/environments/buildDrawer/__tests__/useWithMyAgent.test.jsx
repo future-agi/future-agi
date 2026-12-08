@@ -234,7 +234,7 @@ describe("Use with my agent", () => {
     expect(run()).toHaveClass("MuiButton-contained");
   });
 
-  it("does not make running the main action when most cases can't be measured", () => {
+  it("keeps Run as the main action and says how few cases count when most can't be measured", async () => {
     useHarnessReleaseFit.mockReturnValue({
       data: {
         ...FIT,
@@ -250,8 +250,11 @@ describe("Use with my agent", () => {
 
     expect(run()).toHaveTextContent("Run the 1 measurable case");
     expect(run()).toBeEnabled();
-    expect(run()).toHaveClass("MuiButton-outlined");
-    expect(run()).not.toHaveClass("MuiButton-contained");
+    expect(run()).toHaveClass("MuiButton-contained");
+    fireEvent.mouseOver(run());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Only 1 of 10 cases can be measured.",
+    );
   });
 
   it("shows the matched pairs on request and counts a changed pairing again", () => {

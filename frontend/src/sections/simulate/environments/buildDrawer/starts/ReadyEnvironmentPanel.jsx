@@ -612,7 +612,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     fitQuery.isFetching ||
     Boolean(blocked) ||
     submitting;
-  // Fewer than half the cases measurable: running them is not the main way forward.
+  // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
   const fewMeasurable =
     verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
   const runTip = none
@@ -858,9 +858,9 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           <Tooltip arrow title={canEdit && canRun ? runTip : ""}>
             <span>
               <Button
-                variant={fewMeasurable ? "outlined" : "contained"}
+                variant="contained"
                 size="small"
-                color={fewMeasurable ? "inherit" : "primary"}
+                color="primary"
                 disabled={waiting || none || !canEdit || !canRun}
                 onClick={() => start("run")}
                 startIcon={<Iconify icon="solar:play-bold" width={14} />}
