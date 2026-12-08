@@ -975,6 +975,16 @@ that walks attributes itself has to reproduce them, or list each difference.
 
 ### `scrub_pii_in_value` (`:412-451`)
 
+> **Since the first read.** `scrub_pii_in_value` (now `:755`) keeps a string as
+> media only when the whole string is one base64 data URI of image, audio, video
+> or octet-stream media whose payload looks like media of the declared type
+> (`_MEDIA_DATA_URI` `:478`, `_media_payload_start` `:554`). The part before the
+> payload is scanned, and text that merely starts with a media prefix is scanned
+> like any other text. A JSON-encoded string with nothing to redact is returned
+> unchanged, and one with something redacted is encoded again, keeping non-ASCII
+> characters. `expected.json` is regenerated from the current scrubber. The steps
+> and line numbers below record the first read, before these changes.
+
 **`str` values:**
 1. **Media prefixes.** If the value `startswith` one of `data:image/`,
    `data:audio/`, `data:video/` or `data:application/octet-stream`
