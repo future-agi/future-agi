@@ -50,6 +50,9 @@ export const latestStepId = (rows) => {
   return byStart.at(-1)?.id ?? null;
 };
 
+const isLive = (status) =>
+  ["pending", "running"].includes(String(status ?? "").toLowerCase());
+
 /**
  * Resolve a React Flow node ID to the correct executionId and nodeExecutionId
  * for the node-execution-detail API call.
@@ -77,10 +80,27 @@ export default function useResolvedExecution({
     return executionId;
   }, [selectedNodeId, executionData, executionId]);
 
+  // Status of the execution that owns the step: the run's, or for a
+  // sub-agent step (at any depth) the first enclosing sub-agent's own once
+  // it has finished, so its step stops polling while the run goes on.
+  const resolvedRunStatus = useMemo(() => {
+    const runStatus = executionData?.status;
+    if (!isLive(runStatus) || !selectedNodeId?.includes("__")) {
+      return runStatus;
+    }
+    let graph = executionData;
+    for (const id of selectedNodeId.split("__").slice(0, -1)) {
+      graph = getSubGraph(graph?.nodes?.find((n) => n.id === id));
+      const ownerStatus = graph?.status;
+      if (ownerStatus && !isLive(ownerStatus)) return ownerStatus;
+    }
+    return runStatus;
+  }, [selectedNodeId, executionData]);
+
   const listNodes = useMemo(
     () => buildNodeOutputRows(executionData),
     [executionData],
   );
 
-  return { nodeExecutionId, resolvedExecutionId, listNodes };
+  return { nodeExecutionId, resolvedExecutionId, resolvedRunStatus, listNodes };
 }
