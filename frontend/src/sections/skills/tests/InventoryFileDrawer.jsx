@@ -4,6 +4,7 @@ import { readContextText } from 'src/api/skills/context-production';
 import { skillV11Result, useSkillV11Query } from 'src/api/skills/testing';
 import { readSkillFile } from 'src/api/skills';
 import { endpoints } from 'src/api/skills/endpoints';
+import { mapAssist } from 'src/api/skills/v11-mappers';
 import axios from 'src/utils/axios';
 import ContentSkeleton from 'src/components/content-skeleton';
 import ErrorState from 'src/components/error-state';
@@ -13,38 +14,47 @@ import IdentityChip from '../components/IdentityChip';
 import { verifyInventoryText } from './verifyInventoryText';
 import './testIcons';
 
-function proposalFile(proposal, proposalId, digest, path) {
+// A proposal check has two arms of one skill: the proposed files and their frozen base draft. The arm is
+// picked by bundle digest, never by the author's current draft, and the text is still verified against the
+// file's sha256 before it is shown. Anything that does not line up returns undefined (not inspectable).
+function proposalFileText(proposal, { proposalId, digest, path }) {
   if (
-    proposal?.id !== proposalId ||
+    !digest ||
+    !proposal.comparison ||
+    proposal.id !== proposalId ||
     proposal.kind !== 'revise' ||
     proposal.status !== 'completed' ||
-    proposal.payload_expired !== false ||
-    !digest
+    proposal.payloadExpired !== false
   ) {
     return undefined;
   }
-  const comparison = proposal.comparison;
-  const proposed = proposal.proposal?.files?.find((item) => item.path === path);
-  if (digest === comparison?.capabilities?.after_digest) return proposed?.content;
-  if (digest !== proposal.base_digest || digest !== comparison?.capabilities?.before_digest) return undefined;
-  const original = comparison.diff.files.find((item) => item.path === path);
-  if (original?.status === 'unchanged') return proposed?.content;
-  return original?.from_sha256 ? original.from_text : undefined;
+  const { capabilities, diff } = proposal.comparison;
+  const proposed = proposal.proposal?.files?.find((item) => item.path === path)?.content;
+  if (digest === capabilities.afterDigest) return proposed;
+  if (digest !== capabilities.beforeDigest || digest !== proposal.baseDigest) return undefined;
+  // Base arm: a changed file's original text is in the diff; an unchanged file is the same text as proposed.
+  const original = diff.files.find((item) => item.path === path);
+  if (original?.status === 'unchanged') return proposed;
+  return original?.fromSha256 ? original.fromText : undefined;
 }
 
 export default function InventoryFileDrawer({ subjectId, subjectKind, proposalId, candidate, bundle, file, onClose }) {
-  const supported = Boolean(candidate && bundle.skillId && (proposalId
-    ? subjectKind === 'skill' && subjectId === bundle.skillId && candidate.digest === bundle.digest
-    : candidate.version || candidate.draftRevision || candidate.draft_revision));
+  const supported = Boolean(
+    candidate &&
+      bundle.skillId &&
+      (proposalId
+        ? subjectKind === 'skill' && subjectId === bundle.skillId && candidate.digest === bundle.digest
+        : candidate.version || candidate.draftRevision || candidate.draft_revision),
+  );
   const query = useSkillV11Query({
     parts: ['test-inventory-file', subjectKind, subjectId, proposalId, candidate, bundle.digest, file.path, file.sha256],
-    enabled: Boolean(supported),
+    enabled: supported,
     load: async (config) => {
       const revision = candidate.draftRevision ?? candidate.draft_revision;
       let text;
       if (proposalId) {
-        const proposal = skillV11Result(await axios.get(endpoints.assistProposal(subjectId, proposalId), config));
-        text = proposalFile(proposal, proposalId, bundle.digest, file.path);
+        const proposal = mapAssist(skillV11Result(await axios.get(endpoints.assistProposal(subjectId, proposalId), config)));
+        text = proposalFileText(proposal, { proposalId, digest: bundle.digest, path: file.path });
       } else if (subjectKind === 'agent_context') {
         if (bundle.skillId !== subjectId) throw new Error('The inventory source is unavailable.');
         const result = await readContextText({ contextId: subjectId, number: candidate.version, revision, path: file.path, expectedDigest: bundle.digest, expectedSha256: file.sha256, config });

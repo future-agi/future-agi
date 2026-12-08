@@ -75,15 +75,39 @@ describe('revision proposal review', () => {
       compact: true,
       skill,
     });
-    expect(screen.getByText(/Original cases omitted.*case-removed/)).toBeVisible();
+    // The original failing case that is no longer saved is disclosed, by count and by id, before any preview.
+    const omitted = screen.getByText('1 of the 2 original failing test cases is no longer saved, so this check leaves it out.').closest('[role="alert"]');
+    expect(omitted).toBeVisible();
+    // IdentityChip shows an id's first 8 characters; the full id is one copy away.
+    expect(within(omitted).getByText('case-rem…')).toBeInTheDocument();
+    expect(within(omitted).getByRole('button', { name: 'Copy full Test case ID' })).toBeInTheDocument();
+    expect(within(omitted).queryByText('case-a…')).not.toBeInTheDocument();
     expect(api.setup.suite).toBe(api.suite);
     expect(api.runHook).toHaveBeenCalledWith('skill', undefined);
+  });
+
+  it('discloses no omission while every original failing case is still saved', () => {
+    api.suite = { revision: 2, cases: [{ id: 'case-a', title: 'Refund amount', reviewed: true, checks: [] }, { id: 'case-removed', title: 'Refund window', reviewed: true, checks: [] }] };
+    mount(proposal());
+    expect(api.setup.caseIds).toEqual(['case-a', 'case-removed']);
+    expect(screen.queryByText(/no longer saved, so this check/)).not.toBeInTheDocument();
   });
 
   it('needs saved test cases to check the proposal', () => {
     api.suite = { revision: 2, cases: [] };
     mount(proposal());
     expect(screen.getByText(/no longer in the saved suite/)).toBeInTheDocument();
+    // The one notice covers every case; it is not repeated as a partial omission.
+    expect(screen.queryByText(/no longer saved, so this check/)).not.toBeInTheDocument();
+    expect(api.setup).toBeNull();
+  });
+
+  it('says the proposal files are gone without offering a check', () => {
+    const value = proposal();
+    value.comparison.capabilities.afterDigest = undefined;
+    mount(value);
+    expect(screen.getByText('The proposal files are no longer available to check.')).toBeVisible();
+    expect(screen.queryByText(/no longer saved, so this check/)).not.toBeInTheDocument();
     expect(api.setup).toBeNull();
   });
 
@@ -95,8 +119,13 @@ describe('revision proposal review', () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/Check started/)).toBeInTheDocument();
     expect(api.runHook).toHaveBeenLastCalledWith('skill', 'run-1');
-    fireEvent.click(screen.getByRole('button', { name: 'Open check results' }));
-    expect(screen.getByText('Check results for run-1')).toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Open check results' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Check results for run-1')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    const results = screen.getByText('Check results for run-1');
+    expect(screen.getByRole('button', { name: 'Hide check results' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Hide check results' })).toHaveAttribute('aria-controls', results.parentElement.id);
     api.run = { status: 'completed' };
     view.rerender(<AssistProposal skill={skill} proposal={proposal()} beforeFiles={[]} isStale={false} onApply={vi.fn()} onRefresh={onRefresh} />);
     expect(onRefresh).toHaveBeenCalledTimes(2);
@@ -109,14 +138,22 @@ describe('revision proposal review', () => {
     expect(screen.getByText(/^Proposal: answers passed 1 of 1 graded/)).toBeInTheDocument();
     expect(screen.getByText(/^Base draft r3: answers passed 0 of 1 graded/)).toBeInTheDocument();
     expect(screen.getByText('1 improved · 0 regressed or mixed · 0 unchanged · 0 unmatched')).toBeInTheDocument();
-    const notice = screen.getByText(/No answer delta is reported/);
-    expect(within(notice.closest('[role="alert"]') ?? notice).getByText(/not independent improvement evidence/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/percentage points/);
+    // The server's reason codes read as words.
+    expect(screen.getByText(/no answer delta is reported/).closest('[role="alert"]')).toHaveTextContent(
+      'Diagnostic check: the result is not independent evidence of improvement, so no answer delta is reported. Why: these test cases were used to write the proposal.',
+    );
+    expect(document.body.textContent).not.toMatch(/percentage points|assistance_exposure/);
+  });
+
+  it('words a validity reason it does not know without showing the raw code', () => {
+    mount(proposal({ verification: { ...diagnostic, validityReasons: ['assistance_exposure', 'future_reason'] } }));
+    expect(screen.getByText(/no answer delta is reported/)).toHaveTextContent(/Why: these test cases were used to write the proposal; future reason\.$/);
+    expect(document.body.textContent).not.toMatch(/future_reason/);
   });
 
   it('explains incomplete coverage without calling a reviewed check diagnostic', () => {
     mount(proposal({ verification: { ...diagnostic, validity: 'reviewed', validityReasons: [] } }));
-    expect(screen.getByText(/until every selected case has graded answers/)).toBeVisible();
+    expect(screen.getByText('No answer delta is reported: not every selected test case has graded answers for both versions.')).toBeVisible();
     expect(screen.queryByText(/Diagnostic check:/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/percentage points/);
   });
@@ -125,7 +162,7 @@ describe('revision proposal review', () => {
     api.run = { status: 'completed' };
     mount(proposal({ verification: { ...diagnostic, validity: 'reviewed', validityReasons: [], deltaPercentagePoints: 50 } }));
     expect(screen.getByText('+50 percentage points against the base draft (descriptive answer difference)')).toBeInTheDocument();
-    expect(screen.queryByText(/No answer delta is reported/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no answer delta/i)).not.toBeInTheDocument();
   });
 
   it('keeps other proposal kinds on the existing apply action without a check', () => {

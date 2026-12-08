@@ -1827,8 +1827,23 @@ describe("revise from failures", () => {
       proposalId: "proposal-1",
       digest: "sha256:proposal",
     };
-    const message = `Case ${ids.case} has changed. This check tests its selected contents, not the original failure.`;
-    api.preview.mockResolvedValueOnce({ ...preview, warnings: [{ code: 'case_changed', message }] });
+    // The server compares the frozen original failures with the cases selected now.
+    const warnings = [
+      {
+        code: "case_changed",
+        message: `Case ${ids.case} has changed. This check tests its selected contents, not the original failure.`,
+      },
+      {
+        code: "case_omitted",
+        message: "Original failing case removed-case is not included in this check.",
+      },
+    ];
+    api.preview.mockResolvedValueOnce({
+      ...preview,
+      warnings,
+      assistProposalId: "proposal-1",
+      candidate: { skillId: ids.skill, digest: "candidate-digest", version: null, draftRevision: null },
+    });
     mount(setup({ draft: undefined, candidate, verification: { baseRevision: 7 } }));
     expect(
       screen.getByText(/Checking the AI proposal against base draft r7/),
@@ -1846,7 +1861,34 @@ describe("revise from failures", () => {
       purpose: "diagnostic",
       parentRunId: null,
     });
-    expect(await screen.findByText(message)).toBeVisible();
+    // Every changed or omitted case is disclosed with the plan, before the send tick and the paid run.
+    const tick = await screen.findByLabelText(/^Send this file and 1 test case to Fixture, up to \$0\.10\.$/);
+    for (const { message } of warnings) {
+      const warning = screen.getByText(message);
+      expect(warning).toBeVisible();
+      expect(warning.compareDocumentPosition(tick) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByRole("button", { name: "Run answer check" })).toBeDisabled();
+    // The file list names this skill's proposal arm, so its rows open the proposal's own files.
+    expect(screen.getByRole("row", { name: "View SKILL.md (refund-policy · proposal)" })).toBeInTheDocument();
+    expect(api.create).not.toHaveBeenCalled();
+  });
+
+  it("says when a proposal can no longer be checked and starts nothing", async () => {
+    api.preview.mockRejectedValueOnce({ code: "evidence_expired", response: { status: 410 } });
+    mount(
+      setup({
+        draft: undefined,
+        candidate: { kind: "assist_proposal", proposalId: "proposal-1", digest: "sha256:proposal" },
+        verification: { baseRevision: 7 },
+      }),
+    );
+    await configure();
+    fireEvent.click(screen.getByRole("button", { name: "Preview answer check" }));
+    expect(
+      await screen.findByText(/This proposal or its original failing test cases have expired/),
+    ).toBeVisible();
+    expect(screen.queryByText("Before this runs")).not.toBeInTheDocument();
     expect(api.create).not.toHaveBeenCalled();
   });
 

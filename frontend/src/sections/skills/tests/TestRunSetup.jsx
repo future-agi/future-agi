@@ -202,6 +202,11 @@ const errorCopy = (error) => {
       return "This model has no supported price estimate. Choose another configured model.";
     case "principal_not_supported":
       return "Use a real user account with workspace write access to run private tests.";
+    // A proposal check: the proposal's files or its original failing test cases are no longer kept.
+    case "evidence_expired":
+      return "This proposal or its original failing test cases have expired, so it can't be checked. Use Revise from failures on a newer test run to get a new proposal.";
+    case "skills_unavailable":
+      return "This test isn't available in this deployment right now. Your setup is preserved.";
     default:
       return "Could not confirm this request. Your setup is preserved. Retrying a submitted run uses the same idempotency key.";
   }
