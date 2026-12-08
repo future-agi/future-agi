@@ -708,6 +708,7 @@ class ImpactMapTest(unittest.TestCase):
         # The base's blob of the rule, never the pull request's.
         log = self.steps("impact-log")["Log what each selection arm would skip"]
         self.assertIn('git show "$policy:.github/scripts/ci_impact.py"', log)
+        self.assertIn('python3 -I "$RUNNER_TEMP/ci-impact.py" log \\\n', log)
         self.assertNotIn("python3 -I .github/scripts/ci_impact.py", log)
 
     def test_the_shards_record_and_upload_on_dev_pushes_only(self):

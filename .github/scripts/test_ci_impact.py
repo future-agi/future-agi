@@ -423,9 +423,171 @@ class LogTest(unittest.TestCase):
         out = io.StringIO()
         env = {"GITHUB_REPOSITORY": "o/r", "SCOPE": "{not json"}
         with contextlib.redirect_stdout(out), unittest.mock.patch.dict(os.environ, env):
-            code = impact["main"](["--timings", "missing", "--receipts", "missing", "--out", "x.json"])
+            code = impact["main"](["log", "--timings", "missing", "--receipts", "missing", "--out", "x.json"])
         self.assertEqual(code, 0)
         self.assertIn("::warning title=Impact log::no record", out.getvalue())
+
+
+def shard_log(*lines):
+    return "".join(f"2026-12-07T20:34:14.4738403Z {line}\n" for line in lines)
+
+
+class ConfirmedFailuresTest(unittest.TestCase):
+    confirmed = staticmethod(impact["confirmed_failures"])
+
+    def test_after_a_retry_only_what_failed_again_counts(self):
+        log = shard_log(
+            "\x1b[36;1m  echo \"::group::Retry of $failed failed test(s)\"\x1b[0m",
+            "=========================== short test summary info ============================",
+            "FAILED app/tests/test_a.py::test_one - assert False",
+            "FAILED app/tests/test_b.py::TestX::test_two[a b] - KeyError: 'x'",
+            "== 2 failed, 40 passed in 9.1s ==",
+            "##[group]Retry of 2 failed test(s)",
+            "FAILED app/tests/test_b.py::TestX::test_two[a b] - KeyError: 'x'",
+            "== 1 failed, 1 passed in 1.0s ==",
+            "##[endgroup]",
+            "FAILED app/tests/test_c.py::not_from_this_step - after the group",
+        )
+        self.assertEqual(self.confirmed(log), ["app/tests/test_b.py::TestX::test_two[a b]"])
+
+    def test_a_retry_that_passed_confirms_nothing(self):
+        log = shard_log(
+            "FAILED app/tests/test_a.py::test_one - assert False",
+            "##[group]Retry of 1 failed test(s)",
+            "== 1 passed in 1.0s ==",
+            "##[endgroup]",
+        )
+        self.assertEqual(self.confirmed(log), [])
+
+    def test_without_a_retry_the_first_pass_counts_errors_included(self):
+        failures = [f"FAILED app/tests/test_a.py::test_{n} - x" for n in range(11)]
+        log = shard_log(*failures, "ERROR app/tests/test_e.py::test_setup - RuntimeError", "ERROR app/tests/test_broken.py - SyntaxError")
+        found = self.confirmed(log)
+        self.assertEqual(len(found), 13)
+        self.assertIn("app/tests/test_broken.py", found)
+        self.assertEqual(self.confirmed(shard_log("Timeout (0:10:00)!", "Thread 0x1")), [])
+
+
+class BaseRedTest(unittest.TestCase):
+    def run_of(self, pr, hour, paths, failing=("t.py::x",)):
+        return {"pr": pr, "created_at": f"2026-12-07T{hour:02d}:00:00Z", "paths": paths, "failing": list(failing)}
+
+    def test_a_test_red_on_two_unrelated_pull_requests_is_not_their_fault(self):
+        red = impact["base_red"]
+        self.assertEqual(red([self.run_of(1, 1, ["a.py"]), self.run_of(2, 6, ["b.py"])]), {"t.py::x"})
+        # A shared changed file, more than 6 h apart, or one pull request twice.
+        self.assertEqual(red([self.run_of(1, 1, ["a.py"]), self.run_of(2, 6, ["a.py", "b.py"])]), set())
+        self.assertEqual(red([self.run_of(1, 1, ["a.py"]), self.run_of(2, 8, ["b.py"])]), set())
+        self.assertEqual(red([self.run_of(1, 1, ["a.py"]), self.run_of(1, 2, ["b.py"])]), set())
+
+
+class BacktestTest(unittest.TestCase):
+    REPO = "future-agi/future-agi"
+    SINCE = datetime.datetime(2026, 12, 6, tzinfo=datetime.timezone.utc)
+    UNTIL = datetime.datetime(2026, 12, 7, 23, tzinfo=datetime.timezone.utc)
+
+    def run_of(self, number, day, pr, **fields):
+        return {
+            "id": number,
+            "created_at": f"2026-12-0{day}T10:00:00Z",
+            "run_started_at": f"2026-12-0{day}T10:00:00Z",
+            "updated_at": f"2026-12-0{day}T10:40:00Z",
+            "head_branch": f"fix/{number}",
+            "head_sha": f"{number:040d}",
+            "head_repository": {"full_name": self.REPO},
+            "pull_requests": [{"number": pr, "base": {"ref": "dev", "sha": "b" * 40}}],
+            **fields,
+        }
+
+    def fake(self):
+        runs = {
+            "2026-12-06": [
+                # Changed the failing test: arm 0 runs it.
+                self.run_of(1, 6, 11),
+                # Changed only a source file; the failing test is slow: an escape.
+                self.run_of(2, 6, 12),
+                # A draft (no shards), a rollup and a fork: never replayed.
+                self.run_of(3, 6, 13, updated_at="2026-12-06T10:04:00Z"),
+                self.run_of(4, 6, 14, head_branch="chore/devflow-train-1"),
+                self.run_of(5, 6, 15, head_repository={"full_name": "fork/future-agi"}),
+            ],
+            "2026-12-07": [
+                # A failing cheap test: arm 0 runs it.
+                self.run_of(6, 7, 16),
+                # The failed shard passed on retry: no confirmed failure.
+                self.run_of(7, 7, 17),
+            ],
+        }
+        logs = {
+            1: shard_log("FAILED app/tests/test_slow.py::t - x", "##[group]Retry of 1 failed test(s)",
+                         "FAILED app/tests/test_slow.py::t - x", "##[endgroup]"),
+            2: shard_log(*[f"FAILED other/tests/test_other.py::t{n} - x" for n in range(11)]),
+            6: shard_log("FAILED app/tests/test_cheap.py::t - x", "##[group]Retry of 1 failed test(s)",
+                         "FAILED app/tests/test_cheap.py::t - x", "##[endgroup]"),
+            7: shard_log("FAILED app/tests/test_cheap.py::u - x", "##[group]Retry of 1 failed test(s)", "##[endgroup]"),
+        }
+        changed = {1: [SLOW], 2: [LOGIC], 6: [LOGIC]}
+        calls = []
+
+        def api(endpoint):
+            calls.append(endpoint)
+            if "/workflows/backend-ci.yml/runs?" in endpoint:
+                day = endpoint.split("created=")[1].split("&")[0]
+                return json.dumps({"workflow_runs": runs.get(day, [])}).encode()
+            if "/jobs?" in endpoint:
+                number = int(endpoint.split("/runs/")[1].split("/")[0])
+                jobs = [{"id": number * 100 + 1, "name": "pytest shard 1", "conclusion": "failure"},
+                        {"id": number * 100 + 2, "name": "metrics shard 3", "conclusion": "failure"},
+                        {"id": number * 100 + 3, "name": "Backend Tests Pass", "conclusion": "failure"}]
+                return json.dumps({"jobs": jobs}).encode()
+            if endpoint.endswith("/logs"):
+                job = int(endpoint.split("/jobs/")[1].split("/")[0])
+                self.assertEqual(job % 100, 1, "only main shard logs are read")
+                return logs[job // 100].encode()
+            if "/compare/" in endpoint:
+                number = int(endpoint.rsplit("...", 1)[1])
+                return json.dumps({"files": [{"filename": p, "status": "modified"} for p in changed[number]]}).encode()
+            raise AssertionError(endpoint)
+
+        return api, calls
+
+    def test_each_arm_counts_escapes_over_qualifying_runs(self):
+        api, calls = self.fake()
+        record = impact["backtest"](api, self.REPO, self.SINCE, self.UNTIL, MAIN, SECONDS)
+        self.assertEqual(record["candidates"], 4)  # runs 1, 2, 6, 7
+        self.assertEqual(record["dropped"], {"failed main shards without a confirmed test failure": 1})
+        self.assertEqual(sorted(run["run"] for run in record["qualifying"]), [1, 2, 6])
+        self.assertEqual(
+            record["arms"],
+            [{"arm": 0, "n": 3, "escapes": 1, "escape_rate": 0.3333, "full_runs": 0,
+              "mean_test_min": 1.7, "median_test_min": 0.0}],
+        )
+        escaped = [run["run"] for run in record["qualifying"] if run["arms"][0]["escape"]]
+        self.assertEqual(escaped, [2])
+        # 2 listings, then jobs + 1 log + compare per replayed run, jobs + log for run 7.
+        self.assertEqual(record["rest_calls"], len(calls))
+        self.assertEqual(len(calls), 2 + 3 * 3 + 2)
+        table = impact["backtest_table"](record)
+        self.assertIn("| 0 | 3 | 1 | 33.3% | 0 | 1.7 | 0.0 |", table)
+
+    def test_the_budget_cuts_the_replay_short_and_is_never_passed(self):
+        api, calls = self.fake()
+        record = impact["backtest"](api, self.REPO, self.SINCE, self.UNTIL, MAIN, SECONDS, budget=6)
+        self.assertLessEqual(len(calls), 6)
+        self.assertLess(record["replayed"], 3)
+
+    def test_with_a_map_arm_one_catches_the_escape(self):
+        api, _calls = self.fake()
+        document = a_map(ran={LOGIC: [OTHER]})
+        blobs = []
+        record = impact["backtest"](
+            api, self.REPO, self.SINCE, self.UNTIL, MAIN, SECONDS, Impact(document),
+            read_blob=lambda revision, path: blobs.append((revision, path)) or b"X = 1\n",
+        )
+        rows = {row["arm"]: row["escapes"] for row in record["arms"]}
+        self.assertEqual(rows, {0: 1, 1: 0, 2: 0})
+        # Arm 2 reads the edited file at the merge base and at the head.
+        self.assertIn(("b" * 40, LOGIC), blobs)
 
 
 if __name__ == "__main__":

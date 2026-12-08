@@ -30,6 +30,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -401,8 +402,14 @@ def failures(receipts):
     return found
 
 
-def gh_api(endpoint):
-    return subprocess.run(["gh", "api", endpoint], capture_output=True, check=True, timeout=30).stdout
+def gh_api(endpoint, *flags):
+    return subprocess.run(["gh", "api", *flags, endpoint], capture_output=True, check=True, timeout=120).stdout
+
+
+def local_gh_api(endpoint):
+    # Job logs hold terminal colour codes, which gh drops unless allowed.
+    # The flag is for a local gh (2.105); the CI log job does not need it.
+    return gh_api(endpoint, "--allow-escape-sequences")
 
 
 def fetch_map(api, repository, tested, now, is_ancestor):
@@ -508,6 +515,301 @@ def log(scope, timings, receipts, context, *, api=gh_api, ancestor=is_ancestor, 
     return record
 
 
+# --- Replay on past pull request runs --------------------------------------
+
+ROLLUP_PREFIX = "chore/devflow-train-"
+# A run with shards takes 15 minutes or more; a draft's or a backend-free
+# run's ends in under 10 (the heavy jobs skip).
+SHARD_RUN_SECONDS = 600
+# Main-suite legs only: Metrics keeps its all-or-none rule (design B4).
+MAIN_SHARD = re.compile(r"(?:.* / )?pytest shard (\d+)")
+LOG_TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[0-9:.]+Z ")
+# pytest -ra short summary: "FAILED path.py::id - message" (ERROR for setup
+# and teardown errors, or "ERROR path.py - ..." for a collection error).
+SUMMARY_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+?\.py(?:::.*?)?)(?: - .*)?$")
+BASE_RED_WINDOW = datetime.timedelta(hours=6)
+
+
+def confirmed_failures(log_text):
+    """The confirmed failing test ids in one shard job's log.
+
+    The Run shard step re-runs 1 to 10 failed tests once, inside a
+    "Retry of N failed test(s)" group: then only what failed again counts.
+    With more than 10 failures there is no re-run, and the first pass counts.
+    A process the hang watchdog ended prints no summary and yields nothing.
+    """
+    first, again, in_retry, retried = set(), set(), False, False
+    for raw in log_text.splitlines():
+        line = LOG_TIMESTAMP.sub("", raw, count=1)
+        if line.startswith("##[group]Retry of "):
+            in_retry = retried = True
+        elif in_retry and line.startswith("##[endgroup]"):
+            in_retry = False
+        elif found := SUMMARY_LINE.match(line):
+            (again if in_retry else first).add(found[1])
+    return sorted(again if retried else first)
+
+
+def when(stamp):
+    return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def base_red(runs, window=BASE_RED_WINDOW):
+    """Test ids that are not the pull request's fault.
+
+    A test that failed on two pull requests within the window whose changed
+    paths share nothing is red on the base or flaky (design 5.2).
+    """
+    by_test = {}
+    for run in runs:
+        for test in run["failing"]:
+            by_test.setdefault(test, []).append(run)
+    red = set()
+    for test, found in by_test.items():
+        for number, one in enumerate(found):
+            if any(
+                one["pr"] != other["pr"]
+                and abs(when(one["created_at"]) - when(other["created_at"])) <= window
+                and not set(one["paths"]) & set(other["paths"])
+                for other in found[number + 1 :]
+            ):
+                red.add(test)
+                break
+    return red
+
+
+class Budget:
+    """Counts REST calls and refuses one past the cap."""
+
+    def __init__(self, api, cap):
+        self.api, self.cap, self.calls = api, cap, 0
+
+    def left(self):
+        return self.cap - self.calls
+
+    def __call__(self, endpoint):
+        if self.calls >= self.cap:
+            raise RuntimeError("REST budget spent")
+        self.calls += 1
+        return self.api(endpoint)
+
+
+def candidate_runs(api, repository, since, until):
+    """Failed Backend CI pull request runs into dev from this repository that ran shards."""
+    root = f"repos/{repository}/actions/workflows/backend-ci.yml/runs"
+    found = []
+    day = since.date()
+    while day <= until.date():
+        page = 1
+        while True:
+            listing = json.loads(
+                api(f"{root}?event=pull_request&status=failure&created={day.isoformat()}&per_page=100&page={page}")
+            )["workflow_runs"]
+            for run in listing:
+                into_dev = [pr for pr in run.get("pull_requests") or [] if pr["base"]["ref"] == "dev"]
+                if (
+                    into_dev
+                    and since <= when(run["created_at"]) <= until
+                    and (run.get("head_repository") or {}).get("full_name") == repository
+                    and not run["head_branch"].startswith(ROLLUP_PREFIX)
+                    and (when(run["updated_at"]) - when(run["run_started_at"])).total_seconds() >= SHARD_RUN_SECONDS
+                ):
+                    found.append(run | {"pr": into_dev[0]["number"], "base_sha": into_dev[0]["base"]["sha"]})
+            if len(listing) < 100:
+                break
+            page += 1
+        day += datetime.timedelta(days=1)
+    return sorted(found, key=lambda run: run["id"])
+
+
+def replay_run(api, repository, run):
+    """One run's confirmed main-suite failures and changed paths, or a reason to drop it."""
+    root = f"repos/{repository}"
+    jobs = json.loads(api(f"{root}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"))["jobs"]
+    failed = [job for job in jobs if job["conclusion"] == "failure" and MAIN_SHARD.fullmatch(job["name"])]
+    if not failed:
+        return {"dropped": "no failed main shard"}
+    if api.left() < len(failed) + 1:
+        return None
+    failing = set()
+    for job in failed:
+        failing.update(confirmed_failures(api(f"{root}/actions/jobs/{job['id']}/logs").decode("utf-8", "replace")))
+    if not failing:
+        return {"dropped": "failed main shards without a confirmed test failure"}
+    compare = json.loads(api(f"{root}/compare/{run['base_sha']}...{run['head_sha']}"))
+    files = compare.get("files") or []
+    # The compare API lists at most 300 files: more is an unknown diff.
+    if len(files) >= 300:
+        return {"dropped": "300 or more changed files"}
+    added = {f["filename"] for f in files if f["status"] == "added"}
+    paths = {f["filename"] for f in files} | {f["previous_filename"] for f in files if f.get("previous_filename")}
+    return {
+        "run": run["id"],
+        "pr": run["pr"],
+        "created_at": run["created_at"],
+        "base_sha": compare.get("merge_base_commit", {}).get("sha", run["base_sha"]),
+        "head_sha": run["head_sha"],
+        "paths": sorted(paths),
+        "added": sorted(added),
+        "failing": sorted(failing),
+    }
+
+
+def fetched_blob(revision, path, fetched=set()):  # noqa: B006 - one cache per process
+    """blob(), fetching the commit once when this clone lacks it (arm 2 only)."""
+    found = blob(revision, path)
+    if found is None and revision not in fetched:
+        fetched.add(revision)
+        subprocess.run(["git", "fetch", "-q", "--no-tags", "--depth=1", "origin", revision], capture_output=True)
+        found = blob(revision, path)
+    return found
+
+
+def backtest(api, repository, since, until, main, seconds, impact=None, *, budget=800, seed=0, read_blob=None):
+    """Replay the arms on past pull request runs with confirmed test failures.
+
+    The runs are taken in a seeded random order until the REST budget is
+    spent, so a cut-short replay is a uniform sample. The arms use today's
+    inventory and timings (and the given map), not each run's own.
+    """
+    read_blob = read_blob or fetched_blob
+    api = Budget(api, budget)
+    candidates = candidate_runs(api, repository, since, until)
+    order = list(candidates)
+    random.Random(seed).shuffle(order)
+    replayed, dropped = [], {}
+    for run in order:
+        if api.left() < 3:
+            break
+        result = replay_run(api, repository, run)
+        if result is None:
+            break
+        if "dropped" in result:
+            dropped[result["dropped"]] = dropped.get(result["dropped"], 0) + 1
+        else:
+            replayed.append(result)
+    red = base_red(replayed)
+    qualifying = []
+    for run in replayed:
+        failing = [test for test in run["failing"] if test not in red]
+        if failing:
+            qualifying.append(run | {"failing": failing, "files": sorted({test_file(t) for t in failing})})
+    arms = [0] if impact is None else [0, 1, 2]
+    for run in qualifying:
+        run["arms"] = []
+        for arm in arms:
+            result = select(
+                arm,
+                set(run["paths"]),
+                main,
+                seconds,
+                impact,
+                on_base=lambda path, run=run: path not in run["added"],
+                changed_declaration=lambda path, run=run: declaration_changed(
+                    read_blob(run["base_sha"], path), read_blob(run["head_sha"], path)
+                ),
+            )
+            skipped = set(result["skipped"])
+            run["arms"].append(
+                {
+                    "arm": arm,
+                    "full": result["full"],
+                    "selected_seconds": result["selected_seconds"],
+                    "escape": all(path in skipped for path in run["files"]),
+                    "skipped_failing": sorted(set(run["files"]) & skipped),
+                }
+            )
+    return {
+        "since": since.isoformat(),
+        "until": until.isoformat(),
+        "candidates": len(candidates),
+        "replayed": len(replayed),
+        "dropped": dropped,
+        "base_red_tests": sorted(red),
+        "qualifying": qualifying,
+        "main_seconds": round(sum(seconds.get(path, 0.0) for path in main), 1),
+        "rest_calls": api.calls,
+        "budget": budget,
+        "seed": seed,
+        "arms": [backtest_row(arm, qualifying) for arm in arms],
+    }
+
+
+def backtest_row(arm, runs):
+    rows = [next(r for r in run["arms"] if r["arm"] == arm) for run in runs]
+    minutes = sorted(r["selected_seconds"] / 60 for r in rows)
+    escapes = sum(r["escape"] for r in rows)
+    return {
+        "arm": arm,
+        "n": len(rows),
+        "escapes": escapes,
+        "escape_rate": round(escapes / len(rows), 4) if rows else None,
+        "full_runs": sum(r["full"] is not None for r in rows),
+        "mean_test_min": round(sum(minutes) / len(minutes), 1) if minutes else None,
+        "median_test_min": round(minutes[len(minutes) // 2], 1) if minutes else None,
+    }
+
+
+def backtest_table(record):
+    lines = [
+        f"Window {record['since']} to {record['until']}: {record['candidates']} failed runs with shards, "
+        f"{record['replayed']} replayed with a confirmed main-suite failure, "
+        f"{len(record['qualifying'])} qualifying after the base-red filter "
+        f"({len(record['base_red_tests'])} tests dropped). REST calls: {record['rest_calls']} of {record['budget']}. "
+        f"Main suite: {record['main_seconds'] / 60:.0f} test-min.",
+        "",
+        "| Arm | n | Escapes | Escape rate | Full runs | Mean test-min | Median test-min |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for row in record["arms"]:
+        rate = "n/a" if row["escape_rate"] is None else f"{row['escape_rate']:.1%}"
+        lines.append(
+            f"| {row['arm']} | {row['n']} | {row['escapes']} | {rate} | {row['full_runs']} "
+            f"| {row['mean_test_min']} | {row['median_test_min']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def newest_artifact(api, repository, name, member, *, branch=None):
+    """One file from the newest unexpired artifact of that name."""
+    root = f"repos/{repository}/actions"
+    listing = json.loads(api(f"{root}/artifacts?name={name}&per_page=10"))["artifacts"]
+    for artifact in sorted(listing, key=lambda a: a["created_at"], reverse=True):
+        if artifact["expired"] or (branch and artifact["workflow_run"].get("head_branch") != branch):
+            continue
+        raw = api(f"{root}/artifacts/{int(artifact['id'])}/zip")
+        if artifact["digest"] != "sha256:" + hashlib.sha256(raw).hexdigest():
+            raise MapError(f"{name}: digest mismatch")
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            return archive.read(member)
+    raise MapError(f"no current {name}")
+
+
+def backtest_main(args):
+    repository = args.repository
+    api = Budget(local_gh_api, args.budget)
+    if args.inventory:
+        inventory = json.loads(args.inventory.read_text(encoding="utf-8"))
+    else:
+        inventory = json.loads(newest_artifact(api, repository, "collected-ids-main-1", "eligible.json"))
+    if args.timings:
+        timings = json.loads(args.timings.read_text(encoding="utf-8"))
+    else:
+        timings = json.loads(newest_artifact(api, repository, "test-durations-saved", ".test_durations", branch="dev"))
+    main = {test_file(label) for _key, label, _expected in inventory}
+    impact = Impact(json.loads(args.map.read_text(encoding="utf-8"))) if args.map else None
+    until = args.until or datetime.datetime.now(datetime.timezone.utc)
+    record = backtest(
+        local_gh_api, repository, args.since, until, main, file_seconds(timings, main), impact,
+        budget=args.budget - api.calls, seed=args.seed,
+    )
+    record["rest_calls"] += api.calls
+    record["budget"] = args.budget
+    args.out.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
+    sys.stdout.write(backtest_table(record))
+    return 0
+
+
 def summary(record):
     lines = [
         "### Impact log (log mode: every test ran)",
@@ -529,12 +831,31 @@ def summary(record):
     return "\n".join(lines) + "\n"
 
 
+def instant(text):
+    value = datetime.datetime.fromisoformat(text)
+    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--timings", type=Path, required=True)
-    parser.add_argument("--receipts", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run_log = commands.add_parser("log", help="this run's record (the impact-log job)")
+    run_log.add_argument("--timings", type=Path, required=True)
+    run_log.add_argument("--receipts", type=Path, required=True)
+    run_log.add_argument("--out", type=Path, required=True)
+    replay = commands.add_parser("backtest", help="replay the arms on past pull request runs")
+    replay.add_argument("--since", type=instant, required=True, help="ISO time, UTC if no zone")
+    replay.add_argument("--until", type=instant)
+    replay.add_argument("--map", type=Path, help="a test-impact-map impact-map.json: adds arms 1 and 2")
+    replay.add_argument("--inventory", type=Path, help="eligible.json; default: the newest collected-ids-main-1")
+    replay.add_argument("--timings", type=Path, help="default: the newest dev test-durations-saved")
+    replay.add_argument("--budget", type=int, default=800, help="REST calls at most")
+    replay.add_argument("--seed", type=int, default=0)
+    replay.add_argument("--repository", default="future-agi/future-agi")
+    replay.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "backtest":
+        return backtest_main(args)
     # Log mode: no outcome here may change a check, so every error is a warning.
     try:
         context = {
