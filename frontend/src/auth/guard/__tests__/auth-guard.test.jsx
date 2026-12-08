@@ -56,6 +56,7 @@ vi.mock("src/utils/axios", () => ({
 
 import AuthGuard from "../auth-guard";
 import { AWS_LINK_CODE_STORAGE_KEY } from "../../aws-marketplace-link";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 
 const renderGuard = () =>
   render(
@@ -82,15 +83,43 @@ describe("AuthGuard", () => {
     window.history.replaceState(
       null,
       "",
-      "/dashboard/develop?access_token=a&refresh_token=b",
+      "/dashboard/develop?access_token=a&tab=keys&refresh_token=b",
     );
 
     renderGuard();
 
     expect(localStorage.getItem("accessToken")).toBeNull();
     expect(localStorage.getItem("refreshToken")).toBeNull();
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
     expect(router.replace).toHaveBeenCalledTimes(1);
-    expect(router.replace.mock.calls[0][0]).toMatch(/^\/auth\/jwt\/login\?/);
+    const login = new URL(
+      router.replace.mock.calls[0][0],
+      window.location.origin,
+    );
+    expect(login.pathname).toBe("/auth/jwt/login");
+    // Sign-in stores this return path; it keeps the ordinary parameter only.
+    const returnTo = login.searchParams.get("returnTo");
+    expect(returnTo).toBe("/dashboard/develop?tab=keys");
+    expect(safeInAppPath(returnTo)).toBe("/dashboard/develop?tab=keys");
+  });
+
+  it("keeps an address without tokens unchanged in the return path", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/dashboard/develop?q=a%20b&tab=keys",
+    );
+
+    renderGuard();
+
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    const login = new URL(
+      router.replace.mock.calls[0][0],
+      window.location.origin,
+    );
+    expect(login.searchParams.get("returnTo")).toBe(
+      "/dashboard/develop?q=a%20b&tab=keys",
+    );
   });
 
   it("claims a pending marketplace link code once after sign-in", async () => {

@@ -14,6 +14,7 @@ import {
   AWS_LINK_CODE_STORAGE_KEY,
   captureAwsMarketplaceLinkCode,
   claimPendingAwsMarketplaceLink,
+  hasPendingAwsMarketplaceLink,
 } from "./aws-marketplace-link";
 
 describe("AWS Marketplace link code", () => {
@@ -37,6 +38,25 @@ describe("AWS Marketplace link code", () => {
     expect(sessionStorage.getItem(AWS_LINK_CODE_STORAGE_KEY)).toBe(
       "synthetic-code",
     );
+  });
+
+  it("moves a code in the fragment out of the address bar", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop#aws_link_code=synthetic-code",
+    );
+    expect(hasPendingAwsMarketplaceLink()).toBe(false);
+
+    expect(captureAwsMarketplaceLinkCode()).toBe(true);
+
+    expect(window.location.pathname).toBe("/auth/jwt/login");
+    expect(window.location.search).toBe("?returnTo=%2Fdashboard%2Fdevelop");
+    expect(window.location.hash).toBe("");
+    expect(sessionStorage.getItem(AWS_LINK_CODE_STORAGE_KEY)).toBe(
+      "synthetic-code",
+    );
+    expect(hasPendingAwsMarketplaceLink()).toBe(true);
   });
 
   it("does nothing when the address has no code", () => {

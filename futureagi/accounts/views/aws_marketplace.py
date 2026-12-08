@@ -10,6 +10,7 @@ from rest_framework.decorators import api_view, parser_classes, permission_class
 from rest_framework.parsers import FormParser
 from rest_framework.permissions import IsAuthenticated
 
+from accounts.authentication import is_browser_session
 from accounts.aws_marketplace_utils import (
     LAUNCH_TOKEN_INVALID,
     AWSMarketplaceUserError,
@@ -116,9 +117,12 @@ def aws_marketplace_verify_token(request):
             customer_identifier, customer_aws_account_id, product_code = (
                 aws_marketplace_service.resolve_customer_token(registration_token)
             )
-        except Exception:
-            logger.exception(
-                "aws_marketplace_verify_token_resolve_failed", token_ref=token_ref
+        except Exception as exc:
+            # The error type only: AWS error text can repeat the request.
+            logger.warning(
+                "aws_marketplace_verify_token_resolve_failed",
+                token_ref=token_ref,
+                error_type=type(exc).__name__,
             )
             return _gm.bad_request(LAUNCH_TOKEN_INVALID)
 
@@ -246,13 +250,13 @@ def aws_marketplace_launch_software(request):
         # Existing customer: send the browser to the normal sign-in page with
         # a single-use link code. No session is created here; the code is
         # claimed by aws_marketplace_claim_launch once the user has signed in.
-        query = urllib.parse.urlencode(
-            {
-                "returnTo": "/dashboard/develop",
-                "aws_link_code": (response_data or {}).get("link_code", ""),
-            }
+        # The code rides in the fragment, which the browser keeps out of the
+        # page request, so server logs and service-worker caches never see it.
+        query = urllib.parse.urlencode({"returnTo": "/dashboard/develop"})
+        fragment = urllib.parse.urlencode(
+            {"aws_link_code": (response_data or {}).get("link_code", "")}
         )
-        return HttpResponseRedirect(f"{APP_URL}/auth/jwt/login?{query}")
+        return HttpResponseRedirect(f"{APP_URL}/auth/jwt/login?{query}#{fragment}")
 
     except Exception:
         logger.exception("aws_marketplace_launch_failed")
@@ -294,6 +298,12 @@ def aws_marketplace_claim_launch(request):
     works once; every refusal (unknown, expired or used code, or a user who is
     not an active Owner of the organization) answers the same 400.
     """
+    # Only a person's own signed-in browser session claims a code; an API key
+    # is refused here, before the code is read, so the code stays unused.
+    # Authentication refusals (401/403) never reach this view either.
+    if not is_browser_session(request):
+        return _launch_claim_refused()
+
     try:
         linked = claim_launch_link(
             request.validated_data["code"],

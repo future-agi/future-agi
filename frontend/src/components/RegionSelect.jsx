@@ -3,10 +3,17 @@ import PropTypes from "prop-types";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import FormControl from "@mui/material/FormControl";
+import FormHelperText from "@mui/material/FormHelperText";
 import InputLabel from "@mui/material/InputLabel";
 import Box from "@mui/material/Box";
 
 import axios, { endpoints } from "src/utils/axios";
+import { hasPendingAwsMarketplaceLink } from "src/auth/aws-marketplace-link";
+
+// The link code stays in this region's tab storage and is never sent to
+// another region, so say so before the person switches.
+const AWS_LINK_REGION_NOTE =
+  "Your AWS Marketplace link works only in this region. If you switch, launch the software again from AWS Marketplace.";
 
 export default function RegionSelect({ sx }) {
   const [config, setConfig] = useState(null);
@@ -50,6 +57,9 @@ export default function RegionSelect({ sx }) {
             </MenuItem>
           ))}
         </Select>
+        {hasPendingAwsMarketplaceLink() && (
+          <FormHelperText>{AWS_LINK_REGION_NOTE}</FormHelperText>
+        )}
       </FormControl>
     </Box>
   );

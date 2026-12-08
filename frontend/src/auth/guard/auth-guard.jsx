@@ -27,6 +27,8 @@ const loginPaths = {
   jwt: paths.auth.jwt.login,
 };
 
+const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token"];
+
 // ----------------------------------------------------------------------
 
 export default function AuthGuard({ children }) {
@@ -96,7 +98,15 @@ function Container({ children }) {
         return;
       }
 
-      const parameters = window.location.search;
+      // An old marketplace link can still carry access/refresh tokens; they
+      // are never copied into the return path that sign-in stores.
+      const returnParams = new URLSearchParams(window.location.search);
+      let parameters = window.location.search;
+      if (LEGACY_TOKEN_PARAMS.some((name) => returnParams.has(name))) {
+        LEGACY_TOKEN_PARAMS.forEach((name) => returnParams.delete(name));
+        const rest = returnParams.toString();
+        parameters = rest ? `?${rest}` : "";
+      }
       const searchParams = new URLSearchParams({
         returnTo: window.location.pathname + parameters,
       }).toString();
