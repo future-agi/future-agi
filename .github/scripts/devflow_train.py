@@ -3110,6 +3110,8 @@ class GitHub:
         self.unreadable: list = []
         # Runs failed_jobs saw produce a required check.
         self.required_run_ids: set = set()
+        # (pull request, comment count) -> its bot comments older than the last 50.
+        self.old_comments: dict = {}
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
         """send(), with a retry of a call that is safe to repeat (idempotent:
@@ -3452,11 +3454,21 @@ class GitHub:
         only for a pull request with more: every train marker (solo, red,
         conflict, clash, adopted) is a comment, and one pushed out of the
         last 50 would let the train act on that head again. At most
-        OLD_COMMENT_PAGES pages; a failed read keeps the last 50."""
+        OLD_COMMENT_PAGES pages; a failed read keeps the last 50. Cached by
+        (pull request, comment count): any new comment, the train's own
+        marker included, changes the count and reads it again."""
+        keep: dict = {}
         for node in data["repository"]["admitted"]["nodes"]:
             comments = node.get("comments") or {}
             nodes = comments.get("nodes") or []
-            if (comments.get("totalCount") or 0) <= len(nodes):
+            total = comments.get("totalCount") or 0
+            if total <= len(nodes):
+                continue
+            key = (node["number"], total)
+            if key in self.old_comments:
+                keep[key] = self.old_comments[key]
+                seen = {c.get("databaseId") for c in nodes}
+                comments["nodes"] = [c for c in keep[key] if c.get("databaseId") not in seen] + nodes
                 continue
             seen, older = {c.get("databaseId") for c in nodes}, []
             try:
@@ -3476,7 +3488,9 @@ class GitHub:
             except WRITE_ERRORS as err:
                 print(f"::warning title=train comments #{node['number']}::older comments not read: {err}", flush=True)
                 continue
+            keep[key] = older
             comments["nodes"] = older + nodes
+        self.old_comments = keep
 
     def attach_rename_sources(self, data: dict):
         """The old path of each renamed file, which GraphQL does not give: a

@@ -3493,9 +3493,11 @@ class LiveWrites(unittest.TestCase):
         # A person approves the rollup; it is enqueued only once green.
         self.assertFalse([c for c in app.calls + actions.calls if c[1].endswith("/reviews")])
         self.assertFalse([c for c in app.calls if c[0] == "GRAPHQL"], "no auto-merge, no enqueue")
+        # Its one GraphQL read (a query, never a mutation): the members'
+        # heads and hold labels again (chaos B9).
         self.assertEqual(
-            [c for c in actions.calls if c[0] != "GRAPHQL"], [], "GITHUB_TOKEN writes nothing here"
-        )  # its one GraphQL read: the members' heads and hold labels again (chaos B9)
+            [c for c in actions.calls if c[:2] != ("GRAPHQL", "repository")], [], "GITHUB_TOKEN writes nothing here"
+        )
 
     def test_open_rollup_refuses_a_moved_branch(self):
         app = FakeGitHub(

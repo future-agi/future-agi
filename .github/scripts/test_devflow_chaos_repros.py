@@ -84,6 +84,29 @@ class B0TransientErrorsNeverEndTheLoop(unittest.TestCase):
             reader.call("POST", "repos/o/r/issues/1/comments", {"body": "x"})
         self.assertEqual(reader.calls, 1)
 
+    def test_only_calls_safe_to_repeat_are_retried(self):
+        self.assertTrue(train.idempotent("GET", "repos/o/r/pulls/1", None))
+        self.assertTrue(train.idempotent("POST", "graphql", {"query": "query { x }"}))
+        self.assertFalse(train.idempotent("POST", "graphql", {"query": "mutation($id: ID!) { x }"}))
+        self.assertTrue(train.idempotent("POST", "repos/o/r/issues/1/labels", {"labels": ["a"]}))
+        self.assertTrue(train.idempotent("DELETE", "repos/o/r/issues/1/labels/a", None))
+        self.assertTrue(train.idempotent("PATCH", "repos/o/r/pulls/1", {"body": "x"}))
+        for path in ("repos/o/r/issues/1/comments", "repos/o/r/merges", "repos/o/r/pulls", "repos/o/r/git/refs"):
+            self.assertFalse(train.idempotent("POST", path, {}), path)
+
+    def test_a_secondary_limit_is_not_resent_at_once(self):
+        limited = (403, {"message": "You have exceeded a secondary rate limit."})
+        reader = self.reader([limited, (200, {})])
+        with mock.patch.object(train.time, "sleep"):
+            self.assertEqual(reader.request("GET", "repos/o/r/pulls/1"), limited)
+        self.assertEqual(reader.calls, 1)
+        self.assertTrue(train.transient_error(RuntimeError("GET x: 403 {'message': 'You have exceeded a secondary rate limit.'}")))
+
+    def test_a_status_at_the_end_of_an_error_is_read(self):
+        # 8 Dec chaos run: "reading .github/CODEOWNERS: 502" ended the loop.
+        self.assertTrue(train.transient_error(RuntimeError("reading .github/CODEOWNERS: 502")))
+        self.assertFalse(train.transient_error(RuntimeError("reading .github/CODEOWNERS: 404")))
+
     def run_loop(self, error):
         ticks, clock = [], Clock()
 
