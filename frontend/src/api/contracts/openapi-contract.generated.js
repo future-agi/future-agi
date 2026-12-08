@@ -7143,6 +7143,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeResponseValidation: false,
         requestBody: null,
         queryParameters: {
+          status_code: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
           page: {
             required: false,
             schema: {
@@ -7190,13 +7197,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           provider: {
-            required: false,
-            schema: {
-              type: "string",
-              minLength: 1,
-            },
-          },
-          status_code: {
             required: false,
             schema: {
               type: "string",
@@ -37129,10 +37129,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           402: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
+          409: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
           429: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
+            $ref: "#/definitions/SDKErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/SDKErrorResponse",
           },
           default: {
@@ -81397,6 +81403,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
           "x-nullable": true,
         },
+        use_working_copy: {
+          title: "Use working copy",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     EvalPlayGroundFeedback: {
@@ -82623,7 +82634,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         instructions: {
           title: "Instructions",
           type: "string",
-          minLength: 1,
           "x-nullable": true,
         },
         model: {
@@ -82736,6 +82746,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Publish",
           type: "boolean",
           "x-nullable": true,
+        },
+        is_draft: {
+          title: "Is draft",
+          type: "boolean",
+          default: false,
         },
         template_format: {
           title: "Template format",
@@ -87141,6 +87156,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -87157,6 +87173,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+        recovery: {
+          title: "Recovery",
+          description:
+            "Proof blocker awaiting a user decision; never final approval.",
+          type: "object",
+          "x-nullable": true,
+        },
+        ready_environment_id: {
+          title: "Ready environment id",
+          description:
+            "Ready release to use for a fresh adaptation with a revised agent or pairing.",
+          type: "string",
+          format: "uuid",
         },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",
@@ -90255,6 +90285,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "train",
         "test",
         "test_target",
+        "ready_release",
+        "comparable_with_ready",
       ],
       type: "object",
       properties: {
@@ -90298,6 +90330,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        ready_release: {
+          $ref: "#/definitions/HarnessReadyRelease",
+        },
+        comparable_with_ready: {
+          title: "Comparable with ready",
+          description:
+            "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     HarnessLockRefusal: {
@@ -90307,7 +90349,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error: {
           title: "Error",
           description:
-            "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
+            "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
           type: "string",
           minLength: 1,
         },
@@ -91048,6 +91090,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseFitResponse: {
       required: [
+        "split_coverage",
         "agent",
         "agent_tools",
         "rows",
@@ -91057,6 +91100,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        split_coverage: {
+          $ref: "#/definitions/HarnessReleaseSplitCoverage",
+        },
         agent: {
           $ref: "#/definitions/HarnessReleaseFitAgent",
         },
@@ -135380,6 +135426,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error details",
           type: "object",
         },
+        ran_working_copy: {
+          title: "Ran working copy",
+          type: "boolean",
+        },
       },
     },
     EvalExplanationSummaryRefreshResult: {
@@ -136290,6 +136340,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "created_by_name",
         "version_count",
         "current_version",
+        "has_unsaved_changes",
         "tags",
         "check_internet",
         "error_localizer_enabled",
@@ -136399,6 +136450,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Current version",
           type: "string",
           minLength: 1,
+        },
+        has_unsaved_changes: {
+          title: "Has unsaved changes",
+          type: "boolean",
         },
         tags: {
           type: "array",
@@ -145525,6 +145580,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessReadyRelease: {
+      required: ["id", "name", "train", "test"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        train: {
+          title: "Train",
+          type: "integer",
+          "x-nullable": true,
+        },
+        test: {
+          title: "Test",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessRefusal: {
       required: ["code", "message"],
       type: "object",
@@ -145996,6 +146078,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessReleaseSplitCoverage: {
+      required: ["train", "test"],
+      type: "object",
+      properties: {
+        train: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+        test: {
+          $ref: "#/definitions/HarnessReleaseSplitCount",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessRelease: {
       required: [
@@ -148443,6 +148538,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "unlocked_by",
         "train",
         "test",
+        "ready_release",
+        "comparable_with_ready",
       ],
       type: "object",
       properties: {
@@ -148502,6 +148599,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         test: {
           title: "Test",
           type: "integer",
+        },
+        ready_release: {
+          $ref: "#/definitions/HarnessReadyRelease",
+        },
+        comparable_with_ready: {
+          title: "Comparable with ready",
+          description:
+            "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+          type: "boolean",
+          "x-nullable": true,
         },
       },
     },
@@ -181201,6 +181308,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -181938,6 +182046,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessReleaseSplitCount: {
+      required: ["runnable", "total"],
+      type: "object",
+      properties: {
+        runnable: {
+          title: "Runnable",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+      },
+    },
     HarnessReleaseCatalogue: {
       description:
         "Null for a release sealed before catalogue metadata existed.",
@@ -182112,6 +182234,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "scenario_count",
         "origins",
         "policy_profile",
+        "lock",
       ],
       type: "object",
       properties: {
@@ -182140,6 +182263,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         policy_profile: {
           title: "Policy profile",
           type: "object",
+        },
+        lock: {
+          $ref: "#/definitions/HarnessReleaseLock",
         },
       },
     },
@@ -197950,6 +198076,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           "x-nullable": true,
         },
+        working_copy: {
+          title: "Working copy",
+          type: "boolean",
+        },
         children: {
           type: "array",
           items: {
@@ -199251,6 +199381,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    HarnessReleaseLock: {
+      required: [
+        "id",
+        "digest",
+        "locked_at",
+        "train",
+        "test",
+        "scorer_digest",
+        "rl_access",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        locked_at: {
+          title: "Locked at",
+          type: "string",
+          format: "date-time",
+        },
+        train: {
+          title: "Train",
+          type: "integer",
+          minimum: 0,
+        },
+        test: {
+          title: "Test",
+          type: "integer",
+          minimum: 0,
+        },
+        scorer_digest: {
+          title: "Scorer digest",
+          type: "string",
+          minLength: 1,
+        },
+        rl_access: {
+          title: "Rl access",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessSuiteOrigins: {
       required: ["base", "specialized", "custom"],
