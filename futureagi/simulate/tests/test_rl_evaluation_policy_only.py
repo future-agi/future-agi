@@ -653,6 +653,8 @@ def test_no_judge_reason_reaches_the_trainer(
         "checkpoint_unreachable",
         "checkpoint_refused",
         "checkpoint_bad_output",
+        "checkpoint_busy",
+        "checkpoint_unreadable",
         "sandbox_failed",
         "worker_lost",
         "evaluation_timeout",
@@ -1595,6 +1597,24 @@ def test_platform_failures_before_the_checkpoint_was_asked_give_the_place_back(
 
     assert evaluation.state == "failed"
     assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
+
+
+@pytest.mark.parametrize("code", ["checkpoint_busy", "checkpoint_unreadable"])
+def test_new_checkpoint_codes_keep_the_place(
+    trainer, lock, provider, checkpoint, kicked, code
+):
+    from simulate.services.rl_evaluations import _counted
+
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": f"ckpt-{code}"}))
+    evaluation.trial_rows.update(
+        state="ungraded", ungraded_code=code, claimed_at=timezone.now()
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert (evaluation.state, evaluation.stop_reason) == ("failed", code)
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
 
 
 def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_keep_cap(

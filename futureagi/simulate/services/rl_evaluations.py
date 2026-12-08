@@ -187,6 +187,8 @@ _TRAINER_SIDE_CODES = [
     "checkpoint_timeout",
     "checkpoint_refused",
     "checkpoint_bad_output",
+    "checkpoint_busy",
+    "checkpoint_unreadable",
     "policy_not_called",
     "not_graded",
     "out_of_credits",
