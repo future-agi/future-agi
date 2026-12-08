@@ -111,8 +111,8 @@ def logs_in_two_workspaces(organization, two_workspaces):
         organization=organization,
         workspace=workspace_b,
         request_id="scope-b",
-        model="gpt-4",
-        provider="openai",
+        model="claude-sonnet-4",
+        provider="anthropic",
         status_code=200,
         started_at=now,
         request_body={"messages": [{"role": "user", "content": "from B"}]},
@@ -198,6 +198,8 @@ class TestRequestLogsWithoutWorkspace:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"] == {
+            "provider": [],
+            "model": [],
             "application": [],
             "service": [],
             "tags": [],
@@ -261,6 +263,8 @@ class TestRequestLogsWithoutWorkspace:
         assert _request_ids(logs) == {"scope-a"}
         assert values.status_code == status.HTTP_200_OK
         assert values.data["result"] == {
+            "provider": ["openai"],
+            "model": ["gpt-4"],
             "application": ["app-a"],
             "service": ["svc-a"],
             "tags": ["team:a"],
@@ -290,6 +294,8 @@ class TestRequestLogsWithoutWorkspace:
         assert _request_ids(logs) == {"scope-a", "scope-b"}
         assert values.status_code == status.HTTP_200_OK
         assert values.data["result"]["application"] == ["app-a", "app-b"]
+        assert values.data["result"]["provider"] == ["anthropic", "openai"]
+        assert values.data["result"]["model"] == ["claude-sonnet-4", "gpt-4"]
 
 
 @pytest.fixture
