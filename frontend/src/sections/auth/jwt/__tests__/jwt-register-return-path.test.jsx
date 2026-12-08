@@ -3,6 +3,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import JwtRegisterView from "../jwt-register-view";
 
 const DEFAULT_PATH = "/dashboard/falcon-ai";
@@ -204,5 +205,21 @@ describe("register UTM params", () => {
       screen.getByRole("button", { name: "Continue with SSO/SAML" }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+});
+
+describe("register replay masking", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mocks.mode.isOSS = true;
+  });
+
+  it("renders the sign-up form under the replay text-mask class", () => {
+    openRegisterAtSearch("");
+
+    expect(
+      screen.getByLabelText("Email ID").closest(`.${AUTH_REPLAY_MASK_CLASS}`),
+    ).not.toBeNull();
   });
 });
