@@ -357,7 +357,12 @@ func TestPIIStartupOptionKeysWriters(t *testing.T) {
 		s.drainNow(t.Context())
 		want := "<EMAIL_ADDRESS>"
 		if configured != "" {
-			want = "<EMAIL_ADDRESS:" + piiscrub.NewIDTokenKeySource(secret).SignerForProject(piiOnProject)(email) + ">"
+			// The project key is derived here from the shared formula, not from
+			// NewIDTokenKeySource, so a change to the derivation fails this test:
+			// SHA256("tracer.span-row.id-token.v1:" + project id + secret), the
+			// same key the backend's salted HMAC uses.
+			key := sha256.Sum256([]byte("tracer.span-row.id-token.v1:" + piiOnProject + secret))
+			want = "<EMAIL_ADDRESS:" + piiscrub.NewIDTokenSigner(key)(email) + ">"
 		}
 		spans, users := piiWrittenRows(t, ch, "spans"), piiWrittenRows(t, ch, "end_users")
 		if len(spans) != 1 || len(users) != 1 {
