@@ -30,6 +30,7 @@ from tracer.services.trace_investigation import record_trace_notifications
 from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.create_otel_span import (
     SpanIdCollisionError,
+    log_span_id_collision,
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
 )
@@ -813,13 +814,42 @@ def _prepare_observation_spans_and_trace_updates(
     return spans_to_create, traces_to_update
 
 
-def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
-    """Sets timestamps and bulk inserts observation spans.
+def _insert_plain_id_spans(
+    spans: list[ObservationSpan], plain_ids: set[str]
+) -> list[ObservationSpan]:
+    """Insert changed plain PKs strictly and return the ordinary spans.
 
-    Fast path: PostgreSQL COPY (all-or-nothing). On unique-key collision (e.g.
-    a client double-submitting an OTLP batch), the savepoint rolls back and we
-    re-insert via bulk_create(ignore_conflicts=True), which emits
-    INSERT ... ON CONFLICT DO NOTHING and skips only the duplicate rows.
+    The caller owns the batch transaction. Let the unique constraint arbitrate
+    concurrent inserts, too: a lookup before COPY cannot do that.
+    """
+    from psycopg.errors import UniqueViolation as PgUniqueViolation
+
+    ordinary = []
+    by_project = defaultdict(dict)
+    for span in spans:
+        if span.pk in plain_ids:
+            # The in-batch check established that repeats have the same sent id.
+            by_project[span.project_id].setdefault(span.pk, span)
+        else:
+            ordinary.append(span)
+    for project_id, rows in by_project.items():
+        try:
+            _bulk_create_with_copy(ObservationSpan, list(rows.values()))
+        except (IntegrityError, PgUniqueViolation) as exc:
+            if not _is_pk_unique_violation(exc, "tracer_observation_span"):
+                raise
+            log_span_id_collision(project_id)
+            raise SpanIdCollisionError("Plain span id already stored.") from None
+    return ordinary
+
+
+def _bulk_insert_observation_spans(
+    spans_to_create: list[ObservationSpan], plain_ids: set[str] | None = None
+):
+    """Set timestamps and insert spans in the batch transaction.
+
+    A PK conflict on a plain-redacted id rejects the batch. Other spans keep
+    the COPY fast path and the conflict-tolerant fallback for resubmissions.
     """
     if not spans_to_create:
         return
@@ -831,6 +861,11 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
             span.created_at = now
         if not span.updated_at:
             span.updated_at = now
+
+    if plain_ids:
+        spans_to_create = _insert_plain_id_spans(spans_to_create, plain_ids)
+        if not spans_to_create:
+            return
 
     from psycopg.errors import UniqueViolation as PgUniqueViolation
 
@@ -1120,7 +1155,7 @@ def bulk_create_observation_span_task(
             # The fields conversion fills from other attributes, the ids, the
             # end user's ids and the span ids of the links it stores, before the
             # end user's id is derived from them.
-            scrub_converted_otel_spans(
+            plain_ids = scrub_converted_otel_spans(
                 otel_data_list, parsed_data_list, pii_settings, pii_caches
             )
 
@@ -1157,7 +1192,7 @@ def bulk_create_observation_span_task(
             )
 
             # 4. Perform bulk database writes
-            _bulk_insert_observation_spans(observation_spans_to_create)
+            _bulk_insert_observation_spans(observation_spans_to_create, plain_ids)
             _bulk_update_traces(traces_to_update, all_traces)
 
             # The traces this batch wrote a span to. A trace another project

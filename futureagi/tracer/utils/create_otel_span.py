@@ -472,7 +472,7 @@ class SpanFieldValueError(ValueError):
 
 
 class SpanIdCollisionError(SpanFieldValueError):
-    """Two different ids would be stored as one. The check logs the rejection;
+    """Span ids cannot be distinguished. The check logs the rejection;
     callers can return the field-only message without logging it again.
     """
 
@@ -556,7 +556,7 @@ def _sent_ids(row: dict) -> dict:
 
 
 def log_span_id_collision(project_pk: object) -> None:
-    """Emit one countable event per rejected request or batch."""
+    """Emit a countable rejection event without any span or trace values."""
     logger.warning(
         "span_ingest_rejected",
         project_id=str(project_pk),
@@ -1016,17 +1016,24 @@ def scrub_converted_otel_spans(
     parsed: list,
     pii_settings: dict[str, bool],
     caches: dict[str, ScrubCache] | None = None,
-) -> None:
-    """For batch OTLP ingestion: ``scrub_converted_otel_span`` for each converted
-    span in *parsed*, in the order of *spans*, whose project redacts by
-    *pii_settings*, with the batch's scrub results of its project from
-    *caches*."""
+) -> set[str]:
+    """Scrub converted spans and return stored PKs changed by plain redaction.
+
+    The batch writer must distinguish conflicts on these PKs from ordinary
+    resubmissions. A stored plain token cannot identify the original span.
+    """
+    plain_ids = set()
     for span, result in zip(spans, parsed, strict=True):
         name = _project_name(span) if isinstance(span, dict) else None
         if name is not None and pii_settings.get(name, False):
+            row = result["observation_span"]
+            sent = str(row["id"])
             scrub_converted_otel_span(result, _batch_cache(caches, name))
+            if not settings.ID_TOKEN_SECRET and str(row["id"]) != sent:
+                plain_ids.add(str(row["id"]))
     if any(pii_settings.values()):
         check_otel_id_collisions(spans, parsed)
+    return plain_ids
 
 
 def _trace_by_id(trace_id) -> Trace | None:

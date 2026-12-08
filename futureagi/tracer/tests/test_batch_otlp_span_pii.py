@@ -23,6 +23,7 @@ from structlog.testing import capture_logs
 from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
+from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.tests.id_tokens import (
     TEST_ID_TOKEN_SECRET,
@@ -41,6 +42,7 @@ pytestmark = pytest.mark.django_db
 EMAIL = "jane.doe@example.com"
 EMAIL_2 = "john.roe@example.com"
 TOKEN = "<EMAIL_ADDRESS>"
+CARD_IDS = ("4111111111111111", "5555555555554444")
 # As Presidio reads an email, a local part can hold letters and "-", so an id
 # such as "span-<email>" is one email whole. Ids here put ":" before an email.
 _EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -330,36 +332,35 @@ def test_the_end_user_id_and_metadata_are_tokens_only_when_redacting(
     assert list(ids.values()) == [end_user_id]
 
 
-@override_settings(ID_TOKEN_SECRET="")
-def test_plain_id_collision_refuses_the_otlp_batch(
-    organization, workspace, user, monkeypatch
-):
-    project = _project(organization, workspace, redaction=True)
-    request = ExportTraceServiceRequest()
-    resource = request.resource_spans.add()
-    for key, value in (("project_name", project.name), ("project_type", "observe")):
-        resource.resource.attributes.add(key=key).value.string_value = value
-    scope = resource.scope_spans.add()
-    ids = ("4111111111111111", "5555555555554444")
-    for raw in ids:
-        scope.spans.add(
-            trace_id=uuid.uuid4().bytes,
-            span_id=bytes.fromhex(raw),
-            name="span id check",
-            start_time_unix_nano=1_700_000_000_000_000_000,
-            end_time_unix_nano=1_700_000_001_000_000_000,
-        )
-
+@pytest.fixture
+def send_id_batch(organization, workspace, user, monkeypatch):
     def find(*, text, **kwargs):
-        if text in ids:
+        if text in CARD_IDS:
             hit = SimpleNamespace(entity_type="CREDIT_CARD", start=0, end=16, score=1)
             return [hit]
         return _find(text=text, **kwargs)
 
     pii_scrubber._analyzer.analyze.side_effect = find
-    payload = request.SerializeToString()
-    monkeypatch.setattr(trace_ingestion.payload_storage, "retrieve", lambda _: payload)
-    with capture_logs() as logs:
+    monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", mock.Mock())
+
+    def send(*entries):
+        request = ExportTraceServiceRequest()
+        for project, raw in entries:
+            resource = request.resource_spans.add()
+            attrs = resource.resource.attributes
+            attrs.add(key="project_name").value.string_value = project.name
+            attrs.add(key="project_type").value.string_value = "observe"
+            resource.scope_spans.add().spans.add(
+                trace_id=uuid.uuid4().bytes,
+                span_id=bytes.fromhex(raw),
+                name="span id check",
+                start_time_unix_nano=1_700_000_000_000_000_000,
+                end_time_unix_nano=1_700_000_001_000_000_000,
+            )
+        payload = request.SerializeToString()
+        monkeypatch.setattr(
+            trace_ingestion.payload_storage, "retrieve", lambda _: payload
+        )
         trace_ingestion.bulk_create_observation_span_task._original_func(
             "id-collision",
             str(organization.pk),
@@ -367,8 +368,57 @@ def test_plain_id_collision_refuses_the_otlp_batch(
             str(workspace.pk),
             "protobuf",
         )
-    assert_collision_logged(logs, project, *ids)
+
+    return send
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_id_collision_refuses_the_otlp_batch(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    with capture_logs() as logs:
+        send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]))
+    assert_collision_logged(logs, project, *CARD_IDS)
     assert not ObservationSpan.all_objects.filter(project=project).exists()
+
+
+@pytest.mark.parametrize("later_id", CARD_IDS, ids=["resend", "different"])
+@override_settings(ID_TOKEN_SECRET="")
+def test_stored_plain_id_conflict_rolls_back_the_whole_batch(
+    organization, workspace, send_id_batch, later_id
+):
+    project = _project(organization, workspace, redaction=True)
+    other = _project(organization, workspace, redaction=False)
+    send_id_batch((project, CARD_IDS[0]))
+    stored = ObservationSpan.all_objects.get(project=project, pk="<CREDIT_CARD>")
+
+    with capture_logs() as logs:
+        send_id_batch((other, "00f067aa0ba902b7"), (project, later_id))
+
+    assert_collision_logged(logs, project, *CARD_IDS, "<CREDIT_CARD>")
+    spans = ObservationSpan.all_objects.filter(project__in=[project, other])
+    assert list(spans.values_list("pk", "trace_id")) == [(stored.pk, stored.trace_id)]
+    trace_ids = Trace.all_objects.filter(project__in=[project, other]).values_list(
+        "pk", flat=True
+    )
+    assert list(trace_ids) == [stored.trace_id]
+    trace_ingestion.emit_span_ingestion_usage.assert_called_once()
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_ordinary_repeat_in_batch_with_new_plain_id_keeps_both_spans(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    ordinary = "00f067aa0ba902b7"
+    send_id_batch((project, ordinary))
+    with capture_logs() as logs:
+        send_id_batch((project, ordinary), (project, CARD_IDS[0]))
+
+    assert not any(entry["event"] == "span_ingest_rejected" for entry in logs)
+    stored = ObservationSpan.all_objects.filter(project=project)
+    assert set(stored.values_list("pk", flat=True)) == {ordinary, "<CREDIT_CARD>"}
 
 
 def test_end_users_stay_one_per_user_when_redacting(organization, workspace):

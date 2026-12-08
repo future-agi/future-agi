@@ -9,6 +9,7 @@ from django.db.models import F, Q
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tracer.utils.langfuse_upsert import (
     LangfuseIdCollisionError,
+    LangfuseIdMap,
     langfuse_pii_redaction_enabled,
     redact_langfuse_traces,
     upsert_langfuse_trace,
@@ -259,6 +260,13 @@ def sync_integration_connection(connection_id: str):
                 sync_log.save()
                 return
 
+        seen_ids = LangfuseIdMap()
+
+        def trace_to_store(full_trace: dict) -> dict:
+            if not redact_pii:
+                return full_trace
+            return redact_langfuse_traces([full_trace], project_pk, seen_ids)[0]
+
         heartbeat = _SyncHeartbeat(connection_id)
         page = 1
         has_more = True
@@ -325,7 +333,7 @@ def sync_integration_connection(connection_id: str):
                         ca_certificate=ca_cert,
                         label=f"trace_detail_{trace_summary['id'][:8]}",
                     )
-                    full_trace = _trace_to_store(full_trace, redact_pii, project_pk)
+                    full_trace = trace_to_store(full_trace)
 
                     # Transform and upsert
                     created, spans_count, scores_count = upsert_langfuse_trace(
@@ -393,7 +401,7 @@ def sync_integration_connection(connection_id: str):
                         label=f"retry_{trace_id[:8]}",
                         max_retries=5,
                     )
-                    full_trace = _trace_to_store(full_trace, redact_pii, project_pk)
+                    full_trace = trace_to_store(full_trace)
                     created, spans_count, scores_count = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,
@@ -463,7 +471,7 @@ def sync_integration_connection(connection_id: str):
                         max_retries=5,
                     )
                     if full_trace.get("observations"):
-                        full_trace = _trace_to_store(full_trace, redact_pii, project_pk)
+                        full_trace = trace_to_store(full_trace)
                         _, spans_count, scores_count = upsert_langfuse_trace(
                             assembled_trace=full_trace,
                             transformer=transformer,
@@ -662,19 +670,6 @@ def sync_integration_connection(connection_id: str):
         sync_log.spans_synced = total_spans
         sync_log.scores_synced = total_scores
         sync_log.save()
-
-
-def _trace_to_store(full_trace: dict, redact: bool, project_pk: object) -> dict:
-    """The fetched trace as it is stored: its redacted copy when *redact* is on,
-    with the end user id keyed to the connection's project *project_pk*.
-
-    Raises ``PIIScrubError``, which never carries a value, when the engines are
-    unavailable or a value cannot be scrubbed; the caller then stores nothing of
-    the trace.
-    """
-    if not redact:
-        return full_trace
-    return redact_langfuse_traces([full_trace], project_pk)[0]
 
 
 def _hold_for_redaction(connection, redaction_failed: int) -> bool:

@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import cast
 
 import structlog
+from django.conf import settings
 from django.db import models, transaction
 
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -136,11 +137,40 @@ def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
 
 
 class LangfuseIdCollisionError(PIIScrubError):
-    """Distinct observation ids cannot be represented in the same redacted batch."""
+    """An observation id cannot be upserted or referenced unambiguously."""
+
+
+class LangfuseIdMap:
+    """Observation identities seen in one project's request or sync run."""
+
+    def __init__(self):
+        self._sent_by_stored: dict[str, object] = {}
+        self._reported = False
+
+    def check(self, span_ids: dict, project_pk: object) -> None:
+        # Upserts use the stored id as text. With no signer, a changed id is
+        # ambiguous even on its first appearance: a later request can produce
+        # the same token. Apply the same rule to parent and score references.
+        incoming = {str(stored): sent for sent, stored in span_ids.items()}
+        plain = not settings.ID_TOKEN_SECRET
+        if len(incoming) != len(span_ids) or any(
+            (plain and stored != str(sent))
+            or self._sent_by_stored.get(stored, sent) != sent
+            for stored, sent in incoming.items()
+        ):
+            # Count one affected request/run. Sync separately counts each trace
+            # it refuses, including failures on its retry and backfill passes.
+            if not self._reported:
+                log_span_id_collision(project_pk)
+                self._reported = True
+            raise LangfuseIdCollisionError("Observation ids must remain distinct.")
+        self._sent_by_stored.update(incoming)
 
 
 def redact_langfuse_traces(
-    assembled_traces: list[dict], project_pk: object
+    assembled_traces: list[dict],
+    project_pk: object,
+    seen_ids: LangfuseIdMap | None = None,
 ) -> list[dict]:
     """Copies of *assembled_traces* with PII redacted, made before any is stored.
 
@@ -150,9 +180,12 @@ def redact_langfuse_traces(
     scrubber (strict), whole; a redacted name or model is cut to its columns. The
     provider is guessed from the redacted model. A trace's ``userId``, which the
     end user and its id are derived from, gets the token the OTLP paths give an
-    end user id of project *project_pk* (``redact_end_user_id``). Raises
-    ``PIIScrubError`` if the engines are unavailable or scrubbing fails; the caller
-    stores nothing of the request. The error never carries a value.
+    end user id of project *project_pk* (``redact_end_user_id``).
+
+    Without a signer, observation ids and their references must survive
+    redaction unchanged. Sync supplies *seen_ids* across all passes of a run;
+    ingestion checks the whole request in one call. An ambiguous observation
+    id or a scrub failure raises ``PIIScrubError`` without the value.
     """
     if not pii_scrubber._ensure_engines():
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
@@ -192,11 +225,9 @@ def redact_langfuse_traces(
             redacted.append(scrubbed)
         # Upserts group observations by stored id. Refuse an ambiguous mapping
         # before any trace is passed to the writer, including score references.
-        if len(span_ids) != len({str(stored) for stored in span_ids.values()}):
-            log_span_id_collision(project_pk)
-            raise LangfuseIdCollisionError(
-                "Two different observation ids would be stored as the same value."
-            )
+        if seen_ids is None:
+            seen_ids = LangfuseIdMap()
+        seen_ids.check(span_ids, project_pk)
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored

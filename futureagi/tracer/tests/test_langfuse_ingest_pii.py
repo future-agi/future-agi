@@ -604,6 +604,38 @@ def test_colliding_observation_ids_refuse_the_ingestion_request(
     assert _stored(organization) == ([], [])
 
 
+@pytest.mark.parametrize("field", ["id", "parentObservationId", "observationId"])
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_observation_ids_and_references_refuse_a_later_request(
+    monkeypatch, api_client, organization, workspace, field
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    first = _post(client, _trace_events("trace-1", TOKEN))
+    assert first.status_code == 207, first.content
+
+    events = _trace_events("trace-2", EMAIL if field == "id" else "obs-2")
+    if field == "id":
+        events.pop()  # No score reference: the observation alone must refuse the write.
+    elif field == "parentObservationId":
+        events[1]["body"][field] = EMAIL
+    else:
+        events[-1]["body"][field] = EMAIL
+    with capture_logs() as logs:
+        response = _post(client, events)
+
+    assert response.status_code == 400, response.content
+    assert EMAIL.encode() not in response.content
+    assert_collision_logged(logs, project, EMAIL, TOKEN)
+    traces, spans = _stored(organization)
+    assert [t.external_id for t in traces] == ["trace-1"]
+    assert {s.pk for s in spans} == {"root-trace-1", TOKEN}
+    assert {s.trace_id for s in spans} == {traces[0].pk}
+    assert [score.eval_id for score in _stored_scores(traces)] == ["trace-1-score"]
+
+
 @pytest.mark.parametrize("redact", [True, False])
 @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
 def test_observation_tree_and_score_keep_their_ids_on_repeat_ingestion(

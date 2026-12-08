@@ -751,14 +751,14 @@ def _pii_engines(monkeypatch, *, fail_on: str | None = None) -> MagicMock:
     return analyzer
 
 
-def _pii_hits(*, text, **_kwargs) -> list[SimpleNamespace]:
-    """Each ``PII_EMAIL`` in *text* as a hit with its place, as the end user id
-    scrub reads it."""
+def _pii_hits(*, text, emails=(PII_EMAIL,), **_kwargs) -> list[SimpleNamespace]:
+    """Each planted email in *text* as a hit with its place."""
     return [
         SimpleNamespace(
             entity_type="EMAIL_ADDRESS", start=hit.start(), end=hit.end(), score=1
         )
-        for hit in re.finditer(re.escape(PII_EMAIL), text)
+        for email in emails
+        for hit in re.finditer(re.escape(email), text)
     ]
 
 
@@ -934,6 +934,60 @@ class TestSyncPIIRedaction:
 
         sync_env.upsert.assert_not_called()
         assert_collision_logged(logs, int_project, PII_EMAIL, PII_TOKEN, trace["id"])
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_plain_ids_refuse_both_traces_and_count_one_affected_run(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        emails = (PII_EMAIL, "second@example.com")
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = lambda **kw: _pii_hits(emails=emails, **kw)
+        self._set_redaction(int_project, True)
+        traces = [_pii_trace("lf-first"), _pii_trace("lf-second")]
+        for trace, email in zip(traces, emails, strict=True):
+            trace["observations"][0]["id"] = email
+        self._serve(sync_env.svc, {trace["id"]: trace for trace in traces})
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_not_called()
+        log = SyncLog.objects.get(connection=integration_connection)
+        assert log.status == SyncStatus.FAILED
+        assert "2 trace(s); they were not stored" in log.error_message
+        assert_collision_logged(logs, int_project, *emails, PII_TOKEN)
+
+    @pytest.mark.parametrize("stage", ["sync", "retry", "backfill"])
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_all_sync_passes_check_ids_against_earlier_traces(
+        self, monkeypatch, sync_env, integration_connection, int_project, stage
+    ):
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        first, second = _pii_trace("lf-first"), _pii_trace("lf-second")
+        token = expected_id_token(int_project, PII_EMAIL)
+        first["observations"][0]["id"] = PII_EMAIL
+        second["observations"][0]["id"] = token
+        if stage == "backfill":
+            Trace.objects.create(project=int_project, external_id=second["id"])
+            self._serve(sync_env.svc, {first["id"]: first})
+            sync_env.svc.fetch_trace_detail.side_effect = [first, second]
+        else:
+            self._serve(sync_env.svc, {first["id"]: first, second["id"]: second})
+            if stage == "retry":
+                sync_env.svc.fetch_trace_detail.side_effect = [
+                    first,
+                    RuntimeError("temporary failure"),
+                    second,
+                ]
+
+        with capture_logs() as logs:
+            sync_integration_connection(str(integration_connection.id))
+
+        sync_env.upsert.assert_called_once()
+        assert sync_env.upsert.call_args.kwargs["assembled_trace"]["id"] == first["id"]
+        assert_collision_logged(logs, int_project, PII_EMAIL, token)
 
     def test_redaction_on_without_failures_advances_the_window(
         self, monkeypatch, sync_env, integration_connection, int_project
