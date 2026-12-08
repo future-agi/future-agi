@@ -1293,6 +1293,19 @@ describe("RunDetail", () => {
         defaultOptions: { queries: { retry: false } },
       });
       const invalidate = vi.spyOn(client, "invalidateQueries");
+      // A filtered calls page that had nothing left to grade and stopped
+      // polling; a call can still join it once the rest of the run is graded.
+      const filteredPage = [
+        "simulation-run-results-v3",
+        "ex1",
+        1,
+        100,
+        "",
+        { status: ["failed"] },
+        "goal",
+        "scenario",
+      ];
+      client.setQueryData(filteredPage, { results: [] });
       // Build a fresh element each call so RunDetail re-renders.
       const tree = () => (
         <ThemeProvider theme={theme}>
@@ -1327,6 +1340,7 @@ describe("RunDetail", () => {
       expect(invalidate).not.toHaveBeenCalledWith({
         queryKey: ["simulation-call-detail-v3"],
       });
+      expect(client.getQueryState(filteredPage).isInvalidated).toBe(false);
 
       useRunDetail.mockReturnValue({
         identity: { ...IDENTITY, executionStatus: to, scoringPending: false },
@@ -1334,6 +1348,7 @@ describe("RunDetail", () => {
         isLoading: false,
       });
       rerender(tree());
+      expect(client.getQueryState(filteredPage).isInvalidated).toBe(true);
       expect(invalidate).toHaveBeenCalledWith({
         queryKey: ["test-execution-detail", "KPIS", "ex1"],
       });

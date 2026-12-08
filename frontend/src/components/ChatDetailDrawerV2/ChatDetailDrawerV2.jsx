@@ -407,11 +407,13 @@ const ChatDetailDrawerV2 = ({
             savedViewId={imagineReadOnly ? activeDrawerTab : null}
             savedWidgets={activeTabConfig?.widgets}
             savedConversationId={activeTabConfig?.conversation_id}
-            onSaved={() =>
+            onSaved={(viewId) => {
               queryClient.invalidateQueries({
                 queryKey: ["saved-views", projectId],
-              })
-            }
+              });
+              // Open the saved view, where its analysis can run.
+              if (viewId) setActiveDrawerTab(viewId);
+            }}
           />
         ) : (
           <>

@@ -108,6 +108,7 @@ describe("ErrorFeedView empty and failure states", () => {
       selectedSeverity: "",
       selectedFixLayer: "",
       selectedSource: "",
+      timeRange: "7",
       page: 0,
     });
   });
@@ -146,6 +147,7 @@ describe("ErrorFeedView empty and failure states", () => {
 
   it.each([
     ["source", { selectedSource: "eval" }, { source: "eval" }],
+    ["time range", { timeRange: "1" }, { time_range_days: 1 }],
     ["fix layer", { selectedFixLayer: "tools" }, { fix_layer: "tools" }],
   ])(
     "shows the filtered empty copy when a %s filter matches nothing",

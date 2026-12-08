@@ -387,7 +387,8 @@ export default function ErrorFeedTable({
         s.selectedSeverity ||
         s.selectedErrorType ||
         s.selectedFixLayer ||
-        s.selectedSource
+        s.selectedSource ||
+        s.timeRange !== useErrorFeedStore.getInitialState().timeRange
       ),
   );
 

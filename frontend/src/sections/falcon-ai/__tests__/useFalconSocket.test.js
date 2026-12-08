@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 
 let lastWsInstance = null;
 
@@ -250,5 +250,89 @@ describe("useFalconSocket error routing", () => {
     const state = useFalconStore.getState();
     expect(state.isStreaming).toBe(false);
     expect(state.messages[0].error).toBe("Agent error occurred");
+  });
+});
+
+describe("useFalconSocket Imagine widgets", () => {
+  let useFalconStore;
+  let useFalconSocket;
+  let useImagineStore;
+
+  // The reply placeholder of a request sent from the unsaved Imagine view on
+  // trace A. The user can move to another trace before the reply arrives.
+  const requestOnTraceA = {
+    id: "assistant-temp-a",
+    role: "assistant",
+    content: "",
+    imagineOrigin: { projectId: "project-a", traceId: "trace-a", viewId: null },
+  };
+  const summary = {
+    id: "summary",
+    type: "markdown",
+    dynamicAnalysis: { prompt: "Summarize this trace" },
+    config: { content: "Trace A summary" },
+  };
+  const deliver = (messageId) =>
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          conversation_id: "conv",
+          message_id: messageId,
+          action: "add",
+          widget: summary,
+        },
+      }),
+    });
+
+  beforeEach(async () => {
+    lastWsInstance = null;
+    useFalconStore = (await import("../store/useFalconStore")).default;
+    useFalconStore.getState().resetAll();
+    useImagineStore = (await import("src/components/imagine/useImagineStore"))
+      .default;
+    useImagineStore.getState().reset();
+    useFalconSocket = (await import("../hooks/useFalconSocket"))
+      .useFalconSocket;
+    useFalconStore.setState({
+      currentConversationId: "conv",
+      messages: [requestOnTraceA],
+      isStreaming: true,
+      streamingMessageId: requestOnTraceA.id,
+    });
+    renderHook(() => useFalconSocket());
+  });
+
+  afterEach(() => {
+    useImagineStore.getState().reset();
+    vi.clearAllMocks();
+  });
+
+  it("files a widget under the project, trace and view its request came from", async () => {
+    // The server's id for the reply replaces the placeholder's.
+    deliver("server-message-a");
+
+    await waitFor(() =>
+      expect(useImagineStore.getState().viewWidgets.__draft__).toEqual([
+        summary,
+      ]),
+    );
+    expect(useImagineStore.getState().contentOrigins.summary).toEqual({
+      projectId: "project-a",
+      traceId: "trace-a",
+      content: "Trace A summary",
+    });
+  });
+
+  it("drops a widget whose request it cannot find", async () => {
+    useFalconStore.setState({ streamingMessageId: null });
+
+    deliver("server-message-unknown");
+    // Let the store module load, as it would for a known request.
+    await import("src/components/imagine/useImagineStore");
+    await Promise.resolve();
+
+    expect(useImagineStore.getState().viewWidgets).toEqual({});
+    expect(useImagineStore.getState().contentOrigins).toEqual({});
   });
 });

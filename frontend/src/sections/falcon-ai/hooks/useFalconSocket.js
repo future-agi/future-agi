@@ -19,6 +19,18 @@ const backoffDelay = (attempt) =>
   Math.min(RECONNECT_BASE_DELAY * 2 ** attempt, MAX_RECONNECT_DELAY);
 
 /**
+ * The Imagine request a `widget_render` event answers: the project, trace
+ * and view the reply's message was sent from, or null when unknown.
+ * @param {{ message_id?: string }} data
+ */
+export function widgetRenderOrigin(data) {
+  if (!data?.message_id) return null;
+  const { messages } = useFalconStore.getState();
+  const message = messages.find((m) => m.id === data.message_id);
+  return message?.imagineOrigin ?? null;
+}
+
+/**
  * WebSocket hook for Falcon AI streaming chat.
  * Follows the same reconnection pattern as use-simulation-socket.js.
  *
@@ -300,23 +312,13 @@ export const useFalconSocket = () => {
             break;
 
           case "widget_render": {
+            // Read now, before the user can move to another trace or view.
+            const origin = widgetRenderOrigin(data);
+            // A widget whose request is unknown has no view to go to.
+            if (!origin) break;
             import("src/components/imagine/useImagineStore").then(
               ({ default: useImagineStore }) => {
-                const store = useImagineStore.getState();
-                const action = data.action || "add";
-                if (action === "add" && data.widget) {
-                  store.addWidget(data.widget);
-                } else if (action === "update" && data.widget) {
-                  store.updateWidget(data.widget.id, data.widget);
-                } else if (action === "replace_all") {
-                  store.replaceAll(
-                    data.widgets || (data.widget ? [data.widget] : []),
-                  );
-                } else if (action === "remove" && data.widget?.id) {
-                  store.removeWidget(data.widget.id);
-                } else if (data.widget) {
-                  store.addWidget(data.widget);
-                }
+                useImagineStore.getState().applyWidgetRender(data, origin);
               },
             );
             break;

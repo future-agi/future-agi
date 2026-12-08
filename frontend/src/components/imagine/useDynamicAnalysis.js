@@ -10,93 +10,74 @@ import useImagineStore from "./useImagineStore";
  * 2. POST /tracer/imagine-analysis/ to trigger background LLM analysis
  * 3. Poll GET /tracer/imagine-analysis/ every 3s until complete
  * 4. Cache results in store (also persisted in DB for reload)
+ *
+ * This hook is the only automatic sender. `savedViewId` and `projectId` are
+ * the calling canvas's own: analysis is stored against a saved view, so an
+ * unsaved view runs none, even while another drawer has a saved view open.
  */
 export default function useDynamicAnalysis(
   widgets,
   traceData,
   _chatRef,
   traceId,
+  { savedViewId = null, projectId = null } = {},
 ) {
+  // The widgets sent and the poll running for the current view, project and
+  // trace.
   const triggeredRef = useRef(new Set());
+  const triggeredScopeRef = useRef(null);
   const pollIntervalRef = useRef(null);
-  const savedViewId = useImagineStore((s) => s._savedViewId);
+  const scopeKey = `${savedViewId}::${projectId}::${traceId}`;
+
+  // Start over for another view, project or trace, and stop the poll of the
+  // one before (also on unmount). Declared before the trigger effect so it
+  // runs first when both do.
+  useEffect(() => {
+    if (triggeredScopeRef.current !== scopeKey) {
+      triggeredScopeRef.current = scopeKey;
+      triggeredRef.current = new Set();
+    }
+    return () => {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    };
+  }, [scopeKey]);
 
   // Main trigger effect
   useEffect(() => {
     if (!widgets?.length || !traceId || !traceData || !savedViewId) return;
 
+    const scope = { viewId: savedViewId, projectId, traceId };
     const store = useImagineStore.getState();
+    const pending = widgets.filter(
+      (w) => w.dynamicAnalysis && !store.getAnalysis(scope, w.id),
+    );
+    if (!pending.length) return;
 
-    const needsRun = widgets.filter((w) => {
-      if (!w.dynamicAnalysis) return false;
-      if (store.getAnalysis(traceId, w.id)) return false;
-      if (triggeredRef.current.has(`${traceId}::${w.id}`)) return false;
-      return true;
-    });
-
-    if (!needsRun.length) {
-      // Nothing to trigger — but check if there are pending results in DB to poll
-      const hasPending = widgets.some(
-        (w) => w.dynamicAnalysis && !store.getAnalysis(traceId, w.id),
-      );
-      if (hasPending && !pollIntervalRef.current) {
-        startPolling(traceId, savedViewId, pollIntervalRef);
-      }
-      return;
+    const needsRun = pending.filter((w) => !triggeredRef.current.has(w.id));
+    if (needsRun.length) {
+      needsRun.forEach((w) => triggeredRef.current.add(w.id));
+      triggerAnalysis(needsRun, scope);
     }
 
-    // Mark as triggered
-    needsRun.forEach((w) => triggeredRef.current.add(`${traceId}::${w.id}`));
-
-    // Extract project_id from URL
-    const pathParts = window.location.pathname.split("/");
-    const observeIdx = pathParts.indexOf("observe");
-    const projectId = observeIdx >= 0 ? pathParts[observeIdx + 1] : null;
-
-    // Trigger analysis via API
-    triggerAnalysis(needsRun, traceId, savedViewId, projectId);
-
-    // Start polling for results
-    startPolling(traceId, savedViewId, pollIntervalRef);
-
-    return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
-    };
-  }, [widgets, traceData, traceId, savedViewId]);
-
-  // Reset when trace changes
-  const prevTraceRef = useRef(traceId);
-  useEffect(() => {
-    if (traceId !== prevTraceRef.current) {
-      prevTraceRef.current = traceId;
-      triggeredRef.current.clear();
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
-    }
-  }, [traceId]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
-    };
-  }, []);
+    // Poll for results, including ones a request sent earlier still awaits.
+    startPolling(scope, pollIntervalRef);
+  }, [widgets, traceData, traceId, savedViewId, projectId]);
 }
 
-async function triggerAnalysis(widgets, traceId, savedViewId, projectId) {
+// The project in an Observe URL, for a caller that passes none.
+function projectIdFromPath() {
+  const pathParts = window.location.pathname.split("/");
+  const observeIdx = pathParts.indexOf("observe");
+  return observeIdx >= 0 ? pathParts[observeIdx + 1] : null;
+}
+
+async function triggerAnalysis(widgets, scope) {
   try {
     const response = await axios.post(endpoints.imagineAnalysis.trigger, {
-      saved_view_id: savedViewId,
-      trace_id: traceId,
-      project_id: projectId,
+      saved_view_id: scope.viewId,
+      trace_id: scope.traceId,
+      project_id: scope.projectId || projectIdFromPath(),
       widgets: widgets.map((w) => ({
         widget_id: w.id,
         prompt: w.dynamicAnalysis.prompt,
@@ -108,7 +89,7 @@ async function triggerAnalysis(widgets, traceId, savedViewId, projectId) {
     const store = useImagineStore.getState();
     analyses.forEach((a) => {
       if (a.status === "completed" && a.content) {
-        store.setAnalysis(traceId, a.widgetId || a.widget_id, a.content);
+        store.setAnalysis(scope, a.widgetId || a.widget_id, a.content);
       }
     });
   } catch (err) {
@@ -117,15 +98,21 @@ async function triggerAnalysis(widgets, traceId, savedViewId, projectId) {
   }
 }
 
-function startPolling(traceId, savedViewId, intervalRef) {
+function startPolling(scope, intervalRef) {
   if (intervalRef.current) return;
 
   let failures = 0;
+  // Stops this poll only: a reply landing after a switch must not stop the
+  // poll of the view opened since.
+  const stop = () => {
+    clearInterval(intervalId);
+    if (intervalRef.current === intervalId) intervalRef.current = null;
+  };
 
-  intervalRef.current = setInterval(async () => {
+  const intervalId = setInterval(async () => {
     try {
       const response = await axios.get(endpoints.imagineAnalysis.poll, {
-        params: { saved_view_id: savedViewId, trace_id: traceId },
+        params: { saved_view_id: scope.viewId, trace_id: scope.traceId },
       });
 
       const analyses = response.data?.result?.analyses || [];
@@ -135,10 +122,10 @@ function startPolling(traceId, savedViewId, intervalRef) {
       analyses.forEach((a) => {
         const widgetId = a.widgetId || a.widget_id;
         if (a.status === "completed" && a.content) {
-          store.setAnalysis(traceId, widgetId, a.content);
+          store.setAnalysis(scope, widgetId, a.content);
         } else if (a.status === "failed") {
           store.setAnalysis(
-            traceId,
+            scope,
             widgetId,
             `*Analysis failed: ${a.error || "Unknown error"}. Click Rerun to retry.*`,
           );
@@ -147,43 +134,36 @@ function startPolling(traceId, savedViewId, intervalRef) {
         }
       });
 
-      if (allDone || analyses.length === 0) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      if (allDone || analyses.length === 0) stop();
 
       failures = 0;
     } catch {
       failures++;
-      if (failures > 10) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      if (failures > 10) stop();
     }
   }, 3000);
+  intervalRef.current = intervalId;
 }
 
 /**
- * Trigger re-analysis for a single widget (Rerun button).
+ * Trigger re-analysis for a single widget (Rerun button). `savedViewId` and
+ * `projectId` are the calling canvas's own.
  */
-export function runAnalysis(widget, traceId) {
+export function runAnalysis(
+  widget,
+  traceId,
+  { savedViewId = null, projectId = null } = {},
+) {
   if (!widget?.dynamicAnalysis?.prompt || !traceId) return false;
-
-  const store = useImagineStore.getState();
-  const savedViewId = store._savedViewId;
   // Analysis is stored against a saved view; an unsaved view has none yet.
   if (!savedViewId) return false;
 
+  const scope = { viewId: savedViewId, projectId, traceId };
   // Clear cache so skeleton shows
-  store.setAnalysis(traceId, widget.id, null);
-
-  // Extract project_id
-  const pathParts = window.location.pathname.split("/");
-  const observeIdx = pathParts.indexOf("observe");
-  const projectId = observeIdx >= 0 ? pathParts[observeIdx + 1] : null;
+  useImagineStore.getState().setAnalysis(scope, widget.id, null);
 
   // Trigger via API
-  triggerAnalysis([widget], traceId, savedViewId, projectId);
+  triggerAnalysis([widget], scope);
 
   return true;
 }
