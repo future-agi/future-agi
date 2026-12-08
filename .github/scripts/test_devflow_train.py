@@ -2775,6 +2775,96 @@ class StaleQueueRuns(unittest.TestCase):
         self.assertIn("Stale merge_group runs cancelled: not run", train.summary({**dark, "mode": "dark"}))
 
 
+
+class CountingApp:
+    """The train App for tick(): counts calls like GitHub, logs them like FakeGitHub."""
+
+    def __init__(self, fail=()):
+        self.calls, self.log, self.limits, self.token, self.fail = 0, [], {}, "t", fail
+
+    def request(self, method, path, body=None, raw=False):
+        self.calls += 1
+        self.log.append((method, path, body))
+        if any(path.startswith(f) for f in self.fail):
+            return 502, "bad gateway"
+        return (204, None) if method == "DELETE" else (200, {})
+
+    call = FakeGitHub.call
+
+    def graphql(self, query, **variables):
+        self.calls += 1
+        self.log.append(("GRAPHQL", re.search(r"\{\s*(\w+)", query).group(1), variables))
+        return {}
+
+
+class UnmergeableInTheQueue(unittest.TestCase):
+    """TH-13800 (8 Dec 2026): rollups #7507 and #7529, enqueued by a person,
+    sat UNMERGEABLE in the queue (no group commit) with the conflict check on
+    and a base-red issue open. The rule rebuilds them whoever enqueued them;
+    the loop remembers the first sighting from the time it read the queue."""
+
+    def payload(self):
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], in_queue=True)
+        node["timelineItems"] = {"nodes": [
+            {"__typename": "AddedToMergeQueueEvent"},  # the train's, then wiped
+            {"__typename": "AddedToMergeQueueEvent"},  # a person's
+        ]}
+        payload = data([pr_node(1), pr_node(2)], [node], base_red=[7540])
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"position": 1, "state": "AWAITING_CHECKS", "headCommit": {"oid": "g9"},
+             "pullRequest": {"number": 9, "headRefOid": sha(9), "files": {"nodes": []}}},
+            {"position": 6, "state": "UNMERGEABLE", "headCommit": None,
+             "pullRequest": {"number": 70, "headRefOid": sha(70), "files": {"nodes": []}}},
+        ]
+        return payload
+
+    def test_a_person_enqueued_unmergeable_rollup_is_rebuilt_on_the_second_sighting(self):
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(RedReader(self.payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: clock[0]}, "the time the tick read the queue")
+            clock[0] += train.UNMERGEABLE_SECONDS
+            second = train.tick(RedReader(self.payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 3 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
+    def test_the_clock_starts_when_the_queue_was_read_not_after_the_reads(self):
+        live = train.Live("o/r", CountingApp(), FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+
+        class Slow(RedReader):
+            def attach_checks(self, data, required, cfg):
+                clock[0] += 400  # a slow tick: minutes of reads after the queue read
+
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            train.tick(Slow(self.payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
+
+    def test_a_failed_rollup_write_does_not_stop_the_next_rollup_or_the_batches(self):
+        nodes = [rollup_node(70, [(1, sha(1))], in_queue=True), rollup_node(71, [(2, sha(2))], in_queue=True)]
+        now = 1_800_000_000
+        payload = data([pr_node(1), pr_node(2), pr_node(5)], nodes, now=now)
+        payload["unmergeable_since"] = {70: now - 600, 71: now - 600}  # both rebuild
+        result = train.plan(payload, REQUIRED, cfg(conflict_check="on"))
+        self.assertEqual([a["action"] for a in result["rollup_actions"]], ["rebuild", "rebuild"])
+        self.assertEqual(sorted(pr for b in result["batches"] for pr in b), [1, 2, 5])
+        app = CountingApp(fail=("repos/o/r/issues/70/comments",))
+        live = train.Live("o/r", app, FakeGitHub({}), cfg())
+        opened = []
+        live.open_rollup = lambda members, parent=None: opened.append([m["number"] for m in members]) or {}
+        with mock.patch("sys.stdout"), self.assertRaisesRegex(RuntimeError, r"rollup #70 \(rebuild\)"):
+            train.execute(result, live, {})
+        self.assertIn(("PATCH", "repos/o/r/pulls/71", {"state": "closed"}), app.log, "the next rollup still acts")
+        self.assertNotIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+        self.assertEqual(sorted(pr for b in opened for pr in b), [2, 5], "#70's member waits: it is still in #70")
+
+
 class LiveStatus(unittest.TestCase):
     """TH-13800 (8 Dec 2026): the loop's job log is not readable while it
     runs, so each tick rewrites ONE status record (an issue body)."""

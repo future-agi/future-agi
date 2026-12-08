@@ -3632,76 +3632,86 @@ def execute(result: dict, live: Live, red_runs: dict):
     """Carry out a plan. Rollup actions first, so freed members re-batch."""
     members, rollups = result["_members"], result["_rollups"]
     live.alert_stuck(result.get("stuck") or [])
+    # One rollup's failed write must not stop the other rollups or the
+    # batches. Its members stay out of this tick's batches, and the tick
+    # still fails at the end, so the loop's failure count holds.
+    failed: list = []
+    unsettled: set = set()
     for act in result["rollup_actions"]:
         rollup = rollups[act["rollup"]]
         kind = act["action"]
-        if kind == "enqueue":
-            if act.get("why"):
-                print(f"train: rollup #{rollup['number']}: {act['why']}", flush=True)
-            live.enqueue(rollup)
-            if act.get("nonrequired_alert"):
-                live.alert_nonrequired(rollup, act["nonrequired_alert"])
-        elif kind == "retry":
-            live.retry(rollup, red_runs.get(rollup["number"], []), act["failure"])
-        elif kind == "requeue":
-            live.requeue(rollup)
-        elif kind == "rebuild":
-            for pr in act["drop"]:
-                # No train:stale on a member still in the merge queue: an
-                # adoptee the train never took out, or one a person enqueued.
-                if pr in members and not members[pr]["in_queue"]:
-                    live.label(pr, STALE_LABEL)
-            live.close(
-                rollup,
-                f"Closed by the batch train: rebuilding{': ' + act['why'] if act.get('why') else ''}."
-                f" Dropped: {act['drop'] or 'none'}.",
-            )
-        elif kind == "hold" and act.get("new"):
-            live.hold(rollup, act["jobs"])
-        elif kind == "close-red":
-            live.close(
-                rollup,
-                f"Closed by the batch train: red ({act['signal']}) while the base is red "
-                f"({', '.join(f'#{n}' for n in result['paused_by'])}). Nothing is split "
-                "or marked red; the members re-batch once dev is fixed.",
-            )
-        elif kind == "release":
-            # A person took it out: the members stay off the train until a
-            # person removes train:hold.
-            for member in rollup["manifest"]["members"]:
-                if member["pr"] in members:
-                    live.label(member["pr"], HOLD_LABEL)
-            live.close(
-                rollup,
-                f"Closed by the batch train: removed from the queue by a person. Its members "
-                f"have {HOLD_LABEL}; remove it to let the train take one again.",
-            )
-        elif kind == "split":
-            for half in act["halves"]:
-                chosen = [members[pr] for pr in half if pr in members]
-                if chosen:
-                    live.open_rollup(chosen, parent=rollup["manifest"]["id"])
-            live.close(
-                rollup,
-                f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}.",
-            )
-        elif kind == "evict":
-            live.evict(
-                act["pr"],
-                act["sha"],
-                rollup["number"],
-                red_runs.get(rollup["number"], []),
-            )
-            live.close(
-                rollup, f"Closed by the batch train: #{act['pr']} is red on its own."
-            )
-        if act.get("passed_on_retry"):
-            live.note_pass(rollup, act["passed_on_retry"])
-        if act.get("ask_approval"):
-            try:
-                live.ask_approval(rollup)
-            except RuntimeError as err:  # a person can still approve; ask again next tick
-                print(f"::warning title=train approval #{rollup['number']}::{err}", flush=True)
+        try:
+            if kind == "enqueue":
+                if act.get("why"):
+                    print(f"train: rollup #{rollup['number']}: {act['why']}", flush=True)
+                live.enqueue(rollup)
+                if act.get("nonrequired_alert"):
+                    live.alert_nonrequired(rollup, act["nonrequired_alert"])
+            elif kind == "retry":
+                live.retry(rollup, red_runs.get(rollup["number"], []), act["failure"])
+            elif kind == "requeue":
+                live.requeue(rollup)
+            elif kind == "rebuild":
+                for pr in act["drop"]:
+                    # No train:stale on a member still in the merge queue: an
+                    # adoptee the train never took out, or one a person enqueued.
+                    if pr in members and not members[pr]["in_queue"]:
+                        live.label(pr, STALE_LABEL)
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: rebuilding{': ' + act['why'] if act.get('why') else ''}."
+                    f" Dropped: {act['drop'] or 'none'}.",
+                )
+            elif kind == "hold" and act.get("new"):
+                live.hold(rollup, act["jobs"])
+            elif kind == "close-red":
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: red ({act['signal']}) while the base is red "
+                    f"({', '.join(f'#{n}' for n in result['paused_by'])}). Nothing is split "
+                    "or marked red; the members re-batch once dev is fixed.",
+                )
+            elif kind == "release":
+                # A person took it out: the members stay off the train until a
+                # person removes train:hold.
+                for member in rollup["manifest"]["members"]:
+                    if member["pr"] in members:
+                        live.label(member["pr"], HOLD_LABEL)
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: removed from the queue by a person. Its members "
+                    f"have {HOLD_LABEL}; remove it to let the train take one again.",
+                )
+            elif kind == "split":
+                for half in act["halves"]:
+                    chosen = [members[pr] for pr in half if pr in members]
+                    if chosen:
+                        live.open_rollup(chosen, parent=rollup["manifest"]["id"])
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}.",
+                )
+            elif kind == "evict":
+                live.evict(
+                    act["pr"],
+                    act["sha"],
+                    rollup["number"],
+                    red_runs.get(rollup["number"], []),
+                )
+                live.close(
+                    rollup, f"Closed by the batch train: #{act['pr']} is red on its own."
+                )
+            if act.get("passed_on_retry"):
+                live.note_pass(rollup, act["passed_on_retry"])
+            if act.get("ask_approval"):
+                try:
+                    live.ask_approval(rollup)
+                except RuntimeError as err:  # a person can still approve; ask again next tick
+                    print(f"::warning title=train approval #{rollup['number']}::{err}", flush=True)
+        except WRITE_ERRORS as err:
+            failed.append(f"rollup #{rollup['number']} ({kind}): {err}")
+            print(f"::error title=train rollup #{rollup['number']}::{kind} failed: {err}", flush=True)
+            unsettled |= {m["pr"] for m in rollup["manifest"]["members"]}
     for change in result["label_changes"]:
         live.unlabel(change["pr"], change["remove"])
     # One pull request's failed write must not stop the others or the batches.
@@ -3729,6 +3739,8 @@ def execute(result: dict, live: Live, red_runs: dict):
         # outside both the queue and a rollup.
         chosen, entries = [], []
         for pr in batch:
+            if pr in unsettled:
+                continue
             if pr in adopt:
                 if pr not in fresh or live.adoption_paused():
                     adopt[pr]["done"] = "left in the queue"
@@ -3738,6 +3750,8 @@ def execute(result: dict, live: Live, red_runs: dict):
         out = live.open_rollup(chosen) if chosen else {}
         if entries:
             live.take_adopted(out, entries)
+    if failed:
+        raise RuntimeError("; ".join(failed))
 
 
 def summary(result: dict) -> str:
@@ -3912,6 +3926,7 @@ def tick(
 ) -> dict:
     """breaker: a devflow_tick.Api for the base-health breaker, or None."""
     before = reader.calls, live.app.calls if live else 0, reader.rest_check_heads
+    read_at = time.time()
     data = reader.gather()
     data["adopt_paused"] = live.adoption_paused() if live else None
     data["adopt_conflicts"] = dict(live.adopt_conflicts) if live else {}
@@ -3983,7 +3998,7 @@ def tick(
                 dev_red[number] = shared(named)
     if live and cfg.conflict_check != "off":
         entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
-        live.unmergeable = track_unmergeable(live.unmergeable, entries, time.time())
+        live.unmergeable = track_unmergeable(live.unmergeable, entries, read_at)
         data["unmergeable_since"] = dict(live.unmergeable)
         dev_sha = ((data["repository"].get("dev") or {}).get("target") or {}).get("oid")
         # A deferral holds only on the dev, the queue and the open rollups
