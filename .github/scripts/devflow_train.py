@@ -3250,7 +3250,7 @@ class GitHub:
         if status == 404:
             return None
         if status != 200:
-            raise RuntimeError(f"reading {path}: {status}")
+            raise RuntimeError(f"reading {path}: {status} {str(out)[:300]}")
         return base64.b64decode(out["content"]).decode()
 
     def base_red(self) -> list:
@@ -3351,7 +3351,7 @@ class GitHub:
                     f"repos/{self.repo}/contents/{urllib.parse.quote(app)}/migrations?ref={sha}",
                 )
                 if status not in (200, 404):
-                    raise RuntimeError(f"listing {app}/migrations: {status}")
+                    raise RuntimeError(f"listing {app}/migrations: {status} {str(out)[:300]}")
                 self.listings[(sha, app)] = [
                     e["name"] for e in (out if status == 200 else []) if e.get("type") == "file"
                 ]
