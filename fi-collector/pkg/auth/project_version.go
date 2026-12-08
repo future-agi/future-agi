@@ -94,7 +94,7 @@ func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey str
 	set := make(map[projectVersionKey]struct{})
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()
-		projectID, ok := result.GetProjectInWorkspace(result.WorkspaceID, getStrAttr(attrs, "project_name"))
+		projectID, ok := resourceProjectID(result, attrs)
 		if !ok || projectID == "" {
 			continue
 		}

@@ -1,15 +1,23 @@
 package auth
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	chexp "github.com/future-agi/future-agi/fi-collector/exporter/clickhouse25exporter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -53,6 +61,7 @@ func (r *typedRecordingResolver) GetOrCreateProject(
 
 var _ typedProjectResolver = (*typedRecordingResolver)(nil)
 var _ typedProjectResolver = (*PGResolver)(nil)
+var _ typeScopedProjectResolver = (*PGResolver)(nil)
 
 // stampOne stamps one ResourceSpans named project with the given resource
 // edit, returning its attributes after the stamp.
@@ -109,7 +118,7 @@ func TestStampAddsObserveProjectTypeOnlyForObserveProjects(t *testing.T) {
 	}{
 		{"observe project, no project_type", "obs", nil, "observe", true},
 		{"observe project, empty project_type", "obs", func(m pcommon.Map) { m.PutStr("project_type", "") }, "observe", true},
-		{"observe project, sender says experiment", "obs", func(m pcommon.Map) { m.PutStr("project_type", "experiment") }, "experiment", true},
+		{"experiment project, sender says experiment", "exp", func(m pcommon.Map) { m.PutStr("project_type", "experiment") }, "experiment", true},
 		{"observe project, non-string project_type kept", "obs", func(m pcommon.Map) { m.PutInt("project_type", 7) }, "7", true},
 		{"experiment project", "exp", nil, "", false},
 		{"unknown type", "anon", nil, "", false},
@@ -287,5 +296,551 @@ func TestResolveProjectsWithTypesReadsTraceType(t *testing.T) {
 	ids, err := r.ResolveProjects(context.Background(), org, ws, []string{"obs", "exp"})
 	if err != nil || len(ids) != 2 || ids["obs"] != obsID || ids["exp"] != expID {
 		t.Errorf("ResolveProjects = %v, %v", ids, err)
+	}
+}
+
+// With the same name on an Observe and an Experiment project, the lookup keeps
+// the Observe project for the name, and each project for its own type. The
+// Experiment project has the lower id and is inserted first, so neither the id
+// order nor the insert order can keep the Observe one by chance.
+func TestPostgresResolveProjectsPrefersObserveForDuplicateName(t *testing.T) {
+	pool := routingDatabase(t)
+	f := routingFixture{t: t, pool: pool}
+	org := uuid.NewString()
+	ws := f.workspace(org, true, true, false)
+	expID, obsID := "00000000-0000-4000-8000-000000000001", "ffffffff-ffff-4fff-bfff-ffffffffffff"
+	for _, p := range []struct{ id, traceType string }{
+		{expID, "experiment"},
+		{obsID, "observe"},
+	} {
+		f.exec(`INSERT INTO tracer_project (id, name, organization_id, workspace_id, model_type, trace_type, source, tags, created_at, updated_at, deleted)
+			VALUES ($1, 'dup', $2, $3, 'GenerativeLLM', $4, 'prototype', '[]', now(), now(), false)`, p.id, org, ws, p.traceType)
+	}
+	r := routingResolver(pool, columnsPresent)
+	got, err := r.ResolveProjectsWithTypes(context.Background(), org, ws, []string{"dup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["dup"].ID != obsID || got["dup"].TraceType != "observe" {
+		t.Errorf("duplicate name resolved to %+v, want the observe project %s", got["dup"], obsID)
+	}
+	_, byType, err := r.ResolveProjectsByType(context.Background(), org, ws, []string{"dup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byType["dup"]) != 2 || byType["dup"][ProjectTypeObserve].ID != obsID || byType["dup"][ProjectTypeExperiment].ID != expID {
+		t.Errorf("duplicate name by type = %+v, want observe %s and experiment %s", byType["dup"], obsID, expID)
+	}
+}
+
+// An Experiment resource whose name has only an Observe project is retried,
+// not dropped and not stamped with the Observe project. Once the Experiment
+// project exists, the same name, already cached, is looked up again and the
+// resource reaches it.
+func TestPostgresStampFindsExperimentCreatedAfterObserveLookup(t *testing.T) {
+	v := newVersionAuth(t)
+	insertProject := func(projectType string) string {
+		id := uuid.NewString()
+		v.f.exec(`INSERT INTO tracer_project (id, name, organization_id, workspace_id, model_type, trace_type, source, tags, created_at, updated_at, deleted)
+			VALUES ($1, 'p', $2, $3, 'GenerativeLLM', $4, 'prototype', '[]', now(), now(), false)`, id, v.result.OrgID, v.result.WorkspaceID, projectType)
+		return id
+	}
+	insertProject(ProjectTypeObserve)
+	td := versionRequest("", "")
+	rss := td.ResourceSpans()
+	rss.At(0).Resource().Attributes().PutStr("project_type", ProjectTypeObserve)
+	rss.At(1).Resource().Attributes().PutStr("project_type", ProjectTypeExperiment)
+	dropped, err := StampResourceAttrs(context.Background(), v.a, v.key, td, v.result)
+	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || rss.Len() != 2 {
+		t.Errorf("before experiment creation: dropped=%d retained=%d err=%v; want a retryable error and nothing dropped", dropped, rss.Len(), err)
+	}
+
+	exp, version := insertProject(ProjectTypeExperiment), uuid.NewString()
+	attrs := stampOne(t, v.a, v.key, v.result, "p", func(m pcommon.Map) {
+		m.PutStr("project_type", ProjectTypeExperiment)
+		m.PutStr("project_version_id", version)
+	})
+	if got, ver := getStrAttr(attrs, "fi.project_id"), getStrAttr(attrs, "fi.project_version_id"); got != exp || ver != version {
+		t.Errorf("after experiment creation: project/version = %q/%q, want %q/%q", got, ver, exp, version)
+	}
+}
+
+// typeScopedVersionResolver is fakeVersionResolver that also returns the live
+// projects of each name by trace_type, as PGResolver does.
+type typeScopedVersionResolver struct {
+	*fakeVersionResolver
+	byType map[string]map[string]ResolvedProject
+}
+
+func (r *typeScopedVersionResolver) ResolveProjectsByType(
+	ctx context.Context, orgID, workspaceID string, names []string,
+) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	found, err := r.ResolveProjectsWithTypes(ctx, orgID, workspaceID, names)
+	if err != nil {
+		return nil, nil, err
+	}
+	byType := map[string]map[string]ResolvedProject{}
+	for _, n := range names {
+		if projects, ok := r.byType[n]; ok {
+			byType[n] = projects
+		}
+	}
+	return found, byType, nil
+}
+
+// One batch names one project with live Observe and Experiment projects: a
+// resource naming no project_type, or "observe", is stamped with the Observe
+// project and stays unversioned; one naming "experiment" is stamped with the
+// Experiment project and its version.
+func TestStampRoutesExplicitProjectTypeForDuplicateName(t *testing.T) {
+	obs := ResolvedProject{ID: "id-dup-obs", TraceType: ProjectTypeObserve}
+	exp := ResolvedProject{ID: "id-dup-exp", TraceType: ProjectTypeExperiment}
+	resolver := &typeScopedVersionResolver{
+		fakeVersionResolver: newFakeVersionResolver(),
+		byType:              map[string]map[string]ResolvedProject{"dup": {ProjectTypeObserve: obs, ProjectTypeExperiment: exp}},
+	}
+	resolver.known = map[string]ResolvedProject{"dup": obs}
+	a, result, key := newTypedAuth(resolver)
+
+	types := []string{"", ProjectTypeObserve, ProjectTypeExperiment}
+	td := ptrace.NewTraces()
+	for _, projectType := range types {
+		rs := td.ResourceSpans().AppendEmpty()
+		attrs := rs.Resource().Attributes()
+		attrs.PutStr("project_name", "dup")
+		if projectType != "" {
+			attrs.PutStr("project_type", projectType)
+		}
+		attrs.PutStr("project_version_name", "run-1")
+		rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	}
+	if dropped, err := StampResourceAttrs(context.Background(), a, key, td, result); err != nil || dropped != 0 {
+		t.Fatalf("stamp: dropped %d, err %v", dropped, err)
+	}
+	version := resolver.versions[projectVersionKey{project: exp.ID, name: "run-1"}]
+	if version == "" || len(resolver.creates) != 1 {
+		t.Fatalf("version creates = %+v, want one, for the experiment project", resolver.creates)
+	}
+	for i, want := range []struct{ project, version string }{
+		{obs.ID, ""}, {obs.ID, ""}, {exp.ID, version},
+	} {
+		attrs := td.ResourceSpans().At(i).Resource().Attributes()
+		if got := getStrAttr(attrs, "fi.project_id"); got != want.project {
+			t.Errorf("project_type %q: fi.project_id = %q, want %q", types[i], got, want.project)
+		}
+		if got := getStrAttr(attrs, "fi.project_version_id"); got != want.version {
+			t.Errorf("project_type %q: fi.project_version_id = %q, want %q", types[i], got, want.version)
+		}
+	}
+	ids, _ := result.ProjectIDsInWorkspace(result.WorkspaceID)
+	if _, ok := ids[exp.ID]; !ok {
+		t.Errorf("project ids resolved through the key = %v, want the experiment project too", ids)
+	}
+	if _, err := result.ProjectPIIRedactionInWorkspace(result.WorkspaceID, exp.ID); err != nil {
+		t.Errorf("experiment project PII setting unknown: %v", err)
+	}
+}
+
+// laggingResolver has a read view and a primary view of the live projects of
+// each name by trace_type, as PGResolver's read and write pools can differ
+// while a replica lags. Its auto-create returns the primary's Observe project
+// of the name, or a new one.
+type laggingResolver struct {
+	mu            sync.Mutex
+	read, primary map[string]map[string]ResolvedProject
+	primaryErr    error
+	primaryCalls  int
+	created       []string
+	// onRead runs after a read-view lookup has read its rows and before it
+	// returns them.
+	onRead func()
+}
+
+func byTypeView(view map[string]map[string]ResolvedProject, names []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject) {
+	found := map[string]ResolvedProject{}
+	byType := map[string]map[string]ResolvedProject{}
+	for _, n := range names {
+		projects := view[n]
+		if len(projects) == 0 {
+			continue
+		}
+		byType[n] = map[string]ResolvedProject{}
+		for traceType, p := range projects {
+			byType[n][traceType] = p
+		}
+		if p, ok := projects[ProjectTypeObserve]; ok {
+			found[n] = p
+		} else {
+			found[n] = projects[ProjectTypeExperiment]
+		}
+	}
+	return found, byType
+}
+
+func (r *laggingResolver) ResolveProjects(ctx context.Context, org, ws string, names []string) (map[string]string, error) {
+	found, _, err := r.ResolveProjectsByType(ctx, org, ws, names)
+	out := map[string]string{}
+	for n, p := range found {
+		out[n] = p.ID
+	}
+	return out, err
+}
+
+func (r *laggingResolver) ResolveProjectsByType(_ context.Context, _, _ string, names []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	r.mu.Lock()
+	found, byType := byTypeView(r.read, names)
+	hook := r.onRead
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return found, byType, nil
+}
+
+func (r *laggingResolver) ResolveProjectsByTypeOnPrimary(_ context.Context, _, _ string, names []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.primaryCalls++
+	if r.primaryErr != nil {
+		return nil, nil, r.primaryErr
+	}
+	found, byType := byTypeView(r.primary, names)
+	return found, byType, nil
+}
+
+func (r *laggingResolver) GetOrCreateProject(_ context.Context, _, _, name, traceType string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.created = append(r.created, name+"/"+traceType)
+	if p, ok := r.primary[name][traceType]; ok {
+		return p.ID, nil
+	}
+	return "created-" + name, nil
+}
+
+var _ primaryProjectResolver = (*laggingResolver)(nil)
+var _ primaryProjectResolver = (*PGResolver)(nil)
+
+// typedTraces is one ResourceSpans per entry of types, each naming project
+// with that project_type ("" names none).
+func typedTraces(project string, types ...string) ptrace.Traces {
+	td := ptrace.NewTraces()
+	for _, projectType := range types {
+		rs := td.ResourceSpans().AppendEmpty()
+		rs.Resource().Attributes().PutStr("project_name", project)
+		if projectType != "" {
+			rs.Resource().Attributes().PutStr("project_type", projectType)
+		}
+		rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	}
+	return td
+}
+
+func withType(projectType string) func(pcommon.Map) {
+	return func(m pcommon.Map) { m.PutStr("project_type", projectType) }
+}
+
+// An Experiment committed on the writer under a cached Observe name is
+// stamped while the read pool still shows only the Observe project: the
+// writer is read once. When the writer cannot answer, or shows no Experiment
+// either, the request is retried rather than dropped.
+func TestStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) {
+	obs := ResolvedProject{ID: "id-lag-obs", TraceType: ProjectTypeObserve}
+	exp := ResolvedProject{ID: "id-lag-exp", TraceType: ProjectTypeExperiment}
+	newResolver := func() *laggingResolver {
+		return &laggingResolver{
+			read:    map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs}},
+			primary: map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs, ProjectTypeExperiment: exp}},
+		}
+	}
+
+	t.Run("primary has the experiment", func(t *testing.T) {
+		resolver := newResolver()
+		a, result, key := newTypedAuth(resolver)
+		if got := getStrAttr(stampOne(t, a, key, result, "p", nil), "fi.project_id"); got != obs.ID {
+			t.Fatalf("untyped resource stamped %q, want %q", got, obs.ID)
+		}
+		attrs := stampOne(t, a, key, result, "p", withType(ProjectTypeExperiment))
+		if got := getStrAttr(attrs, "fi.project_id"); got != exp.ID {
+			t.Errorf("experiment resource stamped %q, want %q", got, exp.ID)
+		}
+		if resolver.primaryCalls != 1 || len(resolver.created) != 0 {
+			t.Errorf("primary calls %d, creates %v; want 1 and none", resolver.primaryCalls, resolver.created)
+		}
+	})
+
+	t.Run("primary unavailable", func(t *testing.T) {
+		resolver := newResolver()
+		resolver.primaryErr = errors.New("primary unavailable")
+		a, result, key := newTypedAuth(resolver)
+		td := typedTraces("p", ProjectTypeExperiment, "")
+		dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
+		if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 2 {
+			t.Fatalf("dropped=%d retained=%d err=%v; want a retryable error and nothing dropped", dropped, td.ResourceSpans().Len(), err)
+		}
+	})
+
+	t.Run("writer has no experiment either: retried", func(t *testing.T) {
+		resolver := newResolver()
+		delete(resolver.primary["p"], ProjectTypeExperiment)
+		a, result, key := newTypedAuth(resolver)
+		td := typedTraces("p", ProjectTypeExperiment, "")
+		dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
+		if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 2 {
+			t.Fatalf("dropped=%d retained=%d err=%v; want a retryable error and nothing dropped", dropped, td.ResourceSpans().Len(), err)
+		}
+		if resolver.primaryCalls != 1 || len(resolver.created) != 0 {
+			t.Errorf("primary calls %d, creates %v; want 1 and none", resolver.primaryCalls, resolver.created)
+		}
+	})
+}
+
+// The same with PostgreSQL: the read pool is a database that has only the
+// Observe project, the primary one that has both. The writer read keeps the
+// replica lookup's organization and workspace predicates: a same-name
+// Experiment project in another workspace of the organization, or in another
+// organization, is never reached, and the request is retried until the one in
+// the key's own scope exists.
+func TestPostgresStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) {
+	read, primary := routingDatabase(t), routingDatabase(t)
+	org, otherOrg := uuid.NewString(), uuid.NewString()
+	ws, otherWS := uuid.NewString(), uuid.NewString()
+	obs, exp := uuid.NewString(), uuid.NewString()
+	inOtherWS, inOtherOrg := uuid.NewString(), uuid.NewString()
+	insert := func(pool *pgxpool.Pool, id, orgID, wsID, traceType string) {
+		f := routingFixture{t: t, pool: pool}
+		f.exec(`INSERT INTO tracer_project (id, name, organization_id, workspace_id, model_type, trace_type, source, tags, created_at, updated_at, deleted)
+			VALUES ($1, 'p', $2, $3, 'GenerativeLLM', $4, 'prototype', '[]', now(), now(), false)`, id, orgID, wsID, traceType)
+	}
+	insert(read, obs, org, ws, ProjectTypeObserve)
+	insert(primary, obs, org, ws, ProjectTypeObserve)
+	insert(primary, inOtherWS, org, otherWS, ProjectTypeExperiment)
+	insert(primary, inOtherOrg, otherOrg, ws, ProjectTypeExperiment)
+
+	columns := newRoutingColumns(slog.Default())
+	columns.set(columnsPresent)
+	a, result, key := newTypedAuth(&PGResolver{read: read, write: primary, columns: columns})
+	result.OrgID, result.WorkspaceID = org, ws
+	if got := getStrAttr(stampOne(t, a, key, result, "p", nil), "fi.project_id"); got != obs {
+		t.Fatalf("untyped resource stamped %q, want %q", got, obs)
+	}
+
+	td := typedTraces("p", ProjectTypeExperiment)
+	dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
+	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 1 {
+		t.Fatalf("out-of-scope experiments only: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
+	}
+	if id, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, "p", ProjectTypeExperiment); ok {
+		t.Fatalf("experiment resolved to %q outside the key's scope", id)
+	}
+	ids, _ := result.ProjectIDsInWorkspace(result.WorkspaceID)
+	for _, foreign := range []string{inOtherWS, inOtherOrg} {
+		if _, ok := ids[foreign]; ok {
+			t.Errorf("project %s of another scope is resolved through the key", foreign)
+		}
+	}
+	// The refusal is the one a name with no project anywhere gets: a project
+	// of another scope leaves no trace in the answer.
+	absent := typedTraces("absent", ProjectTypeExperiment)
+	if _, absentErr := StampResourceAttrs(context.Background(), a, key, absent, result); absentErr == nil || absentErr.Error() != err.Error() {
+		t.Errorf("out-of-scope refusal %v, want the one for a name with no project: %v", err, absentErr)
+	}
+
+	insert(primary, exp, org, ws, ProjectTypeExperiment)
+	if got := getStrAttr(stampOne(t, a, key, result, "p", withType(ProjectTypeExperiment)), "fi.project_id"); got != exp {
+		t.Errorf("experiment resource stamped %q, want %q", got, exp)
+	}
+}
+
+// The writer is read at most once per lookup: every requested Experiment
+// project the read pool lacks is read in one batch, and the writer is not read
+// when the read pool already shows the Experiment project.
+func TestWriterReadAtMostOncePerLookup(t *testing.T) {
+	obsA := ResolvedProject{ID: "id-once-a-obs", TraceType: ProjectTypeObserve}
+	expA := ResolvedProject{ID: "id-once-a-exp", TraceType: ProjectTypeExperiment}
+	expB := ResolvedProject{ID: "id-once-b-exp", TraceType: ProjectTypeExperiment}
+
+	t.Run("two names missing on the read pool", func(t *testing.T) {
+		resolver := &laggingResolver{
+			read: map[string]map[string]ResolvedProject{"a": {ProjectTypeObserve: obsA}},
+			primary: map[string]map[string]ResolvedProject{
+				"a": {ProjectTypeObserve: obsA, ProjectTypeExperiment: expA},
+				"b": {ProjectTypeExperiment: expB},
+			},
+		}
+		a, result, key := newTypedAuth(resolver)
+		td := typedTraces("a", ProjectTypeExperiment)
+		typedTraces("b", ProjectTypeExperiment).ResourceSpans().MoveAndAppendTo(td.ResourceSpans())
+		if dropped, err := StampResourceAttrs(context.Background(), a, key, td, result); err != nil || dropped != 0 {
+			t.Fatalf("stamp: dropped=%d err=%v", dropped, err)
+		}
+		for i, want := range []string{expA.ID, expB.ID} {
+			if got := getStrAttr(td.ResourceSpans().At(i).Resource().Attributes(), "fi.project_id"); got != want {
+				t.Errorf("resource %d stamped %q, want %q", i, got, want)
+			}
+		}
+		if resolver.primaryCalls != 1 || len(resolver.created) != 0 {
+			t.Errorf("primary calls %d, creates %v; want 1 and none", resolver.primaryCalls, resolver.created)
+		}
+	})
+
+	t.Run("read pool already shows the experiment", func(t *testing.T) {
+		both := map[string]map[string]ResolvedProject{"a": {ProjectTypeObserve: obsA, ProjectTypeExperiment: expA}}
+		resolver := &laggingResolver{read: both, primary: both}
+		a, result, key := newTypedAuth(resolver)
+		if got := getStrAttr(stampOne(t, a, key, result, "a", withType(ProjectTypeExperiment)), "fi.project_id"); got != expA.ID {
+			t.Errorf("experiment resource stamped %q, want %q", got, expA.ID)
+		}
+		if resolver.primaryCalls != 0 {
+			t.Errorf("primary calls %d, want 0", resolver.primaryCalls)
+		}
+	})
+}
+
+// The writer read and the retry decision log counts only, and the retry the
+// resource kind: no project name, organization or workspace reaches the log.
+// Every attempt that is refused as retryable logs its retry.
+func TestWriterReadLogsCountsOnly(t *testing.T) {
+	const name = "lagging-name-not-logged"
+	obs := ResolvedProject{ID: "id-quiet-obs", TraceType: ProjectTypeObserve}
+	resolver := &laggingResolver{
+		read:    map[string]map[string]ResolvedProject{name: {ProjectTypeObserve: obs}},
+		primary: map[string]map[string]ResolvedProject{name: {ProjectTypeObserve: obs}},
+	}
+	a, result, key := newTypedAuth(resolver)
+	var buf bytes.Buffer
+	a.log = slog.New(slog.NewJSONHandler(&buf, nil))
+	td := typedTraces(name, ProjectTypeExperiment)
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := StampResourceAttrs(context.Background(), a, key, td, result); !errors.Is(err, ErrProjectResolutionUnavailable) {
+			t.Fatalf("attempt %d: err = %v, want a retryable error", attempt, err)
+		}
+	}
+
+	var msgs []string
+	retries := 0
+	dec := json.NewDecoder(bytes.NewReader(buf.Bytes()))
+	for dec.More() {
+		var record map[string]any
+		if err := dec.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		msg := fmt.Sprint(record[slog.MessageKey])
+		msgs = append(msgs, msg)
+		for k, v := range record {
+			switch k {
+			case slog.TimeKey, slog.LevelKey, slog.MessageKey:
+				continue
+			case "kind":
+				// The resource kind is the only string attribute allowed.
+				if v != ProjectTypeExperiment {
+					t.Errorf("log attribute %q = %v, want %q", k, v, ProjectTypeExperiment)
+				}
+				continue
+			}
+			if _, ok := v.(float64); !ok {
+				t.Errorf("log attribute %q = %v, want a count", k, v)
+			}
+		}
+		if strings.Contains(msg, "retrying") {
+			retries++
+			if record["kind"] != ProjectTypeExperiment || record["names"] != float64(1) {
+				t.Errorf("retry record = %v, want kind %q and a count of 1", record, ProjectTypeExperiment)
+			}
+		}
+	}
+	if len(msgs) != 4 || retries != 2 {
+		t.Errorf("log records = %q, want the writer read and the retry on each of 2 attempts", msgs)
+	}
+	for _, private := range []string{name, result.OrgID, result.WorkspaceID} {
+		if strings.Contains(buf.String(), private) {
+			t.Errorf("log contains %q: %s", private, buf.String())
+		}
+	}
+}
+
+// Observe is auto-created only for a name an untyped or "observe" resource
+// needs: an Experiment-only request for an unseen name creates nothing and is
+// retried, and a mixed request creates the Observe project its untyped
+// resource takes, then is retried for its Experiment resource.
+func TestStampCreatesObserveOnlyWhenAResourceNeedsIt(t *testing.T) {
+	resolver := &laggingResolver{read: map[string]map[string]ResolvedProject{}, primary: map[string]map[string]ResolvedProject{}}
+	a, result, key := newTypedAuth(resolver)
+
+	td := typedTraces("experiment-only", ProjectTypeExperiment)
+	dropped, err := StampResourceAttrs(context.Background(), a, key, td, result)
+	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 1 {
+		t.Fatalf("experiment-only: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
+	}
+	if len(resolver.created) != 0 {
+		t.Fatalf("experiment-only request created %v", resolver.created)
+	}
+
+	td = typedTraces("mixed", ProjectTypeExperiment, "")
+	dropped, err = StampResourceAttrs(context.Background(), a, key, td, result)
+	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 2 {
+		t.Fatalf("mixed: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
+	}
+	for i := 0; i < td.ResourceSpans().Len(); i++ {
+		if got := getStrAttr(td.ResourceSpans().At(i).Resource().Attributes(), "fi.project_id"); got != "" {
+			t.Errorf("resource %d stamped %q before the retry", i, got)
+		}
+	}
+	if len(resolver.created) != 1 || resolver.created[0] != "mixed/observe" {
+		t.Errorf("creates = %v, want one Observe project for mixed", resolver.created)
+	}
+}
+
+// A resolver that cannot read projects by type cannot show that a typed
+// resource has no project: an "experiment" resource is retried, not dropped.
+func TestStampWithNameOnlyResolverNeverDropsTypedResources(t *testing.T) {
+	resolver := &recordingProjectResolver{known: map[string]string{"known": "id-known"}}
+	a, result, ck := newTypedAuth(resolver)
+	td := typedTraces("known", ProjectTypeExperiment)
+	dropped, err := StampResourceAttrs(context.Background(), a, ck, td, result)
+	if !errors.Is(err, ErrProjectResolutionUnavailable) || dropped != 0 || td.ResourceSpans().Len() != 1 {
+		t.Fatalf("experiment resource: dropped=%d retained=%d err=%v; want a retryable error", dropped, td.ResourceSpans().Len(), err)
+	}
+}
+
+// A project id is never reachable before its type: a reader that finds the
+// newly resolved Observe project already sees "observe", so pricing never
+// snapshots an empty type for it. The interleaving is timing-dependent, so
+// the check repeats.
+func TestNewlyVisibleProjectAlreadyHasItsType(t *testing.T) {
+	for i := 0; i < 300; i++ {
+		obs := ResolvedProject{ID: fmt.Sprintf("id-vis-obs-%d", i), TraceType: ProjectTypeObserve}
+		exp := ResolvedProject{ID: fmt.Sprintf("id-vis-exp-%d", i), TraceType: ProjectTypeExperiment}
+		resolver := &laggingResolver{
+			read:    map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs, ProjectTypeExperiment: exp}},
+			primary: map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs, ProjectTypeExperiment: exp}},
+		}
+		a, result, key := newTypedAuth(resolver)
+		var wg sync.WaitGroup
+		stop := make(chan struct{})
+		var bad atomic.Value
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				if id, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, "p", ProjectTypeObserve); ok {
+					if got := result.ProjectTypeInWorkspace(result.WorkspaceID, id); got != ProjectTypeObserve {
+						bad.Store(fmt.Sprintf("project %s visible with type %q", id, got))
+					}
+					return
+				}
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+		}()
+		stampOne(t, a, key, result, "p", withType(ProjectTypeObserve))
+		close(stop)
+		wg.Wait()
+		if msg, _ := bad.Load().(string); msg != "" {
+			t.Fatal(msg)
+		}
 	}
 }

@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import uuid
 from datetime import datetime
@@ -47,6 +48,7 @@ from tracer.utils.helper import (
     get_default_trace_config,
 )
 from tracer.utils.semantic_conventions import (
+    AttributeAliases,
     AttributeRegistry,
     detect_semconv,
     get_attribute,
@@ -630,6 +632,17 @@ class FiLLMProviderValues(Enum):
     VERTEXAI = "vertexai"
 
 
+def _finite_json_float(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("JSON number is not finite")
+    return number
+
+
+def _reject_json_constant(text: str):
+    raise ValueError(f"JSON constant {text} is not finite")
+
+
 class AttributeDecoder:
     @staticmethod
     def get_nested_value(attributes: dict[str, Any], key: str) -> Any:
@@ -716,11 +729,17 @@ class AttributeDecoder:
             # Handle strings that might be JSON
             if isinstance(data, str):
                 try:
-                    parsed = json.loads(data)
+                    # A number that is not finite ("1e309", "NaN") cannot be
+                    # stored in a JSON column: such a string stays a string.
+                    parsed = json.loads(
+                        data,
+                        parse_float=_finite_json_float,
+                        parse_constant=_reject_json_constant,
+                    )
                     return AttributeDecoder.parse_nested_json(
                         parsed
                     )  # Recursively parse the result
-                except json.JSONDecodeError:
+                except ValueError:
                     return data  # Return original string if not valid JSON
 
             # Return other types as-is
@@ -1006,6 +1025,10 @@ def convert_otel_span_to_observation_span(
             "span_attributes": parsed_attributes,
             "eval_attributes": parsed_attributes,  # Deprecated: same as span_attributes
             "eval_status": StatusType.NOT_STARTED.value,
+            # A reported amount (zero included) or an estimate. With no price
+            # this is 0, as in the batch writer, and a qualified span's
+            # fi.cost.kind reads "unknown".
+            "cost": cost,
             "resource_attributes": resource_attributes,
             "semconv_source": semconv_source,
         }
@@ -1732,6 +1755,78 @@ def bulk_convert_otel_spans_to_observation_spans(
         )
 
 
+def _finite_float(value) -> float | None:
+    # A bool is not an amount: float(True) would read as a $1.00 charge.
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+# The cost a sender charged, in USD (OpenRouter Broadcast). Read only when no
+# gen_ai.cost.* / llm.cost.* key holds a usable amount, as in the collector.
+_SENDER_COST_TOTAL_KEYS = ("gen_ai.usage.total_cost",)
+_SENDER_COST_INPUT_KEYS = ("gen_ai.usage.input_cost",)
+_SENDER_COST_OUTPUT_KEYS = ("gen_ai.usage.output_cost",)
+
+# Separately billed cache/reasoning units: a qualified span that reports any
+# of them without a billed amount has an unknown price (see
+# calculate_cost_with_availability), so adapters must keep them on the span.
+DETAILED_USAGE_KEYS = (
+    "gen_ai.usage.cache_read_tokens",
+    "gen_ai.usage.cache_write_tokens",
+    "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.cache_write.input_tokens",
+    "gen_ai.usage.output_tokens.reasoning",
+    "gen_ai.usage.reasoning.output_tokens",
+)
+
+
+def _alias_values(attributes: dict, key: str):
+    """The flat value of key, then its nested-dict value."""
+    if key in attributes:
+        yield attributes[key]
+    current = attributes
+    for part in key.split("."):
+        if not isinstance(current, dict):
+            return
+        current = current.get(part)
+        if current is None:
+            return
+    yield current
+
+
+def _first_finite_cost(attributes: dict, keys) -> float | None:
+    """The first finite, nonnegative charge. Within one alias an unusable flat
+    value does not hide a usable nested one."""
+    for key in keys:
+        for value in _alias_values(attributes, key):
+            number = _finite_float(value)
+            if number is not None and number >= 0:
+                return number
+    return None
+
+
+def _reported_cost(
+    attributes: dict, total_keys, input_keys, output_keys
+) -> float | None:
+    """Prefer a usable total, then the finite sum of usable components.
+    None when no key of the set holds a usable amount; an explicit 0 is kept.
+    """
+    total = _first_finite_cost(attributes, total_keys)
+    if total is not None:
+        return total
+    cost_in = _first_finite_cost(attributes, input_keys)
+    cost_out = _first_finite_cost(attributes, output_keys)
+    if cost_in is None and cost_out is None:
+        return None
+    summed = (cost_in or 0.0) + (cost_out or 0.0)
+    return summed if math.isfinite(summed) else None
+
+
 def calculate_cost(
     attributes: dict,
     prompt_tokens: Optional[int],
@@ -1747,55 +1842,72 @@ def calculate_cost(
     (gen_ai.cost.total, gen_ai.cost.input, gen_ai.cost.output and their
     OpenInference equivalents), then falls back to token-based calculation.
     """
+    return calculate_cost_with_availability(
+        attributes,
+        prompt_tokens,
+        completion_tokens,
+        model,
+        organization_id,
+        project_type=project_type,
+        workspace=workspace,
+    )[0]
+
+
+def calculate_cost_with_availability(
+    attributes: dict,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    model: str | None,
+    organization_id: str | None = None,
+    *,
+    project_type: str = "",
+    workspace: Workspace | None = None,
+) -> tuple[float, bool]:
+    """calculate_cost, plus whether a price is known: a reported amount (an
+    explicit zero included) or a finite token estimate at a configured rate.
+    The zero returned when no price is available is not a price. For a
+    qualified span fi.cost.kind names the source of the amount returned,
+    whatever label the span arrived with.
+
+    ``workspace`` is the span's own project workspace, as stored: only a custom
+    rate visible from it applies.
+    """
     if attributes.get("fi.usage.contribution") == "none":
         attributes["fi.cost.kind"] = "unknown"
-        return 0
+        return 0, False
 
     # Producer qualification enables cost provenance, not immutable admission.
     track_cost = bool(attributes.get("fi.normalization.profile"))
 
-    # Check user-provided cost attributes (uses AttributeRegistry aliasing
-    # to support gen_ai.cost.* and llm.cost.* conventions automatically)
-    user_cost_total = get_attribute(attributes, "cost_total")
-    user_cost_input = get_attribute(attributes, "cost_input")
-    user_cost_output = get_attribute(attributes, "cost_output")
-
-    if user_cost_total is not None:
-        try:
-            value = float(user_cost_total)
+    # A user-provided gen_ai.cost.* / llm.cost.* amount wins, then a sender's
+    # billed gen_ai.usage.*_cost. Malformed, non-finite, negative or boolean
+    # values, and component sums that overflow, count as absent.
+    for keys in (
+        (
+            AttributeAliases.COST_TOTAL,
+            AttributeAliases.COST_INPUT,
+            AttributeAliases.COST_OUTPUT,
+        ),
+        (
+            _SENDER_COST_TOTAL_KEYS,
+            _SENDER_COST_INPUT_KEYS,
+            _SENDER_COST_OUTPUT_KEYS,
+        ),
+    ):
+        reported = _reported_cost(attributes, *keys)
+        if reported is not None:
             if track_cost:
-                attributes.setdefault("fi.cost.kind", "provider_reported")
-            return value
-        except (ValueError, TypeError):
-            return 0
-
-    if user_cost_input is not None or user_cost_output is not None:
-        try:
-            value = float(user_cost_input or 0) + float(user_cost_output or 0)
-            if track_cost:
-                attributes.setdefault("fi.cost.kind", "provider_reported")
-            return value
-        except (ValueError, TypeError):
-            return 0
+                attributes["fi.cost.kind"] = "provider_reported"
+            return reported, True
 
     # Cache/reasoning units may have different billing rates. A two-count
     # fallback is not a valid estimate for a qualified producer that reports
     # these units without a billed USD amount. Keep usage, but mark coverage
     # unknown rather than writing a manufactured monetary total.
-    detailed_usage = (
-        "gen_ai.usage.cache_read_tokens",
-        "gen_ai.usage.cache_write_tokens",
-        "gen_ai.usage.cache_read.input_tokens",
-        "gen_ai.usage.cache_write.input_tokens",
-        "gen_ai.usage.output_tokens.reasoning",
-        "gen_ai.usage.reasoning.output_tokens",
-    )
-    if track_cost and any(key in attributes for key in detailed_usage):
+    if track_cost and any(key in attributes for key in DETAILED_USAGE_KEYS):
         attributes["fi.cost.kind"] = "unknown"
-        return 0
+        return 0, False
 
-    # Legacy tables cannot distinguish a missing price from a free model.
-    # Never promote that ambiguous zero into a verified provider charge.
     value = calculate_cost_from_tokens(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -1803,10 +1915,15 @@ def calculate_cost(
         organization_id=organization_id,
         project_type=project_type,
         workspace=workspace,
+        unavailable=None,
     )
+    # A finite rate can still overflow (a huge rate times many tokens): an
+    # estimate that is not a finite amount is no price.
+    if value is not None and not math.isfinite(value):
+        value = None
     if track_cost:
-        attributes.setdefault("fi.cost.kind", "estimated" if value else "unknown")
-    return value
+        attributes["fi.cost.kind"] = "estimated" if value is not None else "unknown"
+    return (0, False) if value is None else (value, True)
 
 
 def _in_organization(workspace, organization_id) -> bool:
@@ -1893,17 +2010,18 @@ def calculate_cost_from_tokens(
     *,
     project_type: str = "",
     workspace: Workspace | None = None,
+    unavailable: float | None = 0.0,
 ):
     """
     Calculates the cost of a model call based on the number of prompt and completion tokens.
 
     ``workspace`` is the span's project workspace: only a custom rate visible
-    from it applies.
+    from it applies. Returns ``unavailable`` when usage or pricing is missing.
     """
     prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
     completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
     if not model or (prompt_tokens <= 0 and completion_tokens <= 0):
-        return 0
+        return unavailable
 
     custom_pricing = _custom_model_pricing(organization_id, workspace, model)
     if custom_pricing is not None:
@@ -1916,10 +2034,10 @@ def calculate_cost_from_tokens(
         )
 
     if not isinstance(model, str):
-        return 0
+        return unavailable
     price_key = _catalogue_key(model) or _provider_prefixed_key(model)
     if price_key is None:
-        return 0
+        return unavailable
     input_cost, output_cost = cost_per_token(
         model=price_key,
         prompt_tokens=prompt_tokens,
