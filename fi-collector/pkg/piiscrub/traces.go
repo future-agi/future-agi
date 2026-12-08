@@ -9,17 +9,17 @@ import (
 type ResourceStats struct {
 	// Spans is the number of spans walked.
 	Spans int
-	// Unscannable is the number of values (and map keys) that the walk
-	// replaced with UnscannableValue. A value that already held that text
-	// before the walk is not counted.
+	// Unscannable counts values (and map keys) replaced by an unscannable
+	// marker, including a signed marker in an ID. An unchanged value that
+	// already held the ordinary marker is not counted.
 	Unscannable int
 }
 
 // ScrubResourceSpans scrubs one ResourceSpans in place, for a project whose
 // PII redaction is on, and returns the number of spans it walked:
 //
-//   - resource attributes, under the content-key rule (ScrubContentAttributes);
-//   - every span's attributes, under the content-key rule;
+//   - resource and span attributes, under the ID rule for end-user IDs
+//     and the content-key rule for other attributes;
 //   - every span's status message, as a content attribute string;
 //   - every span event's attributes, every value (ScrubAllAttributes).
 //
@@ -34,19 +34,19 @@ func ScrubResourceSpans(rs ptrace.ResourceSpans, c *Cache) (int, error) {
 }
 
 // ScrubResourceSpansWithStats is ScrubResourceSpans, also counting the
-// values that became UnscannableValue.
+// values replaced by an unscannable marker.
 func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceStats, error) {
 	var st ResourceStats
 	if c == nil {
 		return st, errValueNilCache
 	}
-	st.Unscannable += valueScrubAttributes(rs.Resource().Attributes(), c, IsContentKey)
+	st.Unscannable += scrubTraceAttributes(rs.Resource().Attributes(), c)
 	scopes := rs.ScopeSpans()
 	for i := 0; i < scopes.Len(); i++ {
 		spans := scopes.At(i).Spans()
 		for j := 0; j < spans.Len(); j++ {
 			sp := spans.At(j)
-			st.Unscannable += valueScrubAttributes(sp.Attributes(), c, IsContentKey)
+			st.Unscannable += scrubTraceAttributes(sp.Attributes(), c)
 			if msg := sp.Status().Message(); msg != "" {
 				v := pcommon.NewValueStr(msg)
 				st.Unscannable += valueScrubOne(v, c)
@@ -62,6 +62,20 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 		}
 	}
 	return st, nil
+}
+
+func scrubTraceAttributes(m pcommon.Map, c *Cache) int {
+	masked := 0
+	m.Range(func(k string, v pcommon.Value) bool {
+		switch {
+		case isEndUserID(k):
+			masked += scrubEndUserID(v, c)
+		case IsContentKey(k):
+			masked += valueScrubSelected(v, c, k)
+		}
+		return true
+	})
+	return masked
 }
 
 // ScanDemand estimates the scan work of ScrubResourceSpans on rs alone, with
@@ -81,13 +95,14 @@ func ScanDemand(rs ptrace.ResourceSpans) int {
 type ProjectDemand struct {
 	texts    map[string]struct{} // text passed to a scan as it is
 	docs     map[string]struct{} // possible JSON documents
+	ids      map[string]struct{} // separate result cache entries from content
 	entries  int
 	keyBytes int
 }
 
 // Add returns the estimated scan work that rs adds to the groups already
 // added. It selects what the walk selects: resource and span attribute
-// values under the content-key rule, every span event attribute value, and
+// values under the ID and content-key rules, every span event attribute value, and
 // every status message. Top-level attribute names and call-number strings
 // are not scanned and are not counted; the keys of nested maps are. An
 // integer counts its decimal digits only when the walk scans it as a number,
@@ -106,17 +121,17 @@ type ProjectDemand struct {
 //     fill sooner and rescan repeats that the estimate counted once.
 //   - Bytes only approximate the candidate findings a scan charges.
 func (d *ProjectDemand) Add(rs ptrace.ResourceSpans) int {
-	n := d.attributes(rs.Resource().Attributes(), IsContentKey)
+	n := d.attributes(rs.Resource().Attributes(), false)
 	scopes := rs.ScopeSpans()
 	for i := 0; i < scopes.Len(); i++ {
 		spans := scopes.At(i).Spans()
 		for j := 0; j < spans.Len(); j++ {
 			sp := spans.At(j)
-			n += d.attributes(sp.Attributes(), IsContentKey)
+			n += d.attributes(sp.Attributes(), false)
 			n += d.leaf(sp.Status().Message())
 			events := sp.Events()
 			for k := 0; k < events.Len(); k++ {
-				n += d.attributes(events.At(k).Attributes(), nil)
+				n += d.attributes(events.At(k).Attributes(), true)
 			}
 		}
 	}

@@ -20,6 +20,7 @@ const ScanTextMaxRunes = 1_000_000
 type scanCacheKey struct {
 	text   string
 	strict bool
+	id     bool // ID overlap handling and tokens differ from content
 }
 
 // Limit both map growth for short labels and key text for long leaves. The
@@ -73,6 +74,7 @@ func (b *RequestBudget) reserveKey(n int) bool {
 // Cache is not safe for concurrent use. A nil *Cache scans without caching
 // and applies only the per-value limits.
 type Cache struct {
+	sign     IDTokenSigner
 	results  map[scanCacheKey]string
 	capped   map[string]struct{} // deterministic ValueLimit in either scan mode
 	request  *RequestBudget
@@ -130,11 +132,16 @@ var scanRedact func(text string) string
 // The error is reserved and currently always nil. Neither the result of a
 // strict failure nor any log carries the text.
 func (c *Cache) ScanText(text string, strict bool) (string, error) {
+	return c.scanText(text, strict, false)
+}
+
+func (c *Cache) scanText(text string, strict, id bool) (string, error) {
 	if text == "" {
 		return text, nil
 	}
 	var budget *recognize.FindingBudget
-	key := scanCacheKey{text: text, strict: strict}
+	var sign IDTokenSigner
+	key := scanCacheKey{text: text, strict: strict, id: id}
 	if c != nil {
 		if out, ok := c.results[key]; ok {
 			return out, nil
@@ -146,9 +153,9 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 		if c.budget == nil {
 			*c = *NewCache() // initialize a zero-value Cache
 		}
-		budget = c.budget
+		budget, sign = c.budget, c.sign
 	}
-	out, cacheable, limit := scanTextOnce(text, strict, budget)
+	out, cacheable, limit := scanTextOnce(text, strict, id, budget, sign)
 	if c != nil {
 		switch limit {
 		case recognize.RequestLimit:
@@ -169,11 +176,11 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 			}
 			// Clone so a key cut from a larger value retains only its own bytes,
 			// and share the copy when the result is the text unchanged.
-			k := scanCacheKey{text: strings.Clone(text), strict: strict}
+			key.text = strings.Clone(text)
 			if out == text {
-				out = k.text
+				out = key.text
 			}
-			c.results[k] = out
+			c.results[key] = out
 		}
 	}
 	return out, nil
@@ -181,7 +188,7 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 
 // scanTextOnce reports whether the result belongs in the mode-specific cache.
 // ScanText handles the mode-independent per-value limit separately.
-func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget) (out string, cacheable bool, limit recognize.Limit) {
+func scanTextOnce(text string, strict, id bool, budget *recognize.FindingBudget, sign IDTokenSigner) (out string, cacheable bool, limit recognize.Limit) {
 	if scanTooLong(text) {
 		return UnscannableValue, true, recognize.WithinLimits
 	}
@@ -204,7 +211,11 @@ func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget) (ou
 	if scanRedact != nil {
 		return scanRedact(text), true, recognize.WithinLimits
 	}
-	out, limit = budget.Redact(text)
+	if id {
+		out, limit = budget.RedactID(text, sign)
+	} else {
+		out, limit = budget.Redact(text)
+	}
 	return out, limit == recognize.WithinLimits, limit
 }
 

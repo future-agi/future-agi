@@ -6,6 +6,28 @@ import (
 	"testing"
 )
 
+func TestAnonymizeIDSignsOverlapsButNotTouchingHits(t *testing.T) {
+	findings := []Finding{
+		{Entity: EntityPhone, Start: 0, End: 3, Score: 0.4},
+		{Entity: EntitySSN, Start: 2, End: 5, Score: 1},
+		{Entity: EntityIP, Start: 4, End: 7, Score: 1}, // same score, later start
+		{Entity: EntityEmail, Start: 7, End: 9, Score: 1},
+	}
+	sign := func(s string) string {
+		switch s {
+		case "abcdefg":
+			return "111111111111"
+		case "hi":
+			return "222222222222"
+		}
+		t.Fatal("signed only part of an overlap or joined touching hits")
+		return ""
+	}
+	if got := anonymizeID("abcdefghi!", findings, sign); got != "<SSN:111111111111><EMAIL_ADDRESS:222222222222>!" {
+		t.Fatal("incorrect ID overlap tokens")
+	}
+}
+
 func TestAnonymize(t *testing.T) {
 	cases := []struct {
 		name     string

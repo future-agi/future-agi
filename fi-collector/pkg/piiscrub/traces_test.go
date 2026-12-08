@@ -82,14 +82,12 @@ func TestScrubResourceSpansWalksContentStatusAndEvents(t *testing.T) {
 		for i := 0; i < ss.Spans().Len(); i++ {
 			sp := ss.Spans().At(i)
 			tracesAssertRaw(t, "span name", sp.Name())
-			for _, key := range []string{"input.value", "span.output"} {
+			for _, key := range []string{"input.value", "span.output", "user.id"} {
 				got, _ = sp.Attributes().Get(key)
 				tracesAssertScrubbed(t, "span "+key, got.Str())
 			}
-			for _, key := range []string{"user.id", "gen_ai.request.model"} {
-				got, _ = sp.Attributes().Get(key)
-				tracesAssertRaw(t, "span "+key, got.Str())
-			}
+			got, _ = sp.Attributes().Get("gen_ai.request.model")
+			tracesAssertRaw(t, "span gen_ai.request.model", got.Str())
 			tracesAssertScrubbed(t, "status message", sp.Status().Message())
 			if sp.Status().Code() != ptrace.StatusCodeError {
 				t.Errorf("status code changed: %v", sp.Status().Code())
@@ -239,6 +237,12 @@ func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 			list.AppendEmpty().SetInt(1_700_000_000_000) // epoch milliseconds
 			list.AppendEmpty().SetInt(42)
 		}, 11},
+		{"end-user ids and content have separate scan results", func(rs ptrace.ResourceSpans, sp ptrace.Span) {
+			rs.Resource().Attributes().PutStr("langfuse.user.id", "hello")
+			sp.Attributes().PutStr("user.id", "hello")
+			sp.Attributes().PutStr("user.metadata", "hello")
+			sp.Attributes().PutInt("user.id.hash", 42)
+		}, 5 + 5 + 2},
 		{"call number", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
 			sp.Attributes().PutStr("gen_ai.voice.from_number", "+1 202 555 0142")
 		}, 0},

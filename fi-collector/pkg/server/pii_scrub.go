@@ -49,7 +49,8 @@ func ParsePIIScrubMode(v string) (PIIScrubMode, error) {
 
 // PIIScrubConfig controls redaction for authenticated requests.
 type PIIScrubConfig struct {
-	Mode PIIScrubMode
+	Mode   PIIScrubMode
+	IDKeys piiscrub.IDTokenKeySource // optional; missing keys produce plain entity tokens
 }
 
 // WithPIIScrub sets the server's PII scrub configuration.
@@ -276,7 +277,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		id := ids[i]
 		c := caches[id]
 		if c == nil {
-			c = piiscrub.NewCacheWithBudget(budget)
+			c = piiscrub.NewProjectCache(budget, id, s.pii.cfg.IDKeys)
 			caches[id] = c
 		}
 		st, err := walk(resources.At(i), c)

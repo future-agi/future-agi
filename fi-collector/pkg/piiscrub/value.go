@@ -71,18 +71,23 @@ func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) b
 	return masked
 }
 
-// attributes counts, for ProjectDemand.Add, the values valueScrubAttributes
-// with the same selection would pass to a scan: text and bytes leaves
-// (leaf), the keys of nested maps, and the decimal digits of integers
-// scanned as numbers. The names in m itself are never scanned, and a
-// call-number string is replaced without a scan. An explicit stack bounds
+// attributes estimates the same values selected by the resource/span walk
+// or, for events, all attribute values under the content rule. Top-level
+// names and call-number strings are never scanned. An explicit stack bounds
 // the call depth for deeply nested values.
-func (d *ProjectDemand) attributes(m pcommon.Map, selected func(string) bool) int {
+func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 	n := 0
 	var stack []pcommon.Value
 	m.Range(func(k string, v pcommon.Value) bool {
-		if selected != nil && !selected(k) {
-			return true
+		if !event {
+			if isEndUserID(k) {
+				if text, ok := idText(v); ok {
+					n += d.plainIn(&d.ids, text)
+					return true
+				}
+			} else if !IsContentKey(k) {
+				return true
+			}
 		}
 		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
 			return true
@@ -152,7 +157,11 @@ func (d *ProjectDemand) leaf(text string) int {
 // without a candidate search) and a repeat that the project's cache would
 // answer count nothing.
 func (d *ProjectDemand) plain(text string) int {
-	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(&d.texts, text) {
+	return d.plainIn(&d.texts, text)
+}
+
+func (d *ProjectDemand) plainIn(set *map[string]struct{}, text string) int {
+	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(set, text) {
 		return 0
 	}
 	return len(text)

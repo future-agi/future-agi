@@ -180,6 +180,25 @@ func (b *FindingBudget) admit(work int) Limit {
 // partial result, even in best-effort mode. The exact-limit case succeeds if
 // there is no further candidate.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
+	found, reason := b.findings(text)
+	if reason != WithinLimits {
+		return UnscannableValue, reason
+	}
+	return Anonymize(text, found), WithinLimits
+}
+
+// RedactID uses the same bounded detector as Redact. Unlike content, each
+// overlapping run is one finding, signed over its entire original text. A
+// nil signer uses plain entity tokens, never the original finding.
+func (b *FindingBudget) RedactID(text string, sign func(string) string) (string, Limit) {
+	found, reason := b.findings(text)
+	if reason != WithinLimits {
+		return UnscannableValue, reason
+	}
+	return anonymizeID(text, found, sign), WithinLimits
+}
+
+func (b *FindingBudget) findings(text string) ([]Finding, Limit) {
 	work := 0
 	var reason Limit
 	found, ok := collectCandidates(text, func() bool {
@@ -191,9 +210,9 @@ func (b *FindingBudget) Redact(text string) (string, Limit) {
 		return true
 	})
 	if !ok {
-		return UnscannableValue, reason
+		return nil, reason
 	}
-	return Anonymize(text, removeDuplicates(found)), WithinLimits
+	return removeDuplicates(found), WithinLimits
 }
 
 func findCandidates(text string) []Finding {
