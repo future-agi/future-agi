@@ -1154,6 +1154,7 @@ import type {
   ModelHubSkillsIntakeReceiptsListParams,
   ModelHubSkillsLabelProtectionHistoryListParams,
   ModelHubSkillsLabelsHistoryListParams,
+  ModelHubSkillsLabelsRollbackListParams,
   ModelHubSkillsListParams,
   ModelHubSkillsLoadsListParams,
   ModelHubSkillsReleaseRequestsListParams,
@@ -1171,6 +1172,8 @@ import type {
   ModelHubSkillsVersionsInspectionFilesListParams,
   ModelHubSkillsVersionsInspectionListParams,
   ModelHubSkillsVersionsListParams,
+  ModelHubSkillsWebhooksDeliveriesListParams,
+  ModelHubSkillsWebhooksListParams,
   ModelHubStatusMessageResponseApi,
   ModelHubStatusResponseApi,
   ModelHubStringResultResponseApi,
@@ -1712,6 +1715,7 @@ import type {
   SkillsHubCreateSkillRequestApi,
   SkillsHubDraftRequestApi,
   SkillsHubEmptyRequestApi,
+  SkillsHubLabelRollbackRequestApi,
   SkillsHubPublishOptionsApi,
   SkillsHubPublishVersionRequestApi,
   SkillsHubPushRequestApi,
@@ -1743,6 +1747,9 @@ import type {
   SkillsJobAckResponseApi,
   SkillsLabelOutListResponseApi,
   SkillsLabelOutResponseApi,
+  SkillsLabelRollbackPreviewResponseApi,
+  SkillsLabelRollbackReceiptResponseApi,
+  SkillsLabelRollbackResultResponseApi,
   SkillsLatestLoadResultResponseApi,
   SkillsLimitsResponseApi,
   SkillsManifestResponseApi,
@@ -1797,6 +1804,12 @@ import type {
   SkillsVersionDetailResponseApi,
   SkillsVersionInspectionResponseApi,
   SkillsVersionPageResponseApi,
+  SkillsWebhookDeliveryPageResponseApi,
+  SkillsWebhookEndpointCreatedResponseApi,
+  SkillsWebhookEndpointOutResponseApi,
+  SkillsWebhookEndpointPageResponseApi,
+  SkillsWebhookWebhookEndpointInputApi,
+  SkillsWebhookWebhookEndpointUpdateApi,
   SlackChannelsResponseApi,
   SlackInstallApi,
   SlackInstallResponseApi,
@@ -69347,6 +69360,474 @@ export const modelHubSkillsVersionSafetyUpdate = async (
   );
 };
 
+export type modelHubSkillsWebhooksListResponse200 = {
+  data: SkillsWebhookEndpointPageResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksListResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksListResponseSuccess =
+  modelHubSkillsWebhooksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsWebhooksListResponseError = (
+  | modelHubSkillsWebhooksListResponse400
+  | modelHubSkillsWebhooksListResponse401
+  | modelHubSkillsWebhooksListResponse403
+  | modelHubSkillsWebhooksListResponse404
+  | modelHubSkillsWebhooksListResponse409
+  | modelHubSkillsWebhooksListResponse410
+  | modelHubSkillsWebhooksListResponse413
+  | modelHubSkillsWebhooksListResponse422
+  | modelHubSkillsWebhooksListResponse428
+  | modelHubSkillsWebhooksListResponse503
+  | modelHubSkillsWebhooksListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksListResponse =
+  | modelHubSkillsWebhooksListResponseSuccess
+  | modelHubSkillsWebhooksListResponseError;
+
+export const getModelHubSkillsWebhooksListUrl = (
+  params?: ModelHubSkillsWebhooksListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/webhooks/?${stringifiedParams}`
+    : `/model-hub/skills/webhooks/`;
+};
+
+export const modelHubSkillsWebhooksList = async (
+  params?: ModelHubSkillsWebhooksListParams,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksListResponse> => {
+  return apiMutator<modelHubSkillsWebhooksListResponse>(
+    getModelHubSkillsWebhooksListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubSkillsWebhooksCreateResponse200 = {
+  data: SkillsWebhookEndpointCreatedResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksCreateResponse201 = {
+  data: SkillsWebhookEndpointCreatedResponseApi;
+  status: 201;
+};
+
+export type modelHubSkillsWebhooksCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksCreateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksCreateResponseSuccess = (
+  | modelHubSkillsWebhooksCreateResponse200
+  | modelHubSkillsWebhooksCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type modelHubSkillsWebhooksCreateResponseError = (
+  | modelHubSkillsWebhooksCreateResponse400
+  | modelHubSkillsWebhooksCreateResponse401
+  | modelHubSkillsWebhooksCreateResponse403
+  | modelHubSkillsWebhooksCreateResponse404
+  | modelHubSkillsWebhooksCreateResponse409
+  | modelHubSkillsWebhooksCreateResponse410
+  | modelHubSkillsWebhooksCreateResponse413
+  | modelHubSkillsWebhooksCreateResponse422
+  | modelHubSkillsWebhooksCreateResponse428
+  | modelHubSkillsWebhooksCreateResponse503
+  | modelHubSkillsWebhooksCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksCreateResponse =
+  | modelHubSkillsWebhooksCreateResponseSuccess
+  | modelHubSkillsWebhooksCreateResponseError;
+
+export const getModelHubSkillsWebhooksCreateUrl = () => {
+  return `/model-hub/skills/webhooks/`;
+};
+
+export const modelHubSkillsWebhooksCreate = async (
+  skillsWebhookWebhookEndpointInputApi: SkillsWebhookWebhookEndpointInputApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksCreateResponse> => {
+  return apiMutator<modelHubSkillsWebhooksCreateResponse>(
+    getModelHubSkillsWebhooksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsWebhookWebhookEndpointInputApi),
+    },
+  );
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse200 = {
+  data: SkillsWebhookEndpointOutResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponseSuccess =
+  modelHubSkillsWebhooksPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsWebhooksPartialUpdateResponseError = (
+  | modelHubSkillsWebhooksPartialUpdateResponse400
+  | modelHubSkillsWebhooksPartialUpdateResponse401
+  | modelHubSkillsWebhooksPartialUpdateResponse403
+  | modelHubSkillsWebhooksPartialUpdateResponse404
+  | modelHubSkillsWebhooksPartialUpdateResponse409
+  | modelHubSkillsWebhooksPartialUpdateResponse410
+  | modelHubSkillsWebhooksPartialUpdateResponse413
+  | modelHubSkillsWebhooksPartialUpdateResponse422
+  | modelHubSkillsWebhooksPartialUpdateResponse428
+  | modelHubSkillsWebhooksPartialUpdateResponse503
+  | modelHubSkillsWebhooksPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksPartialUpdateResponse =
+  | modelHubSkillsWebhooksPartialUpdateResponseSuccess
+  | modelHubSkillsWebhooksPartialUpdateResponseError;
+
+export const getModelHubSkillsWebhooksPartialUpdateUrl = (
+  endpointId: string,
+) => {
+  return `/model-hub/skills/webhooks/${endpointId}/`;
+};
+
+export const modelHubSkillsWebhooksPartialUpdate = async (
+  endpointId: string,
+  skillsWebhookWebhookEndpointUpdateApi: SkillsWebhookWebhookEndpointUpdateApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksPartialUpdateResponse> => {
+  return apiMutator<modelHubSkillsWebhooksPartialUpdateResponse>(
+    getModelHubSkillsWebhooksPartialUpdateUrl(endpointId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsWebhookWebhookEndpointUpdateApi),
+    },
+  );
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse200 = {
+  data: SkillsWebhookDeliveryPageResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponseSuccess =
+  modelHubSkillsWebhooksDeliveriesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsWebhooksDeliveriesListResponseError = (
+  | modelHubSkillsWebhooksDeliveriesListResponse400
+  | modelHubSkillsWebhooksDeliveriesListResponse401
+  | modelHubSkillsWebhooksDeliveriesListResponse403
+  | modelHubSkillsWebhooksDeliveriesListResponse404
+  | modelHubSkillsWebhooksDeliveriesListResponse409
+  | modelHubSkillsWebhooksDeliveriesListResponse410
+  | modelHubSkillsWebhooksDeliveriesListResponse413
+  | modelHubSkillsWebhooksDeliveriesListResponse422
+  | modelHubSkillsWebhooksDeliveriesListResponse428
+  | modelHubSkillsWebhooksDeliveriesListResponse503
+  | modelHubSkillsWebhooksDeliveriesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsWebhooksDeliveriesListResponse =
+  | modelHubSkillsWebhooksDeliveriesListResponseSuccess
+  | modelHubSkillsWebhooksDeliveriesListResponseError;
+
+export const getModelHubSkillsWebhooksDeliveriesListUrl = (
+  endpointId: string,
+  params?: ModelHubSkillsWebhooksDeliveriesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/webhooks/${endpointId}/deliveries/?${stringifiedParams}`
+    : `/model-hub/skills/webhooks/${endpointId}/deliveries/`;
+};
+
+export const modelHubSkillsWebhooksDeliveriesList = async (
+  endpointId: string,
+  params?: ModelHubSkillsWebhooksDeliveriesListParams,
+  options?: RequestInit,
+): Promise<modelHubSkillsWebhooksDeliveriesListResponse> => {
+  return apiMutator<modelHubSkillsWebhooksDeliveriesListResponse>(
+    getModelHubSkillsWebhooksDeliveriesListUrl(endpointId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubSkillsVersionsInspectionListResponse200 = {
   data: SkillsVersionInspectionResponseApi;
   status: 200;
@@ -72716,6 +73197,349 @@ export const modelHubSkillsLabelsDelete = async (
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsHubRemoveLabelRequestApi),
+    },
+  );
+};
+
+export type modelHubSkillsLabelsRollbackListResponse200 = {
+  data: SkillsLabelRollbackPreviewResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsLabelsRollbackListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsLabelsRollbackListResponseSuccess =
+  modelHubSkillsLabelsRollbackListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsLabelsRollbackListResponseError = (
+  | modelHubSkillsLabelsRollbackListResponse400
+  | modelHubSkillsLabelsRollbackListResponse401
+  | modelHubSkillsLabelsRollbackListResponse403
+  | modelHubSkillsLabelsRollbackListResponse404
+  | modelHubSkillsLabelsRollbackListResponse409
+  | modelHubSkillsLabelsRollbackListResponse410
+  | modelHubSkillsLabelsRollbackListResponse413
+  | modelHubSkillsLabelsRollbackListResponse422
+  | modelHubSkillsLabelsRollbackListResponse428
+  | modelHubSkillsLabelsRollbackListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsLabelsRollbackListResponse =
+  | modelHubSkillsLabelsRollbackListResponseSuccess
+  | modelHubSkillsLabelsRollbackListResponseError;
+
+export const getModelHubSkillsLabelsRollbackListUrl = (
+  skillId: string,
+  label: string,
+  params: ModelHubSkillsLabelsRollbackListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/${skillId}/labels/${label}/rollback/?${stringifiedParams}`
+    : `/model-hub/skills/${skillId}/labels/${label}/rollback/`;
+};
+
+export const modelHubSkillsLabelsRollbackList = async (
+  skillId: string,
+  label: string,
+  params: ModelHubSkillsLabelsRollbackListParams,
+  options?: RequestInit,
+): Promise<modelHubSkillsLabelsRollbackListResponse> => {
+  return apiMutator<modelHubSkillsLabelsRollbackListResponse>(
+    getModelHubSkillsLabelsRollbackListUrl(skillId, label, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse200 = {
+  data: SkillsLabelRollbackResultResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse201 = {
+  data: SkillsLabelRollbackResultResponseApi;
+  status: 201;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponseSuccess = (
+  | modelHubSkillsLabelsRollbackCreateResponse200
+  | modelHubSkillsLabelsRollbackCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type modelHubSkillsLabelsRollbackCreateResponseError = (
+  | modelHubSkillsLabelsRollbackCreateResponse400
+  | modelHubSkillsLabelsRollbackCreateResponse401
+  | modelHubSkillsLabelsRollbackCreateResponse403
+  | modelHubSkillsLabelsRollbackCreateResponse404
+  | modelHubSkillsLabelsRollbackCreateResponse409
+  | modelHubSkillsLabelsRollbackCreateResponse410
+  | modelHubSkillsLabelsRollbackCreateResponse413
+  | modelHubSkillsLabelsRollbackCreateResponse422
+  | modelHubSkillsLabelsRollbackCreateResponse428
+  | modelHubSkillsLabelsRollbackCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsLabelsRollbackCreateResponse =
+  | modelHubSkillsLabelsRollbackCreateResponseSuccess
+  | modelHubSkillsLabelsRollbackCreateResponseError;
+
+export const getModelHubSkillsLabelsRollbackCreateUrl = (
+  skillId: string,
+  label: string,
+) => {
+  return `/model-hub/skills/${skillId}/labels/${label}/rollback/`;
+};
+
+export const modelHubSkillsLabelsRollbackCreate = async (
+  skillId: string,
+  label: string,
+  skillsHubLabelRollbackRequestApi: SkillsHubLabelRollbackRequestApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsLabelsRollbackCreateResponse> => {
+  return apiMutator<modelHubSkillsLabelsRollbackCreateResponse>(
+    getModelHubSkillsLabelsRollbackCreateUrl(skillId, label),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsHubLabelRollbackRequestApi),
+    },
+  );
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse200 = {
+  data: SkillsLabelRollbackReceiptResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponseSuccess =
+  modelHubSkillsLabelsRollbackReceiptsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsLabelsRollbackReceiptsReadResponseError = (
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse400
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse401
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse403
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse404
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse409
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse410
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse413
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse422
+  | modelHubSkillsLabelsRollbackReceiptsReadResponse428
+  | modelHubSkillsLabelsRollbackReceiptsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsLabelsRollbackReceiptsReadResponse =
+  | modelHubSkillsLabelsRollbackReceiptsReadResponseSuccess
+  | modelHubSkillsLabelsRollbackReceiptsReadResponseError;
+
+export const getModelHubSkillsLabelsRollbackReceiptsReadUrl = (
+  skillId: string,
+  label: string,
+  operationKey: string,
+) => {
+  return `/model-hub/skills/${skillId}/labels/${label}/rollback/receipts/${operationKey}/`;
+};
+
+/**
+ * Read-only reconciliation of one keyed rollback send by its sender.
+ */
+export const modelHubSkillsLabelsRollbackReceiptsRead = async (
+  skillId: string,
+  label: string,
+  operationKey: string,
+  options?: RequestInit,
+): Promise<modelHubSkillsLabelsRollbackReceiptsReadResponse> => {
+  return apiMutator<modelHubSkillsLabelsRollbackReceiptsReadResponse>(
+    getModelHubSkillsLabelsRollbackReceiptsReadUrl(
+      skillId,
+      label,
+      operationKey,
+    ),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
