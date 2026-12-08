@@ -15,11 +15,10 @@ import (
 	"time"
 )
 
-// slowCH is a stub ClickHouse whose inserts take delay each; it records the
+// slowCH is a stub ClickHouse that holds inserts in wait while recording the
 // rows it stored and the most inserts it saw at once. Inserts holding a row
 // whose id is in unavailable answer 503.
 type slowCH struct {
-	delay       time.Duration
 	unavailable map[int]bool
 	inFlight    atomic.Int32
 	maxSeen     atomic.Int32
@@ -28,9 +27,9 @@ type slowCH struct {
 	requests    atomic.Int32
 }
 
-func newSlowCH(t *testing.T, delay time.Duration, unavailable map[int]bool) (*Writer, *slowCH, string) {
+func newSlowCH(t *testing.T, wait func(context.Context, int32), unavailable map[int]bool) (*Writer, *slowCH, string) {
 	t.Helper()
-	ch := &slowCH{delay: delay, unavailable: unavailable, stored: map[int]int{}}
+	ch := &slowCH{unavailable: unavailable, stored: map[int]int{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		ch.requests.Add(1)
@@ -38,7 +37,7 @@ func newSlowCH(t *testing.T, delay time.Duration, unavailable map[int]bool) (*Wr
 		defer ch.inFlight.Add(-1)
 		for m := ch.maxSeen.Load(); n > m && !ch.maxSeen.CompareAndSwap(m, n); m = ch.maxSeen.Load() {
 		}
-		time.Sleep(ch.delay)
+		wait(r.Context(), n)
 		var ids []int
 		for _, line := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
 			var row struct {
@@ -72,19 +71,50 @@ func newSlowCH(t *testing.T, delay time.Duration, unavailable map[int]bool) (*Wr
 	return w, ch, dl
 }
 
+// overlapGate holds inserts until a given number of them are in flight at once.
+type overlapGate struct {
+	open    chan struct{}
+	release func()
+}
+
+func newOverlapGate() *overlapGate {
+	g := &overlapGate{open: make(chan struct{})}
+	g.release = sync.OnceFunc(func() { close(g.open) })
+	return g
+}
+
 // With SetMaxConcurrentInserts, a batch's inserts run at once, never more
 // than the cap across every Insert call; every row is stored exactly once;
 // and Insert returns only when all of its inserts have ended.
 func TestConcurrentInsertsOfABatch(t *testing.T) {
-	w, ch, _ := newSlowCH(t, 150*time.Millisecond, nil)
+	// Hold the first inserts of each phase until three actually overlap.
+	// Request cancellation releases the gate on failure, so a serial writer
+	// cannot deadlock it. After the gate opens, each insert stays in flight a
+	// little longer, so an insert over the cap overlaps the others. The hold
+	// can only make an exceeded cap easier to see: a cap kept never shows more
+	// than three, however the inserts are scheduled.
+	var gate atomic.Pointer[overlapGate]
+	gate.Store(newOverlapGate())
+	w, ch, _ := newSlowCH(t, func(ctx context.Context, n int32) {
+		g := gate.Load()
+		if n == 3 {
+			g.release()
+		}
+		select {
+		case <-g.open:
+		case <-ctx.Done():
+			t.Error("request canceled before three inserts overlapped")
+			g.release()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}, nil)
 	w.SetMaxInsertBytes(10 << 10)
 	w.SetMaxConcurrentInserts(3)
 	rows := chunkRows(120, 1000) // 12 or so inserts of about 10 KiB
-	start := time.Now()
 	if err := w.Insert(context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
-	took := time.Since(start)
 	if n := ch.inFlight.Load(); n != 0 {
 		t.Fatalf("Insert returned with %d inserts still in flight", n)
 	}
@@ -92,9 +122,6 @@ func TestConcurrentInsertsOfABatch(t *testing.T) {
 		t.Errorf("%d inserts at once, want the cap of 3", got)
 	}
 	reqs := ch.requests.Load()
-	if serial := time.Duration(reqs) * ch.delay; took > serial*2/3 {
-		t.Errorf("%d inserts took %v, want well under the %v they take one at a time", reqs, took, serial)
-	}
 	for i := range rows {
 		if ch.stored[i] != 1 {
 			t.Errorf("row %d stored %d times", i, ch.stored[i])
@@ -104,8 +131,11 @@ func TestConcurrentInsertsOfABatch(t *testing.T) {
 		t.Errorf("stats rows %d batches %d, want %d %d", s.RowsInserted, s.BatchesInserted, len(rows), reqs)
 	}
 
-	// Two batches at once share the cap.
+	// Two batches at once share the cap. Every insert of the first phase has
+	// ended, so a fresh gate holds the second phase's inserts until three of
+	// them overlap; an insert over a per-call cap then overlaps them too.
 	ch.maxSeen.Store(0)
+	gate.Store(newOverlapGate())
 	var wg sync.WaitGroup
 	for k := 0; k < 2; k++ {
 		wg.Add(1)
@@ -130,7 +160,7 @@ func TestConcurrentInsertsOfABatch(t *testing.T) {
 // yet are dead-lettered at once, inserts already in flight finish, and every
 // row is either stored or dead-lettered exactly once.
 func TestConcurrentInsertsDeadLetterTheRestWhenClickHouseIsUnavailable(t *testing.T) {
-	w, ch, dl := newSlowCH(t, 100*time.Millisecond, map[int]bool{0: true})
+	w, ch, dl := newSlowCH(t, func(context.Context, int32) { time.Sleep(100 * time.Millisecond) }, map[int]bool{0: true})
 	w.SetMaxInsertBytes(10 << 10)
 	w.SetMaxConcurrentInserts(2)
 	rows := chunkRows(200, 1000)

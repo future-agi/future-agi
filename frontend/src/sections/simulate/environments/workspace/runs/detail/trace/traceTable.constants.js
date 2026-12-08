@@ -1,5 +1,9 @@
 import { AGENT_TYPES } from "src/sections/agents/constants";
-import { SCORING_STATUS, STATUS_META } from "../../runs.constants";
+import {
+  SCENARIO_RESULT_META,
+  SCORING_STATUS,
+  STATUS_META,
+} from "../../runs.constants";
 
 // Trace-table vocabulary and grouping logic, ported from the designer's
 // TraceTable. Kept colour-free (colours are theme tokens named by status role,
@@ -183,6 +187,13 @@ export const GROUPINGS = [
   { id: "", label: "No grouping", icon: "solar:list-linear" },
 ];
 
+// Only on runs whose calls have planned actors, as the Actor filter is.
+export const ACTOR_GROUPING = {
+  id: "actor",
+  label: "Actor",
+  icon: "solar:users-group-rounded-linear",
+};
+
 export const STATUS_CHIPS = [
   { id: "all", label: "All", role: null },
   { id: "queued", label: "Queued", role: null },
@@ -194,6 +205,16 @@ export const STATUS_CHIPS = [
   { id: "inconclusive", label: "Inconclusive", role: null },
   { id: "no_score", label: STATUS_META.no_score.label, role: null },
   { id: "passed", label: "Passed", role: "success" },
+];
+
+// The quick filter once the server counts scenarios: each chip counts
+// scenarios with that result across their trials.
+export const SCENARIO_CHIPS = [
+  { id: "all", label: "All", role: null },
+  ...["running", "failed", "flaky", "passed", "not_scored"].map((id) => {
+    const { role, label } = SCENARIO_RESULT_META[id];
+    return { id, label, role: role === "neutral" ? null : role };
+  }),
 ];
 
 export const neutralCheckboxSx = {
@@ -340,9 +361,12 @@ export const CHECK_LINE_COPY = {
     total === 1 ? "does not apply" : `none of ${total} apply`,
   notEvaluated: "not evaluated",
   notScored: (n) => `${n} couldn't score`,
+  notMeasured: (n) => `${n} not measured`,
   waitingAll: (total) => `${total} waiting`,
-  showMore: (n) => `+ ${n} more`,
-  showLess: "Show less",
+  showMore: "Show all",
+  showLess: "Hide",
+  noSubGoals: "No sub-goals",
+  critical: "critical",
   state: {
     failed: "Failed",
     passed: "Passed",

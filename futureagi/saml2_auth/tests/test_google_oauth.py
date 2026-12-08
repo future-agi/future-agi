@@ -32,6 +32,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
 from saml2_auth import google_oauth, views
+from saml2_auth.tests.oauth_helpers import start_oauth_login
 
 CLIENT_ID = "synthetic-google-client"
 CODE = "synthetic-authorization-code-marker"
@@ -234,8 +235,10 @@ def google_user(db):
 
 
 def _callback():
+    # The sign-in starts in the same client, so its cookie and state match.
     client = APIClient()
-    response = client.get(reverse("auth0_callback"), {"code": CODE})
+    state = start_oauth_login(client, "google")["state"]
+    response = client.get(reverse("auth0_callback"), {"code": CODE, "state": state})
     return client, response
 
 
@@ -439,7 +442,9 @@ def test_personal_email_signup_redirects_with_work_email_message(
     identity_server["issue"](claims={"email": personal})
     callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
     before, users = AuthToken.objects.count(), User.objects.count()
-    response = APIClient().get(reverse(callback), {"code": CODE})
+    client = APIClient()
+    state = start_oauth_login(client, provider)["state"]
+    response = client.get(reverse(callback), {"code": CODE, "state": state})
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
@@ -633,8 +638,11 @@ def test_other_oauth_callbacks_do_not_log_secrets(
     identity_server["profile_status"] = 400 if failure == "profile" else 200
     caplog.set_level(logging.DEBUG)
     client = APIClient()
+    state = start_oauth_login(client, provider)["state"]
     before = AuthToken.objects.count()
-    response = client.get(reverse(f"{provider}-callback"), {"code": CODE})
+    response = client.get(
+        reverse(f"{provider}-callback"), {"code": CODE, "state": state}
+    )
     if failure:
         _assert_denied(client, response, before)
     else:
@@ -668,7 +676,8 @@ def test_google_marketplace_callback_preserves_organization(
     )
     token = marketplace._mint_onboarding_token(account)
     # Only ancillary procurement and post-registration jobs are replaced. The
-    # callback, HTTP token exchange, JWT verifier, state reader and signup run.
+    # sign-in start, callback, HTTP token exchange, JWT verifier, state check
+    # and signup run.
     monkeypatch.setattr(
         marketplace.gcp_procurement, "get_account", lambda _: {"approvals": []}
     )
@@ -676,12 +685,15 @@ def test_google_marketplace_callback_preserves_organization(
     if not valid:
         identity_server["issue"](key=1, kid="current")
     client = APIClient()
+    query = start_oauth_login(client, "google", onboarding_token=token)
+    # The onboarding token stays on the server; only the random state travels.
+    assert token not in json.dumps(query)
     before = AuthToken.objects.count()
     response = client.get(
         reverse("auth0_callback"),
         {
             "code": CODE,
-            "state": marketplace.encode_oauth_state(token),
+            "state": query["state"],
         },
     )
     if valid:
@@ -752,12 +764,15 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
     identity_server["status"] = 200 if valid else 400
     callback = "auth0_callback" if provider == "google" else f"{provider}-callback"
     client = APIClient()
+    # Started before the capture, so only the callback's request is logged.
+    state = start_oauth_login(client, provider)["state"]
     before = AuthToken.objects.count()
     with capture_security_logging() as logs:
         response = client.get(
             reverse(callback),
             {
                 "code": CODE,
+                "state": state,
                 "id_token": identity_server["id_token"],
                 "access_token": ACCESS_TOKEN,
                 "customToken": "synthetic-custom-token-marker",
@@ -789,6 +804,7 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
             CLAIM_MARKER,
             "synthetic-custom-token-marker",
             "synthetic-uppercase-token-marker",
+            state,
         ):
             assert marker not in rendered
 

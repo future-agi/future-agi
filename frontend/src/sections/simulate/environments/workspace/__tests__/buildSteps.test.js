@@ -44,6 +44,16 @@ describe("stepOfStage", () => {
 });
 
 describe("stoppedStep", () => {
+  it("shows the field-specific reason when reading the job failed", () => {
+    const failure = {
+      code: "reading_job_invalid",
+      stage: "understanding_agent",
+      person_message: "Check the LiveKit agent name and prompt (agent: value_error).",
+    };
+    const status = { stage: "failed", failure };
+    expect(stopSentence(status, stoppedStep(status))).toBe(failure.person_message);
+  });
+
   it("names the stage a failure records", () => {
     const step = stoppedStep({
       stage: "failed",
@@ -173,6 +183,37 @@ describe("the stopped build's words", () => {
     );
   });
 
+  it("says why the agent couldn't be read", () => {
+    const failed = (failure) => ({
+      stage: "failed",
+      failure: { stage: "understanding_agent", ...failure },
+    });
+    const told = failed({
+      person_message: "Vapi refused this API key; check the key and try again",
+      message: "provider_key_rejected",
+    });
+    expect(stopCase(told, stoppedStep(told))).toBe("agent");
+    expect(stopSentence(told, stoppedStep(told))).toBe(
+      "Vapi refused this API key; check the key and try again",
+    );
+    const raw = failed({ message: "Retell has no agent with this ID" });
+    expect(stopSentence(raw, stoppedStep(raw))).toBe(
+      "Retell has no agent with this ID",
+    );
+    const bare = failed({});
+    expect(stopSentence(bare, stoppedStep(bare))).toBe(
+      "Couldn't read the agent.",
+    );
+  });
+
+  it("still blames us for an infrastructure stop while reading the agent", () => {
+    const status = {
+      stage: "failed",
+      failure: { stage: "understanding_agent", domain: "infrastructure" },
+    };
+    expect(stopCase(status, stoppedStep(status))).toBe("ours");
+  });
+
   it("tells an unreachable agent from another release-check stop", () => {
     const connecting = stepOfStage("connecting_agent");
     const grading = stepOfStage("grading");
@@ -286,5 +327,21 @@ describe("tabWaits", () => {
         .versions,
     ).toBe(undefined);
     expect(tabWaits(step).versions).toBe(undefined);
+  });
+
+  it("uses person_message instead of the untruthful-tool banner for agent failures during validating_environment", () => {
+    const step = stepOfStage("validating_environment");
+    const status = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "chat_target_failed",
+        person_message:
+          "Stopped: your agent started but returned no reply to the test message.",
+      },
+    };
+    expect(stopSentence(status, step)).toBe(
+      "Stopped: your agent started but returned no reply to the test message.",
+    );
   });
 });

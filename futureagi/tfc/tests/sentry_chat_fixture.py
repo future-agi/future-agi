@@ -55,6 +55,7 @@ def claimed_prompt_chat(monkeypatch):
             "status",
             "ended_reason",
             "ended_at",
+            "completed_at",
         )
     }
 
@@ -68,12 +69,25 @@ def claimed_prompt_chat(monkeypatch):
 
     monkeypatch.setattr(call, "save", Mock(wraps=save))
     monkeypatch.setattr(call, "refresh_from_db", refresh_from_db)
+    # Every conditional UPDATE on the call, in order: the lookups it filtered
+    # on, the fields it set, and the rows it changed (0 or 1).
+    updates = []
+    call.row_updates = updates
 
     class CallRows:
         """This call's stored row, as a conditional UPDATE (the task's start
-        claim) sees it. Any other query on CallExecution fails the test."""
+        claim, initiate_chat's writes fenced on it, and the failure writes
+        fenced on the attempt's start) sees it. Any other query on
+        CallExecution fails the test."""
 
-        lookups = {"id", "status", "started_at", "started_at__isnull"}
+        lookups = {
+            "id",
+            "status",
+            "status__in",
+            "started_at",
+            "started_at__isnull",
+            "completed_at",
+        }
 
         def __init__(self, predicates):
             self.predicates = predicates
@@ -83,12 +97,24 @@ def claimed_prompt_chat(monkeypatch):
                 pytest.fail(f"Unexpected CallExecution filter: {args} {kwargs}")
             return CallRows([*self.predicates, *kwargs.items()])
 
+        def exclude(self, *args, **kwargs):
+            # Only the finished-status guard of a fenced failure write.
+            if args or kwargs.keys() != {"status__in"}:
+                pytest.fail(f"Unexpected CallExecution exclude: {args} {kwargs}")
+            return CallRows(
+                [*self.predicates, ("status__not_in", kwargs["status__in"])]
+            )
+
         def matches(self):
             for key, value in self.predicates:
                 if key == "id":
                     held = str(value) == str(call.id)
                 elif key == "started_at__isnull":
                     held = (stored["started_at"] is None) == value
+                elif key == "status__in":
+                    held = stored["status"] in value
+                elif key == "status__not_in":
+                    held = stored["status"] not in value
                 else:
                     held = stored[key] == value
                 if not held:
@@ -98,7 +124,15 @@ def claimed_prompt_chat(monkeypatch):
         def update(self, **fields):
             if "id" not in dict(self.predicates):
                 pytest.fail(f"Unscoped CallExecution update: {self.predicates}")
-            if not self.matches():
+            landed = self.matches()
+            updates.append(
+                SimpleNamespace(
+                    lookups={key for key, _ in self.predicates},
+                    fields=set(fields),
+                    rows=int(landed),
+                )
+            )
+            if not landed:
                 return 0
             for field, value in fields.items():
                 stored[field] = deepcopy(value)
