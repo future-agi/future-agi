@@ -815,10 +815,11 @@ class TestTraceSessionGraphAPI:
     @pytest.mark.parametrize(
         "metric_id",
         [
-            # Not latency: an unfiltered latency graph is an exact snapshot
-            # (test_session_date_only_latency_is_an_exact_snapshot).
-            "cost",
-            "tokens",
+            # Not latency, cost or tokens: those unfiltered graphs are exact
+            # snapshots (test_session_date_only_latency_is_an_exact_snapshot,
+            # test_session_date_only_sum_metrics_are_exact_snapshots).
+            "traffic",
+            "session_count",
             "error_rate",
             "avg_duration",
         ],
@@ -900,6 +901,46 @@ class TestTraceSessionGraphAPI:
         assert identity["filters"] == []
         assert identity["metric_id"] == "latency"
         assert graph == {**pending, "metric_statistic": "mean"}
+
+    @pytest.mark.parametrize(
+        ("metric_id", "statistic"),
+        [("cost", "mean"), ("tokens", "sum"), ("total_cost", "sum")],
+    )
+    def test_session_date_only_sum_metrics_are_exact_snapshots(
+        self, metric_id, statistic
+    ):
+        """The rollup's cost and token sum states count every delivery of a
+        span, so unfiltered session cost and token graphs read the exact
+        snapshot, which counts each span's latest version once."""
+
+        analytics = mock.Mock()
+        pending = {
+            "metric_name": metric_id,
+            "data": [],
+            "query_complete": False,
+            "query_status": "pending",
+            "query_sampled": False,
+            "query_refreshing": True,
+        }
+        with mock.patch(
+            "tracer.services.clickhouse.session_graph.read_or_schedule_exact_snapshot",
+            return_value=pending,
+        ) as exact_read:
+            graph = fetch_session_graph_ch(
+                analytics=analytics,
+                project_id=str(uuid.uuid4()),
+                filters=[],
+                interval="day",
+                req_data_config={"id": metric_id, "type": "SYSTEM_METRIC"},
+            )
+
+        analytics.execute_ch_query.assert_not_called()
+        exact_read.assert_called_once()
+        namespace, identity = exact_read.call_args.args
+        assert namespace == "observe-session-system-graph"
+        assert identity["filters"] == []
+        assert identity["metric_id"] == metric_id
+        assert graph == {**pending, "metric_statistic": statistic}
 
     def test_session_avg_traces_uses_bounded_candidates_without_pending(self):
         project_id = str(uuid.uuid4())

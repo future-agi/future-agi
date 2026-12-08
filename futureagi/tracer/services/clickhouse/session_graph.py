@@ -96,7 +96,21 @@ SESSION_SYSTEM_METRICS = frozenset(
 _SESSION_IDENTITY_ONLY_METRICS = frozenset(
     {"traffic", "session_count", "avg_traces_per_session"}
 )
-_SESSION_ROLLUP_METRICS = SESSION_SYSTEM_METRICS - {"avg_traces_per_session"}
+# Only metrics that read the same however many times a span is delivered may
+# be answered from ``spans_per_session``: an outer count() over sessions
+# (traffic, session_count), whether a session holds any error (error_rate),
+# and the session's first and last timestamps (avg_duration). The rollup's
+# cost and token sum states add every physically inserted copy of a span and
+# can never be retracted, so they must never be published; those metrics take
+# the exact snapshot below, which reads each span's latest version.
+_SESSION_ROLLUP_METRICS = frozenset(
+    {
+        "traffic",
+        "session_count",
+        "error_rate",
+        "avg_duration",
+    }
+)
 # The inline attempt (estimate plus read) may use at most half of what is left
 # of the request's wall, and never more than this. The browser's first graph
 # request gives up after 30 s (AGGREGATION_REQUEST_TIMEOUT_MS, counted from
@@ -889,7 +903,12 @@ def fetch_session_graph_ch(
     organization_id: str | None = None,
     workspace_id: str | None = None,
 ) -> dict[str, Any]:
-    """Dispatch rollups, bounded average-trace samples, or exact snapshots."""
+    """Dispatch rollups, bounded average-trace samples, or exact snapshots.
+
+    Only the delivery-invariant metrics in ``_SESSION_ROLLUP_METRICS`` read the
+    rollup; cost, token and latency graphs are exact snapshots even with no
+    filter.
+    """
 
     if wall_deadline_ms <= 0:
         raise ValueError("session graph wall deadline must be positive")
@@ -905,6 +924,8 @@ def fetch_session_graph_ch(
         # latency graph takes the exact statement below with its empty filter
         # set and publishes the same mean as any filtered one - inline when
         # its root estimate is affordable, else as a background snapshot.
+        # Cost and token graphs never read it either (see
+        # ``_SESSION_ROLLUP_METRICS``): they take the exact snapshot below.
         if (
             metric_id in _SESSION_ROLLUP_METRICS
             and not publishes_latency("session", metric_id)
