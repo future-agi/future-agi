@@ -22,7 +22,7 @@ import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -44,6 +44,7 @@ from simulate.models import (
     HarnessAgentBinding,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
@@ -354,11 +355,20 @@ def organization_agent_version(
     return version
 
 
-def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
+def scenario_origin(entry: dict[str, Any]) -> str:
+    """Benchmark tasks without a recorded origin belong to the base suite."""
+    origin = entry.get("origin")
+    return origin if isinstance(origin, str) else "base"
+
+
+def _suite_summary(
+    suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
+) -> dict[str, Any]:
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
-        origins[entry["origin"]] = origins.get(entry["origin"], 0) + 1
+        origin = scenario_origin(entry)
+        origins[origin] = origins.get(origin, 0) + 1
     return {
         "id": str(suite.id),
         "digest": suite.digest,
@@ -366,6 +376,7 @@ def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
         "scenario_count": len(scenarios),
         "origins": origins,
         "policy_profile": suite.manifest.get("policy_profile") or {},
+        "lock": lock,
     }
 
 
@@ -394,6 +405,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
+    from simulate.services.harness_release_locks import lock_summary
+
+    locks = {
+        lock.suite_id: lock_summary(lock)
+        for lock in HarnessReleaseLock._base_manager.filter(
+            suite__environment__in=environments
+        )
+    }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,
     )
@@ -446,16 +465,36 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     ],
                 },
                 "suites": [
-                    _suite_summary(suite) for suite in suites.get(environment.id, [])
+                    _suite_summary(suite, locks.get(suite.id))
+                    for suite in suites.get(environment.id, [])
                 ],
                 "catalogue": (environment.manifest.get("metadata") or {}).get(
                     "catalogue"
                 ),
                 "derived_from": _derived_from(organization, environment),
+                "container_image": container_image_provenance(manifest),
                 "benchmark_release": benchmark_release_summary_for_release(environment),
             }
         )
     return results
+
+
+def container_image_provenance(
+    manifest: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Container-image provenance for a release sealed from a pinned container image, else None."""
+    metadata = (manifest or {}).get("metadata")
+    if (
+        not isinstance(metadata, Mapping)
+        or metadata.get("source_kind") != "container_image"
+    ):
+        return None
+    return {
+        "image_ref": metadata.get("image_ref") or None,
+        "resolved_image_digest": metadata.get("resolved_image_digest") or None,
+        "runtime": metadata.get("runtime") or None,
+        "inspected_at": metadata.get("inspected_at") or None,
+    }
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:
@@ -621,6 +660,60 @@ def scenario_documents(
     ]
 
 
+def _checked_environment(environment_dir: Path) -> dict[str, Any]:
+    release = _verified(environment_dir, "release.json")
+    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
+        raise _error("release_invalid", "release.json is not an environment release")
+    return release
+
+
+def _store_environment(
+    organization,
+    environment_dir: Path,
+    release: dict[str, Any],
+) -> HarnessEnvironmentRelease:
+    """Insert the environment row unless it exists; the caller holds `owned_by_organization(organization)`."""
+    parent = None
+    if release.get("extends"):
+        parent = _visible(
+            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
+        )
+        if parent is None:
+            raise _error("release_parent_missing", "register the parent release first")
+    existing = HarnessEnvironmentRelease.no_workspace_objects.filter(
+        organization=organization, digest=release["digest"]
+    ).first()
+    if existing is not None:
+        return existing
+    object_key = _key(organization, "environment", release["digest"])
+    _upload(object_key, _archive(environment_dir))
+    return HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        digest=release["digest"],
+        name=release["name"],
+        parent=parent,
+        object_key=object_key,
+        manifest=release,
+        tools=_read(environment_dir, "tools.json"),
+        policy=_read(environment_dir, "policy.json"),
+    )
+
+
+def register_environment_release(
+    environment_dir: Path, *, organization=None
+) -> HarnessEnvironmentRelease:
+    """Store one sealed environment release without a suite.
+
+    Recomputes the release digest, verifies every file against `release.json`, resolves an
+    extension's parent, uploads its archive, and creates or reuses the
+    `HarnessEnvironmentRelease` row scoped to `organization` (`None` for a system release).
+    """
+    environment_dir = Path(environment_dir)
+    release = _checked_environment(environment_dir)
+    with owned_by_organization(organization), transaction.atomic():
+        return _store_environment(organization, environment_dir, release)
+
+
 def register_release(
     environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
@@ -632,9 +725,7 @@ def register_release(
     rows.
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
-    release = _verified(environment_dir, "release.json")
-    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
-        raise _error("release_invalid", "release.json is not an environment release")
+    release = _checked_environment(environment_dir)
     suite, personas = _checked_suite(suite_dir, release["digest"])
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
@@ -652,31 +743,9 @@ def register_release(
                 "The sealed releases do not match the approved source review.",
                 409,
             )
-    parent = None
-    if release.get("extends"):
-        parent = _visible(
-            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
-        )
-        if parent is None:
-            raise _error("release_parent_missing", "register the parent release first")
 
     with owned_by_organization(organization), transaction.atomic():
-        environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
-            organization=organization, digest=release["digest"]
-        ).first()
-        if environment is None:
-            object_key = _key(organization, "environment", release["digest"])
-            _upload(object_key, _archive(environment_dir))
-            environment = HarnessEnvironmentRelease.no_workspace_objects.create(
-                organization=organization,
-                digest=release["digest"],
-                name=release["name"],
-                parent=parent,
-                object_key=object_key,
-                manifest=release,
-                tools=_read(environment_dir, "tools.json"),
-                policy=_read(environment_dir, "policy.json"),
-            )
+        environment = _store_environment(organization, environment_dir, release)
         return environment, _store_suite(
             organization, suite_dir, suite, personas, environment
         )
@@ -1060,6 +1129,9 @@ def create_composition(
                 "updated_at",
             ]
         )
+        from simulate.services.harness_release_locks import inherit_release_lock
+
+        inherit_release_lock(job)
     return job
 
 
@@ -1755,6 +1827,7 @@ def adaptation_payload(
         },
         "agent_version_id": str(agent_version.id),
         "parallelism": parallelism,
+        # The build re-stamps this reference after applying the connected version's final config.
         "agent": agent_reference(
             agent_version, connector, payload["agent"].get("config") or {}
         ),
@@ -2128,6 +2201,23 @@ def open_approval(job: HostedHarnessJob) -> dict[str, Any] | None:
         .first()
     )
     return question if is_approval(question) else None
+
+
+def open_adaptation_recovery(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """A blocker is a request for a decision, never approval of an unproved binding."""
+    from simulate.models import HostedHarnessConversation
+
+    question = (
+        HostedHarnessConversation.no_workspace_objects.filter(job=job)
+        .values_list("blocking_input", flat=True)
+        .first()
+    )
+    data = (question or {}).get("data")
+    return (
+        data
+        if isinstance(data, dict) and data.get("kind") == "adaptation_recovery"
+        else None
+    )
 
 
 def record_approval(job: HostedHarnessJob, question: Any, answer: str) -> None:

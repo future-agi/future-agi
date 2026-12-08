@@ -43,7 +43,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.organization import Organization
-from accounts.permissions import ClosedToActingKeys
+from accounts.permissions import ClosedToActingKeys, RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AcceptInvitationPreviewResponseSerializer,
@@ -500,7 +500,8 @@ def user_signup(request):
                 reason="local environment" if is_local else "oss deployment",
             )
         elif not verify_recaptcha(recaptcha_token, action="signup"):
-            logger.error("recaptcha verification failed")
+            # Client outcome; outages are logged by verify_recaptcha.
+            logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
         else:
             logger.info("recaptcha verification passed")
@@ -1310,7 +1311,9 @@ def accept_invitation_mail(request, uidb64, token):
     },
 )
 @api_view(["POST"])
-@permission_classes([ClosedToActingKeys, IsAuthenticated, IsOrganizationAdmin])
+@permission_classes(
+    [ClosedToActingKeys, IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin]
+)
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1342,7 +1345,7 @@ def resend_invitation_emails(request):
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
             elif user:
-                logger.info(f"Resending invitation email to {user.email}")
+                logger.info("invite_email_resending", user_id=user_id)
 
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
@@ -1369,16 +1372,20 @@ def resend_invitation_emails(request):
                 )
 
                 if settings.DEBUG:
-                    logger.info(f"Invitation email resent to {user.email}")
+                    logger.info("invite_email_resent", user_id=user_id)
 
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
-        except Exception:
-            logger.exception(
-                "Failed to resend invitation email for user_id=%s", user_id
+        except Exception as e:  # noqa: BLE001 - per-user resend boundary
+            # Mail errors can repeat the address or the link, so log the
+            # failure class only, without the exception text or traceback.
+            logger.error(
+                "invite_email_resend_failed",
+                user_id=user_id,
+                error_type=type(e).__name__,
             )
             responses.append(
                 {"user_id": user_id, "error": "Failed to send invitation."}
@@ -1396,7 +1403,9 @@ def resend_invitation_emails(request):
     },
 )
 @api_view(["DELETE"])
-@permission_classes([ClosedToActingKeys, IsAuthenticated, IsOrganizationAdmin])
+@permission_classes(
+    [ClosedToActingKeys, IsAuthenticated, RefuseOrgApiKeyChanges, IsOrganizationAdmin]
+)
 @validated_api_request(
     request_serializer=UserIdsRequestSerializer,
     responses={
@@ -1472,7 +1481,7 @@ def delete_users(request):
     },
 )
 @api_view(["POST"])
-@permission_classes([ClosedToActingKeys, IsAuthenticated])
+@permission_classes([ClosedToActingKeys, IsAuthenticated, RefuseOrgApiKeyChanges])
 @validated_api_request(
     request_serializer=UpdateUserSerializer,
     responses={

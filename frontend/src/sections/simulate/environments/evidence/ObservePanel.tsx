@@ -98,8 +98,10 @@ function NotLinked({ agent }: { agent: AgentDetail }) {
       ) : null}
       {write.error ? (
         <Alert severity="error" sx={{ mt: 1.5, maxWidth: 480, mx: "auto" }}>
-          {errorMessage(write.error) ||
-            (code ? HANDOFF_COPY.linkError : OBSERVE_COPY.turnOnError)}
+          {errorMessage(
+            write.error,
+            code ? HANDOFF_COPY.linkError : OBSERVE_COPY.turnOnError,
+          )}
         </Alert>
       ) : null}
     </Box>

@@ -206,6 +206,173 @@ class ProvenReleaseMetadataTest(unittest.TestCase):
             self.assertNotIn("proven by run", text, run)
 
 
+class DraftPullRequestTest(unittest.TestCase):
+    """DRAFT comes from the changes job's decide step. A draft pull request
+    into any base but main runs neither Real rehearsal unless it has the
+    label; marking it ready for review starts a run that decides again. The
+    Real jobs' own conditions carry no draft term."""
+
+    def test_a_draft_skips_what_tooling_or_a_build_change_would_run(self):
+        for base in ("dev", "feat/stacked"):
+            for name in ("TOOLING_CHANGED", "BUILT_CHANGED"):
+                self.assertEqual(
+                    decide(
+                        "pull_request", BASE_REF=base, DRAFT="true", **{**QUIET, name: "true"}
+                    ),
+                    NEITHER,
+                    (base, name),
+                )
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF=base,
+                    DRAFT="true",
+                    **{**QUIET, "TOOLING_CHANGED": "true", "BUILT_CHANGED": "true"},
+                ),
+                NEITHER,
+                base,
+            )
+            self.assertEqual(
+                decide("pull_request", BASE_REF=base, DRAFT="true", **QUIET), NEITHER
+            )
+
+    def test_the_label_still_runs_both_on_a_draft(self):
+        for extra in ({}, {"TOOLING_CHANGED": "true"}, {"BUILT_CHANGED": "true"}):
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    DRAFT="true",
+                    **{**QUIET, "LABELLED": "true", **extra},
+                ),
+                BOTH,
+                extra,
+            )
+
+    def test_a_draft_into_main_is_judged_as_before(self):
+        self.assertEqual(
+            decide("pull_request", BASE_REF="main", DRAFT="true", **QUIET), BOTH
+        )
+        self.assertEqual(
+            decide(
+                "pull_request",
+                BASE_REF="main",
+                DRAFT="true",
+                PROVEN="true",
+                PROVEN_RUN="42",
+                **QUIET,
+            ),
+            NEITHER,
+        )
+        self.assertEqual(
+            decide(
+                "pull_request",
+                BASE_REF="main",
+                DRAFT="true",
+                PROVEN="true",
+                **{**QUIET, "LABELLED": "true"},
+            ),
+            BOTH,
+        )
+
+    def test_not_a_draft_unset_or_empty_decides_as_before(self):
+        for draft in ({}, {"DRAFT": "false"}, {"DRAFT": ""}):
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    **draft,
+                    **{**QUIET, "TOOLING_CHANGED": "true"},
+                ),
+                BOTH,
+                draft,
+            )
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    **draft,
+                    **{**QUIET, "BUILT_CHANGED": "true"},
+                ),
+                {"upgrade": "true", "abc": "false"},
+                draft,
+            )
+            self.assertEqual(
+                decide("pull_request", BASE_REF="dev", **draft, **QUIET), NEITHER, draft
+            )
+
+    def test_an_unknown_draft_value_fails_instead_of_skipping(self):
+        for base in ("main", "dev"):
+            for value in ("bogus", "TRUE", "1", "true ", "null"):
+                self.assertEqual(
+                    decide("pull_request", BASE_REF=base, DRAFT=value, **QUIET),
+                    1,
+                    (base, value),
+                )
+
+    def test_draft_changes_nothing_outside_a_pull_request(self):
+        for value in ("true", "bogus"):
+            self.assertEqual(decide("schedule", DRAFT=value), BOTH, value)
+            self.assertEqual(decide("workflow_dispatch", DRAFT=value), BOTH, value)
+            self.assertEqual(decide("push", BASE_REF="dev", DRAFT=value), BOTH, value)
+            self.assertEqual(
+                decide("push", BASE_REF="main", DRAFT=value), NEITHER, value
+            )
+            self.assertEqual(
+                decide("merge_group", BASE_REF="dev", DRAFT=value), NEITHER, value
+            )
+
+    def test_the_reason_says_how_to_run_them(self):
+        result = subprocess.run(
+            ["bash", str(SCRIPT)],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "EVENT_NAME": "pull_request",
+                "BASE_REF": "dev",
+                "DRAFT": "true",
+                **{**QUIET, "TOOLING_CHANGED": "true"},
+            },
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.stdout, "upgrade=false\nabc=false\n")
+        self.assertIn(
+            "(draft pull request; mark it ready for review to run the Real"
+            " rehearsals, or add the update-rehearsal label)",
+            result.stderr,
+        )
+
+    def test_the_workflow_passes_draft_and_starts_on_ready_for_review(self):
+        text = WORKFLOW.read_text()
+        changes = text.split("\n  changes:\n", 1)[1].split("\n  safety:\n", 1)[0]
+        decide_step = changes.split("\n      - id: decide\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        env = decide_step.split("        env:\n", 1)[1].split("        run: |\n", 1)[0]
+        self.assertIn(
+            "          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}\n",
+            env,
+        )
+        self.assertEqual(env.count("DRAFT"), 1)
+        # Without ready_for_review, marking a draft ready would start no run,
+        # and its skipped Real rehearsals would stand until the next push.
+        triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        pull_request = triggers.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        self.assertIn(
+            "    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]\n",
+            pull_request,
+        )
+        # One mechanism: the Real jobs skip a draft through the decision only.
+        for job in ("automatic-upgrade", "distributed-trials-upgrade", "automatic-a-b-c"):
+            body = text.split("\n  " + job + ":\n", 1)[1]
+            condition = next(
+                line for line in body.splitlines() if line.strip().startswith("if: ")
+            )
+            self.assertNotIn("draft", condition, job)
+
+
 class RehearsalWorkflowTest(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text()

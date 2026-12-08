@@ -10,16 +10,33 @@ that records each call.
 
 import base64
 import json
+import os
 import pathlib
 import re
 import sys
 import time
 import unittest
+from unittest import mock
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
 import devflow_train as train
+
+# The live job runs this file as a self-test with the repository's variables
+# in its environment. No test may read them: a test that needs one sets it.
+TRAIN_ENV = ("APPROVAL_MODE_TIGHT", "AUTO_APPROVE_LOGINS", "SLACK_WEBHOOK_URL", "GITHUB_STEP_SUMMARY")
+_clean_env = mock.patch.dict(os.environ)
+
+
+def setUpModule():
+    _clean_env.start()
+    for key in [k for k in os.environ if k.startswith("DEVFLOW_") or k in TRAIN_ENV]:
+        del os.environ[key]
+
+
+def tearDownModule():
+    _clean_env.stop()
 
 REQUIRED = [
     {"context": c, "app_id": 15368}
@@ -485,6 +502,9 @@ class Checks(unittest.TestCase):
         seen = []
 
         class Paged(train.GitHub):
+            def request(self, method, path, body=None, raw=False):
+                return 200, MERGE_RULES
+
             def graphql(self, query, **variables):
                 seen.append(variables)
                 key = "mergeQueue" if "mergeQueue" in query else "search" if "search(" in query else "pullRequests"
@@ -498,6 +518,7 @@ class Checks(unittest.TestCase):
                 return {"search": page} if key == "search" else {"repository": {"pullRequests": page}}
 
         out = Paged("t", "o/r").gather()["repository"]
+        self.assertEqual(out["mergeQueue"]["configuration"], {"mergeMethod": "MERGE", "maximumEntriesToBuild": 6})
         self.assertEqual([n["number"] for n in out["admitted"]["nodes"]], list(range(1, 41)))
         self.assertEqual(out["rollups"]["nodes"], [])
         self.assertEqual(out["dev"]["target"]["oid"], DEV)
@@ -642,6 +663,283 @@ def signed_merge(sha_):
         "committer": {"login": "web-flow"},
         "author": {"login": APP + "[bot]", "type": "Bot"},
     }
+
+
+def attempt(name, conclusion="SUCCESS", status="COMPLETED", started="2026-11-26T10:00:00Z",
+            completed="2026-11-26T10:05:00Z", app=15368, suite=1, number=1):
+    """One check run attempt as GitHub stores it: `suite` and `number` say
+    which check suite and which attempt of it."""
+    return {"name": name, "conclusion": conclusion if status == "COMPLETED" else None,
+            "status": status, "started": started,
+            "completed": completed if status == "COMPLETED" else None,
+            "app": app, "suite": suite, "number": number}
+
+
+def filler(count):
+    """Check runs no required check is named after, ahead of the required ones."""
+    return [attempt(f"job {i}", suite=100 + i) for i in range(count)]
+
+
+# Head -> every check run attempt on it, and the statuses (context, state).
+# Rendered once as the REST check-runs answers (every attempt, by name and
+# app) and once as statusCheckRollup.contexts pages (each suite's latest
+# attempt only, statuses too), the decision must not change.
+CHECK_HEADS = {
+    "green past the first page": (filler(150) + [attempt(r["context"], suite=i) for i, r in enumerate(REQUIRED)], []),
+    "re-run fixed a failure": ([
+        attempt("Backend Tests Pass"), attempt("Python Lint Pass", suite=3),
+        attempt("E2E Tests Pass", "FAILURE", suite=2, number=1, started="2026-11-26T09:00:00Z", completed="2026-11-26T09:30:00Z"),
+        attempt("E2E Tests Pass", suite=2, number=2, started="2026-11-26T11:00:00Z", completed="2026-11-26T11:40:00Z"),
+    ], []),
+    "re-run failed": ([
+        attempt("Backend Tests Pass"), attempt("Python Lint Pass", suite=3),
+        attempt("E2E Tests Pass", suite=2, number=1),
+        attempt("E2E Tests Pass", "FAILURE", suite=2, number=2, started="2026-11-26T11:00:00Z", completed="2026-11-26T11:20:00Z"),
+    ], []),
+    "pending": ([
+        attempt("Backend Tests Pass"), attempt("E2E Tests Pass", suite=2),
+        attempt("Python Lint Pass", status="IN_PROGRESS", suite=3),
+    ], []),
+    "queued re-run has no start yet": ([
+        attempt("Backend Tests Pass", number=1), attempt("Backend Tests Pass", status="QUEUED", started=None, number=2),
+        attempt("E2E Tests Pass", suite=2), attempt("Python Lint Pass", suite=3),
+    ], []),
+    "missing": ([attempt("Backend Tests Pass"), attempt("Python Lint Pass", suite=3)], []),
+    "app mismatch": ([
+        attempt("Backend Tests Pass"), attempt("E2E Tests Pass", suite=2),
+        attempt("Python Lint Pass", app=999, suite=3),
+    ], []),
+    "newer run from another app does not count": ([
+        attempt("Backend Tests Pass"), attempt("E2E Tests Pass", suite=2),
+        attempt("Python Lint Pass", "FAILURE", suite=3),
+        attempt("Python Lint Pass", app=999, suite=4, started="2026-11-26T12:00:00Z"),
+    ], []),
+    "a status never counts": ([attempt("Backend Tests Pass"), attempt("Python Lint Pass", suite=3)],
+                              [("E2E Tests Pass", "SUCCESS")]),
+    "two suites, newest wins": ([
+        attempt("Backend Tests Pass"), attempt("Python Lint Pass", suite=3),
+        attempt("E2E Tests Pass", suite=2, started="2026-11-26T08:00:00Z"),
+        attempt("E2E Tests Pass", "FAILURE", suite=5, started="2026-11-26T12:00:00Z"),
+    ], []),
+    "re-run under way, its aggregate not created yet": ([
+        attempt("Backend Tests Pass"), attempt("Python Lint Pass", suite=3),
+        attempt("E2E Tests Pass", suite=2, number=1),
+        attempt("e2e shard 1", status="IN_PROGRESS", suite=2, number=2, started="2026-11-26T11:00:00Z"),
+    ], []),
+    "skipped latest attempt: an older one decides": ([
+        attempt("Backend Tests Pass"), attempt("Python Lint Pass", suite=3),
+        attempt("E2E Tests Pass", suite=2, number=1),
+        attempt("E2E Tests Pass", "SKIPPED", suite=2, number=2, started="2026-11-26T11:00:00Z"),
+    ], []),
+}
+CHECK_HEAD_SHAS = {name: sha(500 + i) for i, name in enumerate(CHECK_HEADS)}
+
+
+class FixtureChecks(train.GitHub):
+    """Answers the check-runs REST endpoint and the contexts query from
+    CHECK_HEADS; counts each kind of read."""
+
+    def __init__(self, fail_graphql=False):
+        super().__init__("t", "o/r")
+        self.fail_graphql, self.reads = fail_graphql, {"rest": [], "graphql": 0, "heads": []}
+        self.by_sha = {CHECK_HEAD_SHAS[k]: v for k, v in CHECK_HEADS.items()}
+        self.by_sha[sha(70)] = CHECK_HEADS["re-run failed"]  # the rollup's head
+
+    def request(self, method, path, body=None, raw=False):
+        if path == "graphql":
+            self.reads["graphql"] += 1
+            if self.fail_graphql:
+                return 502, "<html>502</html>"
+            assert "StatusCheckRollup" in body["query"], body["query"][:80]
+            out, v = {}, body["variables"]
+            for i in range(len(v) // 2):
+                self.reads["heads"].append(v[f"id{i}"].removeprefix("SCR_"))
+                out[f"h{i}"] = self.contexts(v[f"id{i}"].removeprefix("SCR_"), v[f"after{i}"])
+            return 200, {"data": out}
+        match = re.fullmatch(
+            r"repos/o/r/commits/(\w+)/check-runs\?check_name=([^&]+)&app_id=(\d+)&filter=all&per_page=50", path
+        )
+        assert match, path
+        head, name, app = match.group(1), train.urllib.parse.unquote(match.group(2)), int(match.group(3))
+        self.reads["rest"].append(head)
+        runs = [a for a in self.by_sha[head][0] if a["name"] == name and a["app"] == app]
+        return 200, {"check_runs": [
+            {"name": a["name"], "status": a["status"].lower(),
+             "conclusion": a["conclusion"].lower() if a["conclusion"] else None,
+             "started_at": a["started"], "completed_at": a["completed"], "app": {"id": a["app"]}}
+            for a in runs
+        ]}
+
+    def contexts(self, head, after):
+        attempts, statuses = self.by_sha[head]
+        last = {}  # each suite's latest attempt, and only its runs
+        for a in attempts:
+            last[a["suite"]] = max(last.get(a["suite"], 0), a["number"])
+        latest = {(a["suite"], a["name"]): a for a in attempts if a["number"] == last[a["suite"]]}
+        nodes = [
+            {"__typename": "CheckRun", "name": a["name"], "status": a["status"], "conclusion": a["conclusion"],
+             "startedAt": a["started"], "completedAt": a["completed"],
+             "checkSuite": {"app": {"databaseId": a["app"]}}}
+            for a in latest.values()
+        ] + [{"__typename": "StatusContext"} for _ in statuses]
+        start = int(after or 0)
+        end = start + train.CONTEXTS_PAGE
+        return {"contexts": {"pageInfo": {"hasNextPage": end < len(nodes), "endCursor": str(end)},
+                             "nodes": nodes[start:end]}}
+
+
+def check_payload(with_ids):
+    """Every CHECK_HEADS head as a candidate, and one rollup out of the queue
+    riding two of them. `with_ids`: the check rollup ids GraphQL reads by;
+    without them every head is read over REST, as before."""
+    nodes = []
+    for i, name in enumerate(CHECK_HEADS):
+        node = pr_node(600 + i, head=CHECK_HEAD_SHAS[name])
+        del node["_check_runs"]
+        nodes.append(node)
+    rollup = rollup_node(70, [(600, CHECK_HEAD_SHAS["green past the first page"]),
+                              (602, CHECK_HEAD_SHAS["re-run failed"])], author=APP)
+    del rollup["_check_runs"]
+    for node in nodes + [rollup]:
+        commit = node["commits"]["nodes"][0]["commit"]
+        roll = commit["statusCheckRollup"]
+        commit["oid"] = node["headRefOid"]
+        if with_ids:
+            roll["id"] = "SCR_" + node["headRefOid"]
+        else:
+            roll.pop("id", None)
+    return data(nodes, [rollup])
+
+
+class ChecksOverGraphQL(unittest.TestCase):
+    def decide(self, gh, with_ids=True):
+        payload = check_payload(with_ids)
+        gh.attach_checks(payload, REQUIRED, cfg())
+        out = train.plan(payload, REQUIRED, cfg())
+        views = {n: (m["checks"], m["checks_done_at"]) for n, m in out["_members"].items()}
+        rollups = {n: (r["checks"], r["failed_at"]) for n, r in out["_rollups"].items()}
+        public = {k: v for k, v in out.items() if not k.startswith("_")}
+        return views, rollups, public
+
+    def test_graphql_and_rest_decide_the_same(self):
+        rest, graphql = FixtureChecks(), FixtureChecks()
+        old = self.decide(rest, with_ids=False)
+        new = self.decide(graphql)
+        self.assertEqual(old, new)
+        # The fixture covers every state, so the equality means something.
+        states = {s for checks, _ in old[0].values() for s in checks.values()}
+        self.assertEqual(states, {"success", "failure", "pending", "missing"})
+        self.assertTrue(old[2]["eligible"] and old[2]["excluded"])
+        # Before: three REST reads per head (the rollup too). Now: GraphQL
+        # pages, and REST only for a head with a skipped or absent required
+        # check, where an older attempt may decide.
+        self.assertEqual(len(rest.reads["rest"]), 3 * (len(CHECK_HEADS) + 1))
+        self.assertEqual(rest.reads["graphql"], 0)
+        over_rest = ("missing", "app mismatch", "a status never counts",
+                     "re-run under way, its aggregate not created yet",
+                     "skipped latest attempt: an older one decides")
+        self.assertEqual(
+            sorted(set(graphql.reads["rest"])), sorted(CHECK_HEAD_SHAS[k] for k in over_rest)
+        )
+        self.assertEqual(graphql.rest_check_heads, len(over_rest))
+        # 12 heads: one batch, and a second page for the padded head.
+        self.assertEqual(graphql.reads["graphql"], 2)
+
+    def test_each_state_as_rest_gives_it(self):
+        views, _, _ = self.decide(FixtureChecks())
+        checks = {name: views[600 + i][0] for i, name in enumerate(CHECK_HEADS)}
+        self.assertEqual(set(checks["green past the first page"].values()), {"success"})
+        self.assertEqual(checks["re-run fixed a failure"]["E2E Tests Pass"], "success")
+        self.assertEqual(checks["re-run failed"]["E2E Tests Pass"], "failure")
+        self.assertEqual(checks["pending"]["Python Lint Pass"], "pending")
+        self.assertEqual(checks["queued re-run has no start yet"]["Backend Tests Pass"], "pending")
+        self.assertEqual(checks["missing"]["E2E Tests Pass"], "missing")
+        self.assertEqual(checks["app mismatch"]["Python Lint Pass"], "missing")
+        self.assertEqual(checks["newer run from another app does not count"]["Python Lint Pass"], "failure")
+        self.assertEqual(checks["a status never counts"]["E2E Tests Pass"], "missing")
+        self.assertEqual(checks["two suites, newest wins"]["E2E Tests Pass"], "failure")
+        self.assertEqual(checks["skipped latest attempt: an older one decides"]["E2E Tests Pass"], "success")
+        self.assertEqual(checks["re-run under way, its aggregate not created yet"]["E2E Tests Pass"], "success")
+
+    def test_small_batches_page_each_head(self):
+        with mock.patch.object(train, "CONTEXTS_BATCH", 2):
+            self.assertEqual(self.decide(FixtureChecks()), self.decide(FixtureChecks(), with_ids=False))
+
+    def test_a_failed_batch_reads_its_heads_over_rest(self):
+        gh = FixtureChecks(fail_graphql=True)
+        self.assertEqual(self.decide(gh), self.decide(FixtureChecks(), with_ids=False))
+        self.assertEqual(gh.rest_check_heads, len(CHECK_HEADS) + 1)
+
+    def test_too_many_pages_reads_over_rest(self):
+        gh = FixtureChecks()
+        with mock.patch.object(train, "MAX_CONTEXT_PAGES", 1):
+            self.assertEqual(self.decide(gh), self.decide(FixtureChecks(), with_ids=False))
+        self.assertIn(CHECK_HEAD_SHAS["green past the first page"], gh.reads["rest"])
+
+    def test_green_heads_are_not_read_again(self):
+        gh = FixtureChecks()
+        self.decide(gh)
+        first = len(gh.reads["heads"]), len(gh.reads["rest"])
+        self.decide(gh)
+        # Green candidates come from the cache. The rollup and its riding
+        # members are read again (one of them over two pages), as is every
+        # head that is not green.
+        green = {CHECK_HEAD_SHAS[k] for k in ("re-run fixed a failure",
+                                              "skipped latest attempt: an older one decides",
+                                              "re-run under way, its aggregate not created yet")}
+        self.assertEqual(set(gh.check_cache), green)
+        again = gh.reads["heads"][first[0]:]
+        self.assertFalse(green & set(again))
+        self.assertEqual(len(again), len(CHECK_HEADS) + 1 - len(green) + 1)
+        # Heads read over REST again: the three not green (none cached).
+        self.assertEqual(len(gh.reads["rest"]) - first[1], 3 * 3)
+
+    def test_a_rollup_of_another_commit_is_read_over_rest(self):
+        payload = check_payload(True)
+        node = payload["repository"]["admitted"]["nodes"][0]
+        node["commits"]["nodes"][0]["commit"]["oid"] = sha(1)
+        gh = FixtureChecks()
+        runs = gh.heads_check_runs([node], REQUIRED)
+        self.assertEqual(gh.reads["graphql"], 0)
+        self.assertEqual(gh.reads["rest"], [node["headRefOid"]] * 3)
+        self.assertEqual(runs[node["headRefOid"]], gh.check_runs(node["headRefOid"], REQUIRED))
+
+    def test_contexts_query_uses_every_variable(self):
+        query = train.contexts_query(3)
+        for name in re.findall(r"\$(\w+):", query):
+            self.assertGreater(query.count(f"${name}"), 1, f"${name} is unused")
+
+
+class ReleasePleaseFiles(unittest.TestCase):
+    REASON = "edits CHANGELOG.md, which release-please owns: drop the edit (git checkout origin/dev -- CHANGELOG.md)"
+
+    def test_the_train_holds_what_the_title_lint_guard_fails(self):
+        guard = (SCRIPTS.parent / "workflows" / "pr-title-lint.yml").read_text()
+        step = guard.split("- name: CHANGELOG.md changes only through release-please", 1)[1].split("- uses:", 1)[0]
+        self.assertEqual(set(re.findall(r'filename == "([^"]+)"', step)), set(train.RELEASE_PLEASE_FILES))
+
+    def test_a_changelog_edit_is_held_never_batched_or_sent_alone(self):
+        for files, renamed in ((("futureagi/x.py", "CHANGELOG.md"), ()), (("docs/CHANGES.md",), ("CHANGELOG.md",))):
+            with self.subTest(files=files):
+                edits = pr_node(1, files=files, _previous_paths=list(renamed))
+                # A code-owned or high-risk path would send it alone: still held.
+                alone = pr_node(2, files=("CHANGELOG.md", ".github/workflows/x.yml"))
+                out = train.plan(data([edits, alone, pr_node(3), pr_node(4)]), REQUIRED, cfg())
+                self.assertEqual(out["excluded"][1], self.REASON)
+                self.assertEqual(out["excluded"][2], self.REASON)
+                self.assertNotIsInstance(out["excluded"][1], train.Alone)
+                self.assertEqual(sorted(pr for b in out["batches"] for pr in b), [3, 4])
+                self.assertEqual(out["solo"], [])
+
+    def test_a_nested_changelog_is_not_release_pleases(self):
+        out = train.plan(data([pr_node(1, files=("frontend/CHANGELOG.md",))]), REQUIRED, cfg())
+        self.assertEqual(out["batches"], [[1]])
+
+    def test_a_member_that_adds_the_edit_leaves_its_rollup(self):
+        member = pr_node(1, files=("CHANGELOG.md",))
+        out = train.plan(data([member], [rollup_node(70, [(1, sha(1))])]), REQUIRED, cfg())
+        self.assertEqual(out["rollup_actions"][0]["action"], "rebuild")
+        self.assertEqual(out["rollup_actions"][0]["drop"], [1])
 
 
 class Intake(unittest.TestCase):
@@ -858,7 +1156,7 @@ class MinBatch(unittest.TestCase):
         })
         live = train.Live("o/r", app, FakeGitHub({}), cfg(min_batch=3))
         out = live.open_rollup([view(pr_node(1))], parent="r70")
-        self.assertEqual(out, {"opened": 80, "conflicts": [], "included": [1]})
+        self.assertEqual((out["opened"], out["conflicts"], out["included"], out["id"]), (80, [], [1], "PR_80"))
 
     def test_open_rollup_below_the_minimum_after_conflicts_opens_nothing(self):
         def merge(body):
@@ -872,7 +1170,7 @@ class MinBatch(unittest.TestCase):
         })
         live = train.Live("o/r", app, FakeGitHub({}), cfg(min_batch=3))
         out = live.open_rollup([view(pr_node(n)) for n in (1, 2, 3)])
-        self.assertEqual(out, {"opened": None, "conflicts": [2]})
+        self.assertEqual(out, {"opened": None, "conflicts": [2], "refused": []})
         self.assertFalse([c for c in app.calls if c[1] == "repos/o/r/pulls"])
         self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in app.calls))
 
@@ -938,6 +1236,31 @@ class MigrationClash(unittest.TestCase):
                     [{"pr": 1, "head_sha": sha(1), "label": True, "comment": True,
                       "clash": [f"futureagi/tracer/migrations/0147_mine.py vs {where}: 0147_theirs.py"]}],
                 )
+
+    def test_a_rollup_about_to_enqueue_drops_a_member_whose_number_dev_now_has(self):
+        # The clash check ran when the member was batched; dev moved since.
+        # Fails if the rollup enqueues with two migration leaves.
+        mine = pr_node(1, files=(self.FILE,))
+        rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))])
+        out = train.plan(
+            data([mine, pr_node(2)], [rollup], dev_migrations={"futureagi/tracer": ["0147_theirs.py"]}),
+            REQUIRED, cfg(),
+        )
+        self.assertEqual(
+            out["rollup_actions"][0],
+            {"action": "rebuild", "drop": [1], "why": "a member's migration number is on dev now", "rollup": 70},
+        )
+        self.assertEqual([c["pr"] for c in out["migration_clashes"]], [1], "labelled and told once")
+        self.assertNotIn(1, out["eligible"])
+        self.assertIn(2, out["eligible"], "the rest re-batch")
+        # Its own file on dev, or another number: it enqueues.
+        for listing in (["0147_mine.py"], ["0146_a.py"]):
+            with self.subTest(listing=listing):
+                out = train.plan(
+                    data([mine, pr_node(2)], [rollup], dev_migrations={"futureagi/tracer": listing}),
+                    REQUIRED, cfg(),
+                )
+                self.assertEqual(out["rollup_actions"][0]["action"], "enqueue")
 
     def test_a_go_alone_clash_gets_no_auto_merge(self):
         mine = pr_node(1, files=(self.FILE,), isCrossRepository=True)
@@ -1632,6 +1955,89 @@ class RedHandling(unittest.TestCase):
             train.on_red(self.manifest(1, retries=1), "red"),
             {"action": "evict", "pr": 1, "sha": sha(1)},
         )
+
+    def test_a_test_red_splits_or_leaves_with_no_rerun(self):
+        # 7 Dec 2026: 24 rollups closed on a test that failed its in-job
+        # retry too; a re-run of the same head repeats it. Fails if a test
+        # red re-runs.
+        self.assertEqual(
+            train.on_red(self.manifest(6), "test"),
+            {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]},
+        )
+        self.assertEqual(
+            train.on_red(self.manifest(1), "test"), {"action": "evict", "pr": 1, "sha": sha(1)}
+        )
+        # A queue red is still enqueued again once: an entry ahead may be the cause.
+        self.assertEqual(train.on_red(self.manifest(6), "test", "queue"), {"action": "requeue"})
+
+    # A backend shard log (backend-ci.yml's run-shard step) as GitHub serves it.
+    SHARD_HEAD = (
+        "2026-12-07T19:00:00.0000000Z ##[group]Run uv run pytest -q\n"
+        '2026-12-07T19:00:00.0000000Z \x1b[36;1m  echo "::group::Retry of $failed failed test(s)"\x1b[0m\n'
+        "2026-12-07T19:00:00.0000000Z ##[endgroup]\n"
+        "2026-12-07T19:20:00.0000000Z FAILED tracer/tests/test_x.py::test_y - AssertionError\n"
+    )
+    RETRY = (
+        "2026-12-07T19:20:01.0000000Z ##[group]Retry of 1 failed test(s)\n"
+        "2026-12-07T19:21:00.0000000Z FAILED tracer/tests/test_x.py::test_y - AssertionError\n"
+        "2026-12-07T19:21:01.0000000Z ##[endgroup]\n"
+    )
+    PASSED = (
+        "2026-12-07T19:21:02.0000000Z ##[warning]1 test(s) failed, then passed on retry"
+        " (step summary; flaky-tests-x-3.json in junit-results-x-3)\n"
+    )
+    # Far more than the tail classify_failure reads for the infra signatures.
+    TAIL = "2026-12-07T19:21:03.0000000Z 1.20s call tracer/tests/test_z.py::test_slow\n" * (
+        train.LOG_TAIL_LINES + 50
+    ) + "2026-12-07T19:22:00.0000000Z ##[error]Process completed with exit code 1.\n"
+
+    def shard_logs(self, shard_log):
+        """failed_job_logs over a red shard and the terminal inventory job
+        that goes red with it (backend-ci.yml), the aggregate aside."""
+        logs = {
+            1: shard_log,
+            2: "2026-12-07T19:30:00.0000000Z shard 3 failed\n##[error]Process completed with exit code 1.\n",
+        }
+
+        class Jobs(train.GitHub):
+            def call(self, method, path, body=None, ok=(200, 201, 204)):
+                return {"jobs": [
+                    {"id": 1, "name": "Backend shard 3", "conclusion": "failure"},
+                    {"id": 2, "name": "Backend terminal inventory qualification", "conclusion": "failure"},
+                    {"id": 3, "name": "Backend Tests Pass", "conclusion": "failure"},
+                ]}
+
+            def request(self, method, path, body=None, raw=False):
+                return 200, logs[int(path.split("/")[-2])]
+
+        return Jobs("t", "o/r").failed_job_logs([{"id": 9}], REQUIRED)
+
+    def test_a_failed_in_job_retry_anywhere_in_a_log_is_a_test_red(self):
+        sigs = train.parse_signatures(self.SIGNATURES)
+        failed_twice = self.shard_logs(self.SHARD_HEAD + self.RETRY + self.TAIL)
+        self.assertEqual(len(failed_twice), 2)
+        self.assertEqual(
+            train.classify_failure(failed_twice, sigs),
+            "test",
+            "the retry is 450 lines from the end, and the terminal inventory job has no retry",
+        )
+        passed = self.shard_logs(self.SHARD_HEAD + self.RETRY + self.PASSED + self.TAIL)
+        self.assertEqual(train.classify_failure(passed, sigs), "red", "the retry passed: something else failed")
+        self.assertEqual(
+            train.classify_failure(self.shard_logs(self.SHARD_HEAD + self.TAIL), sigs),
+            "red",
+            "the echoed step script names the group with $failed, not a number",
+        )
+        # A dead service fails the retry too: infra in the tail keeps the re-run.
+        reset = "2026-12-07T19:21:59.0000000Z read tcp 10.1.0.4:443: connection reset by peer\n"
+        self.assertEqual(
+            train.classify_failure(self.shard_logs(self.SHARD_HEAD + self.RETRY + self.TAIL + reset), sigs),
+            "red",
+        )
+        # The infra signatures still read only the tail.
+        rate = "2026-12-07T19:10:00.0000000Z Error response from daemon: toomanyrequests: rate limit\n"
+        self.assertEqual(train.classify_failure([rate + self.TAIL], sigs), "red")
+        self.assertEqual(train.classify_failure([self.TAIL + rate], sigs), "infra")
 
     # The shape of .github/ci-infra-signatures.json (ci-gate's registry-retry.sh
     # reads it with grep -Ei): entries copied from its first version, plus the
@@ -2394,7 +2800,7 @@ class LiveWrites(unittest.TestCase):
             }
         )
         out = train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1))
-        self.assertEqual(out, {"opened": None, "conflicts": [1]})
+        self.assertEqual(out, {"opened": None, "conflicts": [1], "refused": []})
         self.assertTrue(
             any(
                 c[0] == "DELETE" and "/git/refs/heads/chore/devflow-train-" in c[1]
@@ -2415,6 +2821,86 @@ class LiveWrites(unittest.TestCase):
                 train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1))
             self.assertFalse([c for c in app.calls if c[1] == f"repos/{self.REPO}/pulls"])
             self.assertTrue(any(c[0] == "DELETE" for c in app.calls), "the branch goes")
+
+    def refusing(self, refused=(2,), status=403, answer=None):
+        """The train App's client: GitHub refuses the merge of `refused`."""
+        heads = iter(["c1", "c2", "c3"])
+
+        def merge(body):
+            if int(body["head"], 16) in refused:
+                return status, answer or {"message": "Resource not accessible by integration"}
+            return 201, signed_merge(next(heads))
+
+        return FakeGitHub({
+            ("GET", f"repos/{self.REPO}/branches/dev"): (200, {"commit": {"sha": "base"}}),
+            ("POST", f"repos/{self.REPO}/merges"): merge,
+            ("POST", f"repos/{self.REPO}/pulls"): (201, {"number": 80, "node_id": "PR_80", "head": {"sha": "c2"}}),
+        })
+
+    def test_a_refused_member_goes_alone_and_the_rest_ride(self):
+        nodes = [pr_node(n) for n in (1, 2, 3)]
+        result = train.plan(data(nodes), REQUIRED, cfg(max_rollups=1))
+        self.assertEqual(result["batches"], [[1, 2, 3]])
+        app = self.refusing()
+        live = train.Live(self.REPO, app, FakeGitHub({}), cfg())
+        train.execute(result, live, {})  # no error: the loop goes on
+        body = next(c[2] for c in app.calls if c[:2] == ("POST", f"repos/{self.REPO}/pulls"))
+        self.assertEqual([m["pr"] for m in train.parse_manifest(body["body"])["members"]], [1, 3])
+        self.assertIn(("GRAPHQL", "enablePullRequestAutoMerge", {"id": "PR_2", "head": sha(2)}), app.calls)
+        solo = next(c[2]["body"] for c in app.calls if c[1] == f"repos/{self.REPO}/issues/2/comments")
+        self.assertIn("GitHub refused the train's merge (403): goes alone", solo)
+        self.assertFalse([c for c in app.calls if "/git/refs/" in c[1] and c[0] == "DELETE"], "the rollup opened")
+        # The next tick does not batch it again on this head.
+        nodes[1]["comments"]["nodes"] = [comment_by_train(solo)]
+        again = train.plan(data(nodes[1:2]), REQUIRED, cfg())
+        self.assertEqual(again["batches"], [])
+        self.assertIn("sent to the queue alone", again["excluded"][2])
+
+    def test_a_refusal_below_the_minimum_deletes_the_branch(self):
+        live = train.Live(self.REPO, self.refusing(refused=(2, 3)), FakeGitHub({}), cfg(min_batch=2))
+        out = live.open_rollup(self.members(1, 2, 3))
+        self.assertEqual(out, {"opened": None, "conflicts": [], "refused": [2, 3]})
+        self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in live.app.calls))
+        self.assertFalse([c for c in live.app.calls if c[1] == f"repos/{self.REPO}/pulls"])
+
+    def test_every_member_refused_fails_the_tick_and_deletes_the_branch(self):
+        for status in train.REFUSED_MERGE:
+            app = self.refusing(refused=(1, 2), status=status)
+            live = train.Live(self.REPO, app, FakeGitHub({}), cfg())
+            # The loop counts a RuntimeError as a failed tick (MAX_FAILED_TICKS).
+            with self.assertRaisesRegex(RuntimeError, r"refused the train's merge of every member \[1, 2\]"):
+                live.open_rollup(self.members(1, 2))
+            self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in app.calls))
+            self.assertFalse([c for c in app.calls if c[1] == f"repos/{self.REPO}/pulls"])
+            # Each goes alone first: a batch of real refusals is not tried again.
+            self.assertEqual([c[2]["id"] for c in app.calls if c[0] == "GRAPHQL"], ["PR_1", "PR_2"])
+
+    def test_a_refused_adoptee_stays_in_the_queue(self):
+        members = self.members(1, 2, 3)
+        members[1]["in_queue"] = True
+        live = train.Live(self.REPO, self.refusing(), FakeGitHub({}), cfg())
+        out = live.open_rollup(members)
+        self.assertEqual((out["opened"], out["refused"], out["included"]), (80, [2], [1, 3]))
+        self.assertEqual(live.adopt_conflicts, {2: (sha(2), "base")}, "not tried again here")
+        self.assertFalse([c for c in live.app.calls if c[0] == "GRAPHQL"], "not sent alone")
+        entry = {"pr": 2, "id": "PR_2", "head_sha": sha(2)}
+        live.take_adopted(out, [entry])
+        self.assertEqual(entry["done"], "left in the queue: GitHub refused its merge into the rollup")
+
+    def test_a_failed_solo_still_opens_the_rollup(self):
+        app = self.refusing()
+        app.graphql = mock.Mock(side_effect=RuntimeError("auto-merge refused"))
+        out = train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1, 2, 3))
+        self.assertEqual((out["opened"], out["refused"]), (80, [2]))
+
+    def test_a_server_error_or_rate_limit_fails_the_tick_and_deletes_the_branch(self):
+        for status, answer in ((502, {"message": "Bad Gateway"}),
+                               (403, {"message": "You have exceeded a secondary rate limit"})):
+            app = self.refusing(refused=(2,), status=status, answer=answer)
+            with self.assertRaisesRegex(RuntimeError, f"merging #2 into .*: {status}"):
+                train.Live(self.REPO, app, FakeGitHub({}), cfg()).open_rollup(self.members(1, 2, 3))
+            self.assertTrue(any(c[0] == "DELETE" and "/git/refs/heads/" in c[1] for c in app.calls))
+            self.assertFalse([c for c in app.calls if c[0] == "GRAPHQL"])
 
     def test_retry_reruns_failed_jobs_for_own_checks(self):
         app, actions = FakeGitHub({}), FakeGitHub({})
@@ -2477,6 +2963,77 @@ class LiveWrites(unittest.TestCase):
             [c for c in app.calls + actions.calls if "rerun" in str(c[1])],
             "one re-run per head",
         )
+
+    def runs_route(self, runs):
+        return {("GET", f"repos/{self.REPO}/actions/runs?head_sha="): (200, {"workflow_runs": runs})}
+
+    def test_close_cancels_the_unfinished_runs_on_the_rollup_head(self):
+        # 7 Dec 2026: 237 job-hours ran after their rollup was closed.
+        actions = FakeGitHub({
+            **self.runs_route([
+                {"id": 1, "status": "in_progress", "path": ".github/workflows/backend-ci.yml"},
+                {"id": 2, "status": "queued", "path": ".github/workflows/e2e-ci.yml"},
+                {"id": 3, "status": "completed", "conclusion": "failure", "path": ".github/workflows/backend-ci.yml"},
+                # The train's own run is never cancelled.
+                {"id": 4, "status": "in_progress", "path": ".github/workflows/devflow-train.yml"},
+            ]),
+            ("POST", f"repos/{self.REPO}/actions/runs/"): (202, None),
+        })
+        app = FakeGitHub({})
+        rollup = train.rollup_view(rollup_node(70, [(1, sha(1))]), cfg(), REQUIRED)
+        train.Live(self.REPO, app, actions, cfg()).close(rollup, "Closed.")
+        self.assertIn(("PATCH", f"repos/{self.REPO}/pulls/70", {"state": "closed"}), app.calls)
+        self.assertEqual(
+            [c[1] for c in actions.calls],
+            [f"repos/{self.REPO}/actions/runs?head_sha={sha(70)}&per_page=100"]
+            + [f"repos/{self.REPO}/actions/runs/{n}/cancel" for n in (1, 2)],
+        )
+
+    def test_a_failed_cancel_only_warns(self):
+        def timeout(body):
+            raise OSError("timed out")
+
+        running = [{"id": 1, "status": "in_progress"}, {"id": 2, "status": "queued"}]
+        cases = {
+            "listing refused": {("GET", f"repos/{self.REPO}/actions/runs?head_sha="): (500, "down")},
+            "listing timed out": {("GET", f"repos/{self.REPO}/actions/runs?head_sha="): timeout},
+            "one cancel refused": {
+                **self.runs_route(running),
+                ("POST", f"repos/{self.REPO}/actions/runs/1/cancel"): (403, "no"),
+                ("POST", f"repos/{self.REPO}/actions/runs/2/cancel"): (202, None),
+            },
+            "already finished": {
+                **self.runs_route(running),
+                ("POST", f"repos/{self.REPO}/actions/runs/"): (409, None),
+            },
+        }
+        for name, routes in cases.items():
+            with self.subTest(name):
+                app, actions = FakeGitHub({}), FakeGitHub(routes)
+                rollup = train.rollup_view(rollup_node(70, [(1, sha(1))]), cfg(), REQUIRED)
+                with mock.patch("builtins.print") as printed:
+                    train.Live(self.REPO, app, actions, cfg()).close(rollup, "Closed.")
+                self.assertIn(("PATCH", f"repos/{self.REPO}/pulls/70", {"state": "closed"}), app.calls)
+                warned = [c.args[0] for c in printed.call_args_list if "train cancel #70" in c.args[0]]
+                self.assertEqual(len(warned), 0 if name == "already finished" else 1, warned)
+                if name == "one cancel refused":
+                    self.assertIn(("POST", f"repos/{self.REPO}/actions/runs/2/cancel", None), actions.calls)
+
+    def test_a_test_red_splits_in_its_first_tick_with_no_rerun(self):
+        red = green()[:2] + [run("Python Lint Pass", "FAILURE")]
+        opened = []
+
+        class Recorder(train.Live):
+            def open_rollup(self, members, parent=None):
+                opened.append([m["number"] for m in members])
+
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], checks=red)
+        result = train.plan(data([pr_node(1), pr_node(2)], [node]), REQUIRED, cfg(), {70: "test"})
+        self.assertEqual(result["rollup_actions"][0]["action"], "split")
+        app, actions = FakeGitHub({}), FakeGitHub({})
+        train.execute(result, Recorder(self.REPO, app, actions, cfg()), {70: [{"id": 5}]})
+        self.assertEqual(opened, [[1], [2]])
+        self.assertFalse([c for c in app.calls + actions.calls if "rerun" in str(c[1])], "no re-run")
 
     def test_a_pass_on_retry_is_recorded_once_in_the_rollup_and_the_summary(self):
         node = rollup_node(70, [(1, sha(1)), (2, sha(2))], retries=1)
@@ -2572,6 +3129,78 @@ class RedReader(train.GitHub):
             if path.startswith(prefix):
                 return 200, answer
         raise AssertionError(path)
+
+
+# GET repos/o/r/rules/branches/dev: dev's active rules, the merge queue's among them.
+MERGE_RULES = [
+    {"type": "deletion"},
+    {"type": "merge_queue", "parameters": {"merge_method": "MERGE", "max_entries_to_build": 6}},
+]
+
+
+class QueueReader(RedReader):
+    """tick()'s reader with the real gather() and graphql(): the GraphQL
+    pages and the rules API answer from here."""
+
+    gather = train.GitHub.gather
+
+    def __init__(self, rules, queue_errors=()):
+        super().__init__(data([pr_node(1), pr_node(2), pr_node(3)]), [])
+        self.rules, self.queue_errors = rules, list(queue_errors)
+
+    def request(self, method, path, body=None, raw=False):
+        self.paths.append(path)
+        if path.startswith("repos/o/r/rules/branches/dev"):
+            if isinstance(self.rules, Exception):
+                raise self.rules
+            return self.rules
+        query = body["query"]
+        empty = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+        if "mergeQueue" in query:
+            # GitHub answers a FORBIDDEN field as null and keeps the rest.
+            queue = {"entries": None if self.queue_errors else empty}
+            out = {"data": {"repository": {"dev": {"target": {"oid": DEV}}, "mergeQueue": queue}}}
+            return 200, {**out, "errors": self.queue_errors} if self.queue_errors else out
+        if "search(" in query:
+            return 200, {"data": {"search": {**empty, "nodes": self.payload["repository"]["admitted"]["nodes"]}}}
+        return 200, {"data": {"repository": {"pullRequests": empty}}}
+
+
+class QueueSettings(unittest.TestCase):
+    """The live loop's GITHUB_TOKEN gets FORBIDDEN on GraphQL's
+    mergeQueue.configuration: the merge method and build size come from the
+    branch rules API, and an unreadable queue pauses the train, never crashes it."""
+
+    def tick(self, reader):
+        return train.tick(reader, REQUIRED, cfg(), None)
+
+    def test_the_merge_method_comes_from_the_rules_api(self):
+        reader = QueueReader((200, MERGE_RULES))
+        out = self.tick(reader)
+        self.assertEqual((out["queue_method"], sorted(pr for b in out["batches"] for pr in b)), ("MERGE", [1, 2, 3]))
+        self.assertIn("repos/o/r/rules/branches/dev?per_page=100", reader.paths)
+
+    def test_anything_but_a_merge_queue_rule_with_merge_pauses(self):
+        squash = [{"type": "merge_queue", "parameters": {"merge_method": "SQUASH", "max_entries_to_build": 6}}]
+        cases = {
+            "squash": ((200, squash), "SQUASH"),
+            "no merge_queue rule": ((200, [{"type": "deletion"}]), None),
+            "refused": ((403, {"message": "Resource not accessible by integration"}), None),
+            "network": (TimeoutError("timed out"), None),
+        }
+        for name, (rules, method) in cases.items():
+            with self.subTest(name):
+                out = self.tick(QueueReader(rules))
+                self.assertEqual((out["queue_method"], out["batches"], out["solo"]), (method, [], []))
+                self.assertIn("paused: not MERGE", train.summary({**out, "mode": "dark"}))
+
+    def test_a_forbidden_queue_field_pauses_and_any_other_still_raises(self):
+        forbidden = {"type": "FORBIDDEN", "message": "Resource not accessible by integration"}
+        out = self.tick(QueueReader((200, MERGE_RULES), [{**forbidden, "path": ["repository", "mergeQueue", "entries"]}]))
+        self.assertTrue(out["no_queue"])
+        self.assertEqual((out["batches"], out["solo"]), ([], []))
+        with self.assertRaisesRegex(RuntimeError, "FORBIDDEN"):
+            self.tick(QueueReader((200, MERGE_RULES), [{**forbidden, "path": ["repository", "dev"]}]))
 
 
 def failed_job(i, name):
@@ -3118,7 +3747,7 @@ class Adoption(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {}, clear=True):
             c = train.Config()
-            self.assertEqual((c.adopt_queued, c.max_adopt, c.nonrequired_grace_min), (False, 12, 30))
+            self.assertEqual((c.adopt_queued, c.max_adopt), (False, 12))
         for value, on in (("true", True), ("1", False), ("TRUE", False), ("false", False)):
             with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_ADOPT_QUEUED": value}):
                 self.assertEqual(train.Config().adopt_queued, on, value)
@@ -3154,63 +3783,251 @@ class Adoption(unittest.TestCase):
         self.assertEqual((off["batches"], off["adopt"]), ([[1, 2, 3]], []))
         self.assertIn("off", off["adoption"])
 
-    def test_a_refused_dequeue_adopts_nothing_and_everything_else_goes_on(self):
-        # Fails if a refusal stops the tick, dequeues anything else, or
-        # keeps the next ticks from batching as with adoption off.
-        out = train.plan(self.payload(), REQUIRED, self.config())
-        self.assertEqual(out["batches"], [[1, 2, 3, 120, 119]])
-
-        class Refused(FakeGitHub):
-            def graphql(self, query, **variables):
-                super().graphql(query, **variables)
-                if "dequeuePullRequest" in query:
-                    raise RuntimeError("Resource not accessible by integration")
-                return {}
-
-        opened = []
+    @staticmethod
+    def spy(included=None, conflicts=(), opened=None):
+        """A Live whose open_rollup opens #80 with `included` (default: all)."""
 
         class Spy(train.Live):
             def open_rollup(self, members, parent=None):
-                opened.append([m["number"] for m in members])
-                return {"opened": 80, "conflicts": [], "included": [m["number"] for m in members]}
+                if opened is not None:
+                    opened.append([m["number"] for m in members])
+                return {
+                    "opened": 80,
+                    "id": "PR_80",
+                    "branch": "chore/devflow-train-r80",
+                    "conflicts": list(conflicts),
+                    "included": included or [m["number"] for m in members],
+                }
+
+        return Spy
+
+    @staticmethod
+    def names(app):
+        return [(c[1], c[2]["id"]) for c in app.calls if c[0] == "GRAPHQL"]
+
+    def test_unknown_mergeability_is_adopted_and_conflicting_is_not(self):
+        # GitHub stops working out mergeability for a queued pull request
+        # once dev moves (127 of 128 queued entries were UNKNOWN, 7 Dec).
+        payload = self.payload()
+        nodes = payload["repository"]["admitted"]["nodes"]
+        nodes[:] = [n for n in nodes if n["number"] not in (119, 120)] + [
+            pr_node(120, isInMergeQueue=True, mergeable="UNKNOWN"),
+            pr_node(119, isInMergeQueue=True, mergeable="CONFLICTING"),
+            pr_node(4, mergeable="UNKNOWN"),
+        ]
+        out = train.plan(payload, REQUIRED, self.config())
+        self.assertEqual([a["pr"] for a in out["adopt"]], [120, 118])
+        self.assertEqual(out["excluded"][119], "already in the merge queue")
+        self.assertEqual(out["excluded"][4], "mergeability not known yet (UNKNOWN)", "intake keeps its rule")
+        self.assertEqual(train.GitHub.adoption_window(payload, REQUIRED, self.config()), {120, 118})
+
+    def test_an_adoptee_with_a_migration_clash_is_not_adopted(self):
+        payload = self.payload()
+        nodes = payload["repository"]["admitted"]["nodes"]
+        nodes[:] = [n for n in nodes if n["number"] != 120] + [
+            pr_node(120, isInMergeQueue=True, files=(("futureagi/tracer/migrations/0147_mine.py", "ADDED"),))
+        ]
+        payload["dev_migrations"] = {"futureagi/tracer": ["0147_theirs.py"]}
+        out = train.plan(payload, REQUIRED, self.config())
+        self.assertEqual([a["pr"] for a in out["adopt"]], [119, 118])
+
+    def test_a_conflict_while_building_leaves_an_adoptee_queued_with_no_label(self):
+        def merge(body):
+            if body["head"] == sha(120):
+                return 409, {"message": "Merge conflict"}
+            return 201, signed_merge("c" + body["head"][-2:])
+
+        app = FakeGitHub({
+            ("GET", "repos/o/r/branches/dev"): (200, {"commit": {"sha": DEV}}),
+            ("POST", "repos/o/r/merges"): merge,
+            ("POST", "repos/o/r/pulls"): (201, {"number": 80, "node_id": "PR_80", "head": {"sha": "c77"}}),
+        })
+        live = train.Live("o/r", app, Queued([120, 119]), self.config())
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        train.execute(out, live, {})
+        writes_on_120 = [c for c in app.calls if "/issues/120/" in c[1]]
+        self.assertEqual(writes_on_120, [], "no train:conflict, no comment on a queued pull request")
+        self.assertEqual(self.names(app), [("dequeuePullRequest", "PR_119")], "120 stays in the queue")
+        self.assertEqual(out["adopt"][0]["done"], "left in the queue: it conflicts with dev or its batch")
+        self.assertEqual(out["adopt"][1]["done"], "rollup #80")
+        self.assertEqual(live.adopt_conflicts, {120: (sha(120), DEV)})
+        # Not tried again on this head and dev; tried again once either moves.
+        nxt = self.payload()
+        nxt["adopt_conflicts"] = dict(live.adopt_conflicts)
+        self.assertNotIn(120, [a["pr"] for a in train.plan(nxt, REQUIRED, self.config())["adopt"]])
+        self.assertNotIn(120, train.GitHub.adoption_window(nxt, REQUIRED, self.config()))
+        nxt["repository"]["dev"]["target"]["oid"] = sha(9001)
+        self.assertIn(120, [a["pr"] for a in train.plan(nxt, REQUIRED, self.config())["adopt"]])
+
+    def test_a_kill_after_the_rollup_opens_leaves_every_adoptee_queued(self):
+        # A workflow cancel kills the script with no finally. Built first,
+        # dequeued after: the rollup holds members that are still queued.
+        class Killed(Queued):
+            def graphql(self, query, **variables):
+                if any(c[0] == "GRAPHQL" for c in self.calls):
+                    raise KeyboardInterrupt("cancelled")
+                return super().graphql(query, **variables)
+
+        opened = []
+        app = FakeGitHub({})
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        with self.assertRaises(KeyboardInterrupt):
+            train.execute(out, self.spy(opened=opened)("o/r", app, Killed([120, 119]), self.config()), {})
+        self.assertEqual(opened, [[1, 2, 3, 120, 119]])
+        self.assertEqual(self.names(app), [], "nothing dequeued")
+        self.assertFalse([c for c in app.calls if c[0] != "GET"], "no write after the rollup")
+        # The next tick drops the queued members: the rollup closes, and they
+        # stay queued with no label and no marker, adoptable again.
+        nxt = self.payload()
+        nxt["repository"]["rollups"]["nodes"] = [
+            rollup_node(80, [(n, sha(n)) for n in (1, 2, 3, 120, 119)])
+        ]
+        planned = train.plan(nxt, REQUIRED, self.config())
+        act = planned["rollup_actions"][0]
+        self.assertEqual((act["action"], sorted(act["drop"])), ("rebuild", [119, 120]))
+        app = FakeGitHub({})
+        train.execute({**planned, "batches": [], "adopt": []}, train.Live("o/r", app, Queued([]), self.config()), {})
+        self.assertIn(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}), app.calls)
+        self.assertFalse([c for c in app.calls if "/labels" in c[1]], "no train:stale on a queued member")
+        self.assertEqual([a["pr"] for a in train.plan(self.payload(), REQUIRED, self.config())["adopt"]], [120, 119])
+
+    def test_a_refused_dequeue_gives_back_the_taken_then_closes_the_rollup(self):
+        # Fails if the rollup closes before the taken one is back in the
+        # queue, or if a refusal stops the tick.
+        class Refused(FakeGitHub):
+            def graphql(self, query, **variables):
+                super().graphql(query, **variables)
+                if "dequeuePullRequest" in query and variables["id"] == "PR_119":
+                    raise RuntimeError("Resource not accessible by integration")
+                return {}
 
         app = Refused({})
-        live = Spy("o/r", app, Queued([120, 119]), self.config())
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        live = self.spy()("o/r", app, Queued([120, 119]), self.config())
         train.execute(out, live, {})
-        self.assertEqual(opened, [[1, 2, 3]])
-        dequeues = [c for c in app.calls if c[:2] == ("GRAPHQL", "dequeuePullRequest")]
-        self.assertEqual(dequeues, [("GRAPHQL", "dequeuePullRequest", {"id": "PR_120"})], "one refusal, then none")
-        self.assertNotIn(("GRAPHQL", "enqueuePullRequest"), [c[:2] for c in app.calls])
-        self.assertFalse([c for c in app.calls if c[0] == "POST" and "/issues/1" in c[1] and "comments" in c[1]])
+        self.assertEqual(
+            self.names(app),
+            [("dequeuePullRequest", "PR_120"), ("dequeuePullRequest", "PR_119"), ("enqueuePullRequest", "PR_120")],
+        )
+        enqueue = app.calls.index(("GRAPHQL", "enqueuePullRequest", {"id": "PR_120", "head": sha(120)}))
+        close = app.calls.index(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}))
+        self.assertLess(enqueue, close, "back in the queue before the rollup closes")
+        self.assertTrue(out["adopt"][0]["done"].startswith("given back: #119 of its batch"))
+        self.assertEqual(out["adopt"][1]["done"], "left in the queue")
         self.assertIn("refused", live.adoption_paused())
-        self.assertEqual([a["done"] for a in out["adopt"]], ["left in the queue"] * 2)
         # The next ticks plan as with adoption off.
         paused = self.payload()
         paused["adopt_paused"] = live.adoption_paused()
         nxt = train.plan(paused, REQUIRED, self.config())
         off = train.plan(self.payload(), REQUIRED, self.config(adopt_queued=False))
         self.assertEqual((nxt["batches"], nxt["solo"], nxt["adopt"]), (off["batches"], off["solo"], []))
-        self.assertTrue(nxt["adoption"].startswith("paused: dequeue of #120 refused"))
+        self.assertTrue(nxt["adoption"].startswith("paused: dequeue of #119 refused"))
         self.assertEqual(train.GitHub.adoption_window(paused, REQUIRED, self.config()), set())
 
-    def test_a_dequeued_pull_request_rides_or_goes_back_to_the_queue(self):
+    def test_a_network_error_in_a_dequeue_never_strands_a_pull_request(self):
+        class TimesOut(FakeGitHub):
+            def graphql(self, query, **variables):
+                super().graphql(query, **variables)
+                if "dequeuePullRequest" in query and variables["id"] == "PR_119":
+                    raise TimeoutError("The read operation timed out")
+                return {}
+
+        both = [120, 119]
+        cases = {
+            # 119's state after the timeout: still queued, dequeued, unknown.
+            "still queued": ([both, both, both], ["PR_120"], True),
+            "dequeued after all": ([both, both, [120]], ["PR_120", "PR_119"], True),
+            "not read": ([both, both, OSError("reset")], [], False),
+        }
+        for name, (answers, given_back, closed) in cases.items():
+            with self.subTest(name):
+                app = TimesOut({})
+                out = train.plan(self.payload(), REQUIRED, self.config())
+                live = self.spy()("o/r", app, Reads(*answers), self.config())
+                train.execute(out, live, {})
+                self.assertEqual([i for n, i in self.names(app) if n == "enqueuePullRequest"], given_back)
+                self.assertEqual(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}) in app.calls, closed)
+                self.assertIn("dequeue of #119 failed", live.adoption_paused())
+                if not closed:  # the rollup stays open: 120 rides it, 119 waits for the stale rule
+                    self.assertEqual(out["adopt"][0]["done"], "rollup #80")
+                    self.assertIn("devflow-train:adopted pr=120", str(app.calls))
+                    self.assertTrue(out["adopt"][1]["done"].startswith("dequeue not confirmed"))
+
+    def test_an_adoptee_that_left_the_queue_while_building_closes_the_rollup(self):
+        # The queue is read again after the build. One adoptee left it (or
+        # moved) meanwhile, first or last: nothing is dequeued, so the other
+        # keeps its place, and the rollup closes.
+        gone = "not taken: it left the queue or moved while the rollup was built"
+        for still, done in (([119], [gone, "left in the queue"]), ([120], ["left in the queue", gone])):
+            with self.subTest(still=still):
+                app = FakeGitHub({})
+                out = train.plan(self.payload(), REQUIRED, self.config())
+                train.execute(out, self.spy()("o/r", app, Reads([120, 119], still), self.config()), {})
+                self.assertEqual(self.names(app), [])
+                self.assertIn(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}), app.calls)
+                self.assertEqual([a["done"] for a in out["adopt"]], done)
+
+    def test_a_network_error_reading_the_queue_still_opens_the_batch(self):
+        opened = []
+        app = FakeGitHub({})
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        train.execute(out, self.spy(opened=opened)("o/r", app, Reads(OSError("reset")), self.config()), {})
+        self.assertEqual(opened, [[1, 2, 3]])
+        self.assertEqual(self.names(app), [])
+        self.assertEqual([a["done"] for a in out["adopt"]], ["left in the queue"] * 2)
+
+    def test_a_failed_give_back_keeps_the_rollup_open(self):
+        # #120 is out of the queue and its enqueue fails: closing the rollup
+        # would leave it in neither place.
+        class Stuck(FakeGitHub):
+            def graphql(self, query, **variables):
+                super().graphql(query, **variables)
+                if "dequeuePullRequest" in query and variables["id"] == "PR_119":
+                    raise RuntimeError("Resource not accessible by integration")
+                if "enqueuePullRequest" in query:
+                    raise RuntimeError("Something went wrong")
+                return {}
+
+        app = Stuck({})
+        out = train.plan(self.payload(), REQUIRED, self.config())
+        train.execute(out, self.spy()("o/r", app, Queued([120, 119]), self.config()), {})
+        self.assertIn(("enqueuePullRequest", "PR_120"), self.names(app))
+        self.assertFalse([c for c in app.calls if c[0] == "PATCH" and c[1] == "repos/o/r/pulls/80"])
+        self.assertEqual(out["adopt"][0]["done"], "rollup #80: could not enqueue it again")
+        self.assertEqual(out["adopt"][1]["done"], "left in the queue")
+
+    def test_tick_hands_the_loops_conflict_memory_to_the_plan(self):
+        # Without it the live loop would pick a conflicting adoptee every tick.
+        app = RedReader(self.payload(), [("graphql", {"data": {}}), ("repos/o/r/issues/", {})])
+        live = self.spy()("o/r", app, Queued([120, 119]), self.config())
+        live.adopt_conflicts[120] = (sha(120), DEV)
+        out = train.tick(RedReader(self.payload(), []), REQUIRED, self.config(), live)
+        self.assertEqual([a["pr"] for a in out["adopt"]], [119, 118])
+
+    def test_give_back_survives_a_network_error(self):
+        class Down(FakeGitHub):
+            def graphql(self, query, **variables):
+                raise ConnectionResetError("reset by peer")
+
+            def request(self, method, path, body=None, raw=False):
+                raise TimeoutError("timed out")
+
+        entry = {"pr": 120, "id": "PR_120", "head_sha": sha(120)}
+        train.Live("o/r", Down({}), FakeGitHub({}), self.config()).give_back(entry, "a test")
+
+    def test_a_dequeued_pull_request_rides_or_stays_in_the_queue(self):
         out = train.plan(self.payload(), REQUIRED, self.config())
         app = FakeGitHub({})
-        result = {"opened": 80, "conflicts": [120], "included": [1, 2, 3, 119]}
-
-        class Spy(train.Live):
-            def open_rollup(self, members, parent=None):
-                return result
-
+        Spy = self.spy(included=[1, 2, 3, 119], conflicts=[120])
         train.execute(out, Spy("o/r", app, Queued([120, 119]), self.config()), {})
-        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_119"}), app.calls)
+        self.assertEqual(self.names(app), [("dequeuePullRequest", "PR_119")])
         comments = {c[1]: c[2]["body"] for c in app.calls if c[0] == "POST" and c[1].endswith("/comments")}
         self.assertIn("rollup #80", comments["repos/o/r/issues/119/comments"])
         self.assertIn(f"devflow-train:adopted pr=119 sha={sha(119)}", comments["repos/o/r/issues/119/comments"])
-        self.assertIn("conflicts with another", comments["repos/o/r/issues/120/comments"])
-        self.assertIn(("GRAPHQL", "enqueuePullRequest", {"id": "PR_120", "head": sha(120)}), app.calls)
+        self.assertNotIn("repos/o/r/issues/120/comments", comments)
+        self.assertEqual(out["adopt"][0]["done"], "left in the queue: it conflicts with dev or its batch")
 
-        # Building the rollup fails after the dequeue: both go back, the error stays.
+        # Building the rollup fails: nothing was taken out of the queue.
         class Broken(train.Live):
             def open_rollup(self, members, parent=None):
                 raise RuntimeError("merge is not signed")
@@ -3219,8 +4036,7 @@ class Adoption(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not signed"):
             train.execute(train.plan(self.payload(), REQUIRED, self.config()),
                           Broken("o/r", app, Queued([120, 119]), self.config()), {})
-        enqueued = [c[2]["id"] for c in app.calls if c[:2] == ("GRAPHQL", "enqueuePullRequest")]
-        self.assertEqual(enqueued, ["PR_120", "PR_119"])
+        self.assertEqual(self.names(app), [])
 
     def test_an_entry_that_moved_since_the_read_is_left_alone(self):
         out = train.plan(self.payload(), REQUIRED, self.config())
@@ -3258,6 +4074,141 @@ class Queued(FakeGitHub):
                 for n in self.numbers
             }
         }
+
+
+class Reads(FakeGitHub):
+    """A reader whose still_queued answers in turn: the QUEUED numbers, or an error."""
+
+    def __init__(self, *answers):
+        super().__init__({})
+        self.answers = list(answers)
+
+    def graphql(self, query, **variables):
+        super().graphql(query, **variables)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return {"repository": {
+            f"pr{n}": {"number": n, "headRefOid": sha(n), "mergeQueueEntry": {"state": "QUEUED"}}
+            for n in answer
+        }}
+
+
+class StuckQueue(unittest.TestCase):
+    """7 Dec 2026: two entries whose runs ended startup_failure never reported
+    their checks, and the queue sat 3 h 52 min until a person removed them."""
+
+    NOW = train.iso_seconds("2026-12-07T23:00:00Z")
+    SLACK = {"DEVFLOW_HEARTBEAT": "live", "SLACK_WEBHOOK_URL": "https://hooks.example/x"}
+
+    def plan(self, minutes, state="AWAITING_CHECKS"):
+        """An entry whose group's CI started `minutes` ago."""
+        payload = data(now=self.NOW)
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"state": state, "headCommit": {"oid": sha(800), "committedDate": "2026-12-07T10:00:00Z"},
+             "pullRequest": {"number": 6449}},
+            # Not built yet: GitHub gives no group commit.
+            {"state": "QUEUED", "headCommit": None, "pullRequest": {"number": 7262}},
+        ]
+        payload["ci_started"] = {sha(800): self.NOW - minutes * 60}
+        return train.plan(payload, REQUIRED, cfg())
+
+    def read(self, runs, committed_min_ago=120, entries=1):
+        """attach_ci_starts over a queue whose group commits are old, with the
+        runs API answering `runs` (created_at strings)."""
+        made = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - committed_min_ago * 60))
+        payload = data(now=self.NOW)
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"state": "AWAITING_CHECKS", "headCommit": {"oid": sha(800 + i), "committedDate": made},
+             "pullRequest": {"number": 6449 + i}}
+            for i in range(entries)
+        ] + [{"state": "QUEUED", "headCommit": None, "pullRequest": {"number": 9}}]
+        reader = train.GitHub("t", "o/r")
+        reader.call = mock.Mock(return_value={"workflow_runs": [{"created_at": t} for t in runs]})
+        reader.attach_ci_starts(payload, self.NOW)
+        return payload, reader
+
+    def alerts(self, payload):
+        return train.plan(payload, REQUIRED, cfg())["stuck"]
+
+    def ago(self, minutes):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - minutes * 60))
+
+    def test_an_old_group_commit_whose_ci_started_50_min_ago_does_not_alert(self):
+        # 8 Dec 2026, #7433: commit made 2 h before, runs created 50 min before.
+        payload, _ = self.read([self.ago(50)])
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_ci_started_95_min_ago_alerts_from_the_earliest_run(self):
+        payload, _ = self.read([self.ago(40), self.ago(95)], committed_min_ago=200)
+        self.assertEqual(self.alerts(payload), [{"pr": 6449, "oid": sha(800), "minutes": 95}])
+
+    def test_no_run_on_the_group_commit_does_not_alert(self):
+        payload, _ = self.read([])
+        self.assertEqual(payload["ci_started"], {sha(800): None})
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_one_read_per_old_building_commit_and_none_for_a_young_one(self):
+        _, reader = self.read([], entries=3)
+        self.assertEqual(reader.call.call_count, 3)
+        _, reader = self.read([], committed_min_ago=30, entries=3)
+        reader.call.assert_not_called()
+        payload, reader = self.read([])
+        nodes = payload["repository"]["mergeQueue"]["entries"]["nodes"]
+        nodes.append(dict(nodes[0]))
+        reader.call.reset_mock()
+        reader.attach_ci_starts(payload, self.NOW)
+        self.assertEqual(reader.call.call_count, 1, "the same commit is read once")
+
+    def test_a_failed_read_never_alerts(self):
+        payload, reader = self.read([])
+        reader.call = mock.Mock(side_effect=RuntimeError("502"))
+        with mock.patch("builtins.print"):
+            reader.attach_ci_starts(payload, self.NOW)
+        self.assertEqual(payload["ci_started"], {sha(800): None})
+        self.assertEqual(self.alerts(payload), [])
+
+    def test_95_min_alerts_once_and_30_min_does_not(self):
+        out = self.plan(95)
+        self.assertEqual(out["stuck"], [{"pr": 6449, "oid": sha(800), "minutes": 95}])
+        self.assertEqual(self.plan(30)["stuck"], [])
+        self.assertEqual(self.plan(95, "MERGEABLE")["stuck"], [], "only an entry waiting for its checks")
+        self.assertIn("#6449 has waited 95 min", train.summary({**out, "mode": "dark"}))
+        live = train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg())
+        with mock.patch.dict(os.environ, self.SLACK), mock.patch.object(train, "post_slack") as post:
+            train.execute(self.plan(30), live, {})
+            train.execute(out, live, {})
+            train.execute(self.plan(97), live, {})
+        self.assertEqual(post.call_count, 1, "once per entry")
+        url, text = post.call_args.args
+        self.assertEqual(url, self.SLACK["SLACK_WEBHOOK_URL"])
+        self.assertIn("#6449 has waited 95 min", text)
+        self.assertIn("https://github.com/o/r/pull/6449", text)
+        # Without DEVFLOW_HEARTBEAT=live: no post.
+        with mock.patch.dict(os.environ, {"SLACK_WEBHOOK_URL": "x"}), mock.patch.object(train, "post_slack") as post:
+            train.execute(out, train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg()), {})
+        post.assert_not_called()
+
+    def test_a_failed_post_only_warns(self):
+        live = train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg())
+        with (
+            mock.patch.dict(os.environ, self.SLACK),
+            mock.patch.object(train, "post_slack", side_effect=OSError("slack is down")),
+            mock.patch("builtins.print") as printed,
+        ):
+            train.execute(self.plan(95), live, {})
+        self.assertTrue(any("stuck alert #6449 not posted" in c.args[0] for c in printed.call_args_list))
+        # A broken HTTP answer is not an OSError: it must not stop the loop either.
+        live = train.Live("o/r", FakeGitHub({}), FakeGitHub({}), cfg())
+        with (
+            mock.patch.dict(os.environ, self.SLACK),
+            mock.patch.object(train, "post_slack", side_effect=train.http.client.IncompleteRead(b"")),
+            mock.patch("builtins.print"),
+        ):
+            train.execute(self.plan(95), live, {})
+
+    def test_the_queue_query_reads_the_group_commit(self):
+        self.assertIn("headCommit { oid committedDate }", train.queue_query())
 
 
 class ReviewFixes(unittest.TestCase):
@@ -3302,54 +4253,41 @@ class ReviewFixes(unittest.TestCase):
     def nonrequired(self, node, red):
         payload = data([pr_node(1), pr_node(2)], [node], now=self.NOW)
         payload["nonrequired_red"] = {70: red}
-        return train.plan(payload, REQUIRED, cfg(nonrequired_grace_min=30))
+        return train.plan(payload, REQUIRED, cfg())
 
     @staticmethod
-    def red(done_at="2026-12-07T11:00:00Z", failed=({"id": 501, "name": "Frontend CI"},), own_red=False, running=False):
+    def red(failed=({"id": 501, "name": "Frontend CI"},), own_red=False, running=False):
         return {
             "failed": list(failed),
             "running": running,
-            "done_at": done_at,
             "own_red": own_red,
             "checks": ["Frontend CI / Frontend Develop Pass"] if failed else [],
         }
 
-    def test_a_red_check_that_is_not_required_reruns_once_then_enqueues_with_one_alert(self):
-        # Decision 2 (7 Dec): never an endless wait on a check GitHub does not
-        # require. Fails if the rollup waits forever or skips the re-run.
+    def test_a_red_check_that_is_not_required_enqueues_in_the_same_tick_with_one_alert(self):
+        # 7 Dec 2026: a re-run of such a check was red again 21 times of 21,
+        # and the re-run plus the 30 min grace held rollups a median 80 min.
+        # Fails if the rollup waits or re-runs anything.
         first = self.nonrequired(self.red_rollup(), self.red())
         act = first["rollup_actions"][0]
-        self.assertEqual((act["action"], act["retry_nonrequired"]), ("wait", [501]))
-        # Waiting for a person does not stop the re-run.
-        unapproved = self.nonrequired(self.red_rollup(approved=False), self.red())["rollup_actions"][0]
-        self.assertEqual((unapproved["why"], unapproved["retry_nonrequired"]), ("an approval of the rollup head", [501]))
-        retried = {"nonrequired_retried_at": "2026-12-07T11:00:00Z"}
-        # Re-run still running: wait, no second re-run.
-        running = self.nonrequired(self.red_rollup(**retried), self.red(running=True))["rollup_actions"][0]
-        self.assertEqual(running["action"], "wait")
-        self.assertNotIn("retry_nonrequired", running)
-        # Re-run finished 11:50, red: wait until 12:20.
-        grace = self.nonrequired(self.red_rollup(**retried), self.red(done_at="2026-12-07T11:50:00Z"))
-        act = grace["rollup_actions"][0]
-        self.assertEqual(act["action"], "wait")
-        self.assertIn("enqueues anyway at 12:20 UTC", act["why"])
-        self.assertNotIn("retry_nonrequired", act)
-        # 30 min after the re-run finished: enqueue, with one alert.
-        late = self.nonrequired(self.red_rollup(**retried), self.red(done_at="2026-12-07T11:30:00Z"))
-        act = late["rollup_actions"][0]
         self.assertEqual(
             (act["action"], act["nonrequired_alert"]),
             ("enqueue", "Frontend CI / Frontend Develop Pass"),
         )
-        self.assertIn("Rollup #70: enqueue", train.summary({**late, "mode": "dark"}))
-        self.assertIn("Frontend CI / Frontend Develop Pass", train.summary({**late, "mode": "dark"}))
-        again = self.nonrequired(
-            self.red_rollup(**retried, nonrequired_alerted=True), self.red(done_at="2026-12-07T11:30:00Z")
-        )["rollup_actions"][0]
+        self.assertEqual(act["why"], "a check that is not required is red: Frontend CI / Frontend Develop Pass")
+        self.assertNotIn("retry_nonrequired", act)
+        self.assertIn("Rollup #70: enqueue", train.summary({**first, "mode": "dark"}))
+        self.assertIn("Frontend CI / Frontend Develop Pass", train.summary({**first, "mode": "dark"}))
+        # Still running: it waits for the run to finish, then names it.
+        running = self.nonrequired(self.red_rollup(), self.red(running=True))["rollup_actions"][0]
+        self.assertEqual(running, {"action": "wait", "why": "a check that is not required is still running", "rollup": 70})
+        unapproved = self.nonrequired(self.red_rollup(approved=False), self.red())["rollup_actions"][0]
+        self.assertEqual(unapproved, {"action": "wait", "why": "an approval of the rollup head", "rollup": 70})
+        again = self.nonrequired(self.red_rollup(nonrequired_alerted=True), self.red())["rollup_actions"][0]
         self.assertEqual(again["action"], "enqueue")
         self.assertNotIn("nonrequired_alert", again, "one alert per rollup")
-        # A required red still splits: the grace is for checks GitHub does not require.
-        red_required = self.red_rollup(**retried)
+        # A required red still splits: only a check GitHub does not require goes in red.
+        red_required = self.red_rollup()
         red_required["_check_runs"] = green()[:2] + [run("Python Lint Pass", conclusion="FAILURE")]
         self.assertNotEqual(self.nonrequired(red_required, self.red())["rollup_actions"][0]["action"], "enqueue")
 
@@ -3373,8 +4311,7 @@ class ReviewFixes(unittest.TestCase):
              "updated_at": "2026-12-07T10:50:00Z"},
         ]
         red = train.red_outside_required(runs)
-        self.assertEqual(([r["id"] for r in red["failed"]], red["own_red"], red["running"], red["done_at"]),
-                         ([4], True, False, "2026-12-07T10:50:00Z"))
+        self.assertEqual(([r["id"] for r in red["failed"]], red["own_red"], red["running"]), ([4], True, False))
 
         class Reader(train.GitHub):
             def call(self, method, path, body=None, ok=(200, 201, 204)):
@@ -3386,18 +4323,11 @@ class ReviewFixes(unittest.TestCase):
         red = Reader("t", "o/r").red_outside_required(sha(70))
         self.assertEqual(red["checks"], ["wf4 / build"])
 
-    def test_execute_reruns_the_red_runs_once_and_alerts_once(self):
+    def test_execute_enqueues_with_one_alert_and_reruns_nothing(self):
         actions, app = FakeGitHub({}), FakeGitHub({})
         first = self.nonrequired(self.red_rollup(), self.red())
         train.execute(first, train.Live("o/r", app, actions, cfg()), {})
-        self.assertIn(("POST", "repos/o/r/actions/runs/501/rerun-failed-jobs", None), actions.calls)
-        body = [c[2]["body"] for c in app.calls if c[:2] == ("PATCH", "repos/o/r/pulls/70")][-1]
-        self.assertIn("nonrequired_retried_at", body)
-        late = self.nonrequired(
-            self.red_rollup(nonrequired_retried_at="2026-12-07T11:00:00Z"), self.red(done_at="2026-12-07T11:00:00Z")
-        )
-        app = FakeGitHub({})
-        train.execute(late, train.Live("o/r", app, FakeGitHub({}), cfg(nonrequired_grace_min=30)), {})
+        self.assertEqual(actions.calls, [], "no re-run")
         self.assertIn(("GRAPHQL", "enqueuePullRequest", {"id": "PR_70", "head": sha(70)}), app.calls)
         comments = [c[2]["body"] for c in app.calls if c[:2] == ("POST", "repos/o/r/issues/70/comments")]
         self.assertEqual(len(comments), 1)
@@ -3442,7 +4372,8 @@ class ReviewFixes(unittest.TestCase):
                 self.assertEqual((out["batches"], out["solo"]), ([], []))
                 self.assertEqual(out["rollup_actions"][0]["action"], "wait")
                 self.assertIn("paused: not MERGE", train.summary({**out, "mode": "dark"}))
-        self.assertIn("configuration { mergeMethod maximumEntriesToBuild }", train.queue_query())
+        # GITHUB_TOKEN cannot read it (FORBIDDEN): GitHub.queue_settings reads the rules API.
+        self.assertNotIn("configuration", train.queue_query())
 
     # 6c: a member that turns red after batching is dropped
     def test_a_member_that_turns_red_is_dropped_and_a_running_one_waits(self):
@@ -3675,10 +4606,389 @@ class ReviewFixes(unittest.TestCase):
     # 8d
     def test_every_action_in_the_train_workflow_is_pinned_by_sha(self):
         wf = (SCRIPTS.parent / "workflows/devflow-train.yml").read_text()
-        uses = re.findall(r"uses: (\S+)", wf)
+        uses = re.findall(r"\buses: (\S+)", wf)  # not "statuses: read"
         self.assertTrue(uses)
         for ref in uses:
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
+
+
+class FakeMerge:
+    """merge(base, head) over named units: a state is "a+b+c", and a head
+    conflicts with a state that holds a unit it clashes with."""
+
+    def __init__(self, *clashes):
+        self.clashes = {frozenset(pair) for pair in clashes}
+
+    def __call__(self, base, head):
+        if any(frozenset((unit, head)) in self.clashes for unit in base.split("+")):
+            return None
+        return f"{base}+{head}"
+
+
+class FakeMerger:
+    """GitMerger's interface over FakeMerge: nothing to fetch."""
+
+    def __init__(self, *clashes):
+        self.fake = FakeMerge(*clashes)
+
+    def fetch(self, commits):
+        pass
+
+    def merge(self, base, head):
+        return self.fake(base, head)
+
+
+class ConflictCheck(unittest.TestCase):
+    """TH-13800: a batch member that would conflict with the queue, an open
+    rollup or an earlier member leaves its batch before the rollup is built."""
+
+    def test_a_sibling_batch_of_the_same_tick_is_ahead_of_the_next(self):
+        out = train.defer_conflicts(
+            ("dev", "dev"), [], [[(1, "m1"), (2, "m2"), (3, "m3")], [(4, "m4"), (5, "m5"), (6, "m6")]],
+            FakeMerge(("m2", "m5")), 1,
+        )
+        self.assertEqual(out["batches"], [[1, 2, 3], [4, 6]])
+        self.assertEqual(out["deferred"], {5: "#2 (this tick's batch)"})
+
+    def test_an_in_flight_unit_charges_the_member_and_a_clashing_unit_is_skipped(self):
+        ahead = [("queued #9", "q9"), ("queued #8", "q8"), ("open rollup #70", "r70")]
+        # q8 clashes with the built groups: the queue skips it, so it blames nothing.
+        merge = FakeMerge(("q9", "m3"), ("tip", "q8"), ("q8", "m1"), ("r70", "m2"))
+        out = train.defer_conflicts(
+            ("the queue's built groups", "tip"), ahead, [[(1, "m1"), (2, "m2"), (3, "m3")]], merge
+        )
+        self.assertEqual(out["deferred"], {2: "open rollup #70", 3: "queued #9"})
+        self.assertEqual(out["batches"], [[1]])
+        out = train.defer_conflicts(("dev", "tip"), [], [[(1, "m1")]], FakeMerge(("tip", "m1")))
+        self.assertEqual(out, {"batches": [], "deferred": {1: "dev"}, "dropped": []})
+
+    def test_member_order_decides_which_of_a_clashing_pair_stays(self):
+        out = train.defer_conflicts(("dev", "dev"), [], [[(2, "m2"), (1, "m1")]], FakeMerge(("m1", "m2")))
+        self.assertEqual((out["batches"], out["deferred"]), ([[2]], {1: "#2 (this tick's batch)"}))
+
+    def test_a_batch_below_the_minimum_is_dropped_and_blames_no_later_batch(self):
+        batches = [[(1, "m1"), (2, "m2"), (3, "m3")], [(4, "m4"), (5, "m5"), (6, "m6")]]
+        out = train.defer_conflicts(
+            ("dev", "dev"), [("queued #9", "q9")], batches, FakeMerge(("q9", "m3"), ("m1", "m4")), 3
+        )
+        # Without #3 the first batch is too small; #4 then lands behind no #1.
+        self.assertEqual(out, {"batches": [[4, 5, 6]], "deferred": {3: "queued #9"}, "dropped": [1, 2]})
+
+    def test_a_clean_plan_comes_back_unchanged(self):
+        batches = [[(1, "m1"), (2, "m2")], [(3, "m3")]]
+        out = train.defer_conflicts(("dev", "dev"), [("queued #9", "q9")], batches, FakeMerge())
+        self.assertEqual(out, {"batches": [[1, 2], [3]], "deferred": {}, "dropped": []})
+
+    def queue_payload(self):
+        payload = data(
+            [pr_node(n) for n in (1, 2, 3, 10)] + [pr_node(n, isInMergeQueue=True) for n in (11, 120)],
+            [rollup_node(70, [(10, sha(10))]), rollup_node(71, [(11, sha(11))], in_queue=True)],
+        )
+
+        def entry(pos, state, number, group=None):
+            return {"position": pos, "state": state, "jump": False, "solo": False,
+                    "headCommit": {"oid": group} if group else None,
+                    "pullRequest": {"number": number, "headRefOid": sha(number), "files": {"nodes": []}}}
+
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            entry(1, "AWAITING_CHECKS", 71, "g71"),
+            entry(2, "UNMERGEABLE", 99),
+            entry(3, "AWAITING_CHECKS", 98, "g98"),
+            entry(4, "QUEUED", 97),
+            entry(5, "QUEUED", 120),
+        ]
+        return payload
+
+    def test_queue_units_start_at_the_last_built_group(self):
+        result = train.plan(self.queue_payload(), REQUIRED, cfg())
+        result["batches"], result["solo"] = [[1, 2], [3, 120]], [{"pr": 5, "head_sha": sha(5)}]
+        tip, ahead = train.queue_units(self.queue_payload()["repository"], result)
+        self.assertEqual(tip, ("the queue's built groups (through #98)", "g98"))
+        # Not #99 (UNMERGEABLE), not #120 (batched: an adoptee), not #71 (in a built group).
+        self.assertEqual(
+            ahead, [("queued #97", sha(97)), ("open rollup #70", sha(70)), ("solo #5", sha(5))]
+        )
+        payload = self.queue_payload()
+        for e in payload["repository"]["mergeQueue"]["entries"]["nodes"]:
+            e["headCommit"] = None
+        self.assertEqual(train.queue_units(payload["repository"], result)[0], ("dev", DEV))
+
+    def test_an_unmergeable_rollup_is_rebuilt_only_with_the_check_on(self):
+        now = 1_800_000_000
+
+        def act(mode, seen):
+            payload = data([pr_node(10)], [rollup_node(70, [(10, sha(10))], in_queue=True)], now=now)
+            payload["unmergeable_since"] = {70: now - seen}
+            return train.plan(payload, REQUIRED, cfg(conflict_check=mode))["rollup_actions"][0]
+
+        self.assertEqual(act("off", 600), {"action": "wait", "rollup": 70})
+        self.assertEqual(act("on", 60), {"action": "wait", "rollup": 70}, "under 3 min: GitHub may settle")
+        self.assertEqual(
+            act("on", 600),
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 10 min", "rollup": 70},
+        )
+        logged = act("log", 600)
+        self.assertEqual(logged["action"], "wait")
+        self.assertIn("would rebuild", logged["why"])
+
+    def test_track_unmergeable_keeps_the_first_sighting_and_forgets_a_recovery(self):
+        entries = [{"state": "UNMERGEABLE", "pullRequest": {"number": 70}},
+                   {"state": "QUEUED", "pullRequest": {"number": 71}}]
+        self.assertEqual(train.track_unmergeable({70: 5.0, 71: 5.0}, entries, 9.0), {70: 5.0})
+        self.assertEqual(train.track_unmergeable({}, entries, 9.0), {70: 9.0})
+
+    def test_a_deferred_member_waits_until_dev_or_its_head_moves(self):
+        payload = data([pr_node(n) for n in (1, 2, 3)])
+        payload["conflict_deferred"] = {2: (sha(2), DEV, "queued #9")}
+        out = train.plan(payload, REQUIRED, cfg())
+        self.assertEqual(out["batches"], [[1], [3]])
+        self.assertIn("conflicts with queued #9", out["excluded"][2])
+        for moved in ({2: (sha(2), sha(1), "queued #9")}, {2: (sha(22), DEV, "queued #9")}):
+            payload["conflict_deferred"] = moved
+            self.assertEqual(train.plan(payload, REQUIRED, cfg())["batches"], [[1], [2], [3]])
+
+    def checked(self, mode, merger):
+        payload = data([pr_node(n) for n in (1, 2, 3, 4)])
+        result = train.plan(payload, REQUIRED, cfg(min_batch=2, max_rollups=2))
+        self.assertEqual(result["batches"], [[1, 2], [3, 4]])
+        check = cfg(min_batch=2, conflict_check=mode, git_dir="")
+        return result, train.check_conflicts(result, payload["repository"], check, merger)
+
+    def test_on_defers_and_log_changes_nothing(self):
+        result, found = self.checked("on", FakeMerger((sha(1), sha(3))))
+        self.assertEqual(result["batches"], [[1, 2]])
+        self.assertIn("conflicts with #1 (this tick's batch)", result["excluded"][3])
+        self.assertIn("fell below 2", result["excluded"][4])
+        self.assertEqual((found["deferred"], found["dropped"]), ({3: "#1 (this tick's batch)"}, [4]))
+        result, found = self.checked("log", FakeMerger((sha(1), sha(3))))
+        self.assertEqual(result["batches"], [[1, 2], [3, 4]])
+        self.assertEqual(result["excluded"], {})
+        self.assertEqual(found["deferred"], {3: "#1 (this tick's batch)"})
+
+    def test_a_failing_oracle_changes_nothing(self):
+        class Broken(FakeMerger):
+            def merge(self, base, head):
+                raise train.GitError("git merge-tree exited 128: bad object")
+
+        class Timeout(FakeMerger):
+            def fetch(self, commits):
+                import subprocess
+
+                raise subprocess.TimeoutExpired("git fetch", 120)
+
+        # None: no clone (DEVFLOW_TRAIN_GIT_DIR unset), so GitMerger raises.
+        for merger in (Broken(), Timeout(), None):
+            with self.subTest(merger=type(merger).__name__):
+                result, found = self.checked("on", merger)
+                self.assertIsNone(found)
+                self.assertEqual(result["batches"], [[1, 2], [3, 4]])
+                self.assertEqual(result["excluded"], {})
+
+    def test_off_is_todays_plan_and_runs_no_git(self):
+        for value in ("", "true", "ON", "Log"):
+            with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_CONFLICT_CHECK": value}):
+                self.assertEqual(train.Config().conflict_check, "off", value)
+        for value in ("log", "on"):
+            with mock.patch.dict(os.environ, {"DEVFLOW_TRAIN_CONFLICT_CHECK": value}):
+                self.assertEqual(train.Config().conflict_check, value)
+        payload = data([pr_node(n) for n in (1, 2, 3)])
+        want = train.plan(json.loads(json.dumps(payload)), REQUIRED, cfg())
+        live = train.Live("o/r", RedReader({}, []), FakeGitHub({}), cfg())
+        live.open_rollup = lambda members, parent=None: {}
+        with mock.patch.object(train, "GitMerger", side_effect=AssertionError("git ran")), \
+                mock.patch.object(train, "check_conflicts", side_effect=AssertionError("check ran")):
+            out = train.tick(RedReader(payload, []), REQUIRED, cfg(), live)
+        public = {k: v for k, v in out.items() if not k.startswith("_") and k not in ("failures", "api")}
+        self.assertEqual(
+            json.dumps(public, sort_keys=True),
+            json.dumps({k: v for k, v in want.items() if not k.startswith("_")}, sort_keys=True),
+        )
+        self.assertEqual((live.unmergeable, live.conflict_deferred), ({}, {}))
+
+    def test_an_on_tick_remembers_the_deferral_for_the_next_plan(self):
+        payload = data([pr_node(n) for n in (1, 2, 3)])
+        live = train.Live("o/r", RedReader({}, []), FakeGitHub({}), cfg())
+        live.open_rollup = lambda members, parent=None: {}
+        on = cfg(conflict_check="on", max_rollups=1, max_batch=3)
+        with mock.patch.object(train, "GitMerger", return_value=FakeMerger((sha(1), sha(2)))):
+            out = train.tick(RedReader(payload, []), REQUIRED, on, live)
+            self.assertEqual(out["batches"], [[1, 3]])
+            self.assertEqual(live.conflict_deferred[2][:3], (sha(2), DEV, "#1 (this tick's batch)"))
+            out = train.tick(RedReader(payload, []), REQUIRED, on, live)
+            # Same dev and head: the plan leaves #2 out, and #1 and #3 are clean.
+            self.assertEqual(out["batches"], [[1, 3]])
+            self.assertEqual(out["conflict_check"]["deferred"], {})
+            self.assertIn("conflicts with #1", out["excluded"][2])
+            moved = json.loads(json.dumps(payload))
+            moved["repository"]["dev"]["target"]["oid"] = sha(9001)
+            out = train.tick(RedReader(moved, []), REQUIRED, on, live)
+        # Dev moved: #2 is tried again, and deferred again on the new dev.
+        self.assertEqual(out["conflict_check"]["deferred"], {2: "#1 (this tick's batch)"})
+        self.assertEqual(live.conflict_deferred[2][:3], (sha(2), sha(9001), "#1 (this tick's batch)"))
+
+    def live_tick(self, payload, merger, live, **over):
+        on = cfg(conflict_check="on", **over)
+        with mock.patch.object(train, "GitMerger", return_value=merger):
+            return train.tick(RedReader(payload, []), REQUIRED, on, live)
+
+    def new_live(self):
+        # The App answers every write (an enqueue, a label) with an empty body.
+        app = RedReader({}, [("graphql", {"data": {}}), ("repos/", {})])
+        live = train.Live("o/r", app, FakeGitHub({}), cfg())
+        live.open_rollup = lambda members, parent=None: {}
+        live.close = lambda rollup, why: None
+        return live
+
+    def test_a_tick_tests_members_against_the_queue_and_the_open_rollups(self):
+        payload = self.queue_payload()
+        merger = FakeMerger((sha(97), sha(1)), ("g98", sha(2)), (sha(70), sha(3)))
+        out = self.live_tick(payload, merger, self.new_live())
+        self.assertEqual(
+            out["conflict_check"]["deferred"],
+            {1: "queued #97", 2: "the queue's built groups (through #98)", 3: "open rollup #70"},
+        )
+        self.assertFalse({1, 2, 3} & {pr for b in out["batches"] for pr in b})
+
+    def test_a_tick_rebuilds_an_own_rollup_unmergeable_for_three_minutes(self):
+        payload = self.queue_payload()
+        entry = payload["repository"]["mergeQueue"]["entries"]["nodes"][0]
+        entry["state"], entry["headCommit"] = "UNMERGEABLE", None  # rollup #71
+        live = self.new_live()
+        out = self.live_tick(payload, FakeMerger(), live)
+        acts = {a["rollup"]: a["action"] for a in out["rollup_actions"]}
+        self.assertEqual(acts[71], "wait", "first sighting: GitHub may still settle")
+        live.unmergeable[71] -= 600
+        out = self.live_tick(payload, FakeMerger(), live)
+        act = next(a for a in out["rollup_actions"] if a["rollup"] == 71)
+        self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+        self.assertIn("unmergeable in the merge queue", act["why"])
+
+    def test_a_deferral_is_tested_again_once_its_unit_leaves_the_queue(self):
+        payload = self.queue_payload()
+        live = self.new_live()
+        self.live_tick(payload, FakeMerger((sha(97), sha(1))), live)
+        self.assertEqual(live.conflict_deferred[1][2], "queued #97")
+        out = self.live_tick(payload, FakeMerger((sha(97), sha(1))), live)
+        self.assertIn("conflicts with queued #97", out["excluded"][1])
+        nodes = payload["repository"]["mergeQueue"]["entries"]["nodes"]
+        nodes[:] = [e for e in nodes if e["pullRequest"]["number"] != 97]  # dequeued, dev unchanged
+        out = self.live_tick(payload, FakeMerger((sha(97), sha(1))), live)
+        self.assertNotIn(1, live.conflict_deferred)
+        self.assertIn(1, {pr for b in out["batches"] for pr in b})
+
+    def test_the_minimum_is_clamped_to_the_batch_size_like_plan_batches(self):
+        payload = data([pr_node(n) for n in (1, 2, 3, 4)])
+        over = {"min_batch": 3, "max_batch": 2, "max_rollups": 2}
+        out = self.live_tick(payload, FakeMerger(), self.new_live(), **over)
+        self.assertEqual(out["batches"], [[1, 2], [3, 4]])
+
+    def test_queue_units_leave_out_closing_rollups_and_add_split_halves(self):
+        result = train.plan(self.queue_payload(), REQUIRED, cfg())
+        result["batches"], result["solo"] = [], []
+        nodes = self.queue_payload()["repository"]
+        nodes["mergeQueue"]["entries"]["nodes"][3]["pullRequest"]["number"] = 70  # #70 QUEUED
+        for act in result["rollup_actions"]:
+            if act["rollup"] == 70:
+                act.update(action="split", halves=[[10]])
+        _, ahead = train.queue_units(nodes, result)
+        # Not "queued #70" (it closes this tick) and not "open rollup #70".
+        self.assertEqual(ahead, [("queued #120", sha(120)), ("#10 (split from rollup #70)", sha(10))])
+        del nodes["mergeQueue"]["entries"]["nodes"][4]["pullRequest"]["headRefOid"]
+        with self.assertRaises(KeyError):
+            train.queue_units(nodes, result)
+
+    def test_a_deferred_adoptee_stays_in_the_queue(self):
+        adoption = Adoption("test_defaults")
+        payload = adoption.payload()
+        self.assertEqual([a["pr"] for a in train.plan(payload, REQUIRED, adoption.config())["adopt"]], [120, 119])
+        payload["conflict_deferred"] = {120: (sha(120), DEV, "queued #9")}
+        out = train.plan(payload, REQUIRED, adoption.config())
+        self.assertEqual([a["pr"] for a in out["adopt"]], [119, 118])
+
+    def test_the_queue_query_reads_the_group_commit_and_the_head(self):
+        query = train.queue_query()
+        self.assertIn("headCommit { oid committedDate }", query)
+        self.assertIn("pullRequest { number headRefOid", query)
+
+    def test_the_workflow_passes_the_flag_and_clones_without_credentials(self):
+        wf = (SCRIPTS.parent / "workflows" / "devflow-train.yml").read_text()
+        env = wf.split("\nenv:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.assertIn("DEVFLOW_TRAIN_CONFLICT_CHECK: ${{ vars.DEVFLOW_TRAIN_CONFLICT_CHECK }}", env)
+        live = wf.split("\n  live:\n", 1)[1].split("\n  approve:\n", 1)[0]
+        step = live.split("- name: Clone dev for the conflict check", 1)[1].split("- name:", 1)[0]
+        self.assertIn("--bare --filter=blob:none", step)
+        self.assertIn("continue-on-error: true", step)
+        for secret in ("secrets.", "GH_TOKEN", "token"):
+            self.assertNotIn(secret, step)
+        run_step = live.split("- name: Run the train", 1)[1]
+        self.assertIn("DEVFLOW_TRAIN_GIT_DIR: ${{ runner.temp }}/train-git", run_step)
+        plan = wf.split("\n  plan:\n", 1)[1].split("\n  live:\n", 1)[0]
+        self.assertNotIn("git clone", plan)
+
+
+class GitMergeTree(unittest.TestCase):
+    """GitMerger on a real, local, bare repository: no network."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+
+        version = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout
+        found = re.search(r"(\d+)\.(\d+)", version)
+        if not found or (int(found[1]), int(found[2])) < (2, 38):
+            self.skipTest(f"git merge-tree --write-tree needs git 2.38: {version.strip()}")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.merger = train.GitMerger(tmp.name)
+        self.merger.git("init", "--quiet", "--bare", tmp.name)
+
+    def commit(self, parent, **files):
+        import subprocess
+
+        def plumb(*args, text=""):
+            return subprocess.run(["git", *args], input=text, env=self.merger.env(),
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        rows = "".join(
+            f"100644 blob {plumb('hash-object', '-w', '--stdin', text=body)}\t{name}.txt\n"
+            for name, body in files.items()
+        )
+        tree = plumb("mktree", text=rows)
+        return plumb("commit-tree", tree, "-m", "c", *(["-p", parent] if parent else []))
+
+    def test_a_conflict_is_none_and_a_clean_merge_chains(self):
+        base = self.commit(None, a="1\n2\n3\n")
+        left = self.commit(base, a="left\n2\n3\n")
+        right = self.commit(base, a="right\n2\n3\n")
+        other = self.commit(base, a="1\n2\n3\n", b="new\n")
+        self.assertIsNone(self.merger.merge(left, right))
+        both = self.merger.merge(left, other)
+        self.assertRegex(both, r"^[0-9a-f]{40}$")
+        self.assertEqual(self.merger.git("ls-tree", "--name-only", both).stdout.split(), ["a.txt", "b.txt"])
+        self.assertIsNone(self.merger.merge(both, right), "the merged state still clashes with right")
+        found = train.defer_conflicts(
+            ("dev", base), [("queued #9", left)], [[(1, other), (2, right)]], self.merger.merge
+        )
+        self.assertEqual(found, {"batches": [[1]], "deferred": {2: "queued #9"}, "dropped": []})
+
+    def test_a_missing_commit_is_an_error_not_a_conflict(self):
+        base = self.commit(None, a="1\n")
+        with self.assertRaises(train.GitError):
+            self.merger.merge(base, sha(7))
+
+    def test_past_the_budget_git_does_not_run(self):
+        merger = train.GitMerger(self.merger.git_dir, budget=0)
+        with self.assertRaisesRegex(train.GitError, "budget"):
+            merger.git("--version")
+
+    def test_git_runs_with_no_token_and_no_user_config(self):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "secret", "TRAIN_APP_PRIVATE_KEY": "key",
+                                          "GIT_CONFIG_PARAMETERS": "'http.extraheader=x'"}):
+            env = self.merger.env()
+        self.assertFalse({"GH_TOKEN", "TRAIN_APP_PRIVATE_KEY", "GIT_CONFIG_PARAMETERS"} & set(env))
+        self.assertEqual((env["GIT_TERMINAL_PROMPT"], env["GIT_CONFIG_GLOBAL"]), ("0", os.devnull))
+        with self.assertRaises(train.GitError):
+            train.GitMerger("")
 
 
 if __name__ == "__main__":
