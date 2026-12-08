@@ -8,6 +8,7 @@ export const ORIGIN_LABEL = {
   prompt: "Prompt edited",
   agent_payload: "Settings changed",
   credentials: "Credentials changed",
+  skills: "Skills changed",
   provider_sync: "Provider synced",
   backfill: "Recorded",
 };

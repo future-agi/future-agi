@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Transport abstracts communication with an MCP server.
@@ -71,9 +73,13 @@ func (t *HTTPTransport) Send(ctx context.Context, msg *Message) (*Message, error
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
+	// Errors from building and sending the request quote its URL, which can
+	// hold a password or a query key; they reach callers and logs without it.
+	// A URL that does not parse is not quoted at all, since its parse error
+	// can quote a piece of the userinfo on its own.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.baseURL+"/mcp", bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, errors.New("create request: the server URL does not parse")
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -88,7 +94,7 @@ func (t *HTTPTransport) Send(ctx context.Context, msg *Message) (*Message, error
 	resp, err := t.client.Do(req)
 	if err != nil {
 		t.healthy.Store(false)
-		return nil, fmt.Errorf("http request: %w", err)
+		return nil, fmt.Errorf("http request: %w", models.RedactURLError(err))
 	}
 	defer resp.Body.Close()
 
@@ -104,14 +110,20 @@ func (t *HTTPTransport) Send(ctx context.Context, msg *Message) (*Message, error
 		}
 	}
 
+	// An upstream can quote back a credential the gateway sent it. Its error
+	// text, in the body or in a JSON-RPC error, ends up in logs and in what
+	// callers are told, so the gateway's configured credentials and any in a
+	// URL are removed here.
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, models.ReadForCaller(resp.Body, 4096))
 	}
 
 	var result Message
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	if result.Error != nil {
+		result.Error.Message = models.RedactForCaller(result.Error.Message)
 	}
 
 	t.healthy.Store(true)
@@ -224,7 +236,9 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 		defer close(t.stderrDone)
 		s := bufio.NewScanner(stderr)
 		for s.Scan() {
-			slog.Warn("mcp stdio stderr", "cmd", t.command, "line", s.Text())
+			// A server can print a credential it was given; keep it out of
+			// the operator's logs.
+			slog.Warn("mcp stdio stderr", "cmd", t.command, "line", models.RedactSecrets(s.Text()))
 		}
 	}()
 
@@ -245,6 +259,12 @@ func (t *StdioTransport) readLoop() {
 		if err := json.Unmarshal(line, &msg); err != nil {
 			slog.Warn("mcp stdio: invalid JSON from server", "error", err)
 			continue
+		}
+
+		// As over HTTP, a server's error text can quote a credential the
+		// gateway holds, and it ends up in logs and in what callers are told.
+		if msg.Error != nil {
+			msg.Error.Message = models.RedactForCaller(msg.Error.Message)
 		}
 
 		// Route response to waiting caller.

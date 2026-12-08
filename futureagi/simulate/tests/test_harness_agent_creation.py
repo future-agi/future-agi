@@ -759,6 +759,7 @@ class TestRefusals:
         assert report["source_scan"] == {
             "api_keys": [],
             "detected_connectors": [],
+            "optional_api_keys": [],
             "required_files": [],
             "scanned_files": 0,
         }

@@ -931,7 +931,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", err)
+				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
 				// The translator reports on errs first, then queues its own
 				// error event. Forward what it queued, or the client never
 				// learns why the stream ended.
@@ -954,7 +954,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", err)
+				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
 				if apiErr := streamEndError(ctx, err); apiErr != nil {
 					writeAnthropicStreamError(w, flusher, rc, apiErr)
 				}

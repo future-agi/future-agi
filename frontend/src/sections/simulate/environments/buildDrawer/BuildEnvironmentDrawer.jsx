@@ -41,7 +41,19 @@ import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { FORMS_BY_PANEL } from "./forms/formsByPanel";
 import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
-import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
+import {
+  CONTAINER_IMAGE_ITEM,
+  FROM_CODE_ITEM,
+  SCRATCH_ITEM,
+  worldItem,
+  worldWayOf,
+} from "./starts/startItems";
+
+const activeStartItems = () =>
+  resolveContainerImageWorldsEnabled()
+    ? [SCRATCH_ITEM, FROM_CODE_ITEM, CONTAINER_IMAGE_ITEM]
+    : [SCRATCH_ITEM, FROM_CODE_ITEM];
 
 const DRAWER_WIDTH = 960;
 
@@ -96,6 +108,7 @@ export default function BuildEnvironmentDrawer({
   onClose,
   way = null,
   onWayChange,
+  initialContainerImage = null,
 }) {
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
   // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
@@ -223,10 +236,32 @@ export default function BuildEnvironmentDrawer({
   };
   const closeAll = requestClose;
 
+  const resumeWorld = open && way ? worldWayOf(way) : null;
+  const resumeItem =
+    open && way
+      ? [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way)
+      : null;
+  // While resuming a deep link into a setup layer, keep the catalog drop zone
+  // disabled so it never briefly mounts a folder input that unmounts when the
+  // layer pushes.
+  const resumingSetup = Boolean(
+    open &&
+      resumeFrom === null &&
+      count === 0 &&
+      !agentWay &&
+      ((resumeWorld &&
+        worldsLoaded &&
+        worlds.some((w) => w.id === resumeWorld.worldId)) ||
+        (resumeItem &&
+          (resumeItem === SCRATCH_ITEM ||
+            availableItems.includes(resumeItem)))),
+  );
+
   const resumed = useRef(false);
   useEffect(() => {
     if (!open) {
       resumed.current = false;
+      setResumeFrom(null);
       return;
     }
     if (resumed.current) return;
@@ -234,18 +269,19 @@ export default function BuildEnvironmentDrawer({
     // A ready environment's way waits for its list, unless another is picked meanwhile.
     const picked = count > 0 || Boolean(agentWay);
     if (worldWay && !worldsLoaded && !picked) return;
+    const startItems = activeStartItems();
     const item =
-      way && [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way);
+      way && [...startItems, ...CATALOG_ITEMS].find((it) => it.id === way);
     if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
-    setResumeFrom(way);
+    setResumeFrom(way ?? "");
     if (worldWay) {
       const world = worlds.find((w) => w.id === worldWay.worldId);
       if (world && !picked)
         push({ kind: "setup", item: worldItem(world, worldWay.tab) });
       return;
     }
-    if (!picked && (item === SCRATCH_ITEM || availableItems.includes(item)))
+    if (!picked && (startItems.includes(item) || availableItems.includes(item)))
       push({ kind: "setup", item });
   }, [
     open,
@@ -400,7 +436,7 @@ export default function BuildEnvironmentDrawer({
       <DrawerCatalog
         items={availableItems}
         availabilityNote={availabilityNote}
-        covered={!!top}
+        covered={!!top || resumingSetup}
         onPick={pick}
         onBrowseWorlds={() => setView("worlds")}
         resumeAgentId={
@@ -435,6 +471,13 @@ export default function BuildEnvironmentDrawer({
       return <Alert severity="info">This setup is unavailable.</Alert>;
     }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
+    const containerImageProps =
+      layer.item.setup.panel === "containerImage" && initialContainerImage
+        ? {
+            initialWorldName: initialContainerImage.worldName,
+            initialRuntime: initialContainerImage.runtime,
+          }
+        : {};
     const form = (
       <Form
         item={layer.item}
@@ -444,6 +487,7 @@ export default function BuildEnvironmentDrawer({
           back();
           setView("worlds");
         }}
+        {...containerImageProps}
       />
     );
     return layer.connect ? (
@@ -568,4 +612,8 @@ BuildEnvironmentDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   way: PropTypes.string,
   onWayChange: PropTypes.func,
+  initialContainerImage: PropTypes.shape({
+    worldName: PropTypes.string,
+    runtime: PropTypes.string,
+  }),
 };
