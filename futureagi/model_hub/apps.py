@@ -63,6 +63,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
+        # Cloud receiver only: records one telemetry activation step.
+        "telemetry_record_act_step",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
