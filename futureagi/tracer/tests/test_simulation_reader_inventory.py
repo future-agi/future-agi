@@ -600,6 +600,14 @@ _TRAJECTORY_PREFLIGHT = filed(
         "engine, parts, mutations, disk and columns before the 040 apply"
     ),
 )
+_TRAJECTORY_PROJECT_AUDIT = filed(
+    NOT_A_USER_READ,
+    why=(
+        "the report-only trajectory_audit --project operator command reads the "
+        "spans, items and traces of the one project it is given; SELECT only, "
+        "counts only, no view"
+    ),
+)
 _MIGRATION_PARITY_CHECK = filed(
     NOT_A_USER_READ,
     why=(
@@ -2108,6 +2116,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "pointers across all projects; SELECT only, counts only, no view"
             ),
         ),
+        "_PROJECT_ITEM_COUNTS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_ITEM_KEYS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_ITEM_LOOKUP": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_SPAN_COUNTS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_TRACE_COUNTS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_WINDOW_REFS": _TRAJECTORY_PROJECT_AUDIT,
+        "_PROJECT_WINDOWS": _TRAJECTORY_PROJECT_AUDIT,
     },
     "tracer.services.clickhouse.v2.trajectory_canary": {
         "encoding_counts": _TRAJECTORY_CANARY_REPORT,

@@ -26,11 +26,23 @@ It reports counts only. On replicated tables it reads every replica
 neither hide a violating span nor report a present item missing. It refuses a
 topology it cannot read that way: more than one shard, a Distributed table in
 front of ``spans`` or ``trajectory_items``, or a cluster it cannot identify.
+
+The project audit (``manage.py trajectory_audit --project``) reads the full
+history of one project instead of a sample. It enumerates the days of
+``start_time`` that hold a span of the project, reads them newest first with
+the same missing and stale checks, and counts the project's span, item and
+trace rows on every replica. Every statement filters on the project and runs
+through ``open_project_executor`` (``readonly = 2``, ``log_queries = 0``,
+statement time, memory and read limits). Counts read every stored row version:
+no FINAL, no projection, and masked rows included. It reports counts only,
+never the project, a scope or an item hash.
 """
 
 from __future__ import annotations
 
 import re
+import time
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -449,13 +461,450 @@ def run_audit(
         }
 
 
+# ---------------------------------------------------------------------------
+# Project audit (trajectory_audit --project)
+# ---------------------------------------------------------------------------
+
+TRACES_TABLE = "traces"
+_GIB = 1024**3
+# Limits of one project run: span rows read (--max-spans default), wall-clock
+# seconds, distinct reference keys per day window, and seconds per statement.
+PROJECT_MAX_SPANS = 20_000_000
+PROJECT_RUN_BUDGET_S = 3600
+PROJECT_WINDOW_KEY_CAP = 1_000_000
+PROJECT_STATEMENT_TIMEOUT_S = 300
+# Sent with every project-mode statement by open_project_executor. readonly = 2
+# makes ClickHouse refuse anything but a read (2 rather than 1, so a statement
+# may still carry its own SETTINGS clause). log_queries = 0 keeps these
+# statements, which hold the project id, out of system.query_log. final = 0,
+# optimize_use_projections = 0 and apply_deleted_mask = 0 make every count read
+# each stored row version, whatever the user profile sets.
+PROJECT_QUERY_SETTINGS: dict[str, Any] = {
+    "readonly": 2,
+    "log_queries": 0,
+    "log_comment": "trajectory_audit_project",
+    "use_query_cache": 0,
+    "max_execution_time": PROJECT_STATEMENT_TIMEOUT_S,
+    "max_memory_usage": 4 * _GIB,
+    "max_bytes_to_read": 20 * _GIB,
+    "skip_unavailable_shards": 0,
+    "final": 0,
+    "optimize_use_projections": 0,
+    "apply_deleted_mask": 0,
+}
+
+# ClickHouse errors reported as ``clickhouse_limit``, by their names in
+# clickhouse_driver.errors.ErrorCodes.
+_LIMIT_ERROR_NAMES = (
+    "TOO_MANY_ROWS",
+    "TIMEOUT_EXCEEDED",
+    "TOO_SLOW",
+    "MEMORY_LIMIT_EXCEEDED",
+    "TOO_MANY_BYTES",
+    "TOO_MANY_ROWS_OR_BYTES",
+)
+# Errors reported as ``readonly_refused``, with the code used when the driver
+# does not name one: READONLY (a write, or a readonly value the user profile
+# does not allow) and SETTING_CONSTRAINT_VIOLATION (a profile constraint on
+# one of the settings above).
+_READONLY_ERRORS = (("READONLY", 164), ("SETTING_CONSTRAINT_VIOLATION", 452))
+
+# Project-mode statements. ``{source}`` is the table, or _ALL_REPLICAS_SOURCE
+# on replicated tables, and ``{settings}`` the matching SETTINGS clause. Every
+# statement filters on ``project_id`` first.
+_ALL_REPLICAS_SOURCE = "clusterAllReplicas(%(cluster)s, %(database)s, %(table)s)"
+_LOCAL_READ_SETTINGS = (
+    " SETTINGS final = 0, optimize_use_projections = 0, apply_deleted_mask = 0"
+)
+_ALL_REPLICAS_READ_SETTINGS = (
+    " SETTINGS skip_unavailable_shards = 0, final = 0, "
+    "optimize_use_projections = 0, apply_deleted_mask = 0"
+)
+_PROJECT_SPAN_COUNTS = (
+    "SELECT hostName(), count(), countIf(payload_encoding = 'items_v1'), "
+    "countIf(is_deleted = 1) "
+    "FROM {source} WHERE project_id = toUUID(%(project)s) "
+    "GROUP BY hostName(){settings}"
+)
+_PROJECT_ITEM_COUNTS = (
+    "SELECT hostName(), count() "
+    "FROM {source} WHERE project_id = toUUID(%(project)s) "
+    "AND modulo(cityHash64(project_id), 32) = "
+    "modulo(cityHash64(toUUID(%(project)s)), 32) "
+    "GROUP BY hostName(){settings}"
+)
+_PROJECT_ITEM_KEYS = (
+    "SELECT uniqExact(scope_id, item_hash) "
+    "FROM {source} WHERE project_id = toUUID(%(project)s) "
+    "AND modulo(cityHash64(project_id), 32) = "
+    "modulo(cityHash64(toUUID(%(project)s)), 32){settings}"
+)
+_PROJECT_TRACE_COUNTS = (
+    "SELECT hostName(), count() "
+    "FROM {source} WHERE project_id = toUUID(%(project)s) "
+    "GROUP BY hostName(){settings}"
+)
+_PROJECT_WINDOWS = (
+    "SELECT toDate(start_time) AS window_day, count(), "
+    "countIf(payload_encoding = 'items_v1') "
+    "FROM {source} WHERE project_id = toUUID(%(project)s) "
+    "GROUP BY window_day ORDER BY window_day DESC{settings}"
+)
+# One day's references grouped by key, as _span_refs maps them: a ``p:`` ref
+# to the project scope, any other non-empty ref to the span's item scope when
+# that is set.
+_PROJECT_WINDOW_REFS = (
+    "SELECT if(startsWith(item_ref, %(prefix)s), %(project_scope)s, "
+    "item_scope_id) AS ref_scope, "
+    "if(startsWith(item_ref, %(prefix)s), "
+    "substring(item_ref, length(%(prefix)s) + 1), item_ref) AS ref_hash, "
+    "toUnixTimestamp64Micro(max(created_at)) "
+    "FROM {source} "
+    "ARRAY JOIN arrayConcat(input_item_hashes, output_item_hashes, "
+    "tool_def_hashes, [JSONExtractString(payload_envelope, 'in', 'sh'), "
+    "JSONExtractString(payload_envelope, 'out', 'sh')]) AS item_ref "
+    "WHERE project_id = toUUID(%(project)s) AND payload_encoding = 'items_v1' "
+    "AND toDate(start_time) = toDate(%(day)s) AND item_ref != '' "
+    "AND (startsWith(item_ref, %(prefix)s) OR item_scope_id != '') "
+    "GROUP BY ref_scope, ref_hash LIMIT %(limit)s{settings}"
+)
+_PROJECT_ITEM_LOOKUP = (
+    "SELECT scope_id, toString(item_hash), "
+    "toUnixTimestamp64Micro(max(persisted_at)) "
+    "FROM {source} WHERE project_id = toUUID(%(project)s) "
+    "AND modulo(cityHash64(project_id), 32) = "
+    "modulo(cityHash64(toUUID(%(project)s)), 32) "
+    "AND scope_id IN %(scopes)s "
+    "GROUP BY scope_id, item_hash{settings}"
+)
+
+
+def open_project_executor() -> tuple[Execute, Callable[[], None]]:
+    """``(execute, close)`` for ``trajectory_audit --project``.
+
+    Every statement carries PROJECT_QUERY_SETTINGS, so ClickHouse itself
+    refuses anything but a read and leaves the statements out of the query
+    log. The default audit keeps ``open_executor``.
+    """
+    from clickhouse_driver import Client
+
+    from tracer.services.clickhouse.v2 import get_v2_config
+
+    config = get_v2_config()
+    client = Client(
+        host=config["host"],
+        port=config["tcp_port"],
+        user=config["user"],
+        password=config["password"],
+        database=config["database"],
+        connect_timeout=10,
+        send_receive_timeout=PROJECT_STATEMENT_TIMEOUT_S + 30,
+    )
+
+    def execute(sql: str, params: dict | None = None) -> list:
+        settings = dict(PROJECT_QUERY_SETTINGS)
+        return list(client.execute(sql, params or {}, settings=settings))
+
+    return execute, client.disconnect
+
+
+@contextmanager
+def _project_executor(execute: Execute | None) -> Iterator[Execute]:
+    if execute is not None:
+        yield execute
+        return
+    run, close = open_project_executor()
+    try:
+        yield run
+    finally:
+        close()
+
+
+def clickhouse_error_reason(exc: BaseException) -> str:
+    """Stable reason code for a failed project-mode statement.
+
+    Only the error's numeric code is read. Its text, which can hold the
+    statement and so the project id, is never used.
+    """
+    from clickhouse_driver.errors import ErrorCodes
+
+    code = getattr(exc, "code", None)
+    if not isinstance(code, int):
+        return "clickhouse_error"
+    refused = {getattr(ErrorCodes, n, fallback) for n, fallback in _READONLY_ERRORS}
+    limits = {getattr(ErrorCodes, n, None) for n in _LIMIT_ERROR_NAMES}
+    if code in refused:
+        return "readonly_refused"
+    if code in limits:
+        return "clickhouse_limit"
+    return "clickhouse_error"
+
+
+@dataclass
+class ProjectReport:
+    """Counts of one project audit; never the project, a scope or a hash."""
+
+    replicas: int = 0
+    windows_total: int = 0
+    windows_read: int = 0
+    span_rows_max_replica: int = 0
+    span_rows_min_replica: int = 0
+    items_v1_rows_max_replica: int = 0
+    deleted_rows_max_replica: int = 0
+    reference_keys: int = 0
+    missing: int = 0
+    stale: int = 0
+    item_rows_max_replica: int = 0
+    item_keys: int = 0
+    # None when the traces table does not exist.
+    trace_rows_max_replica: int | None = None
+
+    @property
+    def violations(self) -> int:
+        return self.missing + self.stale
+
+    def as_dict(self) -> dict[str, Any]:
+        return {**asdict(self), "violations": self.violations}
+
+
+def _table_exists(execute: Execute, table: str) -> bool:
+    rows = execute(
+        "SELECT count() FROM system.tables "
+        "WHERE database = currentDatabase() AND name = %(table)s",
+        {"table": table},
+    )
+    return bool(rows and rows[0][0])
+
+
+def _project_statement(template: str, topology: Topology, table: str) -> str:
+    if topology.replicated:
+        return template.format(
+            source=_ALL_REPLICAS_SOURCE, settings=_ALL_REPLICAS_READ_SETTINGS
+        )
+    return template.format(source=table, settings=_LOCAL_READ_SETTINGS)
+
+
+@dataclass(frozen=True)
+class _ProjectReads:
+    """Project-mode SELECTs for one project on one topology."""
+
+    execute: Execute
+    project: str
+    topology: Topology
+
+    def read(self, template: str, table: str, **params: Any) -> list:
+        statement = _project_statement(template, self.topology, table)
+        scope = {"project": self.project, **_replica_params(self.topology, table)}
+        return self.execute(statement, {**scope, **params})
+
+
+def _replica_max(rows: list, column: int) -> int:
+    return max((int(row[column] or 0) for row in rows), default=0)
+
+
+def _replica_min(rows: list, column: int, replicas: int) -> int:
+    """Smallest count over replicas.
+
+    A replica that holds no row of the project returns no group, so the
+    smallest count is 0 whenever fewer rows than replicas come back.
+    """
+    if not rows or len(rows) < replicas:
+        return 0
+    return min(int(row[column] or 0) for row in rows)
+
+
+def _count_project_rows(reads: _ProjectReads, report: ProjectReport) -> None:
+    """Span, item and trace row counts of the project.
+
+    Plain ``count()`` without FINAL, so unmerged versions count, and per
+    replica (grouped by ``hostName()``) except ``item_keys``, which counts
+    distinct keys over the union of replicas.
+    """
+    spans = reads.read(_PROJECT_SPAN_COUNTS, SPANS_TABLE)
+    report.span_rows_max_replica = _replica_max(spans, 1)
+    report.span_rows_min_replica = _replica_min(spans, 1, report.replicas)
+    report.items_v1_rows_max_replica = _replica_max(spans, 2)
+    report.deleted_rows_max_replica = _replica_max(spans, 3)
+    items = reads.read(_PROJECT_ITEM_COUNTS, ITEMS_TABLE)
+    report.item_rows_max_replica = _replica_max(items, 1)
+    keys = reads.read(_PROJECT_ITEM_KEYS, ITEMS_TABLE)
+    report.item_keys = int(keys[0][0] or 0) if keys else 0
+    if _table_exists(reads.execute, TRACES_TABLE):
+        traces = reads.read(_PROJECT_TRACE_COUNTS, TRACES_TABLE)
+        report.trace_rows_max_replica = _replica_max(traces, 1)
+
+
+def _read_project_window(
+    reads: _ProjectReads, day: Any, key_cap: int, out_of_time: Callable[[], bool]
+) -> tuple[int, int, int] | None:
+    """``(reference keys, missing, stale)`` for one day, or None when stopped.
+
+    One SELECT groups the day's references by key in ClickHouse, with the
+    newest span ``created_at`` per key. The item lookups then run per batch of
+    SCOPES_PER_LOOKUP scopes, and the comparison is done here. None when the
+    day holds more than ``key_cap`` keys or the run time budget runs out.
+    """
+    rows = reads.read(
+        _PROJECT_WINDOW_REFS,
+        SPANS_TABLE,
+        day=day,
+        prefix=PROJECT_HASH_PREFIX,
+        project_scope=PROJECT_SCOPE_ID,
+        limit=key_cap + 1,
+    )
+    if len(rows) > key_cap:
+        return None
+    newest_ref: dict[tuple[str, str], int] = {}
+    for scope_id, item_hash, created_us in rows:
+        key = (str(scope_id), str(item_hash))
+        newest_ref[key] = max(newest_ref.get(key, 0), int(created_us))
+    persisted: dict[tuple[str, str], int] = {}
+    scopes = sorted({key[0] for key in newest_ref})
+    for start in range(0, len(scopes), SCOPES_PER_LOOKUP):
+        if out_of_time():
+            return None
+        batch = tuple(scopes[start : start + SCOPES_PER_LOOKUP])
+        found = reads.read(_PROJECT_ITEM_LOOKUP, ITEMS_TABLE, scopes=batch)
+        for scope_id, item_hash, newest_us in found:
+            key = (str(scope_id), str(item_hash).rstrip("\x00"))
+            if key in newest_ref:
+                persisted[key] = max(persisted.get(key, 0), int(newest_us))
+    bound = _us(GC_MARGIN)
+    missing = stale = 0
+    for key, created_us in newest_ref.items():
+        stored = persisted.get(key)
+        if stored is None:
+            missing += 1
+        elif stored < created_us - bound:
+            stale += 1
+    return len(newest_ref), missing, stale
+
+
+def _read_project_windows(
+    reads: _ProjectReads,
+    report: ProjectReport,
+    span_cap: int,
+    key_cap: int,
+    out_of_time: Callable[[], bool],
+) -> None:
+    """Read the project's day windows, newest first, until done or a limit.
+
+    The windows are the distinct days of ``start_time`` among the project's
+    spans, from one grouped read over every replica, never a calendar range:
+    a span stored with a zero or far-off start time adds one window, not
+    thousands. Each window filters on the same ``toDate(start_time)``, the
+    partition key of ``spans``. A day without an ``items_v1`` span holds no
+    reference and needs no read. The run stops before a window that would
+    take the span rows read past ``span_cap``.
+    """
+    found = reads.read(_PROJECT_WINDOWS, SPANS_TABLE)
+    windows = sorted(found, key=lambda row: row[0], reverse=True)
+    report.windows_total = len(windows)
+    spans_read = 0
+    for day, total, pointers in windows:
+        if out_of_time():
+            return
+        if int(pointers or 0):
+            rows = int(total or 0)
+            if spans_read + rows > span_cap:
+                return
+            counts = _read_project_window(reads, day, key_cap, out_of_time)
+            if counts is None:
+                return
+            spans_read += rows
+            report.reference_keys += counts[0]
+            report.missing += counts[1]
+            report.stale += counts[2]
+        report.windows_read += 1
+
+
+def _project_result(
+    report: ProjectReport,
+    status: str,
+    complete: bool,
+    elapsed_s: float,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "mode": "project",
+        "status": status,
+        "complete": complete,
+        **report.as_dict(),
+        "elapsed_s": round(elapsed_s, 1),
+    }
+    if reason is not None:
+        result["reason"] = reason
+    return result
+
+
+def run_project_audit(
+    project_id: str,
+    *,
+    execute: Execute | None = None,
+    max_spans: int | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Full-history audit of one project for ``trajectory_audit --project``.
+
+    ``project_id`` must be a UUID. SELECT only, and every statement on a data
+    table filters on the project. Statuses: ``ok``; ``absent`` (040 not
+    applied); ``refused`` (topology); ``violations``; ``partial``
+    (``max_spans``, the per-window key cap or the run time budget was reached
+    before every window was read); ``error`` (a ClickHouse error or limit,
+    reported by a stable reason code only).
+    """
+    project = str(uuid.UUID(str(project_id)))
+    span_cap = PROJECT_MAX_SPANS if max_spans is None else int(max_spans)
+    key_cap = PROJECT_WINDOW_KEY_CAP
+    budget_s = PROJECT_RUN_BUDGET_S
+    started = clock()
+
+    def out_of_time() -> bool:
+        return clock() - started >= budget_s
+
+    report = ProjectReport()
+    try:
+        with _project_executor(execute) as run:
+            if not store_present(run):
+                return {"mode": "project", "status": "absent"}
+            topology = resolve_topology(run)
+            if topology.refusal:
+                return {
+                    "mode": "project",
+                    "status": "refused",
+                    "reason": topology.refusal,
+                }
+            report.replicas = topology.hosts if topology.replicated else 1
+            reads = _ProjectReads(run, project, topology)
+            _count_project_rows(reads, report)
+            _read_project_windows(reads, report, span_cap, key_cap, out_of_time)
+    except Exception as exc:
+        # The error text can hold the statement and so the project id; only a
+        # stable reason code leaves this function.
+        reason = clickhouse_error_reason(exc)
+        return _project_result(report, "error", False, clock() - started, reason)
+    complete = report.windows_read == report.windows_total
+    if report.violations:
+        status = "violations"
+    elif not complete:
+        status = "partial"
+    else:
+        status = "ok"
+    return _project_result(report, status, complete, clock() - started)
+
+
 __all__ = [
+    "PROJECT_QUERY_SETTINGS",
     "AuditReport",
+    "ProjectReport",
     "Topology",
     "audit_references",
+    "clickhouse_error_reason",
     "open_executor",
+    "open_project_executor",
     "resolve_topology",
     "run_audit",
+    "run_project_audit",
     "server_now_us",
     "store_present",
 ]
