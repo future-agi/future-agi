@@ -1070,7 +1070,7 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk, initial .
 		}()
 		// The first chunk may already have been read to check stream startup.
 		for _, chunk := range initial {
-			record(&seen, chunk)
+			seen.observe(chunk)
 			out <- chunk // Buffered for exactly these initial chunks.
 		}
 		for chunk := range in {
