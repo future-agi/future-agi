@@ -487,6 +487,35 @@ describe("Skills library", () => {
       expect(window.location.search).not.toMatch(/refund|content_search/);
     });
 
+    it("keeps the search box out of PostHog autocapture and replay while file search is on", () => {
+      const view = renderLibrary();
+      expect(searchBox().closest(".ph-no-capture")).toBeNull();
+      view.unmount();
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      expect(searchBox().closest(".ph-no-capture")).not.toBeNull();
+    });
+
+    it("sends the typed text as a name search after the pause, then moves it out of the URL when submitted", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      renderLibrary("?sort=name&page_size=50");
+      fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      // Until it is submitted, the text is a name search like any other: in the URL and sent as `search`.
+      // The no-results title repeats the text, so it is kept out of PostHog too.
+      const title = await screen.findByText('No skills match "handoff"', {}, { timeout: 2000 });
+      expect(title.closest(".ph-no-capture")).not.toBeNull();
+      expect(url().get("search")).toBe("handoff");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ search: "handoff" });
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      fireEvent.click(screen.getByRole("button", { name: 'Search inside files for "handoff"' }));
+      expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", search: "", page: 1 });
+      expect(url().has("search")).toBe(false);
+      expect(window.location.search).toBe("?sort=name&page_size=50");
+      expect(searchBox()).toHaveValue("");
+      expect(fileChip()).toHaveTextContent(/File text\s*contains\s*handoff/);
+    });
+
     it("focuses the search box from the file chip", () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
       renderLibrary();
@@ -644,14 +673,24 @@ describe("Skills library", () => {
     renderLibrary('?no_runtime_load_days=7&regressed_after_last_label_move=true');
     expect(api.list.mock.lastCall[0]).not.toHaveProperty('regressedAfterLastLabelMove');
     expect(api.list.mock.lastCall[0]).not.toHaveProperty('noRuntimeLoadDays');
+    // Neither sent nor shown: no chip, no count, and Show stays on All skills.
+    expect(document.querySelector('[data-filter-chip-column]')).toBeNull();
+    expect(filterButton()).toHaveTextContent(/^Filter$/);
+    expect(screen.getByRole('combobox', { name: 'Show' })).toHaveTextContent('All skills');
   });
 
-  it.each([false, true])('renders a content match as text (mobile=%s)', (mobile) => {
+  it.each([false, true])('renders a content match as text and says when it is not the production version (mobile=%s)', (mobile) => {
     if (mobile) vi.stubGlobal('matchMedia', (media) => ({ matches: /max-width/.test(media), media, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
     try {
-      api.list.mockReturnValue(listResult({ results: [{ ...skill, contentMatches: [{ path: 'guide.md', version: 2, snippet: '<b>handoff</b>' }] }] }));
+      api.list.mockReturnValue(listResult({ results: [
+        { ...skill, contentMatches: [{ path: 'guide.md', version: 2, snippet: '<b>handoff</b>' }] },
+        { ...skill, id: 'skill-2', name: 'shift-notes', contentMatches: [{ path: 'SKILL.md', version: 3, snippet: 'owner: handoff-team' }] },
+      ], count: 2 }));
       renderLibrary();
-      expect(screen.getByText('guide.md (v2): <b>handoff</b>')).toBeInTheDocument();
+      // Production is v2, so only the v3 match says it comes from a newer version.
+      const inProduction = screen.getByText('guide.md (v2): <b>handoff</b>');
+      expect(inProduction).toHaveClass('ph-no-capture');
+      expect(screen.getByText('SKILL.md (v3 · latest, not in production yet): owner: handoff-team')).toHaveClass('ph-no-capture');
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -659,11 +698,11 @@ describe("Skills library", () => {
     api.list.mockReturnValue(
       listResult({ results: [], count: 0, contentSearchWithheld: 2 }),
     );
-    renderLibrary();
-    const notice = screen.getByText("2 skills could not be searched by file content.");
+    renderLibrary("?tag=support");
+    const notice = screen.getByText("Files in 2 skills weren't searched.");
     expect(notice).toHaveAttribute("role", "status");
     // Above the empty result, which it helps explain.
-    const empty = screen.getByText("No skills match these filters.");
+    const empty = screen.getByText("No skills match your filters");
     expect(notice.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -672,39 +711,70 @@ describe("Skills library", () => {
       listResult({ results: [skill], count: 1, contentSearchWithheld: 1 }),
     );
     renderLibrary();
-    const notice = "1 skill could not be searched by file content.";
-    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.getByText("Files in 1 skill weren't searched.")).toBeInTheDocument();
   });
 
   it.each([0, undefined])("shows no withheld notice for %s", (withheld) => {
     api.list.mockReturnValue(listResult({ contentSearchWithheld: withheld }));
     renderLibrary();
-    expect(
-      screen.queryByText(/could not be searched by file content/),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/weren't searched/)).not.toBeInTheDocument();
   });
 
-  it.each(["content_search_too_large", "runtime_read_too_large", "runtime_read_budget_exceeded"])(
-    "asks to narrow a search the API calls too broad (%s)",
-    (code) => {
-      api.list.mockReturnValue({ ...listResult(), isError: true, error: { code, statusCode: 503 } });
-      renderLibrary();
-      expect(screen.getByText("This search is too broad.")).toBeInTheDocument();
-      expect(screen.getByText("Narrow it with a name, tag, label or agent, then try again.")).toBeInTheDocument();
-      expect(screen.queryByText("Couldn't load skills.")).not.toBeInTheDocument();
-      expect(screen.queryByText("No skills match these filters.")).not.toBeInTheDocument();
-      expect(screen.queryByText(/could not be searched by file content/)).not.toBeInTheDocument();
-    },
-  );
+  it.each([
+    ["content_search_too_large", "Too many skills to search inside files.", "Pick an agent or add a filter, then search again."],
+    ["runtime_read_too_large", "Too many skills to check at once.", "Pick an agent or add a filter, then try again."],
+    ["runtime_read_budget_exceeded", "Too many skills to check at once.", "Pick an agent or add a filter, then try again."],
+  ])("asks to narrow a request the API calls too broad (%s)", (code, title, detail) => {
+    api.list.mockReturnValue({ ...listResult(), isError: true, error: { code, statusCode: 503 } });
+    renderLibrary();
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.getByText(detail)).toBeInTheDocument();
+    // The same request would be refused again, so there is no Retry.
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load skills.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No skills match your filters")).not.toBeInTheDocument();
+    expect(screen.queryByText(/weren't searched/)).not.toBeInTheDocument();
+  });
 
-  it("disables the value for is set and sends no value", () => {
-    renderLibrary("?frontmatter_key=review&frontmatter_value=old");
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Match" }));
-    fireEvent.click(screen.getByRole("option", { name: "is set" }));
-    expect(screen.getByRole("textbox", { name: "Value" })).toBeDisabled();
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "review", frontmatterOp: "is_set" }));
-    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterValue");
-    expect(new URLSearchParams(window.location.search).get("frontmatter_value")).toBeNull();
+  it("keeps the rows on screen, dimmed, while the next request loads", () => {
+    // Page 1's rows stand in while page 2 loads.
+    api.list.mockReturnValue({ ...listResult({ count: 30, totalPages: 2 }), isFetching: true, isPlaceholderData: true });
+    renderLibrary("?page=2");
+    expect(screen.getByRole("link", { name: "support-policy" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading")).toBeInTheDocument();
+    expect(screen.queryByText("Updating…")).not.toBeInTheDocument();
+    // A previous answer is not judged as an empty page.
+    expect(screen.queryByText("This page is no longer available")).not.toBeInTheDocument();
+  });
+
+  it("waits on the skeleton, not an empty state, while an empty previous answer stands in", () => {
+    setSkillTracesOverride(true);
+    try {
+      api.list.mockReturnValue({ ...listResult({ results: [], count: 0 }), isFetching: true, isPlaceholderData: true });
+      renderLibrary("?regressed_after_last_label_move=true&label=production");
+      expect(screen.queryByText("No skill got worse after its last production change.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Clear filters/i })).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Loading")).toBeInTheDocument();
+    } finally { setSkillTracesOverride(null); }
+  });
+
+  it("sends Owner is not null from the panel as is_set, with no value", async () => {
+    renderLibrary("?frontmatter_key=metadata.owner&frontmatter_value=old&keep=yes");
+    fireEvent.click(filterButton());
+    const row = (await screen.findByDisplayValue("old")).closest(".MuiStack-root");
+    expect(within(row).getByText("Owner (metadata.owner)")).toBeInTheDocument();
+    fireEvent.mouseDown(within(row).getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "is not null" }));
+    // A presence check takes no value, so the row drops its text box.
+    expect(within(row).queryByPlaceholderText("Enter text...")).not.toBeInTheDocument();
+    await waitFor(() => expect(url().get("frontmatter_op")).toBe("is_set"));
+    expect(url().get("frontmatter_key")).toBe("metadata.owner");
+    expect(url().get("frontmatter_value")).toBeNull();
+    expect(url().get("keep")).toBe("yes");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_set" });
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterValue");
+    // The chip reads from the URL, so it already says what was sent.
+    expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is not null/);
   });
 });
 
@@ -956,7 +1026,8 @@ it('keeps the new-skill AI entry disabled, with its reason, when only permission
 it('supports the filtered-empty state preview without presenting a first-run library', () => {
   api.list.mockReturnValue(listResult());
   renderLibrary('?state=filtered-empty');
-  expect(screen.getByText('No skills match these filters.')).toBeInTheDocument();
+  expect(screen.getByText('No skills match your filters')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'New skill', exact: true })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Create your first skill' })).not.toBeInTheDocument();
 });

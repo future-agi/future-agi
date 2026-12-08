@@ -4,11 +4,9 @@ import { Autocomplete, TextField } from "@mui/material";
 import { useLibraryAgents } from "src/api/skills";
 import { useDebounce } from "src/hooks/use-debounce";
 import { dsSize } from "src/theme/ds-tokens";
+import { agentLabel } from "./libraryFilters";
 
 const AGENT_SEARCH_DELAY_MS = 300;
-
-// An agent whose name is not known yet reads as a short id, never a blank.
-export const agentLabel = (id, name) => name || `Agent ${id.slice(0, 8)}`;
 
 /**
  * The library's "Used by" agent picker. "Used by" means attached to the

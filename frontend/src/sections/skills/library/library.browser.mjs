@@ -48,6 +48,7 @@ const entry = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssBaseline } from '@mui/material';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { palette } from 'src/theme/palette';
@@ -64,8 +65,10 @@ const mode = params.get('theme') || 'light';
 const theme = createTheme({palette: palette(mode), typography, shape: dsShape, shadows: shadows(mode), customShadows: customShadows(mode)});
 theme.components = componentsOverrides(theme);
 const View = {new: NewSkillDialog, import: ImportSkillsDialog}[params.get('screen')] || SkillsLibraryView;
-createRoot(document.getElementById('root')).render(React.createElement(BrowserRouter, null,
-  React.createElement(ThemeProvider, {theme}, React.createElement(CssBaseline), React.createElement(View, {open: true, onClose: () => {}}))));
+// The shared Filter panel reads through React Query even while closed.
+const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider, {client}, React.createElement(BrowserRouter, null,
+  React.createElement(ThemeProvider, {theme}, React.createElement(CssBaseline), React.createElement(View, {open: true, onClose: () => {}})))));
 `;
 const server = await createServer({
   configFile: false, root, cacheDir,
@@ -110,10 +113,14 @@ try {
         await page.goto(`${origin}/dashboard/skills?${params}`);
         if (state === "rows") {
           await page.getByRole("link", { name: "support-policy" }).waitFor();
-          const tagFilter = page.getByRole("combobox", { name: "Tag", exact: true });
-          assert.equal(await tagFilter.inputValue(), "");
-          assert.equal(await tagFilter.getAttribute("placeholder"), "Any tag");
-          assert.equal(await page.getByRole("combobox", { name: /^Label/ }).innerText(), "Any label");
+          // One toolbar row: the search box, Show, Used by and the shared Filter button.
+          const searchBox = page.getByRole("textbox", { name: "Search skills", exact: true });
+          assert.equal(await searchBox.inputValue(), "");
+          assert.equal(await searchBox.getAttribute("placeholder"), "Search skills");
+          assert.equal(await page.getByRole("combobox", { name: "Show", exact: true }).innerText(), "All skills");
+          assert.equal(await page.getByRole("combobox", { name: "Used by agent", exact: true }).getAttribute("placeholder"), "Any agent");
+          assert.equal(await page.getByRole("button", { name: "Filter", exact: true }).isVisible(), true);
+          assert.equal(await page.locator("[data-filter-chip-column]").count(), 0);
           if (width === 1280) await page.getByRole("button", { name: "Actions for support-policy" }).locator("svg").waitFor();
         }
         if (state === "empty") {
@@ -124,7 +131,8 @@ try {
           }));
           assert.equal(tilesFit, true, `${theme}/${width}: template text must fit its tile`);
         }
-        if (state === "loading") await page.getByLabel("Loading skills").waitFor();
+        // Desktop: DataTable's skeleton rows under the real headers. Phone: the card list's skeleton.
+        if (state === "loading") await page.getByLabel(width === 1280 ? "Loading" : "Loading skills", { exact: true }).waitFor();
         if (state === "error") await page.getByRole("button", { name: "Retry" }).waitFor();
         if (state === "new") {
           await page.getByRole("textbox", { name: "Name", exact: true }).fill("Invalid_Name");
@@ -155,33 +163,44 @@ try {
       await page.goto(`${origin}/dashboard/skills?fixture=tags&theme=${theme}`);
       await page.getByRole("link", { name: "tagged-skill-0", exact: true }).waitFor();
       assert.equal(await page.getByRole("link", { name: "tagged-skill-25", exact: true }).count(), 0);
-      const tagFilter = page.getByRole("combobox", { name: "Tag", exact: true });
-      await tagFilter.fill("finance");
-      await tagFilter.press("Enter");
+      // The Tag row of the shared Filter panel: it applies on its own, with no Apply button.
+      const tagParam = (value) => page.waitForFunction((expected) => new URLSearchParams(location.search).get("tag") === expected, value);
+      const tagChip = page.locator('[data-filter-chip-column="tag"]');
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      await page.getByRole("button", { name: "Property", exact: true }).click();
+      await page.locator('[data-filter-property-option="tag"]').click();
+      const tagValue = page.getByPlaceholder("Enter text...");
+      await tagValue.fill("finance");
+      await tagParam("finance");
+      // Escape closes the panel and keeps its row.
+      await page.keyboard.press("Escape");
       await page.getByRole("link", { name: "tagged-skill-25", exact: true }).waitFor();
-      assert.equal(new URL(page.url()).searchParams.get("tag"), "finance");
-      await tagFilter.fill("support");
-      await tagFilter.press("Enter");
+      assert.match(await tagChip.innerText(), /Tag\s*=\s*finance/);
+      // A chip reopens the panel on its row.
+      await tagChip.click();
+      await tagValue.fill("support");
+      await tagParam("support");
+      await page.keyboard.press("Escape");
       await page.getByRole("link", { name: "tagged-skill-0", exact: true }).waitFor();
       assert.equal(await page.getByRole("link", { name: "tagged-skill-25", exact: true }).count(), 0);
-      assert.equal(new URL(page.url()).searchParams.get("tag"), "support");
-      await tagFilter.fill("missing-tag");
-      await tagFilter.press("Tab");
-      await page.getByRole("heading", { name: "No skills found" }).waitFor();
-      assert.equal(new URL(page.url()).searchParams.get("tag"), "missing-tag");
-      await tagFilter.focus();
-      const clearTag = page.getByRole("button", { name: "Clear", exact: true });
-      assert.equal(await clearTag.isVisible(), true);
-      await clearTag.click();
-      assert.equal(new URL(page.url()).searchParams.has("tag"), false);
-      assert.equal(await tagFilter.inputValue(), "");
+      await tagChip.click();
+      await tagValue.fill("missing-tag");
+      await tagParam("missing-tag");
+      await page.keyboard.press("Escape");
+      await page.getByRole("heading", { name: "No skills match your filters" }).waitFor();
+      // The chips row's Clear removes every filter.
+      const clearChips = page.getByRole("button", { name: "Clear", exact: true });
+      assert.equal(await clearChips.isVisible(), true);
+      await clearChips.click();
+      await tagParam(null);
+      assert.equal(await tagChip.count(), 0);
       await page.getByRole("link", { name: "tagged-skill-0", exact: true }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${theme}/${width}/tag filter: page overflow`);
       await page.screenshot({ path: path.join(output, `${theme}-${width}-tag-filter.png`), fullPage: true, animations: "disabled" });
     }
   }
   assert.deepEqual(errors, [], "Browser runtime errors");
-  process.stdout.write(`PASS: 24 light/dark desktop/mobile component-state checks, Enter/Space folder pickers, and 4 off-page/disjoint tag-filter checks. Screenshots: ${output}\n`);
+  process.stdout.write(`PASS: 24 light/dark desktop/mobile component-state checks, Enter/Space folder pickers, and 4 Filter-panel tag row and chip checks. Screenshots: ${output}\n`);
 } finally {
   await browser?.close();
   await server.close();

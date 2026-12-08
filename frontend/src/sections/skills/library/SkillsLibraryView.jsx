@@ -45,10 +45,11 @@ import {
 import NewSkillDialog from "./NewSkillDialog";
 import ImportSkillsDialog from "./ImportSkillsDialog";
 import LibraryEmptyState from "./LibraryEmptyState";
-import AgentPicker, { agentLabel } from "./AgentPicker";
+import AgentPicker from "./AgentPicker";
 import {
   CHIP_VALUE_LABELS,
   CUSTOM_SHOW,
+  agentLabel,
   chipRemovalParams,
   clearedFilterParams,
   contentSearchEnabled,
@@ -337,7 +338,9 @@ function ScopedLibrary({ canWrite }) {
   const pageSize = [10, 25, 50, 100].includes(requestedPageSize)
     ? requestedPageSize
     : LIMITS.DEFAULT_PAGE_SIZE;
-  // The applied file-text phrase. Kept out of the URL on purpose.
+  // The submitted file-text phrase, held in memory only. Until it is
+  // submitted, the typed text is a name search: after the pause it is written
+  // to `search` and sent as `search`, like any other name search.
   const [content, setContent] = useState("");
   // The agent last picked, or named once suggestions found it, so its name
   // outlives the suggestions.
@@ -452,6 +455,12 @@ function ScopedLibrary({ canWrite }) {
     : query.data?.contentSearchWithheld || 0;
   // One loader per wait: the rows already shown are dimmed, not replaced.
   const refreshing = !previewState && !loading && query.isFetching;
+  // An empty previous answer standing in for the next one says nothing about
+  // it, so the table waits on its skeleton instead of an empty state whose
+  // copy already reads from the new search and filters.
+  const waiting =
+    loading ||
+    (!previewState && query.isPlaceholderData && catalogueRows.length === 0);
   const rowHeight = rows.some((skill) => skill.contentMatches?.length)
     ? MATCH_ROW_HEIGHT
     : ROW_HEIGHT.twoLine;
@@ -784,7 +793,10 @@ function ScopedLibrary({ canWrite }) {
         <Stack spacing={0.5} sx={{ minWidth: 0 }}>
           {/* Search, then Show, Used by and Filter. Below sm the box takes its own row. */}
           <ListToolbar useFlexGap sx={{ flexWrap: "wrap", rowGap: 1 }}>
+            {/* With file search on, the box holds the file phrase before it is
+                submitted; ph-no-capture keeps it out of PostHog autocapture and replay. */}
             <FormSearchField
+              className={fileSearch ? "ph-no-capture" : undefined}
               inputRef={searchRef}
               searchQuery={term}
               placeholder="Search skills"
@@ -898,7 +910,7 @@ function ScopedLibrary({ canWrite }) {
         </Box>
       )}
       {/* Above the results, so it also explains a search with no matches. */}
-      {!loading && !failed && contentWithheld > 0 && (
+      {!waiting && !failed && contentWithheld > 0 && (
         <Typography variant="s3" color="text.secondary" role="status">
           {contentWithheldNotice(contentWithheld)}
         </Typography>
@@ -936,7 +948,7 @@ function ScopedLibrary({ canWrite }) {
           onCreate={setNewTemplate}
           onImport={() => setImportOpen(true)}
         />
-      ) : !loading && rows.length === 0 && count > 0 ? (
+      ) : !waiting && rows.length === 0 && count > 0 ? (
         <EmptyState
           variant="no-results"
           title="No skills on this page"
@@ -950,11 +962,20 @@ function ScopedLibrary({ canWrite }) {
             </Button>
           }
         />
-      ) : !loading && rows.length === 0 ? (
+      ) : !waiting && rows.length === 0 ? (
         <EmptyState
           variant="no-results"
           icon="solar:magnifer-linear"
-          title={empty.title}
+          // The title repeats the term, which may be a file phrase typed before it was submitted.
+          title={
+            fileSearch && search ? (
+              <Box component="span" className="ph-no-capture">
+                {empty.title}
+              </Box>
+            ) : (
+              empty.title
+            )
+          }
           description={empty.lines.map((line) => (
             <Box key={line} component="span" sx={{ display: "block" }}>
               {line}
@@ -965,7 +986,7 @@ function ScopedLibrary({ canWrite }) {
       ) : (
         <Box sx={{ minWidth: 0 }}>
           {phone ? (
-            loading ? (
+            waiting ? (
               <ContentSkeleton variant="rows" rows={6} label="Loading skills" />
             ) : (
               <Stack
@@ -993,7 +1014,7 @@ function ScopedLibrary({ canWrite }) {
             <Box
               sx={{
                 height:
-                  (loading ? SKELETON_ROWS : rows.length) * rowHeight +
+                  (waiting ? SKELETON_ROWS : rows.length) * rowHeight +
                   TABLE_HEADER_HEIGHT.default,
                 "& .MuiDataGrid-row:last-child .MuiDataGrid-cell": {
                   borderBottom: 0,
@@ -1006,14 +1027,14 @@ function ScopedLibrary({ canWrite }) {
                 data={rows}
                 rowCount={count}
                 rowHeight={rowHeight}
-                isLoading={loading || refreshing}
+                isLoading={waiting || refreshing}
                 sorting={sorting}
                 onSortingChange={changeSorting}
                 onRowClick={openSkill}
               />
             </Box>
           )}
-          {!loading && (
+          {!waiting && (
             <Box
               sx={{
                 "& > .MuiBox-root": {

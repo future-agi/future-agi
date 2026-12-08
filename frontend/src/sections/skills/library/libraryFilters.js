@@ -36,6 +36,9 @@ export const validLoadDays = (days) =>
 
 export const validAgentId = (id) => UUID.test(id || "");
 
+// An agent whose name is not known yet reads as a short id, never a blank.
+export const agentLabel = (id, name) => name || `Agent ${id.slice(0, 8)}`;
+
 export const validFrontmatterKey = (key) =>
   Boolean(key) &&
   key.length <= LIMITS.MAX_FRONTMATTER_KEY &&
