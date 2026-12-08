@@ -403,6 +403,10 @@ class SecretKeyAPIViewSet(ViewSet):
                 and caller_key.type != "system"
             ):
                 workspace = caller_key.workspace
+            # A user key minted from a signed-in session belongs to the session's
+            # workspace, so it is listed and managed there.
+            if workspace is None and key_type == "user" and caller_key is None:
+                workspace = getattr(request, "workspace", None)
 
             # A coding agent or RL trainer key acts as its minter but names no user, so
             # builds that predate it refuse it instead of acting as that person.
@@ -421,8 +425,8 @@ class SecretKeyAPIViewSet(ViewSet):
                 **owner,
                 expires_at=request.validated_data.get("expires_at"),
             )
-            # A user key inherits the caller's binding, not the request workspace.
-            if key_type == "user" and workspace is None:
+            # A user key minted with an unbound or system API key stays unbound.
+            if key_type == "user" and workspace is None and caller_key is not None:
                 org_key.disable_auto_workspace_assignment = True
             org_key.save(force_insert=True)
             try:
