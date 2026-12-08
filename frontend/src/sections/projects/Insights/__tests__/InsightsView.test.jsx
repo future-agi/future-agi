@@ -99,6 +99,8 @@ vi.mock("src/sections/projects/observePopulation", async (importOriginal) => ({
 }));
 
 import InsightsView from "../InsightsView";
+import { CATEGORY_PALETTE } from "../insightsDistribution";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
   viewSeed,
@@ -138,11 +140,21 @@ function UserPageProbe() {
   );
 }
 
-function renderAt(search) {
+// `hub`: mounted inside the Insights hub, as its Reports tab.
+function renderAt(search, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const theme = createTheme({ palette: palette("light"), typography });
+  const view = hub ? (
+    <InsightsHubContext.Provider
+      value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
+    >
+      <InsightsView />
+    </InsightsHubContext.Provider>
+  ) : (
+    <InsightsView />
+  );
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -154,7 +166,7 @@ function renderAt(search) {
               path="/dashboard/observe/:observeId/insights"
               element={
                 <>
-                  <InsightsView />
+                  {view}
                   <LocationProbe />
                 </>
               }
@@ -274,6 +286,53 @@ afterEach(() => {
 });
 
 describe("InsightsView", () => {
+  it("shows the same swatch for each tied topic on the card and report", async () => {
+    const distribution = [...sessionsConfig.latest_run.distribution]
+      .sort((a, b) => b.name.localeCompare(a.name))
+      .map((item) => ({ ...item, count: 24, share: 1 / 3 }));
+    const latest = { ...sessionsConfig.latest_run, distribution };
+    const config = {
+      ...sessionsConfig,
+      taxonomy: {},
+      has_taxonomy: false,
+      latest_run: latest,
+    };
+    const run = runFixture.result;
+    const categories = run.result.categories.map((c) =>
+      c.level === 1
+        ? { ...c, stats: { ...c.stats, count: 24, share: 1 / 3 } }
+        : c,
+    );
+    const base = mocks.readQuery.getMockImplementation();
+    mocks.readQuery.mockImplementation((url, options) => {
+      if (url === "/tracer/insights/configs/") return ok({ configs: [config] });
+      if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+        return ok({ ...config, runs: [latest] });
+      if (url === `/tracer/insights/runs/${RUN_ID}/`)
+        return ok({ ...run, result: { ...run.result, categories } });
+      return base(url, options);
+    });
+
+    renderAt(`?report=${CONFIG_ID}`);
+    const card = await screen.findByRole("link", {
+      name: `Open report ${config.name}`,
+    });
+    const chart = await screen.findByRole("region", {
+      name: "Category share across runs",
+    });
+    const swatch = (view, name) =>
+      within(view).getByText(name).closest("li").querySelector("[aria-hidden]");
+    [...distribution].reverse().forEach(({ name }, slot) => {
+      const reportSwatch = swatch(chart, name);
+      expect(reportSwatch).toHaveStyle({
+        backgroundColor: CATEGORY_PALETTE.light[slot],
+      });
+      expect(swatch(card, name)).toHaveStyle({
+        backgroundColor: getComputedStyle(reportSwatch).backgroundColor,
+      });
+    });
+  });
+
   it.each(["completed", "failed"])(
     "renders a running report entering %s and stops polling",
     async (outcome) => {
@@ -1390,6 +1449,190 @@ describe("InsightsView", () => {
         "category=3ffe0720fc9b",
       ),
     );
+  });
+
+  describe("the category share card", () => {
+    const NAME = "Unresponsive Support and No Escalation";
+    const original = Element.prototype.scrollIntoView;
+    let scrolled;
+
+    beforeEach(() => {
+      scrolled = [];
+      Element.prototype.scrollIntoView = function scrollIntoView() {
+        scrolled.push(this);
+      };
+    });
+
+    afterEach(() => {
+      if (original) Element.prototype.scrollIntoView = original;
+      else delete Element.prototype.scrollIntoView;
+    });
+
+    const findCard = () =>
+      screen.findByRole("region", { name: "Category share across runs" });
+    // The card's two ways to pick a category: its legend entry and its
+    // segment of the bar.
+    const picks = {
+      legend: async () => {
+        const card = await findCard();
+        fireEvent.click(within(card).getByRole("button", { name: NAME }));
+      },
+      segment: async () => {
+        const card = await findCard();
+        const bar = within(card).getByRole("img");
+        // Each segment is named by its tooltip.
+        const segment = [...bar.children].find((child) =>
+          (
+            child.getAttribute("title") ||
+            child.getAttribute("aria-label") ||
+            ""
+          ).startsWith(`${NAME} ·`),
+        );
+        expect(segment).toBeTruthy();
+        fireEvent.click(segment);
+      },
+    };
+
+    it.each(Object.keys(picks))(
+      "scrolls to, expands and flashes the row in the hub from the %s",
+      async (way) => {
+        renderAt(`?report=${CONFIG_ID}`, { hub: true });
+        await picks[way]();
+        const table = screen.getByRole("table");
+        const row = within(table).getByRole("row", {
+          name: new RegExp(`^${NAME}:`),
+        });
+        await waitFor(() => expect(row).toHaveAttribute("data-flash", "true"));
+        expect(scrolled).toContain(row);
+        expect(row).toHaveFocus();
+        expect(
+          within(table).getByText("Ignored Explicit Requests for Human Agent"),
+        ).toBeInTheDocument();
+        expect(screen.getByTestId("location").textContent).not.toContain(
+          "category=",
+        );
+        // A flash, not a lasting highlight.
+        await waitFor(() => expect(row).not.toHaveAttribute("data-flash"), {
+          timeout: 3000,
+        });
+      },
+    );
+
+    it("still opens the explorer from a row in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      const table = await screen.findByRole("table");
+      fireEvent.click(within(table).getByText(NAME));
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          "category=3ffe0720fc9b",
+        ),
+      );
+    });
+
+    it.each(Object.keys(picks))(
+      "opens the explorer on Observe from the %s",
+      async (way) => {
+        renderAt(`?report=${CONFIG_ID}`);
+        await picks[way]();
+        await waitFor(() =>
+          expect(screen.getByTestId("location").textContent).toContain(
+            "category=3ffe0720fc9b",
+          ),
+        );
+      },
+    );
+
+    // Two runs with categories, then a completed run that found none: the
+    // chart stays, with no category to pick and the run pager still there.
+    it("offers no category picks on a run without categories in the hub", async () => {
+      const EMPTY_ID = "7d1f3a52-2c0e-4b8a-9f44-0c6b1e2d9a71";
+      const latest = sessionsConfig.latest_run;
+      const older = {
+        ...latest,
+        id: "2b6e9c14-5f3a-4d71-8e02-9a4c7b1d3e58",
+        created_at: "2026-10-08T09:44:09.871575Z",
+        finished_at: "2026-10-08T09:46:54.284132Z",
+      };
+      const empty = {
+        ...latest,
+        id: EMPTY_ID,
+        created_at: "2026-10-18T09:44:09.871575Z",
+        finished_at: "2026-10-18T09:46:54.284132Z",
+        analysed_count: 0,
+        taxonomy_mode: "classify",
+        distribution: [],
+      };
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) => {
+        if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+          return ok({
+            ...configDetail,
+            latest_run: empty,
+            runs: [empty, latest, older],
+          });
+        if (url === `/tracer/insights/runs/${EMPTY_ID}/`)
+          return ok({
+            ...runFixture.result,
+            id: EMPTY_ID,
+            analysed_count: 0,
+            taxonomy_mode: "classify",
+            created_at: empty.created_at,
+            finished_at: empty.finished_at,
+            result: { ...runFixture.result.result, categories: [] },
+          });
+        return base(url, options);
+      });
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      expect(
+        await screen.findByText("No categories in this run"),
+      ).toBeInTheDocument();
+      const card = await findCard();
+      expect(
+        within(card).getByRole("img", {
+          name: "Share of each category in 2 runs",
+        }),
+      ).toBeInTheDocument();
+      expect(within(card).getByText(NAME)).toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: NAME })).toBeNull();
+      const olderRun = within(card).getByRole("button", { name: "Older" });
+      expect(olderRun).toBeEnabled();
+      fireEvent.click(olderRun);
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          `run=${RUN_ID}`,
+        ),
+      );
+    });
+  });
+
+  describe("the Change column on a report's only run", () => {
+    it("is listed as needing a second run in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      const change = screen.getByRole("menuitemcheckbox", { name: /Change/ });
+      expect(change).toHaveAttribute("aria-disabled", "true");
+      expect(change).toHaveAttribute("aria-checked", "false");
+      expect(
+        within(change).getByText("Needs a second run"),
+      ).toBeInTheDocument();
+      fireEvent.click(change);
+      const table = screen.getByRole("table", { hidden: true });
+      expect(
+        within(table).queryByRole("columnheader", {
+          name: "Change",
+          hidden: true,
+        }),
+      ).toBeNull();
+      expect(localStorage.getItem(`insights-columns:${CONFIG_ID}`)).toBeNull();
+    });
+
+    it("is left out on Observe", async () => {
+      renderAt(`?report=${CONFIG_ID}`);
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      expect(
+        screen.queryByRole("menuitemcheckbox", { name: /Change/ }),
+      ).toBeNull();
+    });
   });
 
   it("keeps measured categories visible while labelling a failed summary partial", async () => {

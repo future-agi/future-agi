@@ -6,6 +6,7 @@ Includes Phase 5.2 tests for advanced filters, search, sessions, and export.
 """
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +27,7 @@ from agentcc.models import (
     AgentccRequestLog,
 )
 from agentcc.services import analytics as analytics_service
+from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
 
@@ -346,6 +348,104 @@ class TestAgentccGatewayAPI:
         )
         assert no_mcp.status_code == status.HTTP_400_BAD_REQUEST
         mock_client.mcp_test_tool.assert_not_called()
+
+    @patch("agentcc.views.gateway.get_gateway_client")
+    def test_gateway_batch_submit_requires_an_organization(
+        self, mock_get_client, auth_client, gateway_id
+    ):
+        from agentcc.views.gateway import AgentccGatewayViewSet
+
+        with patch.object(AgentccGatewayViewSet, "_current_org_id", return_value=""):
+            submit = auth_client.post(
+                f"/agentcc/gateways/{gateway_id}/submit-batch/",
+                {"requests": [{"model": "m"}]},
+                format="json",
+            )
+        assert submit.status_code == status.HTTP_403_FORBIDDEN
+        mock_get_client.return_value.submit_batch.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("cached_org", "caller_org", "allowed"),
+        [
+            ("", "", True),
+            (None, "", False),
+            ("", "org-a", False),
+            ("org-a", "", False),
+            ("org-a", "org-b", False),
+        ],
+    )
+    @patch("agentcc.views.gateway.get_gateway_client")
+    def test_legacy_batch_access_requires_a_matching_cache_entry(
+        self, mock_get_client, auth_client, gateway_id, cached_org, caller_org, allowed
+    ):
+        from agentcc.views.gateway import AgentccGatewayViewSet
+
+        client = mock_get_client.return_value
+        client.get_batch.return_value = {"batch_id": "old"}
+        client.cancel_batch.return_value = {"batch_id": "old"}
+        with (
+            patch.object(
+                AgentccGatewayViewSet, "_current_org_id", return_value=caller_org
+            ),
+            patch("agentcc.views.gateway.cache") as mock_cache,
+        ):
+            mock_cache.get.return_value = cached_org
+            get = auth_client.get(
+                f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=old"
+            )
+            cancel = auth_client.post(
+                f"/agentcc/gateways/{gateway_id}/cancel-batch/",
+                {"batch_id": "old"},
+                format="json",
+            )
+        if allowed:
+            assert get.status_code == cancel.status_code == status.HTTP_200_OK
+            client.get_batch.assert_called_once_with("old", owner=cached_org)
+            client.cancel_batch.assert_called_once_with("old", owner=cached_org)
+        else:
+            assert get.status_code == cancel.status_code == status.HTTP_404_NOT_FOUND
+            client.get_batch.assert_not_called()
+            client.cancel_batch.assert_not_called()
+
+    @patch("agentcc.views.gateway.get_gateway_client")
+    def test_gateway_batch_calls_send_the_organization_as_owner(
+        self, mock_get_client, auth_client, gateway_id
+    ):
+        from agentcc.views.gateway import AgentccGatewayViewSet
+
+        mock_client = MagicMock()
+        mock_client.submit_batch.return_value = {"batch_id": "batch-owner-1"}
+        mock_client.get_batch.return_value = {"batch_id": "batch-owner-1"}
+        mock_client.cancel_batch.return_value = {"batch_id": "batch-owner-1"}
+        mock_get_client.return_value = mock_client
+        with (
+            patch.object(
+                AgentccGatewayViewSet,
+                "_current_org_id",
+                return_value="org-owner-1",
+            ),
+            patch("agentcc.views.gateway.cache") as mock_cache,
+        ):
+            mock_cache.get.return_value = "org-owner-1"
+            submit = auth_client.post(
+                f"/agentcc/gateways/{gateway_id}/submit-batch/",
+                {"requests": [{"model": "m"}]},
+                format="json",
+            )
+            assert submit.status_code == status.HTTP_200_OK
+            get = auth_client.get(
+                f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=batch-owner-1"
+            )
+            assert get.status_code == status.HTTP_200_OK
+            cancel = auth_client.post(
+                f"/agentcc/gateways/{gateway_id}/cancel-batch/",
+                {"batch_id": "batch-owner-1"},
+                format="json",
+            )
+            assert cancel.status_code == status.HTTP_200_OK
+        assert mock_client.submit_batch.call_args.kwargs["owner"] == "org-owner-1"
+        assert mock_client.get_batch.call_args.kwargs["owner"] == "org-owner-1"
+        assert mock_client.cancel_batch.call_args.kwargs["owner"] == "org-owner-1"
 
     def test_retrieve_gateway_unauthenticated(self, api_client, gateway_id):
         response = api_client.get(f"/agentcc/gateways/{gateway_id}/")
@@ -1664,11 +1764,134 @@ class TestRequestLogAdvancedFilters:
         data = response.json()
         assert data["count"] == 2
 
-    def test_filter_by_status_code_multi(self, auth_client, sample_logs):
+    def test_filter_by_status_code_single(self, auth_client, sample_logs):
         response = auth_client.get("/agentcc/request-logs/?status_code=429")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["count"] == 1
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "5xx",
+            "429,5xx",
+            "99",
+            "600",
+            "429,,500",
+            "",
+            "4290",
+            "429abc",
+            "200;DROP",
+            "200 OR 1=1",
+            "429,",
+        ],
+    )
+    def test_invalid_status_code_list(self, auth_client: APIClient, value: str) -> None:
+        response = auth_client.get("/agentcc/request-logs/", {"status_code": value})
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "status_code" in response.json()["details"]
+
+    @pytest.mark.parametrize("value", ["429,500", " 429 , 500 "])
+    def test_filter_by_status_code_multi(
+        self, auth_client, organization, workspace, value
+    ):
+        for code in (200, 429, 500):
+            AgentccRequestLog.objects.create(
+                organization=organization, workspace=workspace, status_code=code
+            )
+        response = auth_client.get("/agentcc/request-logs/", {"status_code": value})
+        assert response.status_code == status.HTTP_200_OK
+        results = response.json()["results"]
+        assert sorted(row["status_code"] for row in results) == [429, 500]
+
+    @pytest.mark.parametrize(
+        "path", ["search/", "sessions/", "sessions/sess-A/", "export/", "{log_id}/"]
+    )
+    def test_invalid_status_code_on_filtered_actions(
+        self, auth_client: APIClient, sample_logs: list[AgentccRequestLog], path: str
+    ) -> None:
+        path = path.format(log_id=sample_logs[0].pk)
+        response = auth_client.get(
+            f"/agentcc/request-logs/{path}", {"status_code": "429,5xx", "q": "req-"}
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["details"] == {
+            "status_code": ["Enter comma-separated HTTP status codes from 100 to 599."]
+        }
+        assert b"429,5xx" not in response.content
+
+    @pytest.mark.parametrize(
+        ("action", "path", "params"),
+        [
+            ("search", "search/", {"q": "req-", "ordering": "-latency_ms"}),
+            (
+                "sessions",
+                "sessions/",
+                {"user_id": "user-1", "ordering": "-request_count"},
+            ),
+            ("session_detail", "sessions/sess-A/", {"ordering": "-started_at"}),
+            ("export", "export/", {"export_format": "json", "ordering": "-started_at"}),
+            ("retrieve", "{log_id}/", {"request_id": "req-002"}),
+        ],
+    )
+    def test_status_code_preserves_action_query_params(
+        self,
+        auth_client: APIClient,
+        sample_logs: list[AgentccRequestLog],
+        action: str,
+        path: str,
+        params: dict[str, str],
+    ) -> None:
+        path = path.format(log_id=sample_logs[1].pk)
+        query = {"status_code": "429,500", **params}
+        response = auth_client.get(f"/agentcc/request-logs/{path}", query)
+        assert response.status_code == status.HTTP_200_OK
+
+        # DRF can accept extra keys that a client generated from the schema rejects.
+        view_action = getattr(AgentccRequestLogViewSet, action)
+        schema = getattr(view_action, "_swagger_auto_schema", {})
+        query_serializer = schema.get("get", schema).get("query_serializer")
+        if query_serializer is not None:
+            assert query.keys() <= query_serializer().fields.keys()
+
+    @pytest.mark.parametrize(
+        ("action", "path", "params"),
+        [
+            ("search", "search/", {"q": "req-"}),
+            ("sessions", "sessions/", {"user_id": "user-1"}),
+            ("session_detail", "sessions/sess-A/", {}),
+            ("export", "export/", {"export_format": "json"}),
+            ("retrieve", "{log_id}/", {}),
+        ],
+    )
+    def test_status_code_filter_excludes_other_statuses(
+        self,
+        auth_client: APIClient,
+        sample_logs: list[AgentccRequestLog],
+        action: str,
+        path: str,
+        params: dict[str, str],
+    ) -> None:
+        query = {"status_code": "429,500", **params}
+        if action == "retrieve":
+            # The 200-coded log is outside the filter, so it is not found.
+            url = f"/agentcc/request-logs/{path.format(log_id=sample_logs[0].pk)}"
+            response = auth_client.get(url, query)
+            assert response.status_code == status.HTTP_404_NOT_FOUND
+            return
+        response = auth_client.get(f"/agentcc/request-logs/{path}", query)
+        assert response.status_code == status.HTTP_200_OK
+        if response.streaming:
+            body = b"".join(response.streaming_content)
+        else:
+            body = response.content
+        assert b"req-001" not in body and b"req-003" not in body
+        if action == "sessions":
+            sessions = _find_dicts(response.json(), "session_id")
+            counts = {row["session_id"]: row["request_count"] for row in sessions}
+            assert counts.get("sess-A") == 1
+        else:
+            assert b"req-002" in body
 
     def test_filter_by_status_code_range(self, auth_client, sample_logs):
         response = auth_client.get(
@@ -2075,6 +2298,52 @@ class TestRequestLogMetadataValues:
         assert result["application"] == ["checkout", "search"]
         assert result["service"] == ["answer", "fraud-check", "recommendations"]
 
+    def test_provider_and_model_values_are_distinct_and_workspace_scoped(
+        self, auth_client, organization, user, tagged_logs
+    ):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other request log workspace",
+            organization=organization,
+            created_by=user,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_workspace,
+            provider="other-provider",
+            model="other-model",
+            started_at=timezone.now(),
+        )
+        response = auth_client.get("/agentcc/request-logs/metadata-values/")
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["provider"] == ["anthropic", "openai"]
+        assert result["model"] == ["claude-3", "gpt-4"]
+
+    @patch("agentcc.services.request_log_metadata.METADATA_VALUES_SAMPLE_SIZE", 2)
+    @patch("agentcc.services.request_log_metadata.METADATA_VALUES_LIMIT", 1)
+    def test_provider_and_model_are_capped_per_field_from_recent_requests(
+        self, auth_client, organization, workspace
+    ):
+        now = timezone.now()
+        newest_first = [
+            ("provider-b", "model-c"),
+            ("provider-c", "model-b"),
+            ("provider-a", "model-a"),
+        ]
+        for age, (provider, model) in enumerate(newest_first):
+            AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                started_at=now - timedelta(minutes=age),
+                provider=provider,
+                model=model,
+            )
+        response = auth_client.get("/agentcc/request-logs/metadata-values/")
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["provider"] == ["provider-b"]
+        assert result["model"] == ["model-b"]
+
     def test_tags_only_cover_declared_custom_properties(
         self, auth_client, organization, tagged_logs
     ):
@@ -2090,19 +2359,26 @@ class TestRequestLogMetadataValues:
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["tags"] == []
 
-    def test_values_with_a_comma_are_not_offered(
-        self, auth_client, organization, workspace, tagged_logs
+    @pytest.mark.parametrize(
+        "value", ["", "billing,payments", "padded ", " padded", "   "]
+    )
+    def test_empty_values_and_values_with_a_comma_are_not_offered(
+        self, auth_client, organization, workspace, tagged_logs, value
     ):
         AgentccRequestLog.objects.create(
             organization=organization,
             workspace=workspace,
-            request_id="tag-comma",
             started_at=timezone.now(),
-            metadata={"application": "billing,payments"},
+            provider=value,
+            model=value,
+            metadata={"application": value},
         )
         response = auth_client.get("/agentcc/request-logs/metadata-values/")
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["result"]["application"] == ["checkout", "search"]
+        result = response.json()["result"]
+        assert result["application"] == ["checkout", "search"]
+        assert value not in result["provider"]
+        assert value not in result["model"]
 
     def test_other_org_values_are_excluded(
         self, auth_client, organization, tagged_logs
@@ -2805,3 +3081,17 @@ class TestAnalyticsTagGroupBy:
             for row in response.json()["result"]["breakdown"]
         }
         assert counts == {"checkout": 2, "search": 1, "unknown": 2}
+
+
+def _find_dicts(node: object, key: str) -> list[dict]:
+    """Every dict in a JSON document that has the given key."""
+    found: list[dict] = []
+    if isinstance(node, dict):
+        if key in node:
+            found.append(node)
+        for value in node.values():
+            found.extend(_find_dicts(value, key))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_find_dicts(value, key))
+    return found

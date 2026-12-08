@@ -454,6 +454,15 @@ describe("AddProviderDialog validation", () => {
     fireEvent.change(screen.getByLabelText("API Path Prefix"), {
       target: { value: "v1/" },
     });
+    // The same address, so the stored key lists it again before Save opens.
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(false),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
@@ -1212,6 +1221,110 @@ describe("AddProviderDialog model discovery", () => {
     });
     // A blank key still means "keep the stored one", so none is sent.
     expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();
+  });
+
+  it("holds Save through the prefix refetch debounce, then saves the new prefix", async () => {
+    // Save used to stay enabled through the debounce and disable only when the
+    // refetch went out, so a click begun in the debounce could land on a
+    // disabled button and the edit was never sent.
+    let answerRefetch = null;
+    fetchMutate.mockImplementation((vars, opts) => {
+      // Pending from the call to the answer, as the real mutation is.
+      fetchState.isPending = true;
+      const answer = () => {
+        fetchState.isPending = false;
+        opts?.onSuccess?.({
+          models:
+            vars?.apiPathPrefix === "v1/" ? ["sonar", "sonar-pro"] : ["sonar"],
+        });
+      };
+      // The refetch is answered only when the test says, so the hold can be
+      // seen passing from the debounce to the request.
+      if (vars?.apiPathPrefix === "v1/") answerRefetch = answer;
+      else setTimeout(answer, 0);
+    });
+    renderEditDialogFor("perplexity", {
+      base_url: "https://api.perplexity.ai",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    // The stored listing has landed, so nothing is holding Save yet.
+    await screen.findByText("(1 available)");
+    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
+      false,
+    );
+
+    // The same address spelled differently, so the stored key lists it again.
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "v1/" },
+    });
+
+    // Still inside the debounce: held, saying why, and a click goes nowhere.
+    const held = screen.getByRole("button", { name: "Loading models..." });
+    expect(held.disabled).toBe(true);
+    fireEvent.click(held);
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    // A base URL edit that keeps the address reruns the key effect, which
+    // drops the hold on a blank key; the refetch is still due, so it is held.
+    fireEvent.change(screen.getByLabelText(/^Base URL/), {
+      target: { value: "https://api.perplexity.ai/" },
+    });
+    expect(
+      screen.getByRole("button", { name: "Loading models..." }).disabled,
+    ).toBe(true);
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+
+    // Past the debounce the refetch is out with the new prefix and the stored
+    // key, and Save stays held until it answers.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+    expect(fetchMutate).toHaveBeenCalledTimes(2);
+    expect(fetchMutate.mock.calls[1][0]).toMatchObject({
+      providerName: "perplexity",
+      apiPathPrefix: "v1/",
+    });
+    expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();
+    const pending = screen.getByRole("button", { name: "Loading models..." });
+    expect(pending.disabled).toBe(true);
+    fireEvent.click(pending);
+    expect(updateMutate).not.toHaveBeenCalled();
+
+    await act(async () => answerRefetch());
+    expect(fetchMutate).toHaveBeenCalledTimes(2);
+    await screen.findByText("(2 available)");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.api_path_prefix).toBe("v1/");
+    expect(config).not.toHaveProperty("api_key");
+  });
+
+  it("does not list with the stored key after a prefix edit and a new format", async () => {
+    // A by-name fetch lists at the saved format, so it would show that
+    // format's models under the new one, where the key is needed again anyway.
+    renderEditDialogFor("my-proxy", {
+      base_url: "https://proxy.example.test",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByLabelText("API Path Prefix"), {
+      target: { value: "/v2" },
+    });
+    await userEvent.click(
+      screen.getByRole("combobox", { name: /^API Format/ }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: "anthropic" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
   });
 
   it("does not list again when the dialog merely hydrates the prefix", async () => {

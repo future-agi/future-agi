@@ -16,7 +16,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 )
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from model_hub.models.choices import ModelChoices
-from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
@@ -27,6 +27,7 @@ from model_hub.utils.eval_metadata import (
     read_evaluation_column_types,
     read_evaluation_workspace,
 )
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     _extract_column_id_and_path,
@@ -55,7 +56,9 @@ except ImportError:
     log_and_deduct_cost_for_api_request = None
 
 
-def _canonical_playground_output(value, response, template, api_call_log_row):
+def _canonical_playground_output(
+    value, response, template, api_call_log_row, *, ran_working_copy=False
+):
     from model_hub.types import PlaygroundEvalResponse
 
     payload = PlaygroundEvalResponse(
@@ -67,6 +70,7 @@ def _canonical_playground_output(value, response, template, api_call_log_row):
         log_id=(str(api_call_log_row.log_id) if api_call_log_row is not None else None),
         ground_truth_examples=response.get("ground_truth_examples"),
         warnings=response.get("warnings") or None,
+        ran_working_copy=bool(ran_working_copy),
     ).model_dump()
     if payload.get("warnings") is None:
         payload.pop("warnings", None)
@@ -84,6 +88,44 @@ def run_eval_func(
     *args,
     **kwargs,
 ):
+    use_working_copy = bool(kwargs.get("use_working_copy", False))
+    if use_working_copy and kwargs.get("resolved_version") is not None:
+        raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
+
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+        validate_pinned_version_template,
+    )
+
+    build_from_version = build_from_version_enabled()
+    tracked_version = None
+    if not use_working_copy:
+        passed_version = kwargs.get("resolved_version")
+        if passed_version is not None and (
+            not build_from_version or not getattr(passed_version, "deleted", False)
+        ):
+            if build_from_version:
+                validate_pinned_version_template(
+                    passed_version, getattr(template, "pk", None)
+                )
+            tracked_version = passed_version
+        elif not is_template_version_copy(template):
+            tracked_version = resolve_version_for_tracking(
+                lambda: eval_instance_module.resolve_version(
+                    template, organization=org
+                ),
+                path="views.utils.evals.run_eval_func",
+                template_id=str(getattr(template, "id", "")),
+            )
+        if build_from_version and not is_template_version_copy(template):
+            template = template_as_of_version(template, tracked_version)
+
     api_call_log_row = None
     try:
         # Agent-type evals need the ee/ AgentEvaluator. Gate via the
@@ -179,6 +221,7 @@ def run_eval_func(
             protect=protect,
             organization_id=org.id,
             workspace_id=workspace.id if workspace else None,
+            use_working_copy=use_working_copy,
         )
         # Ground-truth and feedback examples join the evaluator's message. A caller
         # that measured that message before sending passes ``with_examples=False``,
@@ -190,7 +233,6 @@ def run_eval_func(
             "reference_id": str(template.id),
             "is_futureagi_eval": futureagi_eval,
         }
-        source_config.update(config)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         source_config.update({"mappings": mappings, "source": "eval_playground"})
@@ -202,7 +244,9 @@ def run_eval_func(
         # if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
         #     return get_error_message("INSUFFICIENT_CREDITS") if api_call_log_row.status == 'insufficient_credits' else get_error_message("RATE_LIMIT_REACHED")
 
-        # runner.load_user_eval_metric()
+        # Only attach the resolved version to the runner when building from saved
+        # versions is enabled; otherwise the legacy branch overlays its snapshot.
+        runner._resolved_version = tracked_version if build_from_version else None
         runner.eval_template = template
         if "mapping" in data_config:
             data_config.pop("mapping")
@@ -283,10 +327,21 @@ def run_eval_func(
             source_config.update({"kb_id": str(kb_id)})
         if model:
             source_config.update({"model": str(model)})
-        if config is not None:
-            source_config.update(config)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
+        # The caller's keys are copied first, without the run location keys
+        # (trace_id, project_id), which are written by the server on
+        # trace-attached runs that do not go through run_eval_func. The keys
+        # built above are written over them, so a caller key with the same
+        # name (source, reference_id, model, ...) does not replace the value
+        # built here. A caller's dataset_id (the eval dataset column) and
+        # input_tokens (the row's token count and cost) are not recorded:
+        # this function builds neither. Every other caller key is kept. The
+        # version stamp below is also written after the caller's keys. The
+        # caller's dict is not modified.
+        source_config = merge_under_server_fields(
+            source_config, config, server_only_keys=("dataset_id", "input_tokens")
+        )
         # The simulation call the eval playground checked this run against,
         # so a later run from this log (feedback recalculate) is checked
         # against the same call. Set after the caller's config, which can
@@ -296,20 +351,11 @@ def run_eval_func(
         if playground_call_id:
             source_config[PLAYGROUND_CALL_ID_LOG_KEY] = str(playground_call_id)
 
-        # Stamp which eval version produced this result so the Usage tab can
-        # show it per row. Callers that already resolved a version (e.g. a
-        # pinned composite child) pass it in; otherwise the template default.
-        tracked_version = kwargs.get("resolved_version")
-        if not tracked_version:
-            try:
-                tracked_version = EvalTemplateVersion.objects.get_default(template)
-            except Exception:
-                logger.warning(
-                    "version_tracking_failed",
-                    template_id=str(template.id),
-                    exc_info=True,
-                )
-        if tracked_version:
+        if use_working_copy:
+            source_config["working_copy"] = True
+            source_config["version_id"] = None
+            source_config["version_number"] = None
+        elif tracked_version:
             source_config["version_id"] = str(tracked_version.id)
             source_config["version_number"] = tracked_version.version_number
 
@@ -456,7 +502,9 @@ def run_eval_func(
                 metadata = {}
 
         if api_call_log_row is None:
-            return _canonical_playground_output(value, response, template, None)
+            return _canonical_playground_output(
+                value, response, template, None, ran_working_copy=use_working_copy
+            )
         config_dict = json.loads(api_call_log_row.config)
         output_payload = {"output": value, "reason": response["reason"]}
         # Mirror the dataset path: propagate partial-input warnings into
@@ -599,7 +647,11 @@ def run_eval_func(
             pass  # Metering failure must not break the action
 
         output = _canonical_playground_output(
-            value, response, template, api_call_log_row
+            value,
+            response,
+            template,
+            api_call_log_row,
+            ran_working_copy=use_working_copy,
         )
 
         if error_localizer:
@@ -685,6 +737,7 @@ def process_eval_for_single_row(
 ):
     try:
         close_old_connections()
+        eval_template = runner._prepare_template(eval_template)
         runner.eval_template = eval_template
         eval_instance = runner._create_eval_instance(
             config=data_config,
