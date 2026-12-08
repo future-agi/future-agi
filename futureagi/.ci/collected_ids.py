@@ -89,7 +89,10 @@ def pytest_configure(config):
 def pytest_collection_modifyitems(config, items):
     # tryfirst: before -m and pytest-split deselect anything.
     path = config.getoption("--ci-collected-ids")
-    if path:
+    # Under pytest-xdist every worker collects the same ids (xdist checks);
+    # worker gw0 alone writes them.
+    worker = getattr(config, "workerinput", {}).get("workerid", "gw0")
+    if path and worker == "gw0":
         record(
             (item.nodeid for item in items),
             path,
@@ -318,6 +321,7 @@ class TerminalRecorder:
         self.path = path
         self.full_nodeids = full_nodeids
         self.phases = {}
+        self.worker = False
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_makereport(self, item, call):
@@ -340,7 +344,14 @@ class TerminalRecorder:
             )
         report.ci_terminal_status = status
 
+    def pytest_sessionstart(self, session):
+        # Under pytest-xdist the controller receives every worker's reports,
+        # with ci_terminal_status set by the worker; only the controller writes.
+        self.worker = hasattr(session.config, "workerinput")
+
     def pytest_runtest_logreport(self, report):
+        if self.worker:
+            return
         # Pytest 9 emits a call report for each unittest.subTest as well as
         # the item's own call. Only the latter completes the item's protocol.
         phases = self.phases.setdefault(report.nodeid, [])
