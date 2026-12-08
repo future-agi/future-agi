@@ -2256,7 +2256,10 @@ def parse_seeds(text: str) -> list:
 def job(args):
     seed, scale, inflow, days, data_path, extra = args
     data = json.load(open(data_path)) if data_path else None
+    extra = dict(extra)
+    env_over = extra.pop("env_over", {})
     p = Params(scale, inflow_per_day=inflow, days_active=days, **extra)
+    p["env"].update(env_over)
     try:
         res = simulate(seed, p, data)
     except Exception as err:  # noqa: BLE001 - a simulator crash is a result, never a silent hole
@@ -2288,6 +2291,24 @@ def vm_job(args):
     extra = {"days_quiet": quiet, "fix_loop": bool(fix)}
     res = job((seed, scale, inflow, days, data_path, extra))
     return compact(res, tag)
+
+
+def whatif_job(args):
+    seed, inflow, rollups, batch, data_path = args
+    extra = {"days_quiet": 1.0, "fix_loop": True,
+             "env_over": {"DEVFLOW_TRAIN_MAX_ROLLUPS": str(rollups), "DEVFLOW_TRAIN_MAX_BATCH": str(batch)}}
+    res = job((seed, 1.0, inflow, 2.0, data_path, extra))
+    return compact(res, f"whatif rollups={rollups} batch={batch}")
+
+
+def whatif(a):
+    import multiprocessing
+    work = [(seed, float(fl), r, b, a.data) for fl in (1000, 400, 155) for r in (4, 8, 12) for b in (8, 12)
+            for seed in range(3)]
+    with multiprocessing.Pool(a.jobs, maxtasksperchild=1) as pool:
+        for res in pool.imap_unordered(whatif_job, work):
+            print("CHAOS " + json.dumps(res, default=str, separators=(",", ":")), flush=True)
+    print("CHAOS-DONE", flush=True)
 
 
 def vm_incident(args):
@@ -2388,7 +2409,12 @@ def main(argv=None):
     v.add_argument("--curve-seeds", type=int, default=3)
     v.add_argument("--budget", type=int, default=30)
     v.add_argument("--skip-curve", action="store_true")
+    wi = sub.add_parser("whatif")
+    wi.add_argument("--data")
+    wi.add_argument("--jobs", type=int, default=os.cpu_count())
     a = ap.parse_args(argv)
+    if a.cmd == "whatif":
+        return whatif(a)
     if a.cmd == "vm":
         return vm(a)
     if a.cmd == "run":
