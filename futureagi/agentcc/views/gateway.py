@@ -1,7 +1,10 @@
+import copy
 import datetime
 import os
 import re
 import uuid
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 import structlog
@@ -47,6 +50,7 @@ from agentcc.serializers.contracts import (
     GatewayMCPGuardrailsUpdateRequestSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
+    GatewayMCPServerUpdateResponseSerializer,
     GatewayMCPStatusResponseSerializer,
     GatewayMCPToolTestRequestSerializer,
     GatewayMCPToolTestResponseSerializer,
@@ -58,6 +62,13 @@ from agentcc.serializers.contracts import (
     GatewayProvidersResponseSerializer,
     GatewayProviderUpdateRequestSerializer,
     GatewayToggleGuardrailRequestSerializer,
+)
+from agentcc.serializers.org_config import (
+    MissingEvalId,
+    futureagi_check_config,
+    futureagi_checks,
+    prepare_guardrail_eval_ids,
+    prepare_inline_policy_eval_ids,
 )
 from agentcc.serializers.provider_credential import (
     AWS_ACCESS_KEY_ID_NAMES,
@@ -119,6 +130,17 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+# Never submit tenant work under the control plane's shared gateway credential
+# alone. The organization comes from the request context, not a caller header.
+BATCH_ORG_REQUIRED = "An organization is required for batch requests"
+
+BATCH_NOT_CONFIRMED = (
+    "The gateway could not confirm the batch was accepted. "
+    "If a batch ID is shown, look it up before submitting again; "
+    "another submission may run the same work twice."
+)
+
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
@@ -242,6 +264,49 @@ def _remove_budget_level_config(budgets, level):
     updated.pop(level, None)
     updated.pop(normalized_level, None)
     return updated
+
+
+def _validate_guardrail_edit(
+    updater: Callable[[AgentccOrgConfig], None],
+) -> Callable[[AgentccOrgConfig], None]:
+    def checked(cfg: AgentccOrgConfig) -> None:
+        # The updater runs under the active version's lock and edits in place.
+        previous = copy.deepcopy(cfg.guardrails)
+        updater(cfg)
+        prepare_guardrail_eval_ids(
+            futureagi_checks(previous), futureagi_checks(cfg.guardrails)
+        )
+        prepare_inline_policy_eval_ids(previous, cfg.guardrails)
+
+    return checked
+
+
+def _guardrail_rule_slot(
+    guardrails: dict[str, Any], name: str, changes: dict[str, Any]
+) -> tuple[str, list[dict[str, Any]], int]:
+    checks = guardrails.get("checks")
+    rules = guardrails.get("rules", [])
+    field, rows = "rules", rules
+    if isinstance(checks, list) and checks:
+        field, rows = "checks", checks
+    # Both list projections keep the last matching name, regardless of provider.
+    for i in reversed(range(len(rows))):
+        old = rows[i]
+        if isinstance(old, dict) and old.get("name") == name:
+            if futureagi_check_config(name, old, rule=True) is not None:
+                return field, rows, i
+            # Checks merge; a rules update replaces, and a toggle keeps the row.
+            changes = {**old, **changes} if field == "checks" else changes or old
+            break
+    else:
+        i = len(rows)
+    if futureagi_check_config(name, changes, rule=True) is not None:
+        return field, rows, i
+    # Preserve the existing write path for other providers.
+    index = next(
+        (i for i, row in enumerate(rules) if row.get("name") == name), len(rules)
+    )
+    return "rules", rules, index
 
 
 def _guardrail_checks_map(guardrails):
@@ -708,7 +773,8 @@ class AgentccGatewayViewSet(ViewSet):
                         result[k] = v
                 return result
 
-            def updater(cfg):
+            @_validate_guardrail_edit
+            def updater(cfg: AgentccOrgConfig) -> None:
                 # One deadline for every lookup this update makes, and the
                 # lookup slots of this organization and the user who saves.
                 lookups = Lookups(org, request.user)
@@ -754,6 +820,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("update_config_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -900,6 +968,12 @@ class AgentccGatewayViewSet(ViewSet):
             if len(set(activation)) > 1:
                 return self._gm.bad_request("is_active and enabled must agree.")
             sent_active = activation[0] if activation else None
+            # An add says create_only: it creates the provider or nothing, so
+            # it never replaces a saved one and its key, a turned-off one that
+            # no provider list shows included.
+            create_only = provider_config.pop("create_only", False)
+            if not isinstance(create_only, bool):
+                return self._gm.bad_request("create_only must be true or false.")
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -958,6 +1032,11 @@ class AgentccGatewayViewSet(ViewSet):
                     cred = providers.select_for_update().get()
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
+                if create_only and cred is not None:
+                    return self._gm.bad_request(
+                        "A provider with this name already exists. "
+                        "Edit that provider instead."
+                    )
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
@@ -993,11 +1072,9 @@ class AgentccGatewayViewSet(ViewSet):
                     defaults["is_active"] = sent_active
                 else:
                     defaults["is_active"] = cred.is_active if cred is not None else True
-                # A save that leaves the display name out keeps the one saved
-                # now, a blank one included: the config read shows a blank
-                # name as the provider name, so the dialog sends none back. A
-                # new provider is named after itself.
-                if "display_name" not in provider_config and cred is not None:
+                # Likewise a display name the request leaves out stays as
+                # saved; the provider ID stands in only for a new provider.
+                if cred is not None and "display_name" not in provider_config:
                     defaults["display_name"] = cred.display_name
 
                 # What the request sends is set over what is saved, or
@@ -1206,7 +1283,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not guardrail_name or enabled is None:
                 return self._gm.bad_request("name and enabled are required")
 
-            def updater(cfg):
+            @_validate_guardrail_edit
+            def updater(cfg: AgentccOrgConfig) -> None:
                 # The deadline starts once the row lock is held.
                 lookups = Lookups(org, request.user)
                 guardrails = cfg.guardrails or {}
@@ -1225,21 +1303,16 @@ class AgentccGatewayViewSet(ViewSet):
                     cfg.guardrails = guardrails
                     return
 
-                rules = guardrails.get("rules", [])
-
-                # Find existing rule or create one with defaults
-                found = False
-                for i, rule in enumerate(rules):
-                    if rule.get("name") == guardrail_name:
-                        rule["enabled"] = enabled
-                        _require_runnable_check(
-                            rule, f"guardrails.rules[{i}]", guardrail_name, lookups
-                        )
-                        found = True
-                        break
-
-                if not found:
-                    # Upsert: create the rule with sensible defaults
+                field, rules, index = _guardrail_rule_slot(
+                    guardrails, guardrail_name, {}
+                )
+                if index < len(rules):
+                    rule = rules[index]
+                    rule["enabled"] = enabled
+                    _require_runnable_check(
+                        rule, f"guardrails.{field}[{index}]", guardrail_name, lookups
+                    )
+                else:
                     rules.append(
                         {
                             "name": guardrail_name,
@@ -1252,19 +1325,8 @@ class AgentccGatewayViewSet(ViewSet):
                         }
                     )
 
-                # Also update checks dict if it exists
-                checks = guardrails.get("checks", {})
-                if guardrail_name in checks:
-                    checks[guardrail_name]["enabled"] = enabled
-                    _require_runnable_check(
-                        checks[guardrail_name],
-                        f"guardrails.checks.{guardrail_name}",
-                        guardrail_name,
-                        lookups,
-                    )
-
-                guardrails["rules"] = rules
-                guardrails["checks"] = checks
+                guardrails[field] = rules
+                guardrails.setdefault("checks", {})
                 cfg.guardrails = guardrails
 
             new_config, synced = self._update_org_config(
@@ -1282,6 +1344,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("toggle_guardrail_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -1361,7 +1425,8 @@ class AgentccGatewayViewSet(ViewSet):
             if reason:
                 return self._gm.bad_request(reason)
 
-            def updater(cfg):
+            @_validate_guardrail_edit
+            def updater(cfg: AgentccOrgConfig) -> None:
                 # The merged entry's deadline starts once the row lock is
                 # held, so a wait for the lock does not use it up. Hosts the
                 # payload named keep their answers.
@@ -1384,16 +1449,28 @@ class AgentccGatewayViewSet(ViewSet):
                     cfg.guardrails = guardrails
                     return
 
-                rules = guardrails.get("rules", [])
-                found = False
-                for i, rule in enumerate(rules):
-                    if rule.get("name") == guardrail_name:
-                        rules[i] = {**guardrail_config, "name": guardrail_name}
-                        found = True
-                        break
-                if not found:
-                    rules.append({**guardrail_config, "name": guardrail_name})
-                guardrails["rules"] = rules
+                field, rules, index = _guardrail_rule_slot(
+                    guardrails, guardrail_name, guardrail_config
+                )
+                updated = {**guardrail_config, "name": guardrail_name}
+                if field == "checks":
+                    # Retain omitted fields and policy-owned metadata.
+                    existing = rules[index] if index < len(rules) else {}
+                    updated = {
+                        **existing,
+                        **{k: v for k, v in updated.items() if not k.startswith("_")},
+                    }
+                    _require_runnable_check(
+                        updated,
+                        f"guardrails.checks[{index}]",
+                        guardrail_name,
+                        merged_lookups,
+                    )
+                if index < len(rules):
+                    rules[index] = updated
+                else:
+                    rules.append(updated)
+                guardrails[field] = rules
                 cfg.guardrails = guardrails
 
             new_config, synced = self._update_org_config(
@@ -1411,6 +1488,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("update_guardrail_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -1671,16 +1750,33 @@ class AgentccGatewayViewSet(ViewSet):
             max_concurrency = request.validated_data.get("max_concurrency", 5)
             if not requests_list:
                 return self._gm.bad_request("requests array is required")
-            result = client.submit_batch(requests_list, max_concurrency)
+            org_id = self._current_org_id(request)
+            if not org_id:
+                return self._gm.forbidden_response(BATCH_ORG_REQUIRED)
+            result = client.submit_batch(requests_list, max_concurrency, owner=org_id)
             batch_id = result.get("batch_id") or result.get("id")
+            unknown = result.get("status") == "outcome_unknown"
             if batch_id:
-                org_id = self._current_org_id(request)
-                cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                try:
+                    cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                except Exception as e:  # noqa: BLE001 - cache errors vary by backend
+                    # The gateway has the batch either way: answer with what it
+                    # said, never the cache's error text or a prompt to resubmit.
+                    logger.warning(
+                        "submit_batch_cache_set_failed", error_type=type(e).__name__
+                    )
+            if unknown:
+                message = BATCH_NOT_CONFIRMED
+                if batch_id:
+                    message += f" Batch ID: {batch_id}"
+                return self._gm.bad_request(message)
             return self._gm.success_response(result)
         except GatewayClientError as e:
+            if e.status_code == 503:
+                return self._gm.bad_request(BATCH_NOT_CONFIRMED)
             return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
-            logger.exception("submit_batch_error", error=str(e))
+        except Exception as e:  # noqa: BLE001 - request boundary: answered and logged by type
+            logger.warning("submit_batch_error", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
 
     @swagger_auto_schema(
@@ -1697,9 +1793,11 @@ class AgentccGatewayViewSet(ViewSet):
             if not batch_id:
                 return self._gm.bad_request("batch_id query param is required")
             owner = cache.get(f"agentcc_batch:{batch_id}")
+            # A legacy submit could cache "" for no organization; a cache miss
+            # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
                 return self._gm.not_found("Batch not found")
-            result = client.get_batch(batch_id)
+            result = client.get_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except GatewayClientError as e:
             return self._gm.bad_request(f"Gateway error: {e}")
@@ -1723,9 +1821,11 @@ class AgentccGatewayViewSet(ViewSet):
             if not batch_id:
                 return self._gm.bad_request("batch_id is required")
             owner = cache.get(f"agentcc_batch:{batch_id}")
+            # A legacy submit could cache "" for no organization; a cache miss
+            # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
                 return self._gm.not_found("Batch not found")
-            result = client.cancel_batch(batch_id)
+            result = client.cancel_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except GatewayClientError as e:
             return self._gm.bad_request(f"Gateway error: {e}")
@@ -1844,6 +1944,8 @@ class AgentccGatewayViewSet(ViewSet):
 
     # --- MCP ---
 
+    # The gateway MCP registry belongs to the operator and contains startup
+    # servers only. A matching server ID does not establish tenant ownership.
     @swagger_auto_schema(
         responses={
             200: GatewayMCPStatusResponseSerializer,
@@ -1852,55 +1954,21 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-status")
     def mcp_status(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            servers = mcp_cfg.get("servers", {})
-
-            if not servers:
-                return self._gm.success_response(
-                    {
-                        "enabled": False,
-                        "sessions": 0,
-                        "tools": 0,
-                        "resources": 0,
-                        "prompts": 0,
-                        "servers": [],
-                    }
-                )
-
-            try:
-                client = get_gateway_client()
-                result = client.mcp_status()
-                gw_servers = result.get("servers", [])
-                if isinstance(gw_servers, list):
-                    result["servers"] = [
-                        s
-                        for s in gw_servers
-                        if isinstance(s, dict) and s.get("id", s.get("name")) in servers
-                    ]
-                return self._gm.success_response(result)
-            except (GatewayClientError, Exception) as e:
-                logger.debug("mcp_status unavailable: %s", e)
-                return self._gm.success_response(
-                    {
-                        "enabled": True,
-                        "sessions": 0,
-                        "tools": 0,
-                        "resources": 0,
-                        "prompts": 0,
-                        "servers": [
-                            {"id": server_id, "status": "configured"}
-                            for server_id in servers.keys()
-                        ],
-                    }
-                )
-        except Exception as e:
-            logger.exception("mcp_status_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        cfg = AgentccOrgConfig.no_workspace_objects.filter(
+            organization=self._current_org(request), is_active=True, deleted=False
+        ).first()
+        mcp = (cfg.mcp or {}) if cfg else {}
+        servers = mcp.get("servers") or {}
+        return self._gm.success_response(
+            {
+                "enabled": mcp.get("enabled") is True,
+                "sessions": 0,
+                "tools": 0,
+                "resources": 0,
+                "prompts": 0,
+                "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            }
+        )
 
     @swagger_auto_schema(
         responses={
@@ -1909,35 +1977,12 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-tools")
     def mcp_tools(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            org_servers = set(mcp_cfg.get("servers", {}).keys())
-
-            if not org_servers:
-                return self._gm.success_response([])
-
-            client = get_gateway_client()
-            result = client.mcp_tools()
-            if isinstance(result, list):
-                result = [
-                    t
-                    for t in result
-                    if isinstance(t, dict)
-                    and t.get("server", t.get("server_id")) in org_servers
-                ]
-            return self._gm.success_response(result)
-        except (GatewayClientError, Exception) as e:
-            logger.debug("mcp_tools unavailable: %s", e)
-            return self._gm.success_response([])
+        return self._gm.success_response([])
 
     @validated_request(
         request_serializer=GatewayMCPServerUpdateRequestSerializer,
         responses={
-            200: GatewayMutationResponseSerializer,
+            200: GatewayMCPServerUpdateResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -1968,7 +2013,9 @@ class AgentccGatewayViewSet(ViewSet):
                 "server": server_id,
                 "action": "updated",
                 "version": new_config.version,
+                "config_saved": True,
                 "gateway_synced": synced,
+                "connection_state": "not_attempted",
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -2073,27 +2120,12 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="test-mcp-tool")
     def test_mcp_tool(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            if not mcp_cfg.get("servers"):
-                return self._gm.bad_request("No MCP servers configured for this org")
-
-            client = get_gateway_client()
-            name = request.validated_data.get("name")
-            arguments = request.validated_data.get("arguments", {})
-            if not name:
-                return self._gm.bad_request("tool name is required")
-            result = client.mcp_test_tool(name, arguments)
-            return self._gm.success_response(result)
-        except GatewayClientError as e:
-            return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
-            logger.exception("test_mcp_tool_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        """Org-saved servers have no runtime connection for tool testing yet."""
+        # Never dispatch tenant-supplied names into the operator playground.
+        return self._gm.bad_request(
+            "Tool testing is unavailable: saving an organization MCP server "
+            "does not connect it to the gateway."
+        )
 
     @swagger_auto_schema(
         responses={
@@ -2102,30 +2134,7 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-resources")
     def mcp_resources(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            org_servers = set(mcp_cfg.get("servers", {}).keys())
-
-            if not org_servers:
-                return self._gm.success_response([])
-
-            client = get_gateway_client()
-            result = client.mcp_resources()
-            if isinstance(result, list):
-                result = [
-                    r
-                    for r in result
-                    if isinstance(r, dict)
-                    and r.get("server", r.get("server_id")) in org_servers
-                ]
-            return self._gm.success_response(result)
-        except (GatewayClientError, Exception) as e:
-            logger.debug("mcp_resources unavailable: %s", e)
-            return self._gm.success_response([])
+        return self._gm.success_response([])
 
     @swagger_auto_schema(
         responses={
@@ -2134,30 +2143,7 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            org_servers = set(mcp_cfg.get("servers", {}).keys())
-
-            if not org_servers:
-                return self._gm.success_response([])
-
-            client = get_gateway_client()
-            result = client.mcp_prompts()
-            if isinstance(result, list):
-                result = [
-                    p
-                    for p in result
-                    if isinstance(p, dict)
-                    and p.get("server", p.get("server_id")) in org_servers
-                ]
-            return self._gm.success_response(result)
-        except (GatewayClientError, Exception) as e:
-            logger.debug("mcp_prompts unavailable: %s", e)
-            return self._gm.success_response([])
+        return self._gm.success_response([])
 
     # --- Per-org config helpers ---
 
