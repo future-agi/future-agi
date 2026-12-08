@@ -5,6 +5,7 @@ import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import InviteAcceptedPage from "../invite-accepted";
 import ResetPasswordView from "../jwt-password-reset-view";
 import {
+  NOTICE_MAX_AGE_MS,
   consumePasswordSuccessNotice,
   redirectToLoginWithNotice,
 } from "../password-success-notice";
@@ -98,8 +99,24 @@ it.each([
   expect(enqueue).toHaveBeenCalledExactlyOnceWith(message, { variant: "success" });
 });
 
+it("shows a notice inside the age limit once", () => {
+  sessionStorage.setItem(
+    "passwordSuccessNotice",
+    JSON.stringify({ id: "reset", at: Date.now() - NOTICE_MAX_AGE_MS + 5_000 }),
+  );
+  const enqueue = vi.fn();
+  consumePasswordSuccessNotice(enqueue);
+  consumePasswordSuccessNotice(enqueue);
+  expect(enqueue).toHaveBeenCalledExactlyOnceWith("New password set successfully", {
+    variant: "success",
+  });
+});
+
 it.each([
-  ["an expired", () => JSON.stringify({ id: "reset", at: Date.now() - 60_000 })],
+  [
+    "an expired",
+    () => JSON.stringify({ id: "reset", at: Date.now() - NOTICE_MAX_AGE_MS - 5_000 }),
+  ],
   ["a future-dated", () => JSON.stringify({ id: "reset", at: Date.now() + 60_000 })],
   ["an unreadable", () => "reset"],
   ["an unknown", () => JSON.stringify({ id: "other", at: Date.now() })],
@@ -116,7 +133,6 @@ it.each([
   [true, "Set Password & Continue"],
 ])("keeps the submit busy while the page leaves (invite: %s)", async (invite, button) => {
   mocks.post.mockResolvedValue({ status: 200, data: {} });
-  if (invite) mocks.login.mockResolvedValue(undefined);
   await submitPassword(
     invite ? <InviteAcceptedPage /> : <ResetPasswordView />,
     button,
@@ -133,7 +149,9 @@ it("keeps the in-memory success toast when a storage write fails", () => {
   });
   try {
     redirectToLoginWithNotice("reset", enqueue, navigate);
-    expect(navigate).toHaveBeenCalledExactlyOnceWith("/auth/jwt/login");
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/auth/jwt/login", {
+      replace: true,
+    });
     expect(enqueue).toHaveBeenCalledExactlyOnceWith("New password set successfully", {
       variant: "success",
     });

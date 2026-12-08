@@ -1,7 +1,8 @@
 import { paths } from "src/routes/paths";
 
 // The snackbar queue does not survive a full navigation. Carry only a fixed
-// notice id to the new document, never the URL, token or response.
+// notice id and the time it was set to the new document, never the URL, token
+// or response.
 const storageKey = "passwordSuccessNotice";
 // A notice belongs to the login page load that follows the redirect; one left
 // behind (for example when a signed-in user is sent on to the dashboard) must
@@ -18,7 +19,8 @@ export function redirectToLoginWithNotice(id, enqueueSnackbar, navigate) {
   } catch {
     // Without storage, keep the in-memory notice and the replay block.
     enqueueSnackbar(messages.get(id), { variant: "success" });
-    navigate(paths.auth.jwt.login);
+    // Replace, so Back does not return to the used link.
+    navigate(paths.auth.jwt.login, { replace: true });
     return;
   }
   window.location.replace(paths.auth.jwt.login);
