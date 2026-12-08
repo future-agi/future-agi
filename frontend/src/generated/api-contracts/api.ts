@@ -77434,6 +77434,11 @@ export type sdkApiV1NewEvalCreateResponse402 = {
   status: 402;
 };
 
+export type sdkApiV1NewEvalCreateResponse409 = {
+  data: SDKErrorResponseApi;
+  status: 409;
+};
+
 export type sdkApiV1NewEvalCreateResponse429 = {
   data: SDKEvaluationDenialResponseApi;
   status: 429;
@@ -77444,9 +77449,14 @@ export type sdkApiV1NewEvalCreateResponse500 = {
   status: 500;
 };
 
+export type sdkApiV1NewEvalCreateResponse503 = {
+  data: SDKErrorResponseApi;
+  status: 503;
+};
+
 export type sdkApiV1NewEvalCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 429 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 409 | 429 | 500 | 503>;
 };
 
 export type sdkApiV1NewEvalCreateResponseSuccess =
@@ -77456,8 +77466,10 @@ export type sdkApiV1NewEvalCreateResponseSuccess =
 export type sdkApiV1NewEvalCreateResponseError = (
   | sdkApiV1NewEvalCreateResponse400
   | sdkApiV1NewEvalCreateResponse402
+  | sdkApiV1NewEvalCreateResponse409
   | sdkApiV1NewEvalCreateResponse429
   | sdkApiV1NewEvalCreateResponse500
+  | sdkApiV1NewEvalCreateResponse503
   | sdkApiV1NewEvalCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -119440,8 +119452,11 @@ export const getTracerTraceAgentGraphUrl = (
 };
 
 /**
- * ``path_edges`` remains an empty compatibility field until telemetry
-records authoritative chronological execution transitions.
+ * ``edges`` are parent-to-child topology transitions. ``path_edges`` link
+adjacent children of one parent, ordered by start time, when the first
+ended at or before the next started. They are marked ``observed_start_order``:
+observed sibling order, not recorded causality, and they carry no usage
+metrics.
  * @summary Return one cached exact Agent Graph.
  */
 export const tracerTraceAgentGraph = async (
@@ -119504,8 +119519,11 @@ export const getTracerTraceAgentGraphCreateUrl = () => {
 };
 
 /**
- * ``path_edges`` remains an empty compatibility field until telemetry
-records authoritative chronological execution transitions.
+ * ``edges`` are parent-to-child topology transitions. ``path_edges`` link
+adjacent children of one parent, ordered by start time, when the first
+ended at or before the next started. They are marked ``observed_start_order``:
+observed sibling order, not recorded causality, and they carry no usage
+metrics.
  * @summary Return one cached exact Agent Graph.
  */
 export const tracerTraceAgentGraphCreate = async (

@@ -12834,6 +12834,14 @@
                 "description": "",
                 "parameters": [
                     {
+                        "name": "status_code",
+                        "in": "query",
+                        "description": "Comma-separated HTTP status codes from 100 to 599.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -12885,14 +12893,6 @@
                         "name": "provider",
                         "in": "query",
                         "description": "Comma-separated provider names.",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    {
-                        "name": "status_code",
-                        "in": "query",
-                        "description": "Comma-separated HTTP status codes.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
@@ -69308,6 +69308,13 @@
                         "schema": {
                             "$ref": "#/definitions/SDKStandaloneEvalV2Request"
                         }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "Optional opaque key: 1 to 255 printable ASCII characters (0x20-0x7E; spaces allowed inside, leading and trailing spaces ignored), for example a UUID or \"order-42/retry\". Keys are case-sensitive. An empty or whitespace-only value is treated as no key. A retry with the same key and body within 24 hours returns the original result without running or billing again. Any other value is a 400 idempotency_key_invalid.",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -69335,8 +69342,20 @@
                             "$ref": "#/definitions/SDKEvaluationDenialResponse"
                         }
                     },
+                    "409": {
+                        "description": "Idempotency-Key conflict: idempotency_in_progress (the first request is still running; retry later with the same key), idempotency_stale (the first request never finished; use a new key), idempotency_original_failed (the first request failed with a server error and will not run again under this key; use a new key), idempotency_key_reused (the key was used with a different body) or idempotency_replay_unavailable.",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "idempotency_unavailable: the Idempotency-Key could not be checked, so nothing ran. Retry later with the same key; if that reports in progress or stale, a new key will work.",
                         "schema": {
                             "$ref": "#/definitions/SDKErrorResponse"
                         }
@@ -107134,7 +107153,7 @@
             "get": {
                 "operationId": "tracer_trace_agent_graph",
                 "summary": "Return one cached exact Agent Graph.",
-                "description": "``path_edges`` remains an empty compatibility field until telemetry\nrecords authoritative chronological execution transitions.",
+                "description": "``edges`` are parent-to-child topology transitions. ``path_edges`` link\nadjacent children of one parent, ordered by start time, when the first\nended at or before the next started. They are marked ``observed_start_order``:\nobserved sibling order, not recorded causality, and they carry no usage\nmetrics.",
                 "parameters": [
                     {
                         "name": "page",
@@ -107215,7 +107234,7 @@
             "post": {
                 "operationId": "tracer_trace_agent_graph_create",
                 "summary": "Return one cached exact Agent Graph.",
-                "description": "``path_edges`` remains an empty compatibility field until telemetry\nrecords authoritative chronological execution transitions.",
+                "description": "``edges`` are parent-to-child topology transitions. ``path_edges`` link\nadjacent children of one parent, ordered by start time, when the first\nended at or before the next started. They are marked ``observed_start_order``:\nobserved sibling order, not recorded causality, and they carry no usage\nmetrics.",
                 "parameters": [
                     {
                         "name": "data",
@@ -152097,6 +152116,11 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "use_working_copy": {
+                    "title": "Use working copy",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -152137,6 +152161,10 @@
                 "error_details": {
                     "title": "Error details",
                     "type": "object"
+                },
+                "ran_working_copy": {
+                    "title": "Ran working copy",
+                    "type": "boolean"
                 }
             }
         },
@@ -153888,6 +153916,7 @@
                 "created_by_name",
                 "version_count",
                 "current_version",
+                "has_unsaved_changes",
                 "tags",
                 "check_internet",
                 "error_localizer_enabled",
@@ -153997,6 +154026,10 @@
                     "title": "Current version",
                     "type": "string",
                     "minLength": 1
+                },
+                "has_unsaved_changes": {
+                    "title": "Has unsaved changes",
+                    "type": "boolean"
                 },
                 "tags": {
                     "type": "array",
@@ -154485,7 +154518,6 @@
                 "instructions": {
                     "title": "Instructions",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "model": {
@@ -154609,6 +154641,11 @@
                     "title": "Publish",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean",
+                    "default": false
                 },
                 "template_format": {
                     "title": "Template format",
@@ -154856,6 +154893,10 @@
                     "title": "Version number",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "working_copy": {
+                    "title": "Working copy",
+                    "type": "boolean"
                 },
                 "children": {
                     "type": "array",
@@ -199999,6 +200040,39 @@
                 }
             }
         },
+        "HarnessReleaseSplitCount": {
+            "required": [
+                "runnable",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "runnable": {
+                    "title": "Runnable",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "HarnessReleaseSplitCoverage": {
+            "required": [
+                "train",
+                "test"
+            ],
+            "type": "object",
+            "properties": {
+                "train": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCount"
+                },
+                "test": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCount"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessReleaseFitRow": {
             "required": [
                 "world",
@@ -200050,6 +200124,7 @@
         },
         "HarnessReleaseFitResponse": {
             "required": [
+                "split_coverage",
                 "agent",
                 "agent_tools",
                 "rows",
@@ -200059,6 +200134,9 @@
             ],
             "type": "object",
             "properties": {
+                "split_coverage": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCoverage"
+                },
                 "agent": {
                     "$ref": "#/definitions/HarnessReleaseFitAgent"
                 },
@@ -200160,6 +200238,7 @@
                     "type": "string",
                     "enum": [
                         "checking",
+                        "needs_input",
                         "awaiting_approval",
                         "building",
                         "ready",
@@ -200176,6 +200255,18 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "recovery": {
+                    "title": "Recovery",
+                    "description": "Proof blocker awaiting a user decision; never final approval.",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "ready_environment_id": {
+                    "title": "Ready environment id",
+                    "description": "Ready release to use for a fresh adaptation with a revised agent or pairing.",
+                    "type": "string",
+                    "format": "uuid"
                 },
                 "agent": {
                     "$ref": "#/definitions/HarnessReleaseFitAgent"
@@ -202479,6 +202570,7 @@
                     "type": "string",
                     "enum": [
                         "checking",
+                        "needs_input",
                         "awaiting_approval",
                         "building",
                         "ready",
@@ -205878,7 +205970,7 @@
             "properties": {
                 "error": {
                     "title": "Error",
-                    "description": "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
+                    "description": "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
                     "type": "string",
                     "minLength": 1
                 },
@@ -214634,6 +214726,38 @@
                 }
             }
         },
+        "HarnessReadyRelease": {
+            "required": [
+                "id",
+                "name",
+                "train",
+                "test"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "train": {
+                    "title": "Train",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "test": {
+                    "title": "Test",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessLockedVersion": {
             "required": [
                 "id",
@@ -214647,7 +214771,9 @@
                 "unlocked_at",
                 "unlocked_by",
                 "train",
-                "test"
+                "test",
+                "ready_release",
+                "comparable_with_ready"
             ],
             "type": "object",
             "properties": {
@@ -214707,6 +214833,15 @@
                 "test": {
                     "title": "Test",
                     "type": "integer"
+                },
+                "ready_release": {
+                    "$ref": "#/definitions/HarnessReadyRelease"
+                },
+                "comparable_with_ready": {
+                    "title": "Comparable with ready",
+                    "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -220351,7 +220486,9 @@
                 "refusal",
                 "train",
                 "test",
-                "test_target"
+                "test_target",
+                "ready_release",
+                "comparable_with_ready"
             ],
             "type": "object",
             "properties": {
@@ -220392,6 +220529,15 @@
                 "test_target": {
                     "title": "Test target",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "ready_release": {
+                    "$ref": "#/definitions/HarnessReadyRelease"
+                },
+                "comparable_with_ready": {
+                    "title": "Comparable with ready",
+                    "description": "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }
@@ -223471,6 +223617,55 @@
                 }
             }
         },
+        "HarnessReleaseLock": {
+            "required": [
+                "id",
+                "digest",
+                "locked_at",
+                "train",
+                "test",
+                "scorer_digest",
+                "rl_access"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "locked_at": {
+                    "title": "Locked at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "train": {
+                    "title": "Train",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "test": {
+                    "title": "Test",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "scorer_digest": {
+                    "title": "Scorer digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rl_access": {
+                    "title": "Rl access",
+                    "type": "boolean"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessSuiteSummary": {
             "required": [
                 "id",
@@ -223478,7 +223673,8 @@
                 "name",
                 "scenario_count",
                 "origins",
-                "policy_profile"
+                "policy_profile",
+                "lock"
             ],
             "type": "object",
             "properties": {
@@ -223507,6 +223703,9 @@
                 "policy_profile": {
                     "title": "Policy profile",
                     "type": "object"
+                },
+                "lock": {
+                    "$ref": "#/definitions/HarnessReleaseLock"
                 }
             }
         },
@@ -233887,7 +234086,7 @@
                 },
                 "completed_calls": {
                     "title": "Completed calls",
-                    "description": "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
+                    "description": "Number of non-deleted calls with status completed.",
                     "type": "integer",
                     "readOnly": true
                 },
@@ -265603,6 +265802,59 @@
                 }
             }
         },
+        "TraceAgentGraphPathEdge": {
+            "required": [
+                "source",
+                "target",
+                "transition_count",
+                "trace_count",
+                "is_self_loop",
+                "ordering_basis"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "target": {
+                    "title": "Target",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "transition_count": {
+                    "title": "Transition count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "trace_count_exact": {
+                    "title": "Trace count exact",
+                    "type": "boolean"
+                },
+                "is_self_loop": {
+                    "title": "Is self loop",
+                    "type": "boolean"
+                },
+                "is_aggregate": {
+                    "title": "Is aggregate",
+                    "type": "boolean"
+                },
+                "ordering_basis": {
+                    "title": "Ordering basis",
+                    "type": "string",
+                    "enum": [
+                        "observed_start_order"
+                    ]
+                }
+            }
+        },
         "TraceAgentGraphResult": {
             "required": [
                 "nodes",
@@ -265626,8 +265878,16 @@
                 "path_edges": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/TraceAgentGraphEdge"
+                        "$ref": "#/definitions/TraceAgentGraphPathEdge"
                     }
+                },
+                "path_ordering_basis": {
+                    "title": "Path ordering basis",
+                    "description": "How path_edges were ordered; set on every computed graph.",
+                    "type": "string",
+                    "enum": [
+                        "observed_start_order"
+                    ]
                 },
                 "graph_collapsed": {
                     "title": "Graph collapsed",

@@ -59,9 +59,6 @@ class AIEvalWriterView(APIView):
             )
             return self._gm.success_response(result)
 
-        except ValueError as e:
-            # Bad input (blank description / unknown output_format) — 400.
-            return self._gm.bad_request(str(e))
         except Exception as e:
             # Upstream/LLM/gateway failure — not the client's fault, so 5xx so
             # monitoring and callers can tell "bad input" from "model is down".
