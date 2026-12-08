@@ -870,14 +870,18 @@ def test_two_redacted_users_keep_end_users_only_with_a_key(
         assert [s.end_user_id for s in spans] == [None] * 4
         for obs in (s for s in spans if s.id.startswith("obs-")):
             assert obs.span_attributes["user.id"] == TOKEN
-        assert _end_user_drops(logs) == [
-            {
-                "event": "span_end_user_dropped",
-                "log_level": "warning",
-                "project_id": str(project.pk),
-                "reason": "end_user_id_redacted",
-            }
-        ] * 4
+        assert (
+            _end_user_drops(logs)
+            == [
+                {
+                    "event": "span_end_user_dropped",
+                    "log_level": "warning",
+                    "project_id": str(project.pk),
+                    "reason": "end_user_id_redacted",
+                }
+            ]
+            * 4
+        )
         return
     identities = {
         str(

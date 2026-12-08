@@ -602,14 +602,18 @@ def _end_user_drops(logs, project, count):
     """Assert the log holds *count* end user drops of *project*, each naming
     only the project and the reason."""
     drops = [entry for entry in logs if entry["event"] == "span_end_user_dropped"]
-    assert drops == [
-        {
-            "event": "span_end_user_dropped",
-            "log_level": "warning",
-            "project_id": str(project.pk),
-            "reason": "end_user_id_redacted",
-        }
-    ] * count
+    assert (
+        drops
+        == [
+            {
+                "event": "span_end_user_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "end_user_id_redacted",
+            }
+        ]
+        * count
+    )
 
 
 @pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])

@@ -1034,14 +1034,18 @@ class TestSyncPIIRedaction:
         assert built == [kept]
         drops = [e for e in logs if e["event"] == "span_end_user_dropped"]
         # One for each span of the two traces: its generation and its root.
-        assert drops == [
-            {
-                "event": "span_end_user_dropped",
-                "log_level": "warning",
-                "project_id": str(int_project.pk),
-                "reason": "end_user_id_redacted",
-            }
-        ] * 4
+        assert (
+            drops
+            == [
+                {
+                    "event": "span_end_user_dropped",
+                    "log_level": "warning",
+                    "project_id": str(int_project.pk),
+                    "reason": "end_user_id_redacted",
+                }
+            ]
+            * 4
+        )
 
     @pytest.mark.parametrize("stage", ["sync", "retry", "backfill"])
     @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)

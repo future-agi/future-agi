@@ -1,5 +1,6 @@
 import uuid
 from collections import defaultdict
+from typing import Any
 
 import structlog
 from drf_yasg.utils import swagger_auto_schema
@@ -162,7 +163,7 @@ class LangfuseIngestionView(APIView):
         workspace = getattr(request, "workspace", None)
         workspace_id = str(workspace.id) if workspace else None
 
-        successes = []
+        successes: list[dict[str, Any]] = []
         errors = []
         # Index by success position, not by client-supplied event id (may repeat).
         event_traces = {}

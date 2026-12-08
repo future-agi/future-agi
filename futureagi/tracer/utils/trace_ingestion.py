@@ -1128,7 +1128,7 @@ def bulk_create_observation_span_task(
                 )
                 # Pricing uses the original identity; storage uses the display value.
                 for index, span in enumerate(otel_data_list):
-                    if pii_settings.get(span.get("project_name")):
+                    if pii_settings.get(span.get("project_name") or ""):
                         attributes = span.get("attributes") or {}
                         model = get_attribute(attributes, "model_name")
                         if isinstance(model, str):

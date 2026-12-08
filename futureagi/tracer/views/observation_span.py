@@ -1936,7 +1936,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             self._save_span(serializer)
         except SpanIdCollisionError:
             raise serializers.ValidationError({"id": ID_REFUSAL}) from None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("span_update_failed", error_type=type(exc).__name__)
             raise APIException("The span could not be updated.") from None
 
@@ -1948,7 +1948,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             fields = {"id": request.data["id"]} if "id" in request.data else {}
             span = self._save_span(serializer, **fields)
             return self._gm.success_response({"id": span.id}, status=201)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             if not isinstance(e, SpanIdCollisionError):
                 logger.error("span_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
@@ -2276,7 +2276,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.success_response({"id": str(span.id), "tags": span.tags})
         except ObservationSpan.DoesNotExist:
             return self._gm.bad_request("Observation span not found")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("span_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
 

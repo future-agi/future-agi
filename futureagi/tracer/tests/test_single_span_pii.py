@@ -1360,14 +1360,18 @@ def test_redacted_user_ids_keep_end_users_only_with_a_key(
             span.refresh_from_db()
             assert span.end_user_id is None
             assert span.span_attributes["user.id"] == TOKEN
-        assert drops == [
-            {
-                "event": "span_end_user_dropped",
-                "log_level": "warning",
-                "project_id": str(project.pk),
-                "reason": "end_user_id_redacted",
-            }
-        ] * 2
+        assert (
+            drops
+            == [
+                {
+                    "event": "span_end_user_dropped",
+                    "log_level": "warning",
+                    "project_id": str(project.pk),
+                    "reason": "end_user_id_redacted",
+                }
+            ]
+            * 2
+        )
         return
     identities = [
         deterministic_end_user_id(

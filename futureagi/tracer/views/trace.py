@@ -2006,7 +2006,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         try:
             scrub_pii_in_trace_rows([row])
             serializer.save(**row)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_write_failed", error_type=type(exc).__name__)
             raise APIException("The trace could not be stored.") from None
 
@@ -2688,7 +2688,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
         except Trace.DoesNotExist:
             return self._gm.bad_request("Trace not found")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
 
@@ -3228,7 +3228,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("bulk_trace_create_failed", error_type=type(e).__name__)
             return self._gm.bad_request(
                 f"Error creating bulk traces: {get_error_message('ERROR_CREATING_TRACES')}"
