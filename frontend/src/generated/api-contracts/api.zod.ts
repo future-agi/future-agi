@@ -24982,6 +24982,7 @@ export const ModelHubEvalTemplatesJudgeAgreementListResponse = zod.object({
 
 /**
  * Update an eval template. Only user-owned templates can be updated.
+Composite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.
  * @summary PUT /model-hub/eval-templates/<id>/update/
  */
 export const ModelHubEvalTemplatesUpdateUpdateParams = zod.object({
@@ -54234,6 +54235,9 @@ export const ModelHubTtsVoicesDeleteParams = zod.object({
   id: zod.string(),
 });
 
+/**
+ * Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/.
+ */
 export const modelHubUpdateEvalTemplateCreateBodyDescriptionDefault = ``;
 export const modelHubUpdateEvalTemplateCreateBodyDescriptionMax = 255;
 

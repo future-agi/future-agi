@@ -3441,6 +3441,10 @@ class EvalTemplateDetailView(APIView):
 _NON_GRADED_UPDATE_KEYS = frozenset(
     {"name", "description", "tags", "publish", "is_draft"}
 )
+_COMPOSITE_SINGLE_UPDATE_REFUSAL = (
+    "Composite evaluators cannot be updated on this route. "
+    "Update them through the composite evaluator endpoint instead."
+)
 _NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
 _EVAL_TYPE_ID_MAP = {
     "agent": "AgentEvaluator",
@@ -3518,6 +3522,7 @@ class EvalTemplateUpdateView(APIView):
     PUT /model-hub/eval-templates/<id>/update/
 
     Update an eval template. Only user-owned templates can be updated.
+    Composite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.
     """
 
     _gm = GeneralMethods()
@@ -3568,15 +3573,22 @@ class EvalTemplateUpdateView(APIView):
                     # Verify workspace-scoped visibility before locking through
                     # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
                     # the nullable side of BaseModelManager's workspace LEFT JOIN).
-                    if not EvalTemplate.objects.filter(
-                        id=template_id,
-                        organization=organization,
-                        owner=OwnerChoices.USER.value,
-                        deleted=False,
-                    ).exists():
+                    row = (
+                        EvalTemplate.objects.filter(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                        .values("template_type")
+                        .first()
+                    )
+                    if row is None:
                         return self._gm.not_found(
                             "Eval template not found or cannot be edited (system templates are read-only)."
                         )
+                    if row["template_type"] == COMPOSITE:
+                        return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
                     try:
                         template = (
                             EvalTemplate.no_workspace_objects.select_for_update().get(
@@ -3606,6 +3618,9 @@ class EvalTemplateUpdateView(APIView):
                         return self._gm.not_found(
                             "Eval template not found or cannot be edited (system templates are read-only)."
                         )
+
+                    if template.template_type == COMPOSITE:
+                        return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
 
                     if _metadata_update_needs_row_lock(template):
                         try:
@@ -8116,6 +8131,8 @@ class EvalPlayGroundFeedbackAPIView(APIView):
 
 
 class UpdateEvalTemplateView(APIView):
+    """Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/."""
+
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -8168,15 +8185,22 @@ class UpdateEvalTemplateView(APIView):
                 # Verify workspace-scoped visibility before locking through
                 # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
                 # the nullable side of BaseModelManager's workspace LEFT JOIN).
-                if not EvalTemplate.objects.filter(
-                    id=eval_template_id,
-                    organization=org,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
-                ).exists():
+                row = (
+                    EvalTemplate.objects.filter(
+                        id=eval_template_id,
+                        organization=org,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    )
+                    .values("template_type")
+                    .first()
+                )
+                if row is None:
                     return self._gm.bad_request(
                         get_error_message("MISSING_EVAL_TEMPLATE")
                     )
+                if row["template_type"] == COMPOSITE:
+                    return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
 
                 try:
                     eval_template = (
