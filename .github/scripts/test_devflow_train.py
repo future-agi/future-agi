@@ -2119,14 +2119,16 @@ class RedHandling(unittest.TestCase):
             )
         split = {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]}
         self.assertEqual(train.on_red(self.manifest(6, retries=1), "red"), split)
-        # Chaos B7: infra never splits or evicts: retried up to INFRA_TRIES,
-        # then rebuilt with nothing blamed.
+        # Chaos B7: infra never evicts: retried up to INFRA_TRIES, then a
+        # rollup splits (bisection still ends) and a single member is parked
+        # with train:hold, never train:red.
         self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), {"action": "retry", "failure": "infra"})
-        for n in (1, 6):
-            rebuilt = train.on_red(self.manifest(n, retries=train.INFRA_TRIES), "infra")
-            self.assertEqual((rebuilt["action"], rebuilt["drop"]), ("rebuild", []))
-            rebuilt = train.on_red(self.manifest(n, requeues=train.INFRA_TRIES), "infra", "queue")
-            self.assertEqual((rebuilt["action"], rebuilt["drop"]), ("rebuild", []))
+        self.assertEqual(train.on_red(self.manifest(6, retries=train.INFRA_TRIES), "infra"), split)
+        self.assertEqual(train.on_red(self.manifest(6, requeues=train.INFRA_TRIES), "infra", "queue"), split)
+        for kwargs in ({"retries": train.INFRA_TRIES}, {"requeues": train.INFRA_TRIES}):
+            signal = "checks" if "retries" in kwargs else "queue"
+            parked = train.on_red(self.manifest(1, **kwargs), "infra", signal)
+            self.assertEqual((parked["action"], parked["pr"]), ("park", 1))
         # B6: a queue red is enqueued again once, never re-run.
         self.assertEqual(train.on_red(self.manifest(6), "red", "queue"), {"action": "requeue"})
         self.assertEqual(train.on_red(self.manifest(6, requeues=1), "red", "queue"), split)

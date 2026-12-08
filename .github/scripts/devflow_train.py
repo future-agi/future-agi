@@ -1373,8 +1373,11 @@ def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
         count = "requeues" if signal == "queue" else "retries"
         if manifest.get(count, 0) < INFRA_TRIES:
             return {"action": "requeue"} if signal == "queue" else {"action": "retry", "failure": failure}
-        return {"action": "rebuild", "drop": [],
-                "why": f"red on infra {INFRA_TRIES} times: rebuilt on a new head, nothing blamed"}
+        if len(members) == 1:
+            # Bounded: a person looks. train:hold, never train:red.
+            return {"action": "park", "pr": members[0]["pr"],
+                    "why": f"red on infra {INFRA_TRIES} times on its own"}
+        # Bisection still ends: halves of any size, nothing blamed yet.
     if signal == "queue" and manifest.get("requeues", 0) < 1:
         return {"action": "requeue"}
     if signal == "checks" and failure != "test" and manifest.get("retries", 0) < 1:
@@ -2438,7 +2441,7 @@ def plan(
         act["rollup"] = number
         actions.append(act)
         # A released rollup's members get train:hold this tick: never re-batched.
-        if act["action"] in ("wait", "enqueue", "retry", "requeue", "split", "hold", "release"):
+        if act["action"] in ("wait", "enqueue", "retry", "requeue", "split", "hold", "release", "park"):
             for member in rollup["manifest"]["members"]:
                 reserved[member["pr"]] = number
                 if act["action"] == "hold":
@@ -3062,10 +3065,10 @@ def idempotent(method: str, path: str, body) -> bool:
 
 
 def transient_answer(status: int, out) -> bool:
-    """A 5xx, or a 403/429 that names a secondary rate limit."""
-    if status in TRANSIENT_STATUS:
-        return True
-    return status in (403, 429) and "secondary rate limit" in str(out).lower()
+    """A 5xx: sent again after seconds. A secondary rate limit is not: GitHub
+    asks for a minute or more, so it fails the call and the loop backs off
+    (transient_error)."""
+    return status in TRANSIENT_STATUS
 
 
 def transient_error(err: BaseException) -> bool:
@@ -3075,7 +3078,7 @@ def transient_error(err: BaseException) -> bool:
     if isinstance(err, (OSError, http.client.HTTPException)):
         return True
     text = str(err).lower()
-    return bool(re.search(r": (5\d\d) |secondary rate limit|timed out", text))
+    return bool(re.search(r": 5\d\d\b|secondary rate limit|timed out", text))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -3099,12 +3102,13 @@ class GitHub:
         self.log_cache: dict = {}
         # Paths the last graphql() call could not read (its `optional`).
         self.unreadable: list = []
+        # Runs failed_jobs saw produce a required check.
+        self.required_run_ids: set = set()
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
         """send(), with a retry of a call that is safe to repeat (idempotent:
         a GET, a GraphQL query, a label write, a PATCH) on a transient
-        failure: a timeout or network error, a 5xx, or a secondary rate
-        limit. One such failure no longer fails a whole tick (8 Dec 2026:
+        failure: a timeout or network error, or a 5xx. One such failure no longer fails a whole tick (8 Dec 2026:
         three ticks in a row each hit one read timeout, and the loop ended).
         A write that is not idempotent (a comment, a merge, a mutation) is
         sent once."""
@@ -3641,8 +3645,15 @@ class GitHub:
                 ]
         # A cancelled or timed-out run turns its required check red too; a
         # retry that skipped it re-ran nothing and the red came back after
-        # RETRY_WAIT_SECONDS.
-        return [r for r in runs["workflow_runs"] if r.get("conclusion") in RETRYABLE_RUN]
+        # RETRY_WAIT_SECONDS. Only each workflow's newest run: an older one a
+        # newer run superseded (cancel-in-progress on an edit) decides nothing.
+        newest: dict = {}
+        for r in runs["workflow_runs"]:
+            key = r.get("workflow_id") or r.get("path") or r.get("name")
+            if key not in newest or (r.get("created_at") or "") > (newest[key].get("created_at") or ""):
+                newest[key] = r
+        keep = {id(r) for r in newest.values()}
+        return [r for r in runs["workflow_runs"] if id(r) in keep and r.get("conclusion") in RETRYABLE_RUN]
 
     def attach_ci_starts(self, data: dict, now: float):
         """data["ci_started"]: group commit -> epoch seconds of its earliest
@@ -3710,6 +3721,7 @@ class GitHub:
                 job["name"].split(" / ")[-1] in aggregates for job in jobs["jobs"]
             ):
                 continue
+            self.required_run_ids.add(run["id"])
             workflow = os.path.basename(run.get("path") or "")
             listed = list(jobs["jobs"])
             if chose_gce(listed):
@@ -4713,6 +4725,16 @@ def execute(result: dict, live: Live, red_runs: dict):
                     f"Closed by the batch train: removed from the queue by a person. Its members "
                     f"have {HOLD_LABEL}; remove it to let the train take one again.",
                 )
+            elif kind == "park":
+                # Infra INFRA_TRIES times on one member: a person decides.
+                if act["pr"] in members:
+                    live.label(act["pr"], HOLD_LABEL)
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: #{act['pr']} was red on infra {INFRA_TRIES} times on its own"
+                    f" ({act['why']}). It is not marked red: it has {HOLD_LABEL}; remove it to let the train"
+                    " take it again.",
+                )
             elif kind == "split":
                 for half in act["halves"]:
                     chosen = [members[pr] for pr in half if pr in members]
@@ -5026,8 +5048,11 @@ def tick(
         if not signal:
             continue
         runs = reader.failed_runs(rollup, signal)
-        red_runs[number] = runs
         jobs = reader.failed_jobs(runs, required)
+        # Only runs that make a required check are re-run or count: a
+        # cancelled run of another workflow blames and retries nothing.
+        runs = [r for r in runs if r.get("conclusion") == "failure" or r["id"] in reader.required_run_ids]
+        red_runs[number] = runs
         red_jobs[number] = jobs
         failures[number] = classify_failure(reader.job_logs(jobs), cfg.signatures)
         if failures[number] != "test" and any(r.get("conclusion") in ("cancelled", "timed_out") for r in runs):

@@ -143,12 +143,36 @@ class B7InfraNeverEvictsAGreenMember(unittest.TestCase):
         act = action(plan_one([rollup], [fx.pr_node(1)], failures={9007: "infra"}), 9007)
         self.assertEqual(act["action"], "requeue")
 
-    def test_infra_past_its_tries_rebuilds_with_nothing_blamed(self):
+    def test_infra_past_its_tries_parks_the_member_never_red(self):
         red = [fx.run("Backend Tests Pass", "FAILURE")] + fx.green()[1:]
         rollup = fx.rollup_node(9008, [(1, fx.sha(1))], checks=red, retries=train.INFRA_TRIES,
                                 retried_at="2026-11-26T09:00:00Z")
-        act = action(plan_one([rollup], [fx.pr_node(1)], failures={9008: "infra"}), 9008)
-        self.assertEqual((act["action"], act["drop"]), ("rebuild", []))
+        result = plan_one([rollup], [fx.pr_node(1)], failures={9008: "infra"})
+        self.assertEqual(action(result, 9008)["action"], "park")
+        app = fx.FakeGitHub({})
+        train.execute(result, train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg()), {})
+        labels = [b["labels"] for m, p, b in app.calls if p.endswith("/labels") and m == "POST"]
+        self.assertEqual(labels, [[train.HOLD_LABEL]])
+
+    def test_a_cancelled_run_of_another_workflow_is_not_infra(self):
+        class Reader(train.GitHub):
+            def send(self, method, path, body=None, raw=False):
+                if "/jobs" in path:
+                    run = int(path.split("/runs/")[1].split("/")[0])
+                    names = ["pytest shard 1", "Backend Tests Pass"] if run == 1 else ["integrity"]
+                    return 200, {"jobs": [{"id": run * 10 + i, "name": n, "conclusion": "cancelled"}
+                                          for i, n in enumerate(names)]}
+                return 200, {"workflow_runs": [
+                    {"id": 1, "conclusion": "failure", "workflow_id": 1, "created_at": "2026-12-08T10:00:00Z"},
+                    {"id": 2, "conclusion": "cancelled", "workflow_id": 2, "created_at": "2026-12-08T10:00:00Z"},
+                    {"id": 3, "conclusion": "cancelled", "workflow_id": 1, "created_at": "2026-12-08T09:00:00Z"},
+                ]}
+
+        reader = Reader("t", "o/r")
+        runs = reader.failed_runs({"head_sha": "a", "number": 5}, "checks")
+        self.assertEqual([r["id"] for r in runs], [1, 2], "an older run of the same workflow decides nothing")
+        reader.failed_jobs(runs, fx.REQUIRED)
+        self.assertEqual(reader.required_run_ids, {1}, "the integrity run makes no required check")
 
 
 class B1StartupFailureNeverWaitsForever(unittest.TestCase):
@@ -184,9 +208,9 @@ class B2CancelledRunsAreReRun(unittest.TestCase):
         class Reader(train.GitHub):
             def send(self, method, path, body=None, raw=False):
                 return 200, {"workflow_runs": [
-                    {"id": 1, "conclusion": "cancelled", "head_sha": "a"},
-                    {"id": 2, "conclusion": "timed_out", "head_sha": "a"},
-                    {"id": 3, "conclusion": "startup_failure", "head_sha": "a"},
+                    {"id": 1, "conclusion": "cancelled", "head_sha": "a", "workflow_id": 1},
+                    {"id": 2, "conclusion": "timed_out", "head_sha": "a", "workflow_id": 2},
+                    {"id": 3, "conclusion": "startup_failure", "head_sha": "a", "workflow_id": 3},
                 ]}
 
         runs = Reader("t", "o/r").failed_runs({"head_sha": "a", "number": 5}, "checks")
