@@ -1302,12 +1302,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ErrorAnalysisQueryBuilder._build_time_series": _NO_LIVE_CALLER_ERROR_ANALYSIS,
     },
     "tracer.services.clickhouse.query_builders.eval_metrics": {
-        "EvalMetricsQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_pass_fail_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_score_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
-        "EvalMetricsQueryBuilder._filter_fragment": filed(
+        "EvalMetricsRawQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._filter_fragment": filed(
             PROJECT_SET,
             why=(
                 "superseded: the eval chart builds only EvalMetricsQueryBuilderV2 "
@@ -1892,6 +1892,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_TraceListQueryBuilderV2Core.build_user_id_query": _STATEMENT_BY_IDS,
         "_TraceRootReplayV2._root_replay_query": _STATEMENT_BY_IDS,
         "_TraceRootReplayV2._trace_rollup_join_sql": _STATEMENT_BY_IDS,
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_series": {
+        "eval_series_query": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "eval series of the metric explainer: eval rows of one eval config, "
+                "which the series view first checks belongs to the one project it "
+                "took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+            table="tracer_eval_logger",
+        ),
+        "system_series_query": filed(
+            PROJECT_SET,
+            why=(
+                "system series of the metric explainer: hourly aggregate states of "
+                "the one project the series view took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.user_time_series": {
         "UserDetailTimeSeriesQueryBuilderV2.build": _SESSION_OR_USER,

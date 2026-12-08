@@ -58,25 +58,30 @@ class IPClass(enum.Enum):
 
 
 # Never reachable, beyond what ipaddress flags: "this network", broadcast,
-# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS
-# IMDS and GCE metadata over IPv6 inside fc00::/7, Azure's WireServer in
-# public space).
+# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS's
+# IPv6 instance services in fd00:ec2::/32 and the other cloud metadata
+# addresses inside fc00::/7, Azure's WireServer in public space).
 _NEVER_ALLOWED_NETWORKS = tuple(
     ipaddress.ip_network(n)
     for n in (
         "0.0.0.0/8",
         "255.255.255.255/32",
         "100.100.100.200/32",
-        "fd00:ec2::254/128",
+        "fd00:ec2::/32",
+        "fd00:c1::a9fe:a9fe/128",
         "fd20:ce::254/128",
         "168.63.129.16/32",
     )
 )
 # IPv6 forms that reach an IPv4 address through a translator: NAT64's
 # well-known prefix carries it in the last 32 bits (RFC 6052); the local-use
-# NAT64 prefix (RFC 8215) can embed it anywhere, so it is never public.
+# NAT64 prefix (RFC 8215) can embed it anywhere, so it is never reachable.
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
+# ::/8 holds the unspecified and loopback addresses and the IPv4-compatible
+# (RFC 4291) and IPv4-translated (RFC 2765) forms, as well as the IPv4-mapped
+# and well-known NAT64 ranges, which are classified by the address they carry.
+_IPV6_ZERO_BLOCK = ipaddress.ip_network("::/8")
 # 100.64.0.0/10 is RFC 6598 carrier-grade NAT (used by some cloud providers,
 # Tailscale). Not covered by ipaddress.is_private/is_reserved.
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
@@ -144,13 +149,25 @@ def is_valid_url(url_string: str) -> bool:
 
 def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPClass:
     """Classify an address. IPv6 forms that embed an IPv4 address (mapped,
-    6to4, NAT64) count as that IPv4 address; Teredo is never reachable."""
+    6to4, NAT64) count as that IPv4 address; Teredo, local-use NAT64 and the
+    rest of ::/8 (IPv4-compatible and IPv4-translated forms) are never
+    reachable."""
     ip = ipaddress.ip_address(ip)
     if ip.version == 6:
         if ip.teredo:
             return IPClass.NEVER  # a tunnel to an obfuscated IPv4 address
         if ip in _NAT64_LOCAL_USE:
-            return IPClass.PRIVATE
+            # The IPv4 address may sit anywhere in it (RFC 8215), so the
+            # address it reaches cannot be told.
+            return IPClass.NEVER
+        if (
+            ip in _IPV6_ZERO_BLOCK
+            and ip.ipv4_mapped is None
+            and ip not in _NAT64_WELL_KNOWN
+        ):
+            # ::, ::1, IPv4-compatible ::a.b.c.d and IPv4-translated
+            # ::ffff:0:a.b.c.d: never unpacked, so they can only be refused.
+            return IPClass.NEVER
         if ip.ipv4_mapped:
             ip = ip.ipv4_mapped
         elif ip.sixtofour:
