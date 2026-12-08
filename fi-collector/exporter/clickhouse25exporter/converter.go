@@ -533,8 +533,8 @@ func spanToRow(
 
 	// Cost — Django _convert_single_span parity: a user-supplied
 	// gen_ai.cost.*/llm.cost.* value (already promoted onto hot.Cost, even an
-	// explicit 0) wins; otherwise price from tokens (litellm table → per-org
-	// CustomAIModel via the injected Pricer). A sender's billed
+	// explicit 0) wins; otherwise price from tokens (per-org CustomAIModel,
+	// then the litellm table via the injected Pricer). A sender's billed
 	// gen_ai.usage.*_cost (OpenRouter Broadcast) counts as user-supplied when
 	// no gen_ai.cost.*/llm.cost.* key is present. Each span is priced on its
 	// own attributes only, so a root that carries no cost or usage keys adds
@@ -804,15 +804,18 @@ type spanIdentity struct {
 //	  - user.id must be present AND truthy (Python's `if attributes.get(USER_ID):`
 //	    — empty-string / numeric-zero are falsy and produce no end_user).
 //
-// SESSION gate (mirror of create_otel_span.py L170 / otel.py L820):
+// SESSION gate (mirror of otel.py session_name_from_attributes, used by
+// create_otel_span.py and trace_ingestion.py):
 //
-//	session_name = attributes.get(SESSION_ID)
+//	session_name = session_name_from_attributes(attributes)
 //	if session_name is not None:
 //	    ts_id = deterministic_trace_session_id(project.id, session_name)
 //
-//	  - PRESENT session.id (even empty-string "") stamps; ABSENT does not — so
-//	    presence (comma-ok), NOT truthiness. No project_type gate (Django stamps
-//	    the session for any project type; only end_user is observe-gated).
+//	  - An ABSENT session.id does not stamp. A PRESENT session.id stamps unless
+//	    normalization.NoSession says it means "no session": an empty string,
+//	    an int or double 0, false, or a valueless attribute. The strings "0"
+//	    and "false" still stamp. No project_type gate (Django stamps the
+//	    session for any project type; only end_user is observe-gated).
 //
 // The user.id / session.id values are coerced with AsString() so a numeric id
 // matches Python's f-string str() (and never loses precision via the float64
@@ -850,7 +853,7 @@ func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string) sp
 
 	// ── session half (independent gate; no project_type requirement) ────────
 	if pid, ok := canonicalUUID(projectID); ok {
-		if v, ok := attrs.Get(attrSessionID); ok {
+		if v, ok := attrs.Get(attrSessionID); ok && !normalization.NoSession(v) {
 			name := v.AsString()
 			id.hasSession = true
 			id.sessionID = detid.TraceSessionID(pid, name).String()

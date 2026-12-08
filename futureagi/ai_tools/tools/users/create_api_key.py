@@ -22,8 +22,9 @@ class CreateApiKeyInput(PydanticBaseModel):
 class CreateApiKeyTool(BaseTool):
     name = "create_api_key"
     description = (
-        "Generates a new API key for the organization. Returns the full API key "
-        "and secret - these are only shown once and cannot be retrieved later. "
+        "Generates a new API key for the organization. Returns the key ID and a "
+        "masked key prefix. The full API key and secret are shown once, directly "
+        "to the user, and are not available to the assistant. "
         "Requires Owner or Admin permissions."
     )
     category = "users"
@@ -70,22 +71,46 @@ class CreateApiKeyTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        info = key_value_block(
-            [
-                ("Key ID", f"`{api_key.id}`"),
-                ("Name", api_key.name),
-                ("Type", api_key.type),
-                ("API Key", f"`{api_key.api_key}`"),
-                ("Secret Key", f"`{api_key.secret_key}`"),
-                ("Workspace", context.workspace.name),
-                ("Created By", f"{actor.name} ({actor.email})"),
-                (
-                    "IMPORTANT",
-                    "Save these credentials now. The secret key cannot be retrieved later.",
-                ),
-            ]
+        # The model and the saved conversation only see the key ID and a masked
+        # prefix. The full pair goes to the creator once, as a live display.
+        key_prefix = f"{api_key.api_key[:8]}..."
+        summary_rows = [
+            ("Key ID", f"`{api_key.id}`"),
+            ("Name", api_key.name),
+            ("Type", api_key.type),
+            ("Key Prefix", f"`{key_prefix}`"),
+            ("Workspace", context.workspace.name),
+            ("Created By", f"{actor.name} ({actor.email})"),
+        ]
+        content = section(
+            "API Key Created",
+            key_value_block(
+                summary_rows
+                + [
+                    (
+                        "Note",
+                        "The full API key and secret key were shown to the user "
+                        "once in the tool result. They are not available here "
+                        "and cannot be shown again.",
+                    ),
+                ]
+            ),
         )
-        content = section("API Key Created", info)
+        one_time_display = section(
+            "API Key Created",
+            key_value_block(
+                summary_rows
+                + [
+                    ("API Key", f"`{api_key.api_key}`"),
+                    ("Secret Key", f"`{api_key.secret_key}`"),
+                    (
+                        "IMPORTANT",
+                        "Save these credentials now. They are shown only once "
+                        "and are not kept in this conversation.",
+                    ),
+                ]
+            ),
+        )
 
         return ToolResult(
             content=content,
@@ -93,7 +118,7 @@ class CreateApiKeyTool(BaseTool):
                 "key_id": str(api_key.id),
                 "name": api_key.name,
                 "type": api_key.type,
-                "api_key": api_key.api_key,
-                "secret_key": api_key.secret_key,
+                "key_prefix": key_prefix,
             },
+            one_time_display=one_time_display,
         )

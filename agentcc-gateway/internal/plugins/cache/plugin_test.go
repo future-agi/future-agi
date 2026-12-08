@@ -2,6 +2,8 @@ package cache
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -92,6 +94,33 @@ func TestPlugin_CacheHit(t *testing.T) {
 	}
 	if rc.Response == nil || rc.Response.ID != "cached-1" {
 		t.Error("response should be the cached response")
+	}
+}
+
+func TestPlugin_StrictRequestMissesPreEnforcementEntry(t *testing.T) {
+	p, store := newTestPlugin()
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	req := makeReq("claude", "hello")
+	strict := true
+	req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{
+		Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`), Strict: &strict,
+	}}}
+	rc.Request, rc.Model = req, req.Model
+
+	// Seed the exact v2 identity for this request, not the current lookup key.
+	messages, err := json.Marshal(req.Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := json.Marshal(req.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := sha256.Sum256([]byte(fmt.Sprintf("v2|%s|default|%s|%s|tools=%s", cache.NoOrgScope, req.Model, messages, tools)))
+	store.Set(hex.EncodeToString(old[:16]), makeResp("pre-enforcement"), time.Minute)
+	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue || rc.Metadata["cache_status"] != "miss" {
+		t.Fatalf("strict request reused the old entry: action=%v status=%s", res.Action, rc.Metadata["cache_status"])
 	}
 }
 
@@ -207,6 +236,37 @@ func TestPlugin_PostResponseStores(t *testing.T) {
 	}
 	if got.ID != "provider-1" {
 		t.Errorf("cached ID = %q, want %q", got.ID, "provider-1")
+	}
+}
+
+// A response served by another fallback model than the one bound at lookup
+// is not stored under the bound model's key; one served by it still is.
+func TestPlugin_PostResponseSkipsWhenFallbackModelReplaced(t *testing.T) {
+	p, store := newTestPlugin()
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Request = makeReq("bound-upstream", "hello")
+	rc.Model = "requested"
+	rc.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc)
+
+	rc.FallbackModel = "other"
+	rc.Response = makeResp("served-by-other")
+	p.ProcessResponse(context.Background(), rc)
+	if store.Len() != 0 {
+		t.Fatal("response of another fallback model stored under the bound model's key")
+	}
+
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	rc2.Request = makeReq("bound-upstream", "hello")
+	rc2.Model = "requested"
+	rc2.FallbackModel = "bound"
+	p.ProcessRequest(context.Background(), rc2)
+	rc2.Response = makeResp("served-by-bound")
+	p.ProcessResponse(context.Background(), rc2)
+	if got, ok := store.Get(rc2.Metadata["cache_key"]); !ok || got.ID != "served-by-bound" {
+		t.Fatalf("bound fallback's own response not stored: ok=%t", ok)
 	}
 }
 

@@ -6,6 +6,11 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from simulate.utils.llm import (
+    check_optimizer_credentials,
+    reflection_model_for,
+    teacher_model_for,
+)
 from tfc.utils.evaluation_denials import (
     EvaluationDenied,
     NothingMeasured,
@@ -1105,7 +1110,7 @@ class FixYourAgent:
         optimizer_config: Optional[Dict[str, Any]] = None,
         use_synthetic: bool = True,
         optimization_model: str = "vertex_ai/gemini-3.7-flash",
-        api_key: Optional[str] = None,
+        api_key: str | dict | None = None,
         use_issues: bool = True,
         use_evals: bool = True,
         is_inbound: bool = True,
@@ -1121,6 +1126,7 @@ class FixYourAgent:
         use_temporal_evaluation: bool = False,
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
+        api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1148,7 +1154,19 @@ class FixYourAgent:
                 "the optimiser on environment credentials."
             )
 
-        optimizer_config = optimizer_config or {}
+        # Refuse credentials the optimizer's model calls can't use before any
+        # baseline or optimizer model call is made.
+        check_optimizer_credentials(
+            optimizer_type,
+            optimization_model,
+            optimizer_config,
+            api_key,
+            api_key_provider,
+        )
+
+        # Copy, so the credential added below never lands in the caller's
+        # (possibly persisted) configuration dict.
+        optimizer_config = dict(optimizer_config or {})
 
         # logger.info("=" * 80)
         # logger.info("STARTING AGENT PROMPT OPTIMIZATION")
@@ -1262,13 +1280,13 @@ class FixYourAgent:
         if optimizer_type == "random_search":
             optimizer = RandomSearchOptimizer(
                 generator=generator,
-                teacher_model=optimizer_config.get("teacher_model", optimization_model),
+                teacher_model=teacher_model_for(optimizer_config, optimization_model),
                 num_variations=optimizer_config.get("num_variations", 3),
             )
         elif optimizer_type == "gepa":
             optimizer = GEPAOptimizer(
-                reflection_model=optimizer_config.get(
-                    "reflection_model", optimization_model
+                reflection_model=reflection_model_for(
+                    optimizer_config, optimization_model
                 ),
                 generator_model=optimizer_config.get(
                     "generator_model", optimization_model
@@ -1284,8 +1302,8 @@ class FixYourAgent:
             )
         elif optimizer_type == "bayesian":
             optimizer = BayesianSearchOptimizer(
-                teacher_model_name=optimizer_config.get(
-                    "teacher_model", optimization_model
+                teacher_model_name=teacher_model_for(
+                    optimizer_config, optimization_model
                 ),
                 min_examples=optimizer_config.get("min_examples", 2),
                 max_examples=optimizer_config.get("max_examples", 4),
@@ -1397,7 +1415,10 @@ class FixYourAgent:
         )
 
         if api_key:
+            # Every optimizer gets the provider the credentials were saved
+            # for, so each of its model calls maps them by that provider.
             optimizer_config["api_key"] = api_key
+            optimizer_config["api_key_provider"] = api_key_provider
 
         try:
             extra_resume_kwargs = {}
@@ -1529,7 +1550,7 @@ class FixYourAgent:
         use_synthetic: bool = True,
         use_issues: bool = True,
         use_evals: bool = True,
-        api_key: Optional[str] = None,
+        api_key: str | dict | None = None,
         issues: Optional[List[Dict[str, Any]]] = None,
         optimizer_config: Optional[Dict[str, Any]] = None,
         use_dual_llm_sim: bool = True,
@@ -1545,6 +1566,7 @@ class FixYourAgent:
         use_temporal_evaluation: bool = False,
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
+        api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1708,4 +1730,5 @@ class FixYourAgent:
             use_temporal_evaluation=use_temporal_evaluation,
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
+            api_key_provider=api_key_provider,
         )

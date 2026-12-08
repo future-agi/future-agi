@@ -19,6 +19,12 @@ logger = structlog.get_logger(__name__)
 SOURCE_FACTS = ("repository", "ref", "commit_sha", "subfolder", "archive_artifact_id")
 
 
+def _is_latest(obj, context):
+    if "latest_version_id" not in context:
+        return obj.is_latest
+    return obj.id == context["latest_version_id"]
+
+
 class AgentVersionSourceSerializer(serializers.Serializer):
     kind = serializers.CharField()
     repository = serializers.CharField(required=False)
@@ -128,7 +134,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
     """
 
     is_active = serializers.ReadOnlyField()
-    is_latest = serializers.ReadOnlyField()
+    is_latest = serializers.SerializerMethodField()
     version_name_display = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     agent_kind = serializers.SerializerMethodField()
@@ -201,6 +207,10 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
         except AgentVersion.credentials.RelatedObjectDoesNotExist:
             pass
         return data
+
+    @swagger_serializer_method(serializer_or_field=serializers.ReadOnlyField())
+    def get_is_latest(self, obj):
+        return _is_latest(obj, self.context)
 
     def get_version_name_display(self, obj):
         """Get formatted version name for display."""
@@ -279,7 +289,7 @@ class AgentVersionListResponseSerializer(
     version_name_display = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     is_active = serializers.ReadOnlyField()
-    is_latest = serializers.ReadOnlyField()
+    is_latest = serializers.SerializerMethodField()
     in_production = serializers.BooleanField(source="is_active", read_only=True)
     source = serializers.SerializerMethodField()  # type: ignore[assignment]  # the API field is named source, as Field's own
     library_skills = serializers.SerializerMethodField()
@@ -312,6 +322,10 @@ class AgentVersionListResponseSerializer(
             "created_at",
         ]
         read_only_fields = fields
+
+    @swagger_serializer_method(serializer_or_field=serializers.ReadOnlyField())
+    def get_is_latest(self, obj):
+        return _is_latest(obj, self.context)
 
     def get_version_name_display(self, obj):
         """Get formatted version name for display."""

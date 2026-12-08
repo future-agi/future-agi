@@ -24,6 +24,14 @@ type Plugin struct {
 	edgeHandler   *EdgeCacheHandler
 	defaultTTL    time.Duration
 	tenantStore   *tenant.Store // nil-safe; bypasses caching for selected key policies
+	keyPolicies   KeyPolicySelection
+}
+
+// KeyPolicySelection answers, for a request, whether the guardrails select
+// key policies for its key in the org revision they serve it
+// (guardrails.GuardrailPlugin.SelectsKeyPolicies).
+type KeyPolicySelection interface {
+	SelectsKeyPolicies(rc *models.RequestContext) bool
 }
 
 // New creates a new cache plugin with a pluggable backend.
@@ -57,6 +65,15 @@ func (p *Plugin) SetSemanticStoreFromConcrete(s *cache.SemanticStore) {
 // including Monitor policies whose checks must observe each request.
 func (p *Plugin) SetTenantStore(s *tenant.Store) {
 	p.tenantStore = s
+}
+
+// SetKeyPolicySelection lets the cache see the key policies of the org
+// revision the guardrails serve each request. The guardrails serve a request
+// the revision they last published, which can still select a policy the
+// store has already dropped while its replacement builds; a hit would then
+// skip that policy's pre-stage checks.
+func (p *Plugin) SetKeyPolicySelection(s KeyPolicySelection) {
+	p.keyPolicies = s
 }
 
 // SetEdgeHandler configures edge (CDN) caching support.
@@ -113,6 +130,9 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	key := BuildCacheKey(scope, namespace, rc.Request)
 	rc.Metadata["cache_key"] = key
 	rc.Metadata[cacheInitializedMetadata] = "true"
+	if rc.FallbackModel != "" {
+		rc.Metadata[cacheFallbackMetadata] = rc.FallbackModel
+	}
 	semantic := p.semanticStore != nil && fp == ""
 	if semantic {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
@@ -222,6 +242,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	key, ok := rc.Metadata["cache_key"]
 	if !ok || key == "" {
+		return pipeline.ResultContinue()
+	}
+
+	// The key was built for the fallback model bound at lookup. When a later
+	// check put another fallback in its place, the response is not that
+	// model's and is not stored under its key.
+	if bound := rc.Metadata[cacheFallbackMetadata]; bound != "" && bound != rc.FallbackModel {
 		return pipeline.ResultContinue()
 	}
 
@@ -340,9 +367,13 @@ const keyPoliciesMetadata = "cache_key_policies"
 // early exits; RequestContext.Release also clears metadata before pool reuse.
 const cacheInitializedMetadata = "cache_request_initialized"
 
+// cacheFallbackMetadata records the fallback model a lookup's key was built
+// for, so a response served by another one is not stored under that key.
+const cacheFallbackMetadata = "cache_fallback_model"
+
 func clearCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
-		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata,
+		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
 		"cache_semantic_partition", "cache_similarity", "cache_status",
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
 	} {
@@ -363,7 +394,15 @@ func skipKeyPolicyCache(rc *models.RequestContext) {
 // bypassed. Matching alone is sufficient, even for Monitor or disabled checks:
 // neither identical input nor a configuration fingerprint proves that skipping
 // admission (which can read context or call a webhook) is safe.
+//
+// A key is selected if either the guardrails' revision for the request
+// (keyPolicies) or the store's current config selects it: the first is what
+// the request's checks run from, the second also refuses a policy added
+// since that revision was published.
 func (p *Plugin) keyPolicyCacheState(rc *models.RequestContext) (string, bool) {
+	if p.keyPolicies != nil && p.keyPolicies.SelectsKeyPolicies(rc) {
+		return "", true
+	}
 	if p.tenantStore == nil {
 		return "", false
 	}
@@ -458,7 +497,17 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 // chooses the input; with the key as the tenant boundary that matters.
 func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) string {
 	h := sha256.New()
-	h.Write([]byte("v3|"))
+	// v3 keys carry the response-shape settings; older keys do not.
+	version := "v3|"
+	for _, tool := range req.Tools {
+		if tool.IsFunction() && tool.Function.Strict != nil && *tool.Function.Strict {
+			// Older translations could populate the cache without enforcing
+			// strict, so strict requests keep their own version.
+			version = "v4-strict|"
+			break
+		}
+	}
+	h.Write([]byte(version))
 	h.Write([]byte(scope))
 	h.Write([]byte("|"))
 	h.Write([]byte(namespace))
@@ -502,6 +551,10 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	if req.ToolChoice != nil {
 		h.Write([]byte("|tool_choice="))
 		h.Write(req.ToolChoice)
+	}
+	if req.ParallelToolCalls != nil {
+		h.Write([]byte("|parallel_tool_calls="))
+		h.Write([]byte(strconv.FormatBool(*req.ParallelToolCalls)))
 	}
 	if req.ResponseFormat != nil {
 		responseFormatBytes, _ := json.Marshal(req.ResponseFormat)
