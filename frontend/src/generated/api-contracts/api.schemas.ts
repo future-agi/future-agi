@@ -39092,6 +39092,7 @@ export type HarnessHostedAgentRequestApiModel =
 export const HarnessHostedAgentRequestApiModel = {
   "vertex_ai/gemini-37-flash": "vertex_ai/gemini-3.7-flash",
   "vertex_ai/gemini-38-flash": "vertex_ai/gemini-3.8-flash",
+  "vertex_ai/gemini-4-hydrogen": "vertex_ai/gemini-4-hydrogen",
 } as const;
 
 export interface HarnessHostedAgentRequestApi {

@@ -92588,7 +92588,11 @@ export const SimulateApiHarnessHostedAgentsCreateBody = zod.object({
     .string()
     .min(1)
     .max(simulateApiHarnessHostedAgentsCreateBodyInstructionsMax),
-  model: zod.enum(["vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash"]),
+  model: zod.enum([
+    "vertex_ai/gemini-3.7-flash",
+    "vertex_ai/gemini-3.8-flash",
+    "vertex_ai/gemini-4-hydrogen",
+  ]),
   idempotency_key: zod
     .string()
     .min(1)
