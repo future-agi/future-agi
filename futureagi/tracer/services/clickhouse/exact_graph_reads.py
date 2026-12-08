@@ -15,10 +15,12 @@ required read fails. Only a complete result may replace the prior snapshot in
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -100,6 +102,11 @@ from tracer.services.clickhouse.v2.query_builders.trace_list import (
 from tracer.services.clickhouse.v2.query_builders.user_time_series import (
     UserTimeSeriesQueryBuilderV2,
     latest_physical_span_rows_sql,
+)
+from tracer.services.exact_aggregation_cache import (
+    ExactRefreshBusy,
+    claim_single_flight_slot,
+    release_single_flight_slot,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
 from tracer.utils.helper import get_annotation_labels_for_project
@@ -3029,14 +3036,23 @@ _SESSION_MEMBER_USAGE_METRICS = frozenset(
 _SESSION_COST_METRICS = frozenset({"cost", "total_cost"})
 # Post-aggregate filters whose HAVING column is a member usage sum.
 _SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
-# ``max_rows_to_read`` for a statement carrying the member usage pass. That
-# statement reads the window's spans more than once (candidates, the root
-# aggregate's FINAL pass, the member FINAL pass and any filter replay). The
-# largest valid window on record is 207,479,677 physical rows over twelve
-# months, so ten such reads fit under the default; anything beyond it fails
-# the refresh (a read-budget error) instead of publishing a number.
-EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT = 2_000_000_000
-_SESSION_MEMBER_MAX_ROWS_TO_READ_RANGE = (1_000_000, 50_000_000_000)
+# A statement carrying the member usage pass is bounded by two registered
+# runtime settings (tfc/settings/runtime_setting_specs.py):
+# - ``EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ`` (default 250,000,000) is its
+#   ``max_rows_to_read``. The largest valid window on record is 207,479,677
+#   physical rows over twelve months: one full read of the largest window
+#   fits, repeated or wider reads do not. An overflow is TOO_MANY_ROWS with
+#   ``read_overflow_mode='throw'``, a read-budget error that fails the refresh
+#   with nothing published.
+# - ``EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS`` (default 60,000, validated
+#   strictly below ``GRAPH_BACKGROUND_WALL_MS``) caps its server execution
+#   time: each such statement is sent min(remaining wall, this cap).
+# At most one such statement runs at a time per project and snapshot window
+# (``_session_member_slot``), across all metrics and filters.
+# Slack added to the execution cap for the single-flight slot's timeout, so the
+# slot outlives the statement it guards but a crashed holder frees it soon.
+_SESSION_MEMBER_SLOT_MARGIN_SECONDS = 30
+_SESSION_MEMBER_SLOT_PREFIX = "exact-graph:session-member-usage:v1:"
 
 
 def _session_filters_need_member_usage(filters: list[dict[str, Any]]) -> bool:
@@ -3057,7 +3073,7 @@ def session_graph_needs_member_usage(
 
     True for a cost or token chart, and for any chart filtered on a session's
     total cost or total tokens. The source builder, the graph reader and the
-    inline estimate all decide with this one predicate.
+    inline gate all decide with this one predicate.
     """
 
     if str(metric_id or "") in _SESSION_MEMBER_USAGE_METRICS:
@@ -3066,26 +3082,78 @@ def session_graph_needs_member_usage(
 
 
 def _session_member_rows_to_read_cap() -> int:
-    """The row cap sent with a statement that carries the member usage pass.
+    """``max_rows_to_read`` of a statement carrying the member usage pass."""
 
-    ``EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ`` overrides the default when
-    it is an integer inside the reviewed range; any other value keeps the
-    default, so a bad override never removes the bound.
+    return int(settings.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ)
+
+
+def _session_member_execution_cap_ms() -> int:
+    """Server execution cap of a statement carrying the member usage pass.
+
+    Settings import already refuses a value at or above
+    ``GRAPH_BACKGROUND_WALL_MS``; a statement is still never sent more than
+    what is left of its own wall (``member_caps`` in
+    ``read_exact_session_system_graph``).
     """
 
-    minimum, maximum = _SESSION_MEMBER_MAX_ROWS_TO_READ_RANGE
-    configured = getattr(
-        settings,
-        "EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ",
-        EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT,
+    return int(settings.EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS)
+
+
+def _session_member_slot_seconds() -> int:
+    """Timeout of the member single-flight slot: the execution cap plus slack."""
+
+    return -(-_session_member_execution_cap_ms() // 1000) + (
+        _SESSION_MEMBER_SLOT_MARGIN_SECONDS
     )
+
+
+def _session_member_slot_key(
+    *, project_id: str, start_date: datetime, end_date: datetime
+) -> str:
+    """One slot per project and snapshot window, whatever the metric/filters.
+
+    The key holds only a digest: the project id and the window bounds (as
+    UTC microseconds, so equal instants share a slot) are hashed, never
+    stored in the key.
+    """
+
+    material = json.dumps(
+        [
+            str(project_id),
+            _unix_microseconds(start_date),
+            _unix_microseconds(end_date),
+        ],
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return f"{_SESSION_MEMBER_SLOT_PREFIX}{digest}"
+
+
+@contextmanager
+def _session_member_slot(
+    *, project_id: str, start_date: datetime, end_date: datetime
+) -> Iterator[None]:
+    """Hold the member single-flight slot for one statement, or raise busy.
+
+    Taken right before a statement carrying the member usage pass and released
+    in ``finally`` by its own token only (success, error or timeout alike), so
+    an expired holder cannot free a newer owner's slot. When another read
+    holds the slot, no parallel pass runs: ``ExactRefreshBusy`` leaves the
+    snapshot pending and lets the next poll schedule it again.
+    """
+
+    key = _session_member_slot_key(
+        project_id=project_id, start_date=start_date, end_date=end_date
+    )
+    token = claim_single_flight_slot(
+        key, timeout_seconds=_session_member_slot_seconds()
+    )
+    if token is None:
+        raise ExactRefreshBusy("session member usage read already running")
     try:
-        value = int(configured)
-    except (TypeError, ValueError):
-        return EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT
-    if isinstance(configured, bool) or not minimum <= value <= maximum:
-        return EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT
-    return value
+        yield
+    finally:
+        release_single_flight_slot(key, token)
 
 
 def _session_having_clause(
@@ -5360,7 +5428,7 @@ def session_graph_reads_lean_roots(
 
 
 def session_graph_root_estimate_sql(
-    *, project_id: str, filters: list[dict[str, Any]], member_rows: bool = False
+    *, project_id: str, filters: list[dict[str, Any]]
 ) -> tuple[str, dict[str, Any]] | None:
     """``EXPLAIN ESTIMATE`` of the lean Sessions statement's root read.
 
@@ -5370,24 +5438,22 @@ def session_graph_root_estimate_sql(
     (or ``proj_root_spans``, ordered by exactly these keys, when the optimizer
     picks it) cannot exclude. It is therefore an upper bound rounded up to
     whole granules of the rows present when it runs. ``None`` for an empty window:
-    the reader then sends no statement at all.
-
-    ``member_rows`` (``session_graph_needs_member_usage``) drops the root
-    predicate: a statement with the member usage pass also reads every live
-    member span of the window, so the estimate counts members, not roots.
+    the reader then sends no statement at all. A chart with the member usage
+    pass is never inline (``session_latency_may_inline``), so this estimate
+    only ever costs a root-only statement.
     """
 
     start_date, end_date, empty = _snapshot_window(filters)
     if empty:
         return None
-    root_predicate = "" if member_rows else "\n          AND parent_span_id = ''"
     return (
-        f"""
+        """
         EXPLAIN ESTIMATE
         SELECT trace_session_id
         FROM spans
         WHERE project_id = toUUID(%(project_id)s)
-          AND is_deleted = 0{root_predicate}
+          AND is_deleted = 0
+          AND parent_span_id = ''
           AND start_time >= fromUnixTimestamp64Micro(%(start_date_us)s)
           AND start_time < fromUnixTimestamp64Micro(%(end_date_us)s)
           AND isNotNull(trace_session_id)
@@ -5421,12 +5487,20 @@ def read_exact_session_system_graph(
 
     Cost and token charts (and any chart filtered on total cost or tokens)
     carry the member usage pass, so their values match the Sessions list.
-    Such a statement is sent with ``server_rows_to_read_cap`` and an explicit
-    ``server_execution_cap_ms`` when the executor accepts them; an overflow is
-    a read-budget error that fails the refresh, never a published number. A
-    cost bucket is unknown (``None``) when any of its sessions has an unknown
-    cost, as a session's cost is unknown in the list when any of its traces
-    is: a partial sum is never published as the total.
+    Each such statement (direct, witness and fallback alike):
+
+    * holds the single-flight slot of its project and snapshot window
+      (``_session_member_slot``) only while it runs; a slot held by another
+      read raises ``ExactRefreshBusy`` before that statement is sent;
+    * is sent, when the executor accepts them, ``server_rows_to_read_cap`` =
+      ``EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ`` and
+      ``server_execution_cap_ms`` = min(remaining wall, statement ceiling,
+      ``EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS``). An overflow is a
+      read-budget error that fails the refresh, never a published number.
+
+    A cost bucket is unknown (``None``) when any of its sessions has an
+    unknown cost, as a session's cost is unknown in the list when any of its
+    traces is: a partial sum is never published as the total.
     """
 
     started = monotonic()
@@ -5478,10 +5552,10 @@ def read_exact_session_system_graph(
     member_usage = session_graph_needs_member_usage(
         metric_id=metric_id, filters=filters
     )
-    # Only an executor that accepts the keyword gets the row cap (the worker's
+    # Only an executor that accepts the keyword gets the caps (the worker's
     # ``WallCappedAnalytics`` over ``AnalyticsQueryService``). Its wrapper
-    # already sends what is left of the wall as ``max_execution_time``; the
-    # explicit cap below repeats it for the statement with the member pass.
+    # sends what is left of the wall as ``max_execution_time``; the member
+    # statement asks for less: min(remaining wall, member execution cap).
     send_member_caps = member_usage and bool(
         getattr(analytics, "supports_server_rows_to_read_cap", False)
     )
@@ -5489,12 +5563,23 @@ def read_exact_session_system_graph(
     def member_caps(statement_ceiling_ms: int | None = None) -> dict[str, int]:
         if not send_member_caps:
             return {}
+        ceiling_ms = _session_member_execution_cap_ms()
+        if statement_ceiling_ms is not None:
+            ceiling_ms = min(ceiling_ms, int(statement_ceiling_ms))
         return {
             "server_execution_cap_ms": _remaining_exact_graph_timeout_ms(
-                started, statement_ceiling_ms, wall_ms=wall_ms
+                started, ceiling_ms, wall_ms=wall_ms
             ),
             "server_rows_to_read_cap": _session_member_rows_to_read_cap(),
         }
+
+    def member_slot() -> Any:
+        # Latency, traffic and the other root-only charts take no slot.
+        if not member_usage:
+            return nullcontext()
+        return _session_member_slot(
+            project_id=project_id, start_date=start_date, end_date=end_date
+        )
 
     def build_query(*, use_scalar_witness: bool) -> tuple[str, dict[str, Any]]:
         session_source, query_params = _session_aggregate_source_sql(
@@ -5577,16 +5662,18 @@ def read_exact_session_system_graph(
         # A set overflow must never mean a partial/empty successful graph.
         witness_settings["set_overflow_mode"] = "throw"
         try:
-            result = analytics.execute_ch_query(
-                query,
-                query_params,
-                timeout_ms=_remaining_exact_graph_timeout_ms(
-                    started, _SESSION_SCALAR_WITNESS_TIMEOUT_MS, wall_ms=wall_ms
-                ),
-                settings=witness_settings,
-                **member_caps(_SESSION_SCALAR_WITNESS_TIMEOUT_MS),
-            )
+            with member_slot():
+                result = analytics.execute_ch_query(
+                    query,
+                    query_params,
+                    timeout_ms=_remaining_exact_graph_timeout_ms(
+                        started, _SESSION_SCALAR_WITNESS_TIMEOUT_MS, wall_ms=wall_ms
+                    ),
+                    settings=witness_settings,
+                    **member_caps(_SESSION_SCALAR_WITNESS_TIMEOUT_MS),
+                )
         except Exception as exc:
+            # ``ExactRefreshBusy`` is not a read-budget error: it propagates.
             if not is_read_budget_error(exc):
                 raise
             # No witness IDs or partial graph rows escape the failed statement.
@@ -5594,6 +5681,18 @@ def read_exact_session_system_graph(
             # A row-cap overflow fails this retry too and surfaces as an error.
             query, query_params = build_query(use_scalar_witness=False)
             query_count += 1
+            with member_slot():
+                result = _execute_direct_exact_graph_query(
+                    analytics=analytics,
+                    query=query,
+                    params=query_params,
+                    started=started,
+                    settings=graph_settings,
+                    wall_ms=wall_ms,
+                    **member_caps(),
+                )
+    else:
+        with member_slot():
             result = _execute_direct_exact_graph_query(
                 analytics=analytics,
                 query=query,
@@ -5603,16 +5702,6 @@ def read_exact_session_system_graph(
                 wall_ms=wall_ms,
                 **member_caps(),
             )
-    else:
-        result = _execute_direct_exact_graph_query(
-            analytics=analytics,
-            query=query,
-            params=query_params,
-            started=started,
-            settings=graph_settings,
-            wall_ms=wall_ms,
-            **member_caps(),
-        )
     rows = list(result.data or [])
     columns = list(result.columns or [])
     unknown_allowed = metric_id in _SESSION_COST_METRICS

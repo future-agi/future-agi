@@ -699,11 +699,7 @@ def _fetch_system_metric_graph(
 
 
 def _session_graph_root_estimate(
-    *,
-    analytics: Any,
-    project_id: str,
-    filters: list[dict[str, Any]],
-    member_rows: bool = False,
+    *, analytics: Any, project_id: str, filters: list[dict[str, Any]]
 ) -> int | None:
     """Estimated live-root candidates of the window, or ``None`` if unknown.
 
@@ -711,14 +707,10 @@ def _session_graph_root_estimate(
     read by the shared ``spans`` estimate reducer. A statement that fails, is
     stopped, or answers in an unexpected shape is ``None``: never guess inline.
     An empty answer with the estimate's columns is zero rows; an empty window
-    sends nothing and is zero. ``member_rows`` counts every live member span
-    of the window instead of the roots, for a statement with the member usage
-    pass.
+    sends nothing and is zero.
     """
 
-    built = session_graph_root_estimate_sql(
-        project_id=project_id, filters=filters, member_rows=member_rows
-    )
+    built = session_graph_root_estimate_sql(project_id=project_id, filters=filters)
     if built is None:
         return 0
     query, params = built
@@ -758,11 +750,18 @@ def session_latency_may_inline(
     can carry per-query settings (neither the caps nor the thread pin would
     reach the server otherwise), and the statement is the lean one - the only
     shape the root estimate costs. Pure: no statement, no cache read.
+
+    A total_cost/total_tokens filter adds the member usage pass, which reads
+    every live member span and runs one at a time per project and window on
+    the worker. Such a chart is never inline: it declines here and takes the
+    background path, so the member pass never runs on the request path.
     """
 
     if int(settings.SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS) <= 0:
         return False
     if not bool(getattr(analytics, "supports_per_query_read_settings", True)):
+        return False
+    if session_graph_needs_member_usage(metric_id="latency", filters=filters):
         return False
     return session_graph_reads_lean_roots(project_id=project_id, filters=filters)
 
@@ -840,25 +839,19 @@ def _inline_session_latency_graph(
     deadline = ReadDeadline.start(inline_wall_ms)
     capped = WallCappedAnalytics(analytics, deadline, floor_ms=floor_ms)
     max_estimated_rows = int(settings.SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS)
-    # Only latency reaches this path (``fetch_session_graph_ch``), but a
-    # total_cost/total_tokens filter still adds the member usage pass, which
-    # reads every live member span of the window: cost those, not the roots,
-    # so a heavy window declines the inline read.
-    member_rows = session_graph_needs_member_usage(
-        metric_id=metric_id, filters=filters
-    )
+    # ``session_latency_may_inline`` already declined every chart with the
+    # member usage pass; refuse it here too, so no caller can run it inline.
+    if session_graph_needs_member_usage(metric_id=metric_id, filters=filters):
+        logger.info("session_graph_inline_declined_member_usage")
+        return None
     estimated_rows = _session_graph_root_estimate(
-        analytics=capped,
-        project_id=project_id,
-        filters=filters,
-        member_rows=member_rows,
+        analytics=capped, project_id=project_id, filters=filters
     )
     if estimated_rows is None or estimated_rows > max_estimated_rows:
         logger.info(
             "session_graph_inline_declined",
             estimated_rows=estimated_rows,
             max_estimated_rows=max_estimated_rows,
-            member_rows=member_rows,
         )
         return None
     try:

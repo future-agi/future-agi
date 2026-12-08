@@ -4,8 +4,8 @@ Roots still define a session's membership, window, latency, trace count and
 error flags. Cost and token sums come from a member usage pass over the same
 latest-version rows without the root predicate, reduced per (session, trace)
 by the Sessions list's own reducer and joined onto the root aggregate by
-session id. These are statement-shape and bound contracts; the live numbers
-are in ``test_session_graph_member_usage_ch25``.
+session id. These are statement-shape, bound and single-flight contracts;
+the live numbers are in ``test_session_graph_member_usage_ch25``.
 """
 
 import re
@@ -14,17 +14,26 @@ from types import SimpleNamespace
 
 import pytest
 from clickhouse_driver.errors import ErrorCodes, ServerException
+from django.conf import settings
+from django.core.cache import cache
 from django.test import override_settings
 
+from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse import exact_graph_reads as graph
 from tracer.services.clickhouse.query_builders.trace_usage import usage_aggregate_sql
 from tracer.services.clickhouse.read_budget import is_read_budget_error
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
+from tracer.services.exact_aggregation_cache import (
+    ExactRefreshBusy,
+    claim_single_flight_slot,
+    release_single_flight_slot,
+)
 
 pytestmark = pytest.mark.unit
 PROJECT = "22222222-2222-4222-8222-222222222222"
+OTHER_PROJECT = "33333333-3333-4333-8333-333333333333"
 START = datetime(2026, 8, 28, 22, 36, 52)
 END = datetime(2026, 9, 5, 6, 59, 59)
 USAGE_METRICS = (
@@ -45,6 +54,13 @@ OTHER_METRICS = (
     "avg_duration",
     "avg_traces_per_session",
 )
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache():
+    cache.clear()
+    yield
+    cache.clear()
 
 
 def _window():
@@ -455,26 +471,39 @@ def test_a_null_token_value_is_never_published_as_unknown():
 # ---------------------------------------------------------------------------
 
 
+def _witness_then_fallback():
+    return _Analytics(
+        errors=[ServerException("witness", code=ErrorCodes.SET_SIZE_LIMIT_EXCEEDED)],
+        caps=True,
+    )
+
+
+def test_the_registered_member_bounds_have_the_reviewed_defaults():
+    assert settings.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ == 250_000_000
+    assert settings.EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS == 60_000
+    assert settings.EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS < (
+        settings.GRAPH_BACKGROUND_WALL_MS
+    )
+    assert graph._session_member_rows_to_read_cap() == 250_000_000
+    assert graph._session_member_execution_cap_ms() == 60_000
+    # One full read of the largest valid window on record fits.
+    assert 207_479_677 <= graph._session_member_rows_to_read_cap()
+
+
 @pytest.mark.parametrize("metric_id", ["total_cost", "tokens"])
-def test_the_member_statement_carries_a_row_cap_and_an_execution_cap(metric_id):
+def test_the_direct_member_statement_carries_both_caps(metric_id):
     analytics = _Analytics(caps=True)
 
     _read(analytics, metric_id)
 
     (call,) = analytics.calls
-    assert call.caps["server_rows_to_read_cap"] == (
-        graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT
-    )
-    assert 0 < call.caps["server_execution_cap_ms"] <= (
-        graph.EXACT_GRAPH_QUERY_TIMEOUT_MS
-    )
+    assert call.caps["server_rows_to_read_cap"] == 250_000_000
+    # min(remaining wall ~180 s, member cap 60 s).
+    assert call.caps["server_execution_cap_ms"] == 60_000
 
 
-def test_the_witness_and_fallback_statements_carry_the_caps_too():
-    analytics = _Analytics(
-        errors=[ServerException("witness", code=ErrorCodes.SET_SIZE_LIMIT_EXCEEDED)],
-        caps=True,
-    )
+def test_the_witness_and_fallback_statements_carry_both_caps():
+    analytics = _witness_then_fallback()
 
     _read(analytics, "total_cost", [_window(), _attribute()])
 
@@ -483,11 +512,43 @@ def test_the_witness_and_fallback_statements_carry_the_caps_too():
     assert "session_scalar_witness_ids AS (" not in fallback.query
     for call in (witness, fallback):
         assert "session_member_usage AS (" in call.query
-        assert call.caps["server_rows_to_read_cap"] > 0
-        assert call.caps["server_execution_cap_ms"] > 0
-    assert witness.caps["server_execution_cap_ms"] <= (
+        assert call.caps["server_rows_to_read_cap"] == 250_000_000
+    # The witness keeps its own, tighter statement ceiling.
+    assert witness.caps["server_execution_cap_ms"] == (
         graph._SESSION_SCALAR_WITNESS_TIMEOUT_MS
     )
+    assert fallback.caps["server_execution_cap_ms"] == 60_000
+
+
+def test_a_lower_member_cap_binds_every_member_statement():
+    with override_settings(EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS=1_500):
+        direct = _Analytics(caps=True)
+        _read(direct, "total_cost")
+        staged = _witness_then_fallback()
+        _read(staged, "total_cost", [_window(), _attribute()])
+
+    assert direct.calls[0].caps["server_execution_cap_ms"] == 1_500
+    witness, fallback = staged.calls
+    assert witness.caps["server_execution_cap_ms"] == 1_500
+    assert fallback.caps["server_execution_cap_ms"] == 1_500
+
+
+def test_a_shorter_remaining_wall_binds_every_member_statement(monkeypatch):
+    # min(remaining wall, cap): with 20 s of wall left, no statement asks
+    # for the 60 s member cap.
+    monkeypatch.setattr(graph, "EXACT_GRAPH_QUERY_TIMEOUT_MS", 20_000)
+    direct = _Analytics(caps=True)
+    _read(direct, "total_cost")
+    staged = _witness_then_fallback()
+    _read(staged, "total_cost", [_window(), _attribute()])
+
+    cap = direct.calls[0].caps["server_execution_cap_ms"]
+    assert 15_000 < cap <= 20_000
+    witness, fallback = staged.calls
+    assert witness.caps["server_execution_cap_ms"] == (
+        graph._SESSION_SCALAR_WITNESS_TIMEOUT_MS
+    )
+    assert 15_000 < fallback.caps["server_execution_cap_ms"] <= 20_000
 
 
 def test_a_statement_without_the_member_pass_sends_no_caps():
@@ -528,53 +589,264 @@ def test_a_row_cap_overflow_fails_the_refresh_instead_of_publishing(code):
     assert len(analytics.calls) == 2
 
 
+def test_the_row_cap_follows_its_registered_setting():
+    with override_settings(EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ=5_000_000):
+        analytics = _Analytics(caps=True)
+        _read(analytics, "total_cost")
+
+    assert analytics.calls[0].caps["server_rows_to_read_cap"] == 5_000_000
+
+
+# ---------------------------------------------------------------------------
+# Single flight per project and window
+# ---------------------------------------------------------------------------
+
+
+def _slot_key(project_id=PROJECT, start=START, end=END):
+    return graph._session_member_slot_key(
+        project_id=project_id, start_date=start, end_date=end
+    )
+
+
+def _recording_claims(monkeypatch):
+    claims = []
+    original = graph.claim_single_flight_slot
+
+    def claim(key, *, timeout_seconds):
+        claims.append((key, timeout_seconds))
+        return original(key, timeout_seconds=timeout_seconds)
+
+    monkeypatch.setattr(graph, "claim_single_flight_slot", claim)
+    return claims
+
+
+def test_the_slot_key_covers_project_and_window_only(monkeypatch):
+    claims = _recording_claims(monkeypatch)
+
+    _read(_Analytics(), "total_cost")
+    _read(_Analytics(), "prompt_tokens", [_window(), _attribute()])
+    _read(
+        _Analytics(),
+        "latency",
+        [_window(), _system("total_tokens", "greater_than", 1)],
+    )
+
+    # Three charts, metrics and filters differ: one slot.
+    assert len(claims) == 3
+    assert {key for key, _timeout in claims} == {_slot_key()}
+    key = _slot_key()
+    # A digest only: the key is the prefix plus a sha256 hex digest, so no
+    # project id or window bound is stored in it.
+    digest = key.removeprefix(graph._SESSION_MEMBER_SLOT_PREFIX)
+    assert key.startswith(graph._SESSION_MEMBER_SLOT_PREFIX)
+    assert re.fullmatch(r"[0-9a-f]{64}", digest)
+    assert PROJECT not in key
+    assert _slot_key(project_id=OTHER_PROJECT) != key
+    assert _slot_key(start=START + timedelta(microseconds=1)) != key
+    assert _slot_key(end=END + timedelta(microseconds=1)) != key
+
+
+@pytest.mark.parametrize("metric_id", OTHER_METRICS)
+def test_charts_without_the_member_pass_take_no_slot(monkeypatch, metric_id):
+    claims = _recording_claims(monkeypatch)
+    held = claim_single_flight_slot(_slot_key(), timeout_seconds=60)
+
+    _read(_Analytics(), metric_id)
+
+    assert claims == []
+    assert cache.get(_slot_key()) == held
+
+
+def test_a_held_slot_stops_a_second_member_pass():
+    held = claim_single_flight_slot(_slot_key(), timeout_seconds=60)
+    analytics = _Analytics(caps=True)
+
+    with pytest.raises(ExactRefreshBusy):
+        _read(analytics, "total_cost")
+    with pytest.raises(ExactRefreshBusy):
+        _read(analytics, "tokens", [_window(), _attribute()])
+
+    # No statement was sent and the holder still owns its slot.
+    assert analytics.calls == []
+    assert cache.get(_slot_key()) == held
+    # Another window of the same project is a different slot.
+    other = _Analytics()
+    graph.read_exact_session_system_graph(
+        analytics=other,
+        project_id=PROJECT,
+        filters=[
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [START, END + timedelta(hours=1)],
+                },
+            }
+        ],
+        interval="day",
+        metric_id="total_cost",
+    )
+    assert len(other.calls) == 1
+
+
+def test_the_slot_is_released_on_success():
+    _read(_Analytics(caps=True), "total_cost")
+
+    assert cache.get(_slot_key()) is None
+
+
 @pytest.mark.parametrize(
-    ("configured", "expected"),
+    "error",
     [
-        (5_000_000, 5_000_000),
-        ("7000000", 7_000_000),
-        (0, graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT),
-        (-1, graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT),
-        (10, graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT),
-        (10**12, graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT),
-        ("many", graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT),
-        (True, graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT),
-        (None, graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT),
+        ServerException("syntax", code=ErrorCodes.SYNTAX_ERROR),
+        ServerException("stopped", code=ErrorCodes.TIMEOUT_EXCEEDED),
+        ServerException("rows", code=ErrorCodes.TOO_MANY_ROWS),
     ],
+    ids=["error", "timeout", "row-cap"],
 )
-def test_the_row_cap_setting_is_bounded(configured, expected):
-    with override_settings(EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ=configured):
-        assert graph._session_member_rows_to_read_cap() == expected
+def test_the_slot_is_released_on_error_and_timeout(error):
+    with pytest.raises(ServerException):
+        _read(_Analytics(errors=[error], caps=True), "total_cost")
+    assert cache.get(_slot_key()) is None
+
+    # Witness then fallback: both fail, the slot is still released.
+    staged = _Analytics(errors=[error, error], caps=True)
+    with pytest.raises(ServerException):
+        _read(staged, "total_cost", [_window(), _attribute()])
+    assert cache.get(_slot_key()) is None
 
 
-def test_the_row_cap_default_leaves_room_for_the_largest_recorded_window():
-    # 207,479,677 physical rows in one valid twelve-month window; the member
-    # statement reads the window several times.
-    assert graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT >= (
-        8 * 207_479_677
+def test_the_witness_and_fallback_each_hold_the_slot():
+    seen = []
+
+    class _Probe(_Analytics):
+        def execute_ch_query(self, query, params, **options):
+            seen.append(cache.get(_slot_key()))
+            return super().execute_ch_query(query, params, **options)
+
+    staged = _Probe(
+        errors=[ServerException("witness", code=ErrorCodes.SET_SIZE_LIMIT_EXCEEDED)],
+        caps=True,
+    )
+    _read(staged, "total_cost", [_window(), _attribute()])
+
+    assert len(seen) == 2 and all(seen)
+    # Each statement took its own token.
+    assert seen[0] != seen[1]
+    assert cache.get(_slot_key()) is None
+
+
+def test_a_stale_token_does_not_release_another_holders_slot():
+    key = _slot_key()
+    first = claim_single_flight_slot(key, timeout_seconds=60)
+    assert claim_single_flight_slot(key, timeout_seconds=60) is None
+
+    # The first holder's slot expired and another read took it.
+    cache.delete(key)
+    second = claim_single_flight_slot(key, timeout_seconds=60)
+    assert second and second != first
+
+    assert release_single_flight_slot(key, first) is False
+    assert release_single_flight_slot(key, "") is False
+    assert cache.get(key) == second
+    assert release_single_flight_slot(key, second) is True
+    assert cache.get(key) is None
+
+
+@pytest.mark.parametrize(
+    ("execution_ms", "expected_seconds"),
+    [(60_000, 90), (1_500, 32), (120_000, 150)],
+)
+def test_the_slot_lives_for_the_execution_cap_plus_a_margin(
+    monkeypatch, execution_ms, expected_seconds
+):
+    adds = []
+
+    class _Cache:
+        def add(self, key, value, timeout):
+            adds.append((key, timeout))
+            return True
+
+    monkeypatch.setattr(exact_aggregation_cache, "cache", _Cache())
+    monkeypatch.setattr(graph, "release_single_flight_slot", lambda *_args: True)
+
+    with override_settings(EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS=execution_ms):
+        assert graph._session_member_slot_seconds() == expected_seconds
+        _read(_Analytics(), "total_cost")
+
+    assert adds == [(_slot_key(), expected_seconds)]
+    assert expected_seconds == -(-execution_ms // 1000) + (
+        graph._SESSION_MEMBER_SLOT_MARGIN_SECONDS
     )
 
 
+@pytest.mark.parametrize("timeout", [0, -1, 1.5, True])
+def test_a_slot_timeout_must_be_a_positive_int(timeout):
+    with pytest.raises(ValueError, match="timeout"):
+        claim_single_flight_slot(_slot_key(), timeout_seconds=timeout)
+
+
 # ---------------------------------------------------------------------------
-# Inline estimate
+# Worker outcome of a busy slot
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("member_rows", [False, True])
-def test_the_inline_estimate_counts_members_when_the_member_pass_runs(member_rows):
-    query, params = graph.session_graph_root_estimate_sql(
-        project_id=PROJECT, filters=[_window()], member_rows=member_rows
+def _run_worker(monkeypatch, outcome):
+    from tracer.tasks import exact_aggregation
+
+    finished, published = [], []
+    monkeypatch.setattr(exact_aggregation, "activate_exact_refresh", lambda *_: True)
+    monkeypatch.setattr(exact_aggregation, "refresh_claim_is_current", lambda *_: True)
+    monkeypatch.setattr(
+        exact_aggregation,
+        "publish_exact_snapshot_for_refresh",
+        lambda *args: published.append(args) or {"published": True},
     )
-    compact = _compact(query)
+    monkeypatch.setattr(
+        exact_aggregation,
+        "finish_exact_refresh",
+        lambda *args, succeeded: finished.append(succeeded),
+    )
 
-    assert compact.startswith("EXPLAIN ESTIMATE SELECT trace_session_id FROM spans")
-    assert ("parent_span_id = ''" in compact) is not member_rows
-    for predicate in (
-        "project_id = toUUID(%(project_id)s)",
-        "is_deleted = 0",
-        "start_time >= fromUnixTimestamp64Micro(%(start_date_us)s)",
-        "start_time < fromUnixTimestamp64Micro(%(end_date_us)s)",
-        "isNotNull(trace_session_id)",
-    ):
-        assert predicate in compact, predicate
-    assert set(params) == {"project_id", "start_date_us", "end_date_us"}
+    def load(_namespace, _identity):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(exact_aggregation, "_load_exact_payload", load)
+    worker = exact_aggregation.refresh_exact_aggregation_snapshot._original_func
+    return worker, finished, published
+
+
+def test_a_busy_slot_leaves_the_refresh_pending_not_failed(monkeypatch):
+    worker, finished, published = _run_worker(
+        monkeypatch, ExactRefreshBusy("session member usage read already running")
+    )
+
+    # No exception: the workflow does not fail.
+    worker(
+        namespace="observe-session-system-graph",
+        identity={"project_id": PROJECT},
+        refresh_token="token",
+    )
+
+    assert published == []
+    # Released like a deferred admission: no failed state is recorded.
+    assert finished == [True]
+
+
+def test_a_real_failure_still_fails_the_refresh(monkeypatch):
+    worker, finished, published = _run_worker(
+        monkeypatch, ServerException("rows", code=ErrorCodes.TOO_MANY_ROWS)
+    )
+
+    with pytest.raises(RuntimeError, match="exact aggregation refresh failed"):
+        worker(
+            namespace="observe-session-system-graph",
+            identity={"project_id": PROJECT},
+            refresh_token="token",
+        )
+
+    assert published == []
+    assert finished == [False]

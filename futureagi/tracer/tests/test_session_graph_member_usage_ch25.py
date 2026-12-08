@@ -20,6 +20,10 @@ Every chart value is checked against hand-computed literals and against the
 list's own hydration statement on the same store, for the date-only view and
 for filtered views (a span-level leaf and a total-tokens filter). Another
 tenant reuses the same ids with large costs and must not leak in.
+
+The statement's bounds are checked on the live server too: its row and
+execution caps reach ClickHouse, a row-cap overflow fails the chart, and a
+held single-flight slot sends no second member pass.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -28,6 +32,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from clickhouse_driver.errors import ErrorCodes, ServerException
+from django.core.cache import cache
 from django.test import override_settings
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
@@ -38,6 +43,11 @@ from tracer.services.clickhouse.application_read_policy import (
 from tracer.services.clickhouse.read_budget import is_read_budget_error
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
+)
+from tracer.services.exact_aggregation_cache import (
+    ExactRefreshBusy,
+    claim_single_flight_slot,
+    release_single_flight_slot,
 )
 from tracer.tests.test_openrouter_broadcast_list_rollups_ch25 import (  # noqa: F401 -- isolate root fixture mutators
     _REMAP_DDL,
@@ -435,10 +445,10 @@ def test_every_cost_and_token_chart_point_equals_the_session_list(
     ]
     assert graph_calls
     for call in graph_calls:
-        assert call.settings["max_rows_to_read"] == (
-            graph.EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ_DEFAULT
-        )
-        assert call.settings["max_execution_time"] > 0
+        assert call.settings["max_rows_to_read"] == 250_000_000
+        # min(remaining wall, member execution cap of 60 s).
+        assert 0 < call.settings["max_execution_time"] <= 60.0
+        assert call.settings["read_overflow_mode"] == "throw"
 
 
 def test_the_columns_callers_read_keep_their_names_and_types(store):
@@ -483,12 +493,43 @@ def test_the_columns_callers_read_keep_their_names_and_types(store):
         assert column in types, column
 
 
-def test_a_row_cap_overflow_fails_the_chart_instead_of_publishing(
-    store, monkeypatch
-):
-    monkeypatch.setattr(graph, "_SESSION_MEMBER_MAX_ROWS_TO_READ_RANGE", (1, 10**12))
+def _member_slot_key(store):
+    return graph._session_member_slot_key(
+        project_id=store.project, start_date=START, end_date=END
+    )
+
+
+def test_a_row_cap_overflow_fails_the_chart_instead_of_publishing(store):
+    # Below the registered minimum on purpose: override_settings bypasses the
+    # import-time range check, so the live server must stop at five rows.
     with override_settings(EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ=5):
         with pytest.raises(ServerException) as raised:
             _chart(store, "total_cost", [_window()])
-    assert raised.value.code == ErrorCodes.TOO_MANY_ROWS
+    assert raised.value.code in {
+        ErrorCodes.TOO_MANY_ROWS,
+        ErrorCodes.TOO_MANY_ROWS_OR_BYTES,
+    }
     assert is_read_budget_error(raised.value)
+    # The single-flight slot was released on the failure.
+    assert cache.get(_member_slot_key(store)) is None
+
+
+def test_a_held_slot_runs_no_second_member_pass_on_the_server(store):
+    key = _member_slot_key(store)
+    held = claim_single_flight_slot(key, timeout_seconds=60)
+    try:
+        analytics = _LiveAnalytics(store.client)
+        with pytest.raises(ExactRefreshBusy):
+            graph.read_exact_session_system_graph(
+                analytics=analytics,
+                project_id=store.project,
+                filters=[_window()],
+                interval="hour",
+                metric_id="tokens",
+            )
+        assert analytics.calls == []
+        # A root-only chart of the same window still runs.
+        _payload, _points, latency = _chart(store, "latency", [_window()])
+        assert latency.calls
+    finally:
+        assert release_single_flight_slot(key, held) is True

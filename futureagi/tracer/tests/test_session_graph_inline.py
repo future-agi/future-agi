@@ -532,36 +532,47 @@ USAGE_FILTER_SHAPES = {
 
 @pytest.mark.unit
 @pytest.mark.parametrize("shape", USAGE_FILTER_SHAPES)
-def test_a_usage_filtered_latency_chart_costs_member_rows_not_roots(scheduled, shape):
+def test_a_usage_filtered_latency_chart_declines_inline(scheduled, shape):
+    """The member usage pass runs only on the worker, under its slot."""
+
+    from tracer.services.clickhouse.session_graph import session_latency_may_inline
+
     analytics = _Analytics()
+    assert not session_latency_may_inline(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=USAGE_FILTER_SHAPES[shape],
+    )
 
     payload = _fetch(analytics, USAGE_FILTER_SHAPES[shape])
 
-    (estimate,) = analytics.estimates()
-    sql = " ".join(estimate.query.split())
-    assert "parent_span_id = ''" not in sql
-    for predicate in (
-        "project_id = toUUID(%(project_id)s)",
-        "is_deleted = 0",
-        "isNotNull(trace_session_id)",
-    ):
-        assert predicate in sql, predicate
-    (graph,) = analytics.graphs()
-    assert "session_member_usage AS (" in graph.query
-    assert payload["query_status"] == "complete"
+    # No estimate and no statement on the request path.
+    assert analytics.calls == []
+    assert [call.namespace for call in scheduled] == [NAMESPACE]
+    assert payload["query_status"] == "pending"
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("shape", USAGE_FILTER_SHAPES)
-def test_a_heavy_member_window_declines_the_inline_read(scheduled, shape):
-    analytics = _Analytics(estimate=_estimate(2_000_001))
+def test_the_inline_reader_itself_refuses_the_member_pass(scheduled, shape):
+    from tracer.services.clickhouse.session_graph import (
+        _inline_session_latency_graph,
+    )
 
-    payload = _fetch(analytics, USAGE_FILTER_SHAPES[shape])
+    analytics = _Analytics()
 
-    assert len(analytics.estimates()) == 1
-    assert analytics.graphs() == []
-    assert [call.namespace for call in scheduled] == [NAMESPACE]
-    assert payload["query_status"] == "pending"
+    result = _inline_session_latency_graph(
+        analytics=analytics,
+        project_id=PROJECT_ID,
+        filters=USAGE_FILTER_SHAPES[shape],
+        interval="hour",
+        metric_id="latency",
+        wall_deadline_ms=20_000,
+        identity={"project_id": PROJECT_ID, "metric_id": "latency"},
+    )
+
+    assert result is None
+    assert analytics.calls == []
 
 
 @pytest.mark.unit
