@@ -71,6 +71,9 @@ services:
       # - PGBOUNCER_READ_HOST=pgbouncer
       # - PGBOUNCER_READ_PORT=6432
       # - READ_REPLICA_OPT_IN=feature:org_config_bulk
+    # default: the data stores and Temporal. executor: code-executor, which
+    # only the API and the Temporal workers join.
+    networks: [default, executor]
     depends_on:
       pgbouncer:
         condition: service_started
@@ -135,7 +138,15 @@ services:
       # pattern and the warning about mounting Vertex_AI_Creds.json.
     restart: unless-stopped
 
-  # Sandboxed code executor — nsjail-based isolation for eval code
+  # Sandboxed code executor — nsjail-based isolation for eval code. It runs
+  # whatever code it is sent, without authentication, so only this host
+  # reaches it.
+  # It is on the executor network alone: the backend and Temporal workers join
+  # that network to call it, while Temporal, the data stores and every other
+  # service are only on default. The executor network is not internal: code
+  # evals may fetch URLs, and the loopback host port needs it.
+  # A service added in an override file that calls code-executor
+  # must list both networks: [default, executor].
   code-executor:
     platform: linux/amd64
     container_name: code-executor
@@ -144,6 +155,13 @@ services:
       dockerfile: Dockerfile
     ports:
       - "127.0.0.1:8060:8060"
+    networks: [executor]
+    # On Docker Desktop and Colima these names resolve to the host. Pointing
+    # them at the container only stops the names resolving to the host; it does
+    # not block the host's address. See the Code Executor notes in .env.example.
+    extra_hosts:
+      - "host.docker.internal:127.0.0.1"
+      - "gateway.docker.internal:127.0.0.1"
     # Privileged needed for nsjail namespace creation
     privileged: true
     restart: unless-stopped
@@ -526,6 +544,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_DEFAULT_MAX_WORKFLOWS:-100}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Workers run code evals on code-executor (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -556,6 +576,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_L_MAX_WORKFLOWS:-50}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -586,6 +608,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_XL_MAX_WORKFLOWS:-20}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -616,6 +640,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_S_MAX_WORKFLOWS:-200}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -644,6 +670,8 @@ services:
       - FAST_STARTUP=${FAST_STARTUP:-true}
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_TRACE_MAX_ACTIVITIES:-100}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TRACE_MAX_WORKFLOWS:-100}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -674,6 +702,8 @@ services:
       - FAST_STARTUP=${FAST_STARTUP:-true}
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_COMPASS_MAX_ACTIVITIES:-50}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_COMPASS_MAX_WORKFLOWS:-50}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -924,3 +954,6 @@ networks:
   default:
     name: futureagi-network
     driver: bridge
+  # code-executor's own network (<project name>_executor); only the backend
+  # and the Temporal workers join it besides the executor. See code-executor.
+  executor: {}
