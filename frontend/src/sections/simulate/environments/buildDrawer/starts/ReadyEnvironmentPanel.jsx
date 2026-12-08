@@ -1009,9 +1009,21 @@ export default function ReadyEnvironmentPanel({
     setTab(next);
     setOpened((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
   };
+  const ids = (id) => ({ tab: `ready-tab-${id}`, panel: `ready-panel-${id}` });
+  const tabProps = (id) => ({
+    value: id,
+    id: ids(id).tab,
+    "aria-controls": ids(id).panel,
+    disabled: busy,
+  });
   const panel = (id, node) =>
     opened.has(id) && (
-      <Box role="tabpanel" hidden={tab !== id}>
+      <Box
+        role="tabpanel"
+        id={ids(id).panel}
+        aria-labelledby={ids(id).tab}
+        hidden={tab !== id}
+      >
         {node}
       </Box>
     );
@@ -1025,9 +1037,9 @@ export default function ReadyEnvironmentPanel({
   return (
     <Stack spacing={2} sx={{ pb: 2.5 }}>
       <Tabs value={tab} onChange={(_, v) => show(v)}>
-        <Tab value="world" label="World" disabled={busy} />
-        <Tab value="start" label="Use with my agent" disabled={busy} />
-        <Tab value="customize" label="Customize" disabled={busy} />
+        <Tab label="World" {...tabProps("world")} />
+        <Tab label="Use with my agent" {...tabProps("start")} />
+        <Tab label="Customize" {...tabProps("customize")} />
       </Tabs>
       {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
       {panel(
