@@ -62052,8 +62052,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         output_format: {
           title: "Output format",
           type: "string",
-          enum: ["prompt", "messages", "test_data"],
+          enum: ["prompt", "messages", "test_data", "code"],
           default: "prompt",
+        },
+        language: {
+          title: "Language",
+          type: "string",
+          enum: ["python", "javascript"],
+        },
+        input_variables: {
+          title: "Input variables",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+        },
+        current_code: {
+          title: "Current code",
+          type: "string",
+          maxLength: 100000,
         },
       },
     },
@@ -119198,6 +119218,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             "x-nullable": true,
           },
+          "x-nullable": true,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
       },

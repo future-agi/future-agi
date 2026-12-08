@@ -33,7 +33,11 @@ class AIEvalWriterView(APIView):
     Request:
     {
         "description": "check if response matches ground truth",
-        "output_format": "prompt" | "messages" | "test_data"  # optional, defaults to "prompt"
+        "output_format": "prompt" | "messages" | "test_data" | "code",  # optional, defaults to "prompt"
+        # output_format "code" only (language required):
+        "language": "python" | "javascript",
+        "input_variables": { "<input name>": <sample value>, ... },
+        "current_code": "<code to change>"
     }
 
     Response: { "status": true, "result": { ... } } where result carries the
@@ -41,6 +45,10 @@ class AIEvalWriterView(APIView):
       - "prompt"    -> { "prompt": "<instruction text>" }
       - "messages"  -> { "messages": [ { "role", "content" }, ... ] }
       - "test_data" -> { "test_data": { "<var>": "<value>", ... } }
+      - "code"      -> { "code": "<code, without markdown fences>" }
+
+    output_format "code" answers 400 while code nodes are not enabled on
+    the deployment (AGENT_PLAYGROUND_CODE_NODE_ENABLED).
     """
 
     _gm = GeneralMethods()
@@ -56,6 +64,9 @@ class AIEvalWriterView(APIView):
             result = generate_eval_prompt(
                 description=request.validated_data.get("description", ""),
                 output_format=request.validated_data.get("output_format", "prompt"),
+                language=request.validated_data.get("language"),
+                input_variables=request.validated_data.get("input_variables"),
+                current_code=request.validated_data.get("current_code", ""),
             )
             return self._gm.success_response(result)
 
