@@ -23,7 +23,19 @@ const useImagineStore = create((set, get) => ({
 
   updateWidget: (id, updates) =>
     set((s) => ({
-      widgets: s.widgets.map((w) => (w.id === id ? { ...w, ...updates } : w)),
+      widgets: s.widgets.map((w) =>
+        w.id === id
+          ? {
+              ...w,
+              ...updates,
+              // Position merges per key, so a partial layout update keeps
+              // the row and spans it did not send.
+              position: updates.position
+                ? { ...w.position, ...updates.position }
+                : w.position,
+            }
+          : w,
+      ),
     })),
 
   removeWidget: (id) =>

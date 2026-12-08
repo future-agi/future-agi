@@ -16,6 +16,17 @@ def test_rename_emits_only_supplied_fields(tool_context):
     assert json.loads(result.content) == event
 
 
+def test_move_emits_only_supplied_position_keys(tool_context):
+    # Unsent position keys stay out of the event, so their defaults never
+    # overwrite the row and spans the client already holds.
+    widget = {"id": "w-lat", "type": "bar_chart", "position": {"col": 6}}
+    event = {"action": "update", "widget": widget}
+    result = RenderWidgetTool().run(event, tool_context)
+
+    assert not result.is_error
+    assert json.loads(result.content) == event
+
+
 @pytest.mark.parametrize("action", ["update", "remove"])
 @pytest.mark.parametrize("identity", [{}, {"id": ""}, {"id": "  "}])
 def test_existing_widget_requires_nonblank_id(action, identity, tool_context):

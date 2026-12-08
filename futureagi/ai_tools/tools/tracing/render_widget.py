@@ -184,6 +184,8 @@ class RenderWidgetTool(BaseTool):
         if not params.widget:
             return ToolResult.error("Widget configuration is required")
 
+        # An update sends only the supplied fields, nested position keys
+        # included; the client merges them into the widget it holds.
         widget_data = params.widget.model_dump(exclude_unset=action != "add")
         if action == "add" and not widget_data.get("id"):
             widget_data["id"] = f"w-{uuid.uuid4().hex[:8]}"

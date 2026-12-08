@@ -83,6 +83,37 @@ describe("useFalconSocket event routing", () => {
     });
   });
 
+  it("moves a half-width chart without changing its row or spans", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, position: { col: 6 } },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 } },
+      ]);
+    });
+  });
+
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
     const convId = "conv-123";
     const placeholderId = "assistant-temp-456";
