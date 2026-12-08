@@ -191,7 +191,7 @@ class _SqliteTable:
     def lookup(self, key_field: str, key: Key) -> Row | None:
         if key_field not in self.fields:
             return None
-        # Identifiers cannot be bound parameters; both come from the database's own catalogue and are quoted.
+        # Identifiers cannot be bound parameters; both come from the database's catalogue or the contract and are quoted.
         found = self.connection.execute(
             f"select * from {_quoted(self.name)} where {_quoted(key_field)} = ? limit 1",
             (key,),
@@ -247,8 +247,9 @@ def _same(value: JsonValue, key: Key) -> bool:
     )
 
 
-def _quoted(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
+# The world files' one quoting rule: a key field the contract names can hold a NUL character, which
+# raises `world_sqlite.UnquotableNameError` and so reads as an unreadable world.
+_quoted = world_sqlite.quoted
 
 
 def _json(files: Mapping[str, bytes], name: str) -> object:

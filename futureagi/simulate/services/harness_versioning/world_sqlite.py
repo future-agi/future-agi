@@ -30,10 +30,20 @@ def harden(connection: sqlite3.Connection) -> sqlite3.Connection:
     return connection
 
 
+class UnquotableNameError(sqlite3.DatabaseError):
+    """A name read from a world file holds a NUL character. SQL text ends at a NUL, so
+    no statement can name it, and the file reads as malformed."""
+
+
 def quoted(name: object) -> str:
     """A name read from a world file as a quoted SQLite identifier (a crafted file can
-    hold a non-text name, which is quoted as its text form)."""
-    return '"' + str(name).replace('"', '""') + '"'
+    hold a non-text name, which is quoted as its text form). A name holding a NUL
+    character raises :class:`UnquotableNameError`."""
+    text = str(name)
+    if "\x00" in text:
+        # The name stays out of the message: it is the file's own text.
+        raise UnquotableNameError("a name in the world file holds a NUL character")
+    return '"' + text.replace('"', '""') + '"'
 
 
 def table_names(connection: sqlite3.Connection, *, virtual: bool = True) -> list[str]:

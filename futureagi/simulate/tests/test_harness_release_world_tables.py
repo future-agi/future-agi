@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import io
+import json
 import sqlite3
 import tarfile
 import tempfile
@@ -14,6 +15,7 @@ import pytest
 from simulate.services import harness_releases, harness_starting_records
 from simulate.services.harness_releases import _world_tables
 from simulate.services.harness_versioning import review_items, world_sqlite
+from simulate.services.hosted_harness import HostedHarnessError
 
 
 def test_world_tables_reads_a_table_whose_name_has_a_double_quote(tmp_path):
@@ -476,3 +478,126 @@ def test_review_world_tables_leaves_no_journal_files_beside_a_wal_world(
 
     assert tables == {"items": {"A-1": _row_digest({"sku": "A-1", "qty": 3})}}
     assert list(scratch.iterdir()) == []
+
+
+# A name no SQL statement can carry: SQL text ends at its NUL.
+_NUL_NAME = "a\x00b"
+
+
+def test_quoted_refuses_a_name_holding_a_nul():
+    with pytest.raises(world_sqlite.UnquotableNameError) as refused:
+        world_sqlite.quoted(_NUL_NAME)
+    # Readers that take a malformed world file as unreadable take this one the same way.
+    assert isinstance(refused.value, sqlite3.DatabaseError)
+    assert "\x00" not in str(refused.value)
+
+
+def _also_listing_a_nul_name(table_names):
+    """``table_names`` that also lists a table whose name holds a NUL character."""
+
+    def listed(connection, *, virtual=True):
+        return sorted([*table_names(connection, virtual=virtual), _NUL_NAME])
+
+    return listed
+
+
+def test_every_reader_ends_cleanly_when_a_listed_table_name_holds_a_nul(
+    tmp_path, monkeypatch
+):
+    world = _odd_world(tmp_path / "world.sqlite")
+    release = _template_release(world, monkeypatch)
+    listed = _also_listing_a_nul_name(world_sqlite.table_names)
+    # The release readers hold the function under their own name; the others call it
+    # on the module.
+    monkeypatch.setattr(harness_releases, "table_names", listed)
+    monkeypatch.setattr(world_sqlite, "table_names", listed)
+
+    with pytest.raises(HostedHarnessError) as preview:
+        _world_tables(world)
+    with pytest.raises(HostedHarnessError) as columns:
+        harness_releases.template_source_columns(release)
+    for refused in (preview.value, columns.value):
+        assert refused.code == "release_invalid"
+        assert "\x00" not in refused.message
+    assert review_items._world_tables("world/world.sqlite", world) is None
+    assert _starting_tables(world) == (None, harness_starting_records._UNREADABLE)
+
+
+def test_starting_records_take_a_contract_key_holding_a_nul_as_unreadable(tmp_path):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE users (rider_id TEXT PRIMARY KEY)")
+        connection.execute("INSERT INTO users VALUES ('rdr_1')")
+    # The contract declares a key field the world file cannot hold.
+    schema = {"users": {_NUL_NAME: "TEXT PRIMARY KEY"}}
+    contract = json.dumps({"data_schema": schema}).encode()
+    files = {"contract.json": contract, "world.sqlite": path.read_bytes()}
+
+    def read(tables):
+        (users,) = tables
+        assert _NUL_NAME in users.primary
+        return users.lookup(_NUL_NAME, "rdr_1")
+
+    unreadable = (None, harness_starting_records._UNREADABLE)
+    assert harness_starting_records._with_tables(files, read) == unreadable
+
+
+def _nul_named_world(path):
+    """A world whose schema row names a table ``a``, a NUL, then ``b``. SQL text ends at
+    a NUL, so the name is written into the schema table directly; SQLite builds the
+    table itself from its CREATE statement, which names it ``a``."""
+    connection = sqlite3.connect(path, isolation_level=None)
+    connection.execute("CREATE TABLE a (id INTEGER PRIMARY KEY, label TEXT)")
+    connection.execute("INSERT INTO a VALUES (1, 'x')")
+    connection.execute("CREATE TABLE plain (id INTEGER PRIMARY KEY, label TEXT)")
+    connection.execute("INSERT INTO plain VALUES (7, 'y')")
+    connection.execute("PRAGMA writable_schema=ON")
+    connection.execute(
+        "UPDATE sqlite_master SET name = ?, tbl_name = ? WHERE name = 'a'",
+        (_NUL_NAME, _NUL_NAME),
+    )
+    connection.close()
+    return path.read_bytes()
+
+
+def _outcome(read):
+    """What a reader makes of a world file: its result, the code it refuses the release
+    with, or None when SQLite refuses the file as malformed. A name refusal escaping
+    the reader is told apart, so it never passes for SQLite's."""
+    try:
+        return read()
+    except HostedHarnessError as refused:
+        return refused.code
+    except sqlite3.DatabaseError as malformed:
+        if isinstance(malformed, world_sqlite.UnquotableNameError):
+            return "unquotable name escaped"
+        return None
+
+
+def test_every_reader_ends_cleanly_on_a_world_file_naming_a_table_with_a_nul(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    world = _nul_named_world(path)
+
+    def listed():
+        with world_sqlite.open_world(str(path)) as connection:
+            return (
+                world_sqlite.table_names(connection),
+                world_sqlite.table_names(connection, virtual=False),
+            )
+
+    # SQLite refuses the file as malformed, or lists the schema row's name with its NUL;
+    # the ordinary tables it built leave that name out.
+    names = _outcome(listed)
+    assert names in (None, ([_NUL_NAME, "plain"], ["plain"]))
+    read = names is not None
+    preview = _outcome(lambda: _world_tables(world))
+    assert preview == ("release_invalid" if read else None)
+    # Template columns read only the ordinary tables, so the row is never quoted there.
+    release = _template_release(world, monkeypatch)
+    template = _outcome(lambda: harness_releases.template_source_columns(release))
+    plain = {"plain": [("id", "INTEGER", 1), ("label", "TEXT", 0)]}
+    assert template == (plain if read else None)
+    assert review_items._world_tables("world/world.sqlite", world) is None
+    assert _starting_tables(world) == (None, harness_starting_records._UNREADABLE)

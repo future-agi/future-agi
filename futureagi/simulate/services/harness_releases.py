@@ -21,7 +21,7 @@ import shlex
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -50,6 +50,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.services.harness_versioning.world_sqlite import (
+    UnquotableNameError,
     open_world,
     quoted,
     table_columns,
@@ -2253,6 +2254,18 @@ _WORLD_SAMPLE_ROWS = 5
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
+@contextmanager
+def _world_names_readable() -> Iterator[None]:
+    """Refuse, as an invalid release, a world file naming a table no SQL statement can
+    carry (`world_sqlite.UnquotableNameError`); other SQLite errors pass through."""
+    try:
+        yield
+    except UnquotableNameError as exc:
+        raise _error(
+            "release_invalid", "The world database names a table no query can read."
+        ) from exc
+
+
 def template_source_columns(
     release: HarnessEnvironmentRelease,
 ) -> dict[str, list[tuple[str, str, int]]]:
@@ -2281,7 +2294,7 @@ def template_source_columns(
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(body)
         file.flush()
-        with open_world(file.name) as connection:
+        with _world_names_readable(), open_world(file.name) as connection:
             return {
                 table: [
                     (name, column_type, int(bool(notnull or pk)))
@@ -2298,7 +2311,7 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        with open_world(file.name) as connection:
+        with _world_names_readable(), open_world(file.name) as connection:
             tables = []
             for name in table_names(connection):
                 if name in _INTERNAL_TABLES:
