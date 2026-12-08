@@ -15,7 +15,6 @@ from tracer.models.derived_metric import (
     MetricRefreshAttempt,
     MetricStateConflict,
 )
-from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
 from tracer.services.derived_metrics.deletion_protocol import (
     capture_pin,
     collect_history,
@@ -31,18 +30,19 @@ from tracer.services.derived_metrics.publication import (
 )
 from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.services.derived_metrics.storage import FIELD_VALUES, TABLES, UNIT_STATE
-from tracer.tests.test_derived_metric_clickhouse import SCHEMA, metric_ch  # noqa: F401
+from tracer.tests.test_derived_metric_clickhouse import (  # noqa: F401
+    SCHEMA_EXTENSIONS,
+    metric_ch,
+)
+
+SCHEMA_EXTENSIONS["publication_store"] = (
+    *dict.fromkeys(table.schema_file for table in TABLES.values()),
+    "038_metric_snapshot_sketches.sql",
+)
 
 
 @pytest.fixture
 def publication_store(metric_ch):
-    for filename in dict.fromkeys(table.schema_file for table in TABLES.values()):
-        for sql in split_statements((SCHEMA / filename).read_text()):
-            metric_ch.execute(sql)
-    for sql in split_statements(
-        (SCHEMA / "038_metric_snapshot_sketches.sql").read_text()
-    ):
-        metric_ch.execute(sql)
     return ClickHousePublicationStore(metric_ch)
 
 

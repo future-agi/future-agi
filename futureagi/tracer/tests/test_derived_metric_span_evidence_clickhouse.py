@@ -143,6 +143,7 @@ def test_span_capture_overflow_never_publishes_partial_evidence_or_totals(
     ) == [(0,)]
 
 
+@pytest.mark.metric_ch_own_database  # reads system.query_log by currentDatabase()
 def test_span_capture_above_the_row_budget_is_paged_by_identity_not_refused(
     live_writer, workspace, observe_project, monkeypatch
 ):

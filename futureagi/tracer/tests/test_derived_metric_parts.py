@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
 from tracer.services.derived_metrics.formula import compile_formula
 from tracer.services.derived_metrics.parts import (
     LEGACY_SCOPE,
@@ -25,7 +24,7 @@ from tracer.services.derived_metrics.queries import (
 from tracer.services.derived_metrics.storage import BUCKET_STAT_SCHEMA
 from tracer.services.derived_metrics.unit_reads import committed_unit_values_select
 from tracer.tests.test_derived_metric_clickhouse import (  # noqa: F401
-    SCHEMA,
+    SCHEMA_EXTENSIONS,
     metric_ch,
 )
 from tracer.tests.test_derived_metric_uncertainty import (
@@ -326,11 +325,14 @@ def test_packed_projection_matches_every_unpacked_statistic(metric_ch, fixture):
                 assert_same(row, expected[row["group_key"]])
 
 
+SCHEMA_EXTENSIONS["parts_ch"] = (
+    "031_metric_field_values.sql",
+    "032_metric_bucket_totals.sql",
+)
+
+
 @pytest.fixture
 def parts_ch(metric_ch):
-    for filename in ["031_metric_field_values.sql", "032_metric_bucket_totals.sql"]:
-        for statement in split_statements((SCHEMA / filename).read_text()):
-            metric_ch.execute(statement)
     return metric_ch
 
 

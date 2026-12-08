@@ -64,9 +64,29 @@ class EmbeddedClient:
         return (rows, columns) if with_column_types else rows
 
 
+# Fixtures that add schema files to metric_ch's database, by fixture name. A
+# test that requests one of them gets a database built with those files too.
+SCHEMA_EXTENSIONS = {}
+DATABASE_PREFIX = "test_urgent_metrics_"
+
+
 @pytest.fixture
-def metric_ch(tmp_path, settings):
+def metric_ch(request, tmp_path, settings):
+    """A ClickHouse client on a database that holds no rows when the test starts.
+
+    The database and its schema are built once per module for each set of
+    SCHEMA_EXTENSIONS a test requests. Each test gets its own connection, so
+    session settings and temporary tables never carry over. After the test,
+    every table with rows is truncated and merges are started again. A test
+    that fails or changes the schema leaves its database behind, and the next
+    test gets a new one. Mark a test ``metric_ch_own_database`` when it needs
+    a database no other test has used, such as a read of ``system.query_log``
+    by ``currentDatabase()``.
+    """
     settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    extensions = tuple(
+        sorted({name for name in request.fixturenames if name in SCHEMA_EXTENSIONS})
+    )
     if os.getenv("DERIVED_METRIC_TEST_CHDB") == "1":
         # Explicit opt-in: a missing package is an error, not a skipped proof.
         from chdb.session import Session
@@ -74,21 +94,129 @@ def metric_ch(tmp_path, settings):
         session = Session(str(tmp_path / "clickhouse"))
         client = EmbeddedClient(session)
         try:
-            yield from _schema_client(client)
+            _apply_schema(client, extensions)
+            yield client
         finally:
             session.close()
-    else:
+    elif request.node.get_closest_marker("metric_ch_own_database"):
         from conftest import _ch_test_native_client, _ch_test_owned_database
 
         with (
-            _ch_test_owned_database("test_urgent_metrics_") as database,
+            _ch_test_owned_database(DATABASE_PREFIX) as database,
             _ch_test_native_client(database=database) as client,
         ):
             client.server_enforced_readonly = False
-            yield from _schema_client(client)
+            _apply_schema(client, extensions)
+            yield client
+    else:
+        databases = request.getfixturevalue("_metric_ch_databases")
+        yield from databases.client(extensions, request.session)
 
 
-def _schema_client(client):
+class ModuleDatabases:
+    """One reusable ClickHouse database per schema variant of a test module."""
+
+    def __init__(self):
+        # extensions -> (database name, schema as (table, CREATE statement) pairs)
+        self.built = {}
+
+    def client(self, extensions, session):
+        from conftest import _ch_test_native_client
+
+        if extensions not in self.built:
+            self.built[extensions] = self._build(extensions)
+        database, schema = self.built[extensions]
+        failed = session.testsfailed
+        with _ch_test_native_client(database=database) as client:
+            client.server_enforced_readonly = False
+            yield client
+        reusable = False
+        try:
+            # A failed test may have left merges stopped or work half done.
+            # The reset uses a new connection: the test may have patched or
+            # broken its own.
+            if session.testsfailed == failed:
+                with _ch_test_native_client(database=database) as client:
+                    reusable = _reset(client, database, schema)
+        finally:
+            if not reusable:
+                self.drop(extensions)
+
+    def _build(self, extensions):
+        from conftest import _ch_test_native_client
+
+        database = f"{DATABASE_PREFIX}{uuid4().hex}"
+        with _ch_test_native_client(owned_database=database) as admin:
+            admin.execute(f"CREATE DATABASE {database}")
+        try:
+            with _ch_test_native_client(database=database) as client:
+                client.server_enforced_readonly = False
+                _apply_schema(client, extensions)
+                schema = tuple(
+                    (name, create) for name, _, _, create in _tables(client, database)
+                )
+        except BaseException:
+            _drop_database(database)
+            raise
+        return database, schema
+
+    def drop(self, extensions):
+        database, _ = self.built.pop(extensions)
+        _drop_database(database)
+
+    def drop_all(self):
+        errors = []
+        for extensions in list(self.built):
+            try:
+                self.drop(extensions)
+            except Exception as exc:  # drop the rest, then report
+                errors.append(exc)
+        if errors:
+            raise errors[0]
+
+
+def _drop_database(database):
+    from conftest import _ch_test_native_client
+
+    with _ch_test_native_client(owned_database=database) as admin:
+        admin.execute(f"DROP DATABASE IF EXISTS {database} SYNC")
+
+
+def _tables(client, database):
+    return client.execute(
+        "SELECT name, engine, total_rows, create_table_query FROM system.tables "
+        "WHERE database = %(database)s ORDER BY name",
+        {"database": database},
+    )
+
+
+def _reset(client, database, schema):
+    """Empty every table; False when the schema is no longer the one built."""
+    tables = _tables(client, database)
+    if tuple((name, create) for name, _, _, create in tables) != schema:
+        return False
+    for name, engine, rows, _ in tables:
+        if not engine.endswith("MergeTree"):
+            continue
+        # SYSTEM STOP MERGES outlives TRUNCATE, and some tests never restart them.
+        client.execute(f"SYSTEM START MERGES `{database}`.`{name}`")
+        if rows != 0:
+            client.execute(f"TRUNCATE TABLE `{database}`.`{name}`")
+    return True
+
+
+def _apply_schema(client, extensions):
+    _create_base_schema(client)
+    applied = set()
+    for extension in extensions:
+        for filename in SCHEMA_EXTENSIONS[extension]:
+            if filename not in applied:
+                applied.add(filename)
+                for statement in split_statements((SCHEMA / filename).read_text()):
+                    client.execute(statement)
+
+
+def _create_base_schema(client):
     # Minimal physical source fixture: column types mirror spans and eval logger
     # v2. Deployment schema application is covered separately, not implied here.
     client.execute("""CREATE TABLE spans (
@@ -118,7 +246,6 @@ def _schema_client(client):
     ]:
         for statement in split_statements((SCHEMA / filename).read_text()):
             client.execute(statement)
-    yield client
 
 
 def seed_span(
