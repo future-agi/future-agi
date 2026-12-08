@@ -275,8 +275,9 @@ describe("saved WidgetEditor actual reopen payload", () => {
     expect(get).not.toHaveBeenCalled();
     fireEvent.click(perMetric ? screen.getAllByRole("button", { name: "Add filter to this metric" })[0] : screen.getByText("Filter", { selector: ".filter-section-title" }));
     fireEvent.click(await screen.findByRole("button", { name: `${name} (Traces)` }));
-    fireEvent.click(await screen.findByRole("button", { name: label }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: label }));
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    // The value chip shows the label the lookup returned for the chosen value.
     expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(1);
     expect(get).toHaveBeenCalledWith("/model-hub/skills/filter-values/", expect.objectContaining({
@@ -426,7 +427,7 @@ describe("saved WidgetEditor actual reopen payload", () => {
       fireEvent.click(screen.getByText("Skill version", { exact: true }));
       fireEvent.click(await screen.findByRole("button", { name: "Skill version (Traces)" }));
     } else fireEvent.click(screen.getByRole("button", { name: "1 selected" }));
-    const version = await screen.findByRole("button", { name: "Observed version" });
+    const version = await screen.findByRole("checkbox", { name: "Observed version" });
     expect(screen.queryByText(historical)).toBeNull();
     expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
     fireEvent.click(version);
@@ -461,7 +462,7 @@ describe("saved WidgetEditor actual reopen payload", () => {
     expect(done).toBeEnabled();
     fireEvent.click(done);
     fireEvent.click(await screen.findByRole("button", { name: "1 selected" }));
-    await screen.findByRole("button", { name: "Refund" });
+    await screen.findByRole("checkbox", { name: "Refund" });
     expect(get.mock.lastCall[1].params).toMatchObject({ project_id: project, from, to });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(screen.getByTestId("preview-chart")).toBeInTheDocument();
@@ -473,6 +474,8 @@ describe("saved WidgetEditor actual reopen payload", () => {
   it("does not save or refresh with an incomplete custom override", async () => {
     window.history.replaceState({}, "", `?timePreset=custom&custom_start=${start}`);
     renderSavedWidget(queryWith(TRACES));
+    // The preview names what is missing instead of a generic prompt.
+    expect(await screen.findByText("Select a valid custom date range.")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Save" }));
     expect(h.write.mutateAsync).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Widget actions" }));
@@ -498,10 +501,10 @@ describe("saved WidgetEditor actual reopen payload", () => {
     expect(await screen.findByRole("button", { name: "Skill agent (Traces)" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Skill version (Traces)" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Skill agent (Traces)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Failed-only agent" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Failed-only agent" }));
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(screen.getByRole("button", { name: "2 selected" }));
-    await screen.findByRole("button", { name: "Loaded agent" });
+    await screen.findByRole("checkbox", { name: "Loaded agent" });
     expect(get.mock.calls.map(([, { params }]) => params.load_result ?? "loaded")).toEqual(["failed", "loaded"]);
   });
 

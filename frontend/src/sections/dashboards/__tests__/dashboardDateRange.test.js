@@ -5,6 +5,9 @@ import {
   buildTimeRangePayload,
   resolveInitialTimeRange,
   toTimeRangePayload,
+  dashboardCustomDates,
+  dashboardDisplayDates,
+  dashboardTimeSearch,
   DEFAULT_DATE_PRESET,
 } from "../dashboardDateRange";
 
@@ -219,6 +222,57 @@ describe("resolveInitialTimeRange", () => {
       timePreset: "custom",
       customDateRange: null,
     });
+  });
+});
+
+describe("dashboard ↔ widget editor time links", () => {
+  it("round-trips exact custom bounds, including microseconds", () => {
+    const range = ["2026-01-01T00:00:00.123456Z", "2026-01-02T00:00:00Z"];
+    const search = dashboardTimeSearch("custom", range);
+    expect(new URLSearchParams(search).get("timePreset")).toBe("custom");
+    expect(dashboardCustomDates(new URLSearchParams(search))).toEqual(range);
+  });
+
+  it("links a preset without bounds, and nothing for Default", () => {
+    expect(dashboardTimeSearch("7D", null)).toBe("?timePreset=7D");
+    expect(dashboardTimeSearch(null, null)).toBe("");
+    expect(
+      dashboardCustomDates(
+        new URLSearchParams(`timePreset=7D&custom_start=${NOW.toISOString()}`),
+      ),
+    ).toBeNull();
+  });
+
+  it("never links an incomplete or empty custom range", () => {
+    expect(dashboardTimeSearch("custom", [NOW, null])).toBe(
+      "?timePreset=custom",
+    );
+    expect(
+      dashboardCustomDates(
+        new URLSearchParams({
+          timePreset: "custom",
+          custom_start: NOW.toISOString(),
+          custom_end: NOW.toISOString(),
+        }),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("dashboardDisplayDates", () => {
+  it("rounds a sub-millisecond end up so the calendar keeps a nonempty range", () => {
+    const [start, end] = dashboardDisplayDates([
+      "2026-01-01T00:00:00.000100Z",
+      "2026-01-01T00:00:00.000200Z",
+    ]);
+    expect(start.toISOString()).toBe("2026-01-01T00:00:00.000Z");
+    expect(end.toISOString()).toBe("2026-01-01T00:00:00.001Z");
+  });
+
+  it("keeps a whole-millisecond end and rejects an incomplete range", () => {
+    const end = new Date(+NOW + DAY);
+    expect(dashboardDisplayDates([NOW, end])).toEqual([NOW, end]);
+    expect(dashboardDisplayDates([NOW, null])).toBeNull();
   });
 });
 

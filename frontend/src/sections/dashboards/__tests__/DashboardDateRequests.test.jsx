@@ -264,14 +264,32 @@ describe("dashboard date request integration", () => {
     expect(requests[2].body.time_range).toEqual(customDay);
   });
 
+  const lastNavigation = () => {
+    const url = new URL(navigate.mock.lastCall[0], "https://example.invalid");
+    return { path: url.pathname, search: Object.fromEntries(url.searchParams) };
+  };
+
   it("carries the dashboard's exact custom day into the widget editor", async () => {
     await openDashboard();
     setCustomDay();
     await advance(0);
     fireEvent.click(screen.getByText(widget.name));
-    const url = new URL(navigate.mock.lastCall[0], "https://example.invalid");
-    expect(url.pathname).toBe(`/dashboard/dashboards/date-dashboard/widget/${widget.id}`);
-    expect(Object.fromEntries(url.searchParams)).toEqual({ timePreset: "custom", ...customDay });
+    expect(lastNavigation()).toEqual({
+      path: `/dashboard/dashboards/date-dashboard/widget/${widget.id}`,
+      search: { timePreset: "custom", ...customDay },
+    });
+  });
+
+  it("carries the custom day into a widget added from the dashboard menu", async () => {
+    await openDashboard();
+    setCustomDay();
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard options" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add Widget" }));
+    expect(lastNavigation()).toEqual({
+      path: "/dashboard/dashboards/date-dashboard/widget/new",
+      search: { timePreset: "custom", ...customDay },
+    });
   });
 
   it("does not query an intermediate preset when the pending selection returns to Default", async () => {

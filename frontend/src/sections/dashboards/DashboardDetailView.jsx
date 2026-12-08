@@ -60,7 +60,12 @@ import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import WidgetChart from "./WidgetChart";
 import SQLQueryWidget from "src/sections/projects/SQLQuery/SQLQueryWidget";
-import { dashboardCustomDates, dashboardDisplayDates, dashboardTimeSearch, resolveGlobalDateRange } from "./dashboardDateRange";
+import {
+  dashboardCustomDates,
+  dashboardDisplayDates,
+  dashboardTimeSearch,
+  resolveGlobalDateRange,
+} from "./dashboardDateRange";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import TruncatedTooltipText from "./TruncatedTooltipText";
 import {
@@ -97,7 +102,7 @@ function computeRows(widgets) {
   return rows;
 }
 
-const widgetEditPath = (widget, dashboardId, timeSearch) =>
+const widgetEditPath = (widget, dashboardId, timeSearch = "") =>
   widget.query_config?.source === "sql"
     ? `/dashboard/observe/${encodeURIComponent(widget.query_config.project_id)}/query?saved=${encodeURIComponent(widget.query_config.saved_query_id)}`
     : `/dashboard/dashboards/${dashboardId}/widget/${widget.id}${timeSearch}`;
@@ -766,13 +771,19 @@ export default function DashboardDetailView() {
   const createWidget = useCreateWidget();
 
   // Global date filter — restore from URL so returning from widget editor
-  // preserves the previously selected preset.
+  // preserves the previously selected preset and its exact custom bounds.
   const [searchParams] = useSearchParams();
   const [datePreset, setDatePreset] = useState(
     () => searchParams.get("timePreset") || null,
   );
-  const [customDateRange, setCustomDateRange] = useState(() => dashboardCustomDates(searchParams));
-  const displayDates = useMemo(() => dashboardDisplayDates(customDateRange), [customDateRange]);
+  const [customDateRange, setCustomDateRange] = useState(() =>
+    dashboardCustomDates(searchParams),
+  );
+  const displayDates = useMemo(
+    () => dashboardDisplayDates(customDateRange),
+    [customDateRange],
+  );
+  // Carried to the widget editor and back, so both use the same window.
   const timeSearch = dashboardTimeSearch(datePreset, customDateRange);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const customDateAnchorRef = useRef(null);
@@ -1245,12 +1256,14 @@ export default function DashboardDetailView() {
         await reorderWidgets.mutateAsync({ dashboardId, order: newOrder });
 
         // Navigate to edit the new widget
-        navigate(`/dashboard/dashboards/${dashboardId}/widget/${newWidgetId}`);
+        navigate(
+          `/dashboard/dashboards/${dashboardId}/widget/${newWidgetId}${timeSearch}`,
+        );
       } catch (err) {
         // error handled silently
       }
     },
-    [dashboardId, rows, createWidget, reorderWidgets, navigate],
+    [dashboardId, rows, createWidget, reorderWidgets, navigate, timeSearch],
   );
 
   // --- Render ---
@@ -1402,7 +1415,7 @@ export default function DashboardDetailView() {
                 />
               }
               label={
-                datePreset === "custom" && customDateRange
+                datePreset === "custom" && displayDates
                   ? `${format(displayDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(displayDates), "MMM dd")}`
                   : "Custom"
               }
@@ -1789,7 +1802,9 @@ export default function DashboardDetailView() {
         <MenuItem
           onClick={() => {
             setDashMenuAnchor(null);
-            navigate(`/dashboard/dashboards/${dashboardId}/widget/new`);
+            navigate(
+              `/dashboard/dashboards/${dashboardId}/widget/new${timeSearch}`,
+            );
           }}
         >
           <ListItemIcon>

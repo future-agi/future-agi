@@ -64,6 +64,16 @@ describe("dashboard skill scope", () => {
     expect(ops([id])).toEqual(["Is", "Is not"]);
   });
 
+  it("holds a legacy alias on its saved condition until new values are chosen", () => {
+    const legacy = restoreDashboardSkillFilter(
+      { column_id: "skill_agent", filter_config: { col_type: "SYSTEM_METRIC", filter_type: "text", filter_op: "equals", filter_value: "saved" } },
+      { id: "skill_agent", name: "Skill agent" },
+    );
+    expect(legacy).toMatchObject({ id: "skill_agent", name: "Skill agent", requiresReselection: true });
+    expect(skillFilterEditorOperators(legacy, [legacy])).toEqual([{ label: "Saved condition", value: "contains", multi: true }]);
+    expect(buildDashboardSkillFilter(legacy)).toBe(legacy.savedSkillItem);
+  });
+
   const now = Date.parse("2026-02-03T04:05:06Z");
   it.each([
     ["custom", [null, now]],

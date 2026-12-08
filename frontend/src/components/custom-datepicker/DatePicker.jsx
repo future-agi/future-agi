@@ -249,9 +249,13 @@ CustomDateRangePicker.propTypes = {
   anchorEl: PropType.any,
   setDateFilter: PropType.func,
   setDateOption: PropType.func,
-  displayValue: PropType.arrayOf(PropType.instanceOf(Date)),
   rangeConvention: PropType.oneOf(["half-open", "inclusive-local"]),
   value: PropType.arrayOf(
+    PropType.oneOfType([PropType.instanceOf(Date), PropType.string]),
+  ),
+  // Seeds the calendar when `value` holds wire bounds it cannot show exactly
+  // (for example sub-millisecond ends). Defaults to `value`.
+  displayValue: PropType.arrayOf(
     PropType.oneOfType([PropType.instanceOf(Date), PropType.string]),
   ),
 };

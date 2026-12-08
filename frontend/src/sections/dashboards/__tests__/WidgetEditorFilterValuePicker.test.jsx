@@ -685,15 +685,34 @@ describe("WidgetEditor property-catalog loading state", () => {
 
 describe("dashboard skill value picker", () => {
   const projectId = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
-  const page = (values = [], next_cursor = null) => ({ data: { result: { values, next_cursor, truncated: false } } });
+  const page = (values = [], next_cursor = null) => ({
+    data: { result: { values, next_cursor, truncated: false } },
+  });
   const mount = (patch = {}) => {
-    const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-    const props = { filter: { type: "skill", id: "skill_version", value: [] }, enabled: true, projectId, timePreset: "7D",
-      onClick: vi.fn(), onApply: vi.fn(), innerRef: vi.fn(), onClose: vi.fn(), open: true, ...patch };
-    const view = (extra) => <QueryClientProvider client={client}><DashboardSkillValuePicker {...props} {...extra} /></QueryClientProvider>;
+    const client = new QueryClient({
+      defaultOptions: { queries: { gcTime: 0 } },
+    });
+    const props = {
+      filter: { type: "skill", id: "skill_version", value: [] },
+      enabled: true,
+      projectId,
+      timePreset: "7D",
+      onClick: vi.fn(),
+      onApply: vi.fn(),
+      innerRef: vi.fn(),
+      onClose: vi.fn(),
+      open: true,
+      ...patch,
+    };
+    const view = (extra) => (
+      <QueryClientProvider client={client}>
+        <DashboardSkillValuePicker {...props} {...extra} />
+      </QueryClientProvider>
+    );
     const result = render(view());
-    return { onApply: props.onApply, update: (extra) => result.rerender(view(extra)) };
+    return { ...props, update: (extra) => result.rerender(view(extra)) };
   };
+  const value = (name) => screen.findByRole("checkbox", { name });
   afterEach(() => {
     tenant.workspace = "ws-a";
     vi.restoreAllMocks();
@@ -732,16 +751,21 @@ describe("dashboard skill value picker", () => {
   });
 
   it("uses server-side version-label matches and freezes the window across cursor pages", async () => {
+    // The server enriches version rows; `value` stays the version id.
+    const version = (id, number) => ({
+      value: id, label: `Refund v${number}`, version_id: id, version: number,
+      skill_name: "Refund", labels_now: ["production"],
+    });
     const get = vi.spyOn(axios, "get").mockResolvedValueOnce(page())
-      .mockResolvedValueOnce(page([{ value: "v1", label: "Refund v1" }], "opaque"))
-      .mockResolvedValueOnce(page([{ value: "v2", label: "Refund v2" }]));
+      .mockResolvedValueOnce(page([version("v1", 1)], "opaque"))
+      .mockResolvedValueOnce(page([version("v2", 2)]));
     const { onApply } = mount();
     await screen.findByText("No values found");
     fireEvent.change(screen.getByLabelText("Search skill values"), { target: { value: "production" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Refund v1" }));
+    fireEvent.click(await value("Refund v1"));
     expect(screen.queryByText(/Specify:/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Refund v2" }));
+    fireEvent.click(await value("Refund v2"));
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(onApply).toHaveBeenCalledWith(["v1", "v2"]);
     const first = get.mock.calls[0][1].params;
@@ -763,9 +787,49 @@ describe("dashboard skill value picker", () => {
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
     fireEvent.click(await screen.findByRole("button", { name: "Restart at first page" }));
-    await screen.findByRole("button", { name: "Fresh page" });
+    await value("Fresh page");
     expect(get.mock.calls.map(([, config]) => config.params.cursor)).toEqual([undefined, "expired", undefined]);
     expect(get.mock.lastCall[1].params).toEqual(get.mock.calls[0][1].params);
+  });
+
+  it("pages back with the same bounds and keeps selections across pages", async () => {
+    const first = page([{ value: "a", label: "Alpha" }], "c1");
+    const get = vi.spyOn(axios, "get")
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(page([{ value: "b", label: "Beta" }]))
+      .mockResolvedValueOnce(first);
+    const { onApply } = mount();
+    fireEvent.click(await value("Alpha"));
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await value("Beta");
+    expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await value("Alpha")).toBeChecked();
+    expect(get.mock.calls.map(([, config]) => config.params.cursor)).toEqual([undefined, "c1", undefined]);
+    const { cursor: _cursor, ...bounds } = get.mock.calls[1][1].params;
+    expect(bounds).toEqual(get.mock.calls[0][1].params);
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(onApply).toHaveBeenCalledWith(["a"]);
+  });
+
+  it("explains a slow read and offers a retry", async () => {
+    vi.spyOn(axios, "get").mockRejectedValue({
+      response: { status: 503, data: { code: "runtime_read_budget_exceeded" } },
+    });
+    mount();
+    await screen.findByText("This took too long. Try a shorter time range.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+  });
+
+  it("closes on Escape and returns focus to the value chip", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue(page());
+    const { onClose } = mount();
+    await screen.findByText("No values found");
+    fireEvent.keyDown(screen.getByLabelText("Search skill values"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Select value..." })).toHaveFocus();
   });
 
   it("does not replace current results with a late answer for an old search", async () => {
@@ -801,12 +865,12 @@ describe("dashboard skill value picker", () => {
     vi.spyOn(axios, "get").mockResolvedValueOnce(page([{ value: "a", label: "Version A" }], "next"))
       .mockResolvedValueOnce(page([{ value: "a", label: "Version A" }, { value: "b", label: "Version B" }]));
     const { onApply } = mount({ filter: { id: "skill_version", value: retained } });
-    fireEvent.click(await screen.findByRole("button", { name: "Version A" }));
+    fireEvent.click(await value("Version A"));
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    expect(await screen.findByRole("button", { name: "Version B" })).toBeDisabled();
+    expect(await value("Version B")).toBeDisabled();
     expect(screen.getByText("Select up to 64 values per filter.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Version A" }));
-    fireEvent.click(screen.getByRole("button", { name: "Version B" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Version A" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Version B" }));
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(onApply).toHaveBeenCalledWith([...retained, "b"]);
   });
@@ -815,9 +879,9 @@ describe("dashboard skill value picker", () => {
     const fits = "é".repeat(2048);
     vi.spyOn(axios, "get").mockResolvedValue(page([{ value: fits, label: "Fits" }, { value: `${fits}x`, label: "Too long" }]));
     const { onApply } = mount({ filter: { id: "skill_agent", value: [] } });
-    expect(await screen.findByRole("button", { name: "Too long" })).toBeDisabled();
-    expect(screen.getByText(/4096 UTF-8 bytes/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Fits" }));
+    expect(await value("Too long")).toBeDisabled();
+    expect(screen.getByText(/4,096 UTF-8 bytes/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fits" }));
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(onApply).toHaveBeenCalledWith([fits]);
   });

@@ -9,6 +9,7 @@ const VALID_PRESETS = new Set(Object.values(DashboardTimeRangeApiPreset));
 const normalizePreset = (preset) =>
   VALID_PRESETS.has(preset) ? preset : DEFAULT_DATE_PRESET;
 
+// Custom ranges keep their exact wire bounds (which may carry microseconds).
 // Only the calendar and its display label need millisecond Date objects.
 export function dashboardDisplayDates(range) {
   const start = parseDashboardInstant(range?.[0]);
@@ -16,7 +17,9 @@ export function dashboardDisplayDates(range) {
   if (!start || !end) return null;
   // The calendar subtracts a millisecond from the exclusive end. Round it
   // up for display so a nonempty sub-millisecond interval stays nonempty.
-  return [start.date, end.micros % 1000n === 0n ? end.date : new Date(end.date.getTime() + 1)];
+  const displayEnd =
+    end.micros % 1000n === 0n ? end.date : new Date(end.date.getTime() + 1);
+  return [start.date, displayEnd];
 }
 
 export function getDateRange(preset, reference = new Date()) {
@@ -68,24 +71,34 @@ export function resolveGlobalDateRange(
   reference = new Date(),
 ) {
   if (datePreset === "custom") {
+    // A nonempty half-open range only; never substitute a default window.
     const start = parseDashboardInstant(customDateRange?.[0]);
     const end = parseDashboardInstant(customDateRange?.[1]);
-    return start && end && start.micros < end.micros ? { start: start.wire, end: end.wire } : null;
+    return start && end && start.micros < end.micros
+      ? { start: start.wire, end: end.wire }
+      : null;
   }
   return datePreset ? getDateRange(datePreset, reference) : null;
 }
 
+// An invalid custom range yields null, so callers must block the request
+// rather than silently widen it to a preset.
 export function buildTimeRangePayload(preset, customDateRange) {
-  if (preset === "custom") return toTimeRangePayload(resolveGlobalDateRange(preset, customDateRange));
+  if (preset === "custom") {
+    return toTimeRangePayload(resolveGlobalDateRange(preset, customDateRange));
+  }
   return { preset: normalizePreset(preset) };
 }
 
+/** `?timePreset=…` (plus exact custom bounds) for dashboard ↔ editor links. */
 export function dashboardTimeSearch(preset, customDateRange) {
   if (!preset) return "";
   const params = new URLSearchParams({ timePreset: preset });
   if (preset === "custom") {
     const range = buildTimeRangePayload(preset, customDateRange);
-    if (range) Object.entries(range).forEach(([key, value]) => params.set(key, value));
+    if (range) {
+      Object.entries(range).forEach(([key, value]) => params.set(key, value));
+    }
   }
   return `?${params}`;
 }
@@ -95,15 +108,28 @@ function customDates(start, end) {
   return range ? [range.start, range.end] : null;
 }
 
+/** The exact custom bounds carried by dashboardTimeSearch, or null. */
 export function dashboardCustomDates(params) {
-  return params.get("timePreset") === "custom" ? customDates(params.get("custom_start"), params.get("custom_end")) : null;
+  if (params.get("timePreset") !== "custom") return null;
+  return customDates(params.get("custom_start"), params.get("custom_end"));
 }
 
-export function resolveInitialTimeRange(savedTimeRange, urlPreset, urlDates = null) {
+export function resolveInitialTimeRange(
+  savedTimeRange,
+  urlPreset,
+  urlDates = null,
+) {
   const tr = savedTimeRange || {};
-  if (urlPreset === "custom") return { timePreset: "custom", customDateRange: urlDates };
+  if (urlPreset === "custom") {
+    return { timePreset: "custom", customDateRange: urlDates };
+  }
   if (!urlPreset && (tr.custom_start != null || tr.custom_end != null)) {
-    return { timePreset: "custom", customDateRange: customDates(tr.custom_start, tr.custom_end) };
+    // A malformed saved range stays custom and incomplete instead of
+    // quietly changing the widget's scope.
+    return {
+      timePreset: "custom",
+      customDateRange: customDates(tr.custom_start, tr.custom_end),
+    };
   }
   return {
     timePreset: urlPreset || tr.preset || DEFAULT_DATE_PRESET,
@@ -116,6 +142,8 @@ export function resolveInitialTimeRange(savedTimeRange, urlPreset, urlDates = nu
 // never round). Do not use the span-reference parser: it accepts only zoned
 // six-digit strings, whereas dashboard inputs also include Dates and date-only
 // values. BigInt avoids losing precision for dates outside Number's safe us range.
+// Returns { date, micros, wire } (`wire` is the input string unchanged, or an
+// ISO string for a Date/number), or null when the value is not an instant.
 export function parseDashboardInstant(value) {
   let normalized = value;
   let subMillisecond = 0n;
@@ -181,7 +209,9 @@ export function isPinnedWindowExcluded(config, range, savedRun) {
     range.end,
   ];
   if (dates.some((value) => value == null || value === "")) return false;
-  const [savedStart, savedEnd, start, end] = dates.map((value) => parseDashboardInstant(value)?.micros);
+  const [savedStart, savedEnd, start, end] = dates.map(
+    (value) => parseDashboardInstant(value)?.micros,
+  );
   if (
     [savedStart, savedEnd, start, end].some((value) => value == null) ||
     savedStart >= savedEnd ||
