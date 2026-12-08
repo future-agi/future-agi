@@ -486,6 +486,32 @@ def _bounded_session_graph_request(view_method):
     return wrapped
 
 
+def _refuse_inexact_session_message_filter(*, project_id, filters):
+    """Refuse a first/last-message text filter the session graph cannot
+    answer exactly, before any chart is read or scheduled.
+
+    The exact session statement refuses the same filter when it is built
+    (``exact_graph_reads._session_having_clause``, with the same two checks
+    as here): the first and last messages are aggregated from each root's
+    stored input, which holds only a preview on a compacted side. System
+    charts are computed by a background worker, which cannot pass that
+    refusal back to this request. Checking here gives every chart type the
+    same typed refusal, which the global handler answers with a 503 and no
+    Retry-After (under the kill switch, the retryable kill-switch refusal),
+    instead of a chart that waits on a refresh that cannot succeed.
+    """
+    from tracer.services.clickhouse.exact_graph_reads import (
+        _session_message_content_filtered,
+    )
+
+    if not _session_message_content_filtered(filters):
+        return
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    if trajectory_sql.require_logical_reads_for(project_id):
+        raise TrajectoryHydrationUnavailable("logical_session_message_unsupported")
+
+
 def _session_list_cursor_order_for_partial_page(*, rows, bounded_page, cursor_state):
     """Return a stable public order tuple, including checkpoint-only pages.
 
@@ -1880,6 +1906,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 body["filters"],
             )
             filters = graph_execution_filters(filters)
+            _refuse_inexact_session_message_filter(
+                project_id=project_id, filters=filters
+            )
             try:
                 graph = fetch_session_graph_ch(
                     analytics=V2AnalyticsQueryService(),
@@ -1976,6 +2005,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+            # The global handler answers these with 503 (and Retry-After for a
+            # retryable hydration refusal); never fold them into a 500.
+            raise
         except Exception as exc:
             bounded_retryable = isinstance(exc, BoundedGraphReadError) and (
                 exc.error_code in SESSION_GRAPH_RETRYABLE_ERROR_CODES or exc.retryable
@@ -4136,6 +4169,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 filename=f"{project.name or 'project'}_sessions.csv",
             )
 
+        except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
+            # The session list leaves these to the global handler (503, with
+            # Retry-After only when retrying can help); so does its export.
+            raise
         except Exception as exc:
             logger.exception(
                 "session_export_failed",

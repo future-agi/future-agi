@@ -609,6 +609,31 @@ class TestGetTranscriptsFromTraceQuery:
 
         assert len(result[str(trace_id)]) == 1
 
+    def test_simulator_lookup_is_pinned_to_the_traces_project(self):
+        """The same trace id can exist in another project; the simulator
+        lookup reads only the projects of the (tenant-filtered) trace rows."""
+        trace_id = uuid.uuid4()
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = [
+            {
+                "id": trace_id,
+                "input": "Hello",
+                "output": "Hi",
+                "project_id": uuid.UUID(_PROJECT_ID),
+            }
+        ]
+
+        with patch(
+            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+            return_value=set(),
+        ) as lookup:
+            _get_transcripts_from_trace_query(mock_queryset)
+
+        mock_queryset.values.assert_called_once_with(
+            "id", "input", "output", "project_id"
+        )
+        lookup.assert_called_once_with([str(trace_id)], project_ids=[_PROJECT_ID])
+
 
 @pytest.mark.unit
 class TestGetTranscriptsFromSessionQuery:
@@ -849,6 +874,39 @@ class TestGetTranscriptsFromSessionQuery:
 
         read.assert_not_called()
         assert [t["input"] for t in result[str(session_id)]] == ["Early", "Late"]
+
+    def test_simulator_lookup_is_pinned_to_the_traces_project(self):
+        """The simulator lookup reads the same projects as the root-span read."""
+        session_id, trace_id = uuid.uuid4(), uuid.uuid4()
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = [
+            {
+                "id": trace_id,
+                "session_id": session_id,
+                "input": "Turn",
+                "output": "out",
+                "created_at": datetime(2025, 1, 1),
+                "project_id": uuid.UUID(_PROJECT_ID),
+            }
+        ]
+        mock_reader = MagicMock()
+        mock_reader.per_trace_root_span_start_times.return_value = {}
+        mock_reader.__enter__ = lambda s: s
+        mock_reader.__exit__ = MagicMock(return_value=False)
+
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ) as lookup,
+        ):
+            _get_transcripts_from_session_query(mock_queryset)
+
+        lookup.assert_called_once_with([str(trace_id)], project_ids=[_PROJECT_ID])
 
 
 # A vapi call payload as the collector stores it: a JSON string in the CH

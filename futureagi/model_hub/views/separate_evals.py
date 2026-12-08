@@ -7878,6 +7878,11 @@ class EvalPlayGroundAPIView(APIView):
                                 created_at=_ss_fields["first_seen"],
                             )
                         )
+                except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+                    # The evaluator asked for the session context: it never
+                    # runs without it because span content could not be read.
+                    # The request answers 503 (Retry-After when retryable).
+                    raise
                 except Exception as _e:
                     logger.warning(f"Failed to fetch session {_session_id}: {_e}")
 

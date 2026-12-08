@@ -251,9 +251,20 @@ def filter_observation_spans_by_trace(
     first; a second heavy pass fetches only those spans in ``heavy_span_ids``
     that actually appeared in the trace, merging them back in. Spans not in
     the set stay lean. Pass ``None`` (default) for a fully lean load.
+
+    A forced read raises ``EvalTelemetryReadError`` for any ClickHouse
+    failure. With the ClickHouse source set globally (not forced), a failure
+    falls back to Postgres in the same project, except a trajectory refusal
+    (``TrajectoryHydrationUnavailable`` or ``TrajectoryContentUnavailable``),
+    which is raised unchanged: Postgres holds no collector-written spans, so
+    the fallback would return the trace with spans missing.
     """
     from tracer.models.observation_span import ObservationSpan
     from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
 
     # Refused before any read: a trace id can name another project's spans,
     # and the fallback below must not turn a missing scope into a retry or a
@@ -290,10 +301,16 @@ def filter_observation_spans_by_trace(
                 ch_rows = [heavy_map.get(r.id, r) for r in ch_rows]
     except Exception as e:  # noqa: BLE001
         forced_clickhouse = _forced_clickhouse()
+        # A trajectory refusal is never answered from Postgres, which holds no
+        # collector-written spans: the trace would be evaluated with spans
+        # missing, or with none at all.
+        trajectory_refusal = isinstance(
+            e, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
+        )
         logger.warning(
             (
                 "eval_span_filter_ch_failed"
-                if forced_clickhouse
+                if forced_clickhouse or trajectory_refusal
                 else "eval_span_filter_ch_fallback_to_pg"
             ),
             trace_id=trace_id,
@@ -304,6 +321,8 @@ def filter_observation_spans_by_trace(
             raise EvalTelemetryReadError(
                 "Evaluation trace spans could not be loaded from ClickHouse."
             ) from e
+        if trajectory_refusal:
+            raise
         # The same trace id can name another project's spans.
         return list(
             ObservationSpan.objects.filter(

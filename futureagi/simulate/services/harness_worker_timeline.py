@@ -32,6 +32,7 @@ from simulate.types import (
     WorkerSpan,
     WorkerTimeline,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import CONTENT_UNAVAILABLE_TEXT
 
 AGENT_KIND = "agent"
 TOOL_KIND = "tool"
@@ -682,6 +683,15 @@ def _apply_shown(
                 span_event["worker_id"] = sealed.worker(target, target)
             if by:
                 span_event["by"] = row_worker(by, label)
+            # A task the spans could not read in full is the row's, recorded in full,
+            # shown in place of the marker.
+            task = task_text(call.get("arguments"))
+            if (
+                span_event.get("task") == CONTENT_UNAVAILABLE_TEXT
+                and task
+                and not call.get("input_omitted")
+            ):
+                span_event["task"] = task
             for one in _returns_of(events, span_event):
                 one["worker_id"] = span_event["worker_id"]
                 if call.get("ended_at"):

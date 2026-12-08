@@ -606,13 +606,6 @@ _NO_LIVE_CALLER_ERROR_ANALYSIS = filed(
     NOT_A_USER_READ,
     why=("no live caller: its package exports the builder and nothing imports it"),
 )
-_NO_LIVE_CALLER_SESSION_ANALYTICS = filed(
-    NOT_A_USER_READ,
-    why=(
-        "no live caller: its package exports the first-generation builder and "
-        "nothing imports it; the live session reads use SessionAnalyticsQueryBuilderV2"
-    ),
-)
 _NO_LIVE_CALLER_TRACE_GRAPH = filed(
     NOT_A_USER_READ,
     why=(
@@ -1416,20 +1409,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
     },
-    "tracer.services.clickhouse.query_builders.session_analytics": {
-        (
-            "SessionAnalyticsQueryBuilder.build_first_last_message_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_session_metrics_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_session_navigation_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-        (
-            "SessionAnalyticsQueryBuilder.build_user_stats_query"
-        ): _NO_LIVE_CALLER_SESSION_ANALYTICS,
-    },
     "tracer.services.clickhouse.query_builders.session_list": {
         "SessionListQueryBuilder._bounded_eval_membership_ctes": filed(
             NO_SPAN_TABLE,
@@ -1673,8 +1652,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
         "list_attributes_for_trace": _READS_THE_IDS_IT_IS_GIVEN,
         "scoped_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
-        "span_id_by_provider_log_id": _READS_THE_IDS_IT_IS_GIVEN,
-        "spans_by_eval_attribute_call_execution_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "trace_ids_with_simulator_call_execution_id": _READS_THE_IDS_IT_IS_GIVEN,
     },
     "tracer.services.clickhouse.trace_project_scope": {
@@ -3090,9 +3067,6 @@ EXPORT_ONLY = {
         {"tracer/services/clickhouse/query_builders/__init__.py"}
     ),
     "ErrorAnalysisQueryBuilder": frozenset(
-        {"tracer/services/clickhouse/query_builders/__init__.py"}
-    ),
-    "SessionAnalyticsQueryBuilder": frozenset(
         {"tracer/services/clickhouse/query_builders/__init__.py"}
     ),
 }

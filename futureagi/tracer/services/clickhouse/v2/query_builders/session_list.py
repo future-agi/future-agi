@@ -116,9 +116,12 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         and a filter or sort reads the message text. A compacted scope has
         refused by then (``_refuse_logical_messages``), so the guard runs in
         a scope the item gate found without items, where a compacted root it
-        could not see fails the statement (``LOGICAL_CONTENT_UNAVAILABLE``)
-        instead of supplying its preview. Emptiness-only filters keep the dev
-        SQL in every state."""
+        could not see fails the statement instead of supplying its preview:
+        ``LOGICAL_CONTENT_NOT_YET_VISIBLE`` (retried) when the root was
+        written within the fresh window and can be replica lag, else
+        ``LOGICAL_CONTENT_UNAVAILABLE``. The roots it reads therefore carry
+        their ``created_at`` (``_message_scan_columns``). Emptiness-only
+        filters keep the dev SQL in every state."""
         if not self._reads_message_content():
             return False
         from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -137,7 +140,7 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
     def _message_scan_columns(self) -> tuple[str, ...]:
         columns = super()._message_scan_columns()
         if self._guards_message_input():
-            columns += ("payload_encoding", "payload_envelope")
+            columns += ("payload_encoding", "payload_envelope", "created_at")
         return columns
 
     def _has_message_filters(self) -> bool:

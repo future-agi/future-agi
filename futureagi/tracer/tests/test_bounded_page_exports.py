@@ -1046,6 +1046,55 @@ def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
     ]
 
 
+def test_span_export_keeps_earlier_pages_when_a_later_page_content_is_refused():
+    """The span list leaves trajectory refusals to the global handler; on a
+    later page the export keeps the rows already read, as for any later
+    failure, instead of turning the walk into a 500."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    response, _listing = _export_spans(
+        [
+            _span_page([{"span_id": "span-1"}], next_cursor="c1"),
+            TrajectoryHydrationUnavailable("items_not_yet_visible"),
+        ]
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert _rows(response) == [
+        ["span_id"],
+        ["span-1"],
+        [
+            "# export truncated after 1 rows; refine filters to export a complete bounded page"
+        ],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "retry_after"),
+    [("items_not_yet_visible", "5"), ("logical_content_unavailable", None)],
+)
+def test_span_export_leaves_a_first_page_content_refusal_to_the_global_handler(
+    code, retry_after
+):
+    """No row has been read, so the export answers what the list answers: the
+    global handler's 503, with Retry-After only when retrying can help."""
+    from accounts.authentication import custom_exception_handler
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    error = TrajectoryHydrationUnavailable(code)
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _export_spans([error])
+    assert caught.value is error
+
+    response = custom_exception_handler(caught.value, context={})
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.headers.get("Retry-After") == retry_after
+
+
 @pytest.mark.parametrize(
     "scope_status",
     [

@@ -917,8 +917,10 @@ def test_rca_dev_text_search_is_guarded_while_pointers_are_projected(monkeypatch
             assert "rca_traces" not in sql
             assert "positionCaseInsensitive(input, %(q)s) > 0" in sql
             # A compacted row the gate could not see fails the statement
-            # instead of matching its preview; NOT_READY keeps the dev SQL.
+            # instead of matching its preview (with the retryable marker when
+            # it can be replica lag); NOT_READY keeps the dev SQL.
             assert (trajectory_sql.LOGICAL_CONTENT_UNAVAILABLE in sql) is guarded
+            assert (trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE in sql) is guarded
             assert ("payload_encoding" in sql) is guarded
 
 

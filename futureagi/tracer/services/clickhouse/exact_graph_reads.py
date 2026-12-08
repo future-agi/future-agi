@@ -3021,10 +3021,14 @@ def _session_message_value_sql(state: Any) -> str:
     message text filter reaches the aggregates only in a scope the item gate
     found without items (``_session_having_clause`` refuses the others), and
     each root the aggregates read then carries the inline-scope guard: a
-    compacted root the gate could not see fails the statement
-    (``LOGICAL_CONTENT_UNAVAILABLE``) instead of supplying its preview.
-    NOT_READY keeps the dev SQL, as does ``state`` None (no message text
-    filter: emptiness checks read a preview exactly).
+    compacted root the gate could not see fails the statement instead of
+    supplying its preview, with ``LOGICAL_CONTENT_NOT_YET_VISIBLE`` (retried)
+    when it was written within the fresh window and can be replica lag, else
+    with ``LOGICAL_CONTENT_UNAVAILABLE``. The guard reads ``rs.created_at``:
+    ``rs`` holds every column of the latest root row
+    (``_latest_session_rows_sql``). NOT_READY keeps the dev SQL, as does
+    ``state`` None (no message text filter: emptiness checks read a preview
+    exactly).
     """
 
     if state is None or not state.projects_pointers:
@@ -3308,7 +3312,7 @@ def _session_membership_plan(
         or _is_raw_attribute_filter(item)
     ]
     scalar_plans, relational_filters = partition_span_filter_plans(
-        scalar_filters, group_attribute_nulls=True
+        scalar_filters, group_attribute_nulls=True, project_ids=project_id
     )
     scalar_aggregates = [
         rewrite_v1_sql_to_v2(aggregate)
@@ -4114,7 +4118,7 @@ def _user_filter_clauses(
     for index, item in structured_span_filters:
         try:
             clause, clause_params = compile_span_attribute_row_predicate(
-                item, index=index
+                item, index=index, project_ids=project_id
             )
         except (TypeError, ValueError):
             span_clauses.append("0 = 1")

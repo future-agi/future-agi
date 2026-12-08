@@ -1,6 +1,7 @@
 """List views and the trajectory read state: a partial schema with items is a
-503 on the project-version trace list, and the session list selects,
-builds and hydrates its page under the one state it first read."""
+503 on the project-version trace list, the session list selects, builds and
+hydrates its page under the one state it first read, and session navigation
+builds its SQL and hydrates its messages under one state too."""
 
 from __future__ import annotations
 
@@ -331,3 +332,109 @@ def test_session_list_reads_no_state_for_a_page_that_needs_none(monkeypatch):
     builder.build_candidate_count_query.assert_called_once_with()
     builder.build_page_hydration_query.assert_not_called()
     assert calls == []
+
+
+def _run_session_navigation(monkeypatch, messages, query_data):
+    """One navigation for session ``s2`` through ``_try_session_navigation_ch``
+    with the real navigation builder over rows whose first messages are
+    ``messages`` (one per session ``s1``, ``s2``, ...). Returns the
+    navigation and the stand-in analytics service."""
+    from tracer.utils import session as session_utils
+
+    project_id = str(uuid.uuid4())
+    start_time = datetime(2026, 7, 31, 12, 0, tzinfo=UTC)
+    rows = [
+        {
+            "trace_session_id": f"s{index}",
+            "started_at": start_time,
+            "ended_at": start_time,
+            "trace_count": 1,
+            "total_tokens": 1,
+            "total_cost": 0.0,
+            "first_message": message,
+            "last_message": "",
+        }
+        for index, message in enumerate(messages, start=1)
+    ]
+    analytics = mock.MagicMock()
+    analytics.execute_ch_query.return_value = SimpleNamespace(data=rows)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: analytics,
+    )
+    navigation = session_utils._try_session_navigation_ch(
+        None, project_id, "s2", query_data
+    )
+    return navigation, analytics
+
+
+def test_session_navigation_builds_and_hydrates_under_one_ready_state(monkeypatch):
+    """READY while the navigation SQL is built (its root messages are content
+    refs), NOT_READY a moment later: the refs are hydrated under READY, so a
+    message filter matches the rebuilt content, never a stored preview.
+    Before, the hydration re-read NOT_READY and matched each preview."""
+    from tracer.services.clickhouse.v2 import trajectory_refs
+
+    calls = _flip(monkeypatch, READY, NOT_READY)
+    # Stored preview -> rebuilt content. Only the first two rebuilt messages
+    # hold the needle; the first one past its preview.
+    content = {
+        "a long question": "a long question about the needle",
+        "needle first": "needle first and more",
+        "another question": "another question",
+    }
+    real_hydrate_refs = trajectory_refs.hydrate_refs
+    states: list[TrajectoryReadState] = []
+
+    def hydrate_refs(values, **kwargs):
+        states.append(kwargs["state"])
+        if not kwargs["state"].projects_pointers:
+            # The real answer: each ref's stored preview, with no item read.
+            return real_hydrate_refs(values, **kwargs)
+        return [
+            trajectory_refs.SideText(
+                content[trajectory_refs.ref_text(value)],
+                trajectory_hydration.CONTENT_HYDRATED,
+            )
+            for value in values
+        ]
+
+    monkeypatch.setattr(trajectory_refs, "hydrate_refs", hydrate_refs)
+    created_at = datetime(2026, 7, 31, 12, 0, tzinfo=UTC)
+    refs = [
+        (preview, "project", "items_v1", "{}", "scope", [], [], created_at)
+        for preview in content
+    ]
+    message_filter = {
+        "column_id": "first_message",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "contains",
+            "filter_value": "needle",
+        },
+    }
+    navigation, analytics = _run_session_navigation(
+        monkeypatch, refs, {"filters": [message_filter], "sort_params": []}
+    )
+
+    # s1 and s2 match by their rebuilt messages; s3 matches by neither.
+    assert navigation == (None, "s1")
+    assert states == [READY]
+    assert len(calls) == 1, "one read state for the SQL and its hydration"
+    analytics.execute_ch_query.assert_called_once()
+    assert "payload_envelope" in analytics.execute_ch_query.call_args.args[0]
+
+
+def test_session_navigation_reading_no_message_reads_no_state(monkeypatch):
+    """A navigation whose filters and sorts read no message selects no
+    content ref and hydrates nothing, so it probes no read state."""
+    calls = _flip(monkeypatch, READY)
+    navigation, analytics = _run_session_navigation(
+        monkeypatch,
+        ["first", "second", "third"],
+        {"filters": [], "sort_params": []},
+    )
+
+    assert navigation == ("s3", "s1")
+    assert calls == []
+    assert "payload_envelope" not in analytics.execute_ch_query.call_args.args[0]

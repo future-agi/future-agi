@@ -3167,6 +3167,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             logger.exception(
                 "trace_graph_request_failed",
@@ -5007,7 +5009,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             ]
         }
 
-        cursor_supported = snapshot_cursor_supported(filters, resource="observe_traces")
+        cursor_supported = snapshot_cursor_supported(
+            filters,
+            resource="observe_traces",
+            project_ids=org_project_ids if org_scope else project_id,
+        )
         if cursor_state is not None and not cursor_supported:
             raise ListCursorError(
                 "cursor_unsupported",
@@ -6506,7 +6512,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         # table. Reuse the trace cursor eligibility check so independently
         # mutable eval/annotation relations continue to use numbered pages
         # instead of receiving a snapshot guarantee we cannot uphold.
-        cursor_supported = snapshot_cursor_supported(filters, resource="observe_traces")
+        cursor_supported = snapshot_cursor_supported(
+            filters, resource="observe_traces", project_ids=project_id
+        )
         if cursor_state is not None and not cursor_supported:
             raise ListCursorError(
                 "cursor_unsupported",
@@ -8144,6 +8152,8 @@ class UsersView(APIView):
                 "This user sort is not available for the selected filters. Clear the sort and retry.",
                 code="user_sort_unsupported",
             )
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(

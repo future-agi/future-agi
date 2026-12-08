@@ -43,9 +43,6 @@ from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBu
 from tracer.services.clickhouse.query_builders.monitor_metrics import (
     MonitorMetricsQueryBuilder,
 )
-from tracer.services.clickhouse.query_builders.session_analytics import (
-    SessionAnalyticsQueryBuilder,
-)
 from tracer.services.clickhouse.query_builders.session_list import (
     SessionListQueryBuilder,
 )
@@ -70,7 +67,6 @@ __all__ = [
     "TraceListQueryBuilder",
     "UserListQueryBuilder",
     "SpanListQueryBuilder",
-    "SessionAnalyticsQueryBuilder",
     "SessionListQueryBuilder",
     "EvalMetricsQueryBuilder",
     "ErrorAnalysisQueryBuilder",

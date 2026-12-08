@@ -14,6 +14,7 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.v2.eval_loader import SpanContentUnavailable
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
 )
 
@@ -231,3 +232,34 @@ def test_evaluator_content_failure_is_the_typed_503(preview, error, code, retry_
     assert response.status_code == 503, response.data
     assert response.data["code"] == code
     assert response.headers.get("Retry-After") == retry_after
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry_after"),
+    [
+        (_RETRYABLE, "service_unavailable", "5"),
+        (_DETERMINISTIC, "trace_content_unsupported", None),
+        (
+            TrajectoryContentUnavailable(surface="session_context"),
+            "trace_content_unsupported",
+            None,
+        ),
+    ],
+    ids=["retryable", "deterministic", "content_gone"],
+)
+def test_session_context_content_failure_is_the_typed_503(
+    monkeypatch, preview, error, code, retry_after
+):
+    # The session context the evaluator asked for could not be read: the
+    # evaluator never runs without it, and the answer is the typed 503.
+    monkeypatch.setattr(
+        "tracer.utils.eval.build_session_context", Mock(side_effect=error)
+    )
+
+    response = preview.post()
+
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == code
+    assert response.headers.get("Retry-After") == retry_after
+    preview.process_mapping.assert_not_called()
+    preview.run_eval.assert_not_called()

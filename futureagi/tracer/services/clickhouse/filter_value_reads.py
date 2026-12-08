@@ -1062,11 +1062,13 @@ def _guarded_session_message_values_sql(
 
     Each session's message is chosen as in the logical statement and its
     value is the stored input, as in the dev statement; a chosen message
-    that is compacted all the same (its items not yet visible on this
-    replica, or gone) fails the read with ``LOGICAL_CONTENT_UNAVAILABLE``
-    (``trajectory_sql.inline_scope_guard_text_sql``) instead of listing its
-    preview. A root that is no session's first/last message is not read, so
-    it cannot fail the read.
+    that is compacted all the same fails the read instead of listing its
+    preview (``trajectory_sql.inline_scope_guard_text_sql``, over the
+    message's own write time): with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``
+    (retried) when it was written within the fresh window and its items can
+    still be on their way to this replica, else with
+    ``LOGICAL_CONTENT_UNAVAILABLE``. A root that is no session's first/last
+    message is not read, so it cannot fail the read.
     """
     from tracer.services.clickhouse.v2 import trajectory_sql
 
@@ -1091,9 +1093,9 @@ def _pointer_session_message_values_sql(
     text: str,
     join: str,
 ) -> str:
-    """The message statement over rows that carry the pointer columns:
-    ``text`` (over ``session_message_rows``, with ``join``) is the value of
-    each session's chosen message."""
+    """The message statement over rows that carry the pointer columns and the
+    span's write time: ``text`` (over ``session_message_rows``, with
+    ``join``) is the value of each session's chosen message."""
     return f"""
         WITH latest_roots AS (
             SELECT
@@ -1105,8 +1107,10 @@ def _pointer_session_message_values_sql(
                 argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
                 argMax(tuple(trace_session_id), _version).1
                     AS latest_trace_session_id,
-                argMax(tuple(input, payload_encoding, payload_envelope), _version)
-                    AS latest_message
+                argMax(
+                    tuple(input, payload_encoding, payload_envelope, created_at),
+                    _version
+                ) AS latest_message
             FROM spans
             PREWHERE project_id = toUUID(%(project_id)s)
               AND start_time >= %(window_start)s
@@ -1131,7 +1135,8 @@ def _pointer_session_message_values_sql(
                 tupleElement(session_message, 2) AS project_id,
                 tupleElement(tupleElement(session_message, 1), 1) AS input,
                 tupleElement(tupleElement(session_message, 1), 2) AS payload_encoding,
-                tupleElement(tupleElement(session_message, 1), 3) AS payload_envelope
+                tupleElement(tupleElement(session_message, 1), 3) AS payload_envelope,
+                tupleElement(tupleElement(session_message, 1), 4) AS created_at
             FROM session_messages
         ),
         session_message_texts AS (

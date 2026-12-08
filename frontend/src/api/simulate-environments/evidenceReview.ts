@@ -12,6 +12,7 @@ import {
   parseTraceObserveListResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import type {
   ObserveKind,
   ObserveSelection as PanelSelection,
@@ -336,11 +337,21 @@ const oneLine = (text: string | null) =>
 const isError = (status: unknown) =>
   typeof status === "string" && /error|fail/i.test(status);
 
+// A session is titled by its first message. A first message listed under
+// `content_unavailable` is only the stored preview, so it never titles the
+// row: the session's name does, else its id.
+const sessionTitle = (row: Row) => {
+  const name = str(row.session_name);
+  if (isSideUnavailable(row, "first_message"))
+    return name ?? String(row.session_id ?? row.id);
+  return oneLine(str(row.first_message)) ?? name ?? "";
+};
+
 export const toObserveRow = (kind: ObserveKind, row: Row): ObserveRow => {
   if (kind === "session")
     return {
       id: String(row.session_id ?? row.id),
-      title: oneLine(str(row.first_message)) ?? str(row.session_name) ?? "",
+      title: sessionTitle(row),
       startedAt: str(row.start_time),
       // Session durations come in seconds.
       durationMs:
