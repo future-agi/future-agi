@@ -831,6 +831,9 @@ def lock_version(
                 for scenario_id, split in plan.splits.items()
             ]
         )
+        from simulate.services import rl_built
+
+        transaction.on_commit(lambda: rl_built.persist_certify_data(locked_version))
     logger.info(
         "harness_version_locked",
         environment_id=str(locked.id),

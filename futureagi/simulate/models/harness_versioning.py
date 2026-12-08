@@ -360,6 +360,10 @@ class HarnessLockedVersion(BaseModel):
         related_name="+",
     )
     comparable_with_ready = models.BooleanField(null=True, blank=True)
+    # Pre-computed at lock time from HarnessAssembledBundle.rl_certify_data (keyed by
+    # bundle) so list_environments, POST /tasks, and GET /tools never read archives.
+    rl_unserved = models.JSONField(null=True, blank=True)
+    rl_published_tools = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_locked_version"
@@ -718,6 +722,9 @@ class HarnessAssembledBundle(BaseModel):
     # so readiness never reads the archive for them.
     certification_files = models.JSONField(null=True, blank=True)
     warnings = models.JSONField(default=list, blank=True)
+    # Unserved scenario map and published tools from sealed rl-serve.json, read once from
+    # memory at seed/fill time so lock_version() and RL discovery never read archives.
+    rl_certify_data = models.JSONField(null=True, blank=True)
     built_by_attempt = models.ForeignKey(
         "simulate.HostedHarnessAttempt",
         on_delete=models.SET_NULL,

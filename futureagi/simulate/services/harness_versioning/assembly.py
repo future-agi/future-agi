@@ -434,6 +434,49 @@ def _seal(read: Any, seeded: bool, sha256: str) -> Seal | None:
     )
 
 
+_MAX_RL_SERVE_BYTES = 1024 * 1024
+
+
+def _sealed_rl_data(sealed: Mapping[str, bytes]) -> dict[str, Any] | None:
+    """Parse and validate ``rl-serve.json`` from sealed bytes already in memory.
+
+    Rejects (> 1 MiB, invalid JSON, or unexpected shape) with a warning log and ``None``
+    so malformed data falls back to the lazy Redis path rather than breaking builds/locks.
+    """
+    raw = sealed.get("rl-serve.json")
+    if raw is None:
+        return None
+    if len(raw) > _MAX_RL_SERVE_BYTES:
+        logger.warning("rl_serve_rejected", reason="too_large", size=len(raw))
+        return None
+    try:
+        data = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        logger.warning("rl_serve_rejected", reason="invalid_json")
+        return None
+    if not isinstance(data, dict):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    unserved = data.get("unserved")
+    published_tools = data.get("published_tools")
+    if not (
+        isinstance(unserved, dict)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in unserved.items())
+        and isinstance(published_tools, dict)
+        and isinstance(published_tools.get("tools"), list)
+        and isinstance(published_tools.get("speech_tool"), str)
+    ):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    return {
+        "unserved": dict(unserved),
+        "published_tools": {
+            "tools": list(published_tools["tools"]),
+            "speech_tool": published_tools["speech_tool"],
+        },
+    }
+
+
 def seed_ready_bundle(
     model: Any,
     *,
@@ -481,6 +524,7 @@ def seed_ready_bundle(
         "size": size,
         "certificate": certificate,
         "certification_files": certification_files(sealed, object_key),
+        "rl_certify_data": _sealed_rl_data(sealed),
         "warnings": [],
         "error": None,
     }
@@ -1719,6 +1763,7 @@ def fill_bundle(
                 bundle_digest=digest,
                 certificate={**certificate, **({"recast": recast} if recast else {})},
                 certification_files=certification_files(sealed, object_key),
+                rl_certify_data=_sealed_rl_data(sealed),
                 warnings=certify_warnings(sandbox),
                 built_by_attempt_id=attempt.id,
                 error=None,
