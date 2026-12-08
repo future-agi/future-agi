@@ -206,6 +206,16 @@ describe("railSegments", () => {
     expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
   });
 
+  it("keeps the saved categories' first slots visible when tied topics exceed the legend", () => {
+    const taxonomy = { tops: [..."ABCDEFG"].map((id) => ({ id, name: id })) };
+    const tied = [..."GFEDCBA"].map((id) => [id, id, 1]);
+    const latest = run("r1", "2026-10-01", tied);
+    const segments = railSegments({ taxonomy, latest_run: latest }, { max: 6 });
+    expect(segments.map((s) => s.id)).toEqual([..."ABCDE", OTHER_ID]);
+    expect(segments[0].color).toBe(CATEGORY_PALETTE.light[0]);
+    expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
+  });
+
   it("draws nothing when there is no run", () => {
     expect(railSegments({ latest_run: null })).toEqual([]);
   });

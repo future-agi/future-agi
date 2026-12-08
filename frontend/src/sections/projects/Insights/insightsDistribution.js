@@ -114,9 +114,16 @@ export function reportColorOrder(config, { extra = [] } = {}) {
 export function railSegments(config, { mode = "light", max } = {}) {
   const run = config?.latest_run;
   if (run?.status !== "completed") return [];
+  const order = reportColorOrder(config);
+  // Equal counts keep slot order, so the legend cap folds the last slots
+  // into Other, never the first.
+  const slot = (item) => {
+    const index = order.indexOf(item.id);
+    return index < 0 ? order.length : index;
+  };
   return buildSegments(runTops(run), {
-    order: reportColorOrder(config),
-    compare: config.taxonomy?.tops?.length ? byCountDesc : byCountThenName,
+    order,
+    compare: (a, b) => byCountDesc(a, b) || slot(a) - slot(b),
     mode,
     max,
   });
