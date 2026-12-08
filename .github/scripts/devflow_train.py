@@ -4084,11 +4084,24 @@ class Live:
                 "body": render_manifest(manifest),
             },
         )
-        self.app.call(
-            "POST",
-            f"repos/{self.repo}/issues/{pr['number']}/labels",
-            {"labels": [ROLLUP_LABEL]},
-        )
+        try:
+            self.app.call(
+                "POST",
+                f"repos/{self.repo}/issues/{pr['number']}/labels",
+                {"labels": [ROLLUP_LABEL]},
+            )
+        except WRITE_ERRORS:
+            # No tick lists a rollup without the label (rollups_query): left
+            # open it would run its CI and never close. Close it now.
+            try:
+                self.close(
+                    {"number": pr["number"], "id": pr["node_id"], "in_queue": False,
+                     "branch": branch, "head_sha": head},
+                    "Closed: the batch train could not label this rollup. Its members re-batch.",
+                )
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train rollup #{pr['number']}::unlabelled and not closed: {err}", flush=True)
+            raise
         if pr["head"]["sha"] != head:
             self.close(
                 {
