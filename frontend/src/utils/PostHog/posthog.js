@@ -6,9 +6,13 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import {
+  AUTH_REPLAY_MASK_CLASS,
   isSessionReplayBlockedPath,
+  maskReplayInput,
+  REPLAY_MASK_INPUT_TYPES,
   SESSION_REPLAY_URL_BLOCKLIST,
 } from "src/utils/sessionReplayPolicy";
+import { hasVisitedTokenReplayPath } from "src/utils/saml-telemetry-urls";
 import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
@@ -22,12 +26,15 @@ let replayBlocked = false;
 
 export const syncPostHogReplay = (pathname) => {
   if (!initialized || !recordingEnabledByConfig()) return;
-  const blocked = isSessionReplayBlockedPath(pathname);
+  // Once a one-time link page was shown, stay off until the next page load.
+  // The caller notes the path for saml-telemetry-urls before calling this.
+  const blocked =
+    isSessionReplayBlockedPath(pathname) || hasVisitedTokenReplayPath();
   if (blocked === replayBlocked) return;
 
-  // A recorder still loading on entry to /auth can start after stop. An active
-  // recorder can also copy the destination href during pushState, before the
-  // React effect calls stop. Both cases require the project replay URL blocklist.
+  // Start and stop need not line up with the recorder script loading or with
+  // pushState, so the URL blocklist and the masking in session_recording
+  // below also apply.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();
@@ -60,9 +67,14 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
-        maskInputOptions: {
-          password: true,
-        },
+        // maskReplayInput decides per input value as it is recorded: passwords
+        // everywhere and all values on authentication pages are masked; other
+        // values are recorded as before.
+        maskInputOptions: REPLAY_MASK_INPUT_TYPES,
+        maskInputFn: maskReplayInput,
+        // Text inside authentication page roots is masked. This is the SDK
+        // default class, so a project-level text mask selector still applies.
+        maskTextClass: AUTH_REPLAY_MASK_CLASS,
         // Do not record authentication pages or configured dashboard routes.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },

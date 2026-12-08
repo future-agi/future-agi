@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -95,6 +96,71 @@ describe("PostHog replay route policy", () => {
     const navigate = await initAt("/auth/jwt/login");
     navigate("/dashboard/develop");
     expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/auth/jwt/invitation/accept/id/example", 0],
+    ["/auth/jwt/invitation/set-password/id/example", 0],
+    ["/auth/jwt/verify/id/example", 0],
+    ["/shared/example", 0],
+    ["/auth/jwt/login", 1],
+    ["/auth/jwt/forget-password", 1],
+  ])(
+    "after %s, starts recording %i time(s) on the same page load",
+    async (path, starts) => {
+      const navigate = await initAt("/dashboard/develop");
+      // Same specifier as posthog.js, so this is the module instance it reads.
+      const { noteSentryReplayPath } = await import(
+        "src/utils/saml-telemetry-urls"
+      );
+      // The route effect in main.jsx notes each path before the sync.
+      for (const pathname of [path, "/dashboard/develop", "/dashboard/prompt"]) {
+        noteSentryReplayPath(pathname);
+        navigate(pathname);
+      }
+      expect(mocks.posthog.stopSessionRecording).toHaveBeenCalledOnce();
+      expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(starts);
+    },
+  );
+
+  it("is called by the route effect after it notes the path", () => {
+    const main = readFileSync("src/main.jsx", "utf8");
+    const route = main.slice(
+      main.indexOf("function ReplayRoute()"),
+      main.indexOf("function AfterFirstPaint()"),
+    );
+    const note = route.indexOf("noteSentryReplayPath(pathname)");
+    expect(note).toBeGreaterThan(-1);
+    expect(route.indexOf("syncPostHogReplay(pathname)")).toBeGreaterThan(note);
+  });
+});
+
+describe("PostHog replay masking", () => {
+  it("masks authentication pages in replay and keeps event capture settings", async () => {
+    const policy = await import("src/utils/sessionReplayPolicy");
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const config = mocks.posthog.init.mock.calls[0][1];
+
+    // No maskTextSelector or blockSelector: a project-level setting still applies.
+    expect(config.session_recording).toEqual({
+      maskAllInputs: false,
+      maskInputOptions: policy.REPLAY_MASK_INPUT_TYPES,
+      maskInputFn: policy.maskReplayInput,
+      maskTextClass: policy.AUTH_REPLAY_MASK_CLASS,
+      urlBlocklist: policy.SESSION_REPLAY_URL_BLOCKLIST,
+    });
+    expect(config.session_recording.maskInputOptions).not.toHaveProperty(
+      "select",
+    );
+    // The recorder's default text-mask class.
+    expect(config.session_recording.maskTextClass).toBe("ph-mask");
+    expect(config).toMatchObject({
+      autocapture: true,
+      capture_pageview: "history_change",
+      capture_pageleave: true,
+      capture_performance: true,
+    });
   });
 });
 
