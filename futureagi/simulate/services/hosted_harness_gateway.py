@@ -137,6 +137,7 @@ from simulate.services.hosted_sandbox import (
     SandboxCommandStep,
     SandboxConflictError,
     SandboxFileNotFoundError,
+    SandboxFileTooLargeError,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxProviderConfigurationError,
@@ -147,6 +148,7 @@ from simulate.services.hosted_sandbox import (
     read_file_head,
 )
 from simulate.services.hosted_sandbox.guest_files import (
+    AUTHORING_ARCHIVE_MAX_BYTES,
     capped_file_head,
     file_probe,
     probe_reports_absence,
@@ -1278,6 +1280,26 @@ def _extract_adaptation(
     except (tarfile.TarError, OSError, EOFError, zlib.error):
         return False
     return True
+
+
+def _read_packed_archive(
+    attempt: HostedHarnessAttempt, sandbox: Any, path: str, limit: int
+) -> bytes | None:
+    """The archive packed at `path`, or None when it streams past `limit` bytes.
+
+    The guest writes what is packed, so the archive can be larger than any size checked
+    when it was packed. Reading it again stops at the same limit, so each caller ends as
+    it does for an archive too large to use."""
+    try:
+        return read_archive_bytes(sandbox, path, limit, timeout=300)
+    except SandboxFileTooLargeError:
+        logger.warning(
+            "hosted archive over its read limit attempt=%s path=%s limit=%s",
+            attempt.id,
+            path,
+            limit,
+        )
+        return None
 
 
 def _read_verified(sandbox: Any, path: str) -> dict[str, Any] | None:
@@ -7201,9 +7223,15 @@ class HostedHarnessGateway:
                     status_code=503,
                     retryable=True,
                 )
+            # An archive over its read limit fails the build as one too large to publish.
             job = reviewed_builds.complete(
                 attempt,
-                read_archive_bytes(sandbox, "/tmp/reviewed-build.tar.gz", timeout=300),
+                _read_packed_archive(
+                    attempt,
+                    sandbox,
+                    "/tmp/reviewed-build.tar.gz",
+                    AUTHORING_ARCHIVE_MAX_BYTES,
+                ),
             )
             attempt.terminal_stage = (
                 "completed"
@@ -7483,13 +7511,10 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = read_archive_bytes(
-                    sandbox,
-                    "/tmp/adaptation.tar.gz",
-                    _ADAPTATION_MAX_BYTES,
-                    timeout=300,
+                body = _read_packed_archive(
+                    attempt, sandbox, "/tmp/adaptation.tar.gz", _ADAPTATION_MAX_BYTES
                 )
-                if _extract_adaptation(body, directory):
+                if body is not None and _extract_adaptation(body, directory):
                     output = Path(directory)
             job = complete_adaptation(attempt.job, output, verified)
         return self._end_adaptation(attempt, job)
@@ -7526,10 +7551,10 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = read_archive_bytes(
-                    sandbox, "/tmp/design.tar.gz", _ADAPTATION_MAX_BYTES, timeout=300
+                body = _read_packed_archive(
+                    attempt, sandbox, "/tmp/design.tar.gz", _ADAPTATION_MAX_BYTES
                 )
-                if _extract_adaptation(body, directory):
+                if body is not None and _extract_adaptation(body, directory):
                     output = Path(directory)
             if design_waiting(output):
                 # Paused on an unanswered question: keep the workspace so Continue resumes it.
@@ -7542,33 +7567,38 @@ class HostedHarnessGateway:
                     f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
                     timeout=180,
                 )
-                if checkpoint.exit_code == _ADAPTATION_TOO_LARGE_EXIT:
-                    # Packing again would find it as large, and starting over loses the
-                    # pause: the copy ends with the reason.
-                    job = fail_customization(
-                        attempt.job,
-                        "design_checkpoint_too_large",
-                        "the paused design is over "
-                        f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
-                    )
-                elif checkpoint.exit_code:
+                if (
+                    checkpoint.exit_code
+                    and checkpoint.exit_code != _ADAPTATION_TOO_LARGE_EXIT
+                ):
                     raise HostedHarnessError(
                         "design_checkpoint_failed",
                         str(checkpoint.result or "")[-500:],
                         status_code=502,
                         retryable=True,
                     )
+                kept = (
+                    None
+                    if checkpoint.exit_code
+                    else _read_packed_archive(
+                        attempt,
+                        sandbox,
+                        "/tmp/design-checkpoint.tar.gz",
+                        _ADAPTATION_MAX_BYTES,
+                    )
+                )
+                if kept is None:
+                    # Packing or reading it again would find it as large, and starting
+                    # over loses the pause: the copy ends with the reason.
+                    job = fail_customization(
+                        attempt.job,
+                        "design_checkpoint_too_large",
+                        "the paused design is over "
+                        f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
+                    )
                 else:
                     try:
-                        job = park_customization(
-                            attempt.job,
-                            read_archive_bytes(
-                                sandbox,
-                                "/tmp/design-checkpoint.tar.gz",
-                                _ADAPTATION_MAX_BYTES,
-                                timeout=300,
-                            ),
-                        )
+                        job = park_customization(attempt.job, kept)
                     except HostedHarnessError as exc:
                         if exc.retryable:
                             raise
@@ -7607,13 +7637,13 @@ class HostedHarnessGateway:
         with tempfile.TemporaryDirectory() as directory:
             output: Path | None = None
             if not packed.exit_code:
-                body = read_archive_bytes(
+                body = _read_packed_archive(
+                    attempt,
                     sandbox,
                     "/tmp/benchmark-output.tar.gz",
                     BENCHMARK_OUTPUT_MAX_BYTES,
-                    timeout=300,
                 )
-                if _extract_adaptation(
+                if body is not None and _extract_adaptation(
                     body, directory, max_bytes=BENCHMARK_OUTPUT_MAX_BYTES
                 ):
                     output = Path(directory)
@@ -7658,13 +7688,18 @@ class HostedHarnessGateway:
                 status_code=502,
                 retryable=True,
             )
-        if packed.exit_code:
-            # Packing again would find it as large: the design ends without an output.
+        body = (
+            None
+            if packed.exit_code
+            else _read_packed_archive(
+                attempt, sandbox, "/tmp/design.tar.gz", DESIGN_OUTPUT_MAX_BYTES
+            )
+        )
+        if body is None:
+            # Packing or reading it again would find it as large: the design ends
+            # without an output.
             job = complete_design(attempt, None)
         else:
-            body = read_archive_bytes(
-                sandbox, "/tmp/design.tar.gz", DESIGN_OUTPUT_MAX_BYTES, timeout=300
-            )
             try:
                 scratch = unpack_output(body)
             except (tarfile.TarError, OSError, EOFError, zlib.error):

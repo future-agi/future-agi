@@ -1959,6 +1959,95 @@ class _Daytona:
         self.deleted = True
 
 
+def _exited_gateway(client, monkeypatch):
+    """A gateway reconciling a sandbox whose process exited 0. Its cleanup reads no
+    diagnostics, spend or usage from the sandbox before deleting it."""
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(gateway, "inspect", lambda attempt: {"exit_code": 0})
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *args: None,
+    )
+    return gateway
+
+
+@pytest.mark.django_db
+def test_a_reviewed_build_archive_over_its_read_limit_fails_the_build_and_ends_it(
+    organization, monkeypatch
+):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="reviewed-build-over-limit"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sandbox-1"
+    ).attempt
+    # Built from an accepted source review: the exited guest's workspace is published.
+    job.refresh_from_db()
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        payload={
+            **job.payload,
+            "metadata": {
+                **(job.payload.get("metadata") or {}),
+                "build_source_selection": {"document_ids": [str(uuid.uuid4())]},
+            },
+        }
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.AUTHORING_ARCHIVE_MAX_BYTES", 1024
+    )
+    client = _Daytona()
+    streamed, closed = [], []
+
+    def download_file_stream(path, timeout=None):
+        streamed.append(path)
+        try:
+            yield b"\0" * 1024
+            yield b"\0"
+            pytest.fail("read past the archive limit")
+        finally:
+            closed.append(path)
+
+    client.sandbox.fs.download_file_stream = download_file_stream
+
+    settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+
+    # The read stops at the limit and the build fails as an archive too large to
+    # publish, which no retry changes; its sandbox is deleted.
+    assert streamed == closed == ["/tmp/reviewed-build.tar.gz"]
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == "archive_too_large"
+    assert settled.terminal_at is not None
+    attempt.refresh_from_db()
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure["code"] == "archive_too_large"
+    assert attempt.cleanup_verified_at is not None
+    assert client.lifecycle == ["delete"]
+
+
+def test_a_packed_archive_read_that_fails_otherwise_is_raised():
+    from simulate.services.hosted_harness_gateway import _read_packed_archive
+
+    def download_file_stream(path, timeout=None):
+        yield b"\0"
+        raise SandboxProviderError("stream reset")
+
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file_stream=download_file_stream)
+    )
+
+    # Only an archive over its limit is read as none; a failed read is tried again.
+    with pytest.raises(SandboxProviderError, match="stream reset"):
+        _read_packed_archive(
+            SimpleNamespace(id="attempt-1"), sandbox, "/tmp/design.tar.gz", 1024
+        )
+
+
 def test_authoring_launch_uses_requested_resources(monkeypatch):
     payload = _payload()
     payload["source"] = {
