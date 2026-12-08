@@ -1,6 +1,6 @@
 import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
@@ -9,6 +9,7 @@ import {
   Box,
   Button,
   CircularProgress,
+  Divider,
   MenuItem,
   Select,
   Stack,
@@ -23,7 +24,7 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { paths } from "src/routes/paths";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
-  useGitHubConnection,
+  useGitHubConnections,
   useSourceBranches,
   useSourceRepositories,
 } from "src/api/integrations";
@@ -60,9 +61,23 @@ import {
 } from "../connected/detail/autoTracerCatalog";
 
 const keepAll = (options) => options;
+const ADD_GITHUB_ORG_VALUE = "__add_github_org__";
 
-const closedNote = (connected, connectedBefore) => {
-  if (connected && !connectedBefore) return GITHUB_INSTALL_OUTCOMES.connected;
+const activeConnectionOf = (connections, selectedId) => {
+  if (!connections.length) return null;
+  const matched = selectedId
+    ? connections.find((item) => item.id === selectedId)
+    : null;
+  return (
+    matched ||
+    connections.find((item) => item.status === "active") ||
+    connections[0]
+  );
+};
+
+const closedNote = (connected, connectedBefore, addedOrg) => {
+  if (addedOrg || (connected && !connectedBefore))
+    return GITHUB_INSTALL_OUTCOMES.connected;
   if (connected) {
     return {
       severity: "info",
@@ -81,6 +96,7 @@ function InstallWindowNote({
   onInstall,
   connected,
   connectedBefore,
+  addedOrg,
 }) {
   const { status, error, focus, dismiss } = installWindow;
   if (status === "waiting" || status === "checking") {
@@ -107,7 +123,7 @@ function InstallWindowNote({
   };
   const note =
     status === "closed"
-      ? closedNote(connected, connectedBefore)
+      ? closedNote(connected, connectedBefore, addedOrg)
       : notes[status];
   if (!note) return null;
   const finished = note.done || note.severity === "success";
@@ -137,6 +153,7 @@ InstallWindowNote.propTypes = {
   onInstall: PropTypes.func.isRequired,
   connected: PropTypes.bool,
   connectedBefore: PropTypes.bool,
+  addedOrg: PropTypes.bool,
 };
 
 function InstallApp({ onInstall, onPaste, canInstall, waiting }) {
@@ -198,18 +215,102 @@ InstallApp.propTypes = {
 };
 
 function PickFromGitHub({
+  connections,
   connection,
+  onConnection,
   repository,
   onRepository,
   branch,
   onBranch,
   onInstall,
+  onManage,
 }) {
   const [query, setQuery] = useState("");
   const [changingBranch, setChangingBranch] = useState(false);
+  const isActive = connection.status === "active";
+  const multiOrg = connections.length > 1;
   const search = useDebounce(repository ? "" : query.trim(), 300);
-  const repositories = useSourceRepositories(connection.id, search);
-  const branches = useSourceBranches(connection.id, repository?.id);
+  const repositories = useSourceRepositories(
+    isActive ? connection.id : null,
+    search,
+  );
+  const branches = useSourceBranches(
+    isActive ? connection.id : null,
+    repository?.id,
+  );
+
+  useEffect(() => {
+    setQuery("");
+    setChangingBranch(false);
+  }, [connection.id]);
+
+  const repositoryPicker = isActive ? (
+    <Autocomplete
+      size="small"
+      options={repositories.data || []}
+      value={repository}
+      onChange={(_event, picked) => {
+        onRepository(picked);
+        setChangingBranch(false);
+      }}
+      inputValue={query}
+      onInputChange={(_event, next) => setQuery(next)}
+      filterOptions={keepAll}
+      getOptionLabel={(option) => option.full_name}
+      isOptionEqualToValue={(option, value) => option.id === value.id}
+      loading={repositories.isFetching}
+      noOptionsText={
+        repositories.isError
+          ? "Couldn't load repositories from GitHub. Try again."
+          : "No repository the GitHub App can read matches."
+      }
+      renderOption={(props, option) => (
+        <Box component="li" {...props} key={option.id} sx={{ gap: 1 }}>
+          <Box
+            component="span"
+            sx={{
+              fontFamily: MONO,
+              typography: "s1",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {option.full_name}
+          </Box>
+          <Box
+            component="span"
+            sx={{ typography: "s3", color: "text.secondary" }}
+          >
+            {option.private ? "Private" : "Public"}
+          </Box>
+        </Box>
+      )}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          // The row above names the field.
+          inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
+          placeholder="Choose a repository"
+          sx={{
+            "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
+          }}
+        />
+      )}
+    />
+  ) : (
+    <Alert
+      severity="warning"
+      action={
+        onManage && (
+          <Button size="small" color="inherit" onClick={onManage}>
+            Manage
+          </Button>
+        )
+      }
+    >
+      {`The GitHub App is suspended for ${connection.display_name || "this organization"}. Unsuspend it on GitHub or choose another organization.`}
+    </Alert>
+  );
 
   return (
     <Stack spacing={1.5}>
@@ -223,9 +324,11 @@ function PickFromGitHub({
           <Typography sx={{ typography: "s3", fontWeight: 600 }}>
             Repository
           </Typography>
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {`· from GitHub (${connection.display_name})`}
-          </Typography>
+          {!multiOrg && (
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {`· from GitHub (${connection.display_name})`}
+            </Typography>
+          )}
           <Box flex={1} />
           {onInstall && (
             <TextLink onClick={onInstall}>
@@ -233,60 +336,88 @@ function PickFromGitHub({
             </TextLink>
           )}
         </Stack>
-        <Autocomplete
-          size="small"
-          options={repositories.data || []}
-          value={repository}
-          onChange={(_event, picked) => {
-            onRepository(picked);
-            setChangingBranch(false);
-          }}
-          inputValue={query}
-          onInputChange={(_event, next) => setQuery(next)}
-          filterOptions={keepAll}
-          getOptionLabel={(option) => option.full_name}
-          isOptionEqualToValue={(option, value) => option.id === value.id}
-          loading={repositories.isFetching}
-          noOptionsText={
-            repositories.isError
-              ? "Couldn't load repositories from GitHub. Try again."
-              : "No repository the GitHub App can read matches."
-          }
-          renderOption={(props, option) => (
-            <Box component="li" {...props} key={option.id} sx={{ gap: 1 }}>
-              <Box
-                component="span"
-                sx={{
-                  fontFamily: MONO,
-                  typography: "s1",
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {option.full_name}
-              </Box>
-              <Box
-                component="span"
-                sx={{ typography: "s3", color: "text.secondary" }}
-              >
-                {option.private ? "Private" : "Public"}
-              </Box>
-            </Box>
-          )}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              // The row above names the field.
-              inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
-              placeholder="Choose a repository"
-              sx={{
-                "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
+        {multiOrg ? (
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            spacing={1}
+            alignItems={{ xs: "stretch", sm: "flex-start" }}
+          >
+            <Select
+              size="small"
+              inputProps={{ "aria-label": "GitHub organization" }}
+              value={connection.id}
+              onChange={(event) => {
+                const nextId = event.target.value;
+                if (nextId === ADD_GITHUB_ORG_VALUE) {
+                  onInstall?.();
+                  return;
+                }
+                onConnection(nextId);
               }}
-            />
-          )}
-        />
+              renderValue={(selectedId) => {
+                const selected = connections.find((c) => c.id === selectedId);
+                return (
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={0.75}
+                    minWidth={0}
+                  >
+                    <Iconify
+                      icon="simple-icons:github"
+                      width={14}
+                      sx={{ flexShrink: 0, color: "text.secondary" }}
+                    />
+                    <Typography
+                      noWrap
+                      component="span"
+                      sx={{ typography: "s1", color: "text.primary" }}
+                    >
+                      {selected?.display_name ||
+                        selected?.external_project_name ||
+                        "GitHub"}
+                    </Typography>
+                  </Stack>
+                );
+              }}
+              sx={{ minWidth: 190, flexShrink: 0, typography: "s1" }}
+            >
+              {connections.map((item) => (
+                <MenuItem key={item.id} value={item.id} sx={{ gap: 1 }}>
+                  <Iconify
+                    icon="simple-icons:github"
+                    width={14}
+                    sx={{ flexShrink: 0, color: "text.secondary" }}
+                  />
+                  <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
+                    {item.display_name || item.external_project_name}
+                  </Box>
+                  {item.status !== "active" && (
+                    <Box
+                      component="span"
+                      sx={{ typography: "s3", color: "warning.main" }}
+                    >
+                      Suspended
+                    </Box>
+                  )}
+                </MenuItem>
+              ))}
+              {onInstall && <Divider />}
+              {onInstall && (
+                <MenuItem value={ADD_GITHUB_ORG_VALUE} sx={{ gap: 1 }}>
+                  <Iconify icon="solar:add-circle-linear" width={14} />
+                  <span>Add GitHub organization</span>
+                </MenuItem>
+              )}
+            </Select>
+            <Box sx={{ flex: 1, minWidth: 0 }}>{repositoryPicker}</Box>
+          </Stack>
+        ) : (
+          repositoryPicker
+        )}
       </Box>
-      {repository &&
+      {isActive &&
+        repository &&
         (changingBranch ? (
           <Box sx={{ maxWidth: 320 }}>
             <Select
@@ -363,15 +494,27 @@ function PickFromGitHub({
   );
 }
 PickFromGitHub.propTypes = {
+  connections: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string.isRequired,
+      display_name: PropTypes.string,
+      external_project_name: PropTypes.string,
+      status: PropTypes.string,
+    }),
+  ).isRequired,
   connection: PropTypes.shape({
     id: PropTypes.string.isRequired,
     display_name: PropTypes.string,
+    external_project_name: PropTypes.string,
+    status: PropTypes.string,
   }).isRequired,
+  onConnection: PropTypes.func.isRequired,
   repository: PropTypes.object,
   onRepository: PropTypes.func.isRequired,
   branch: PropTypes.string,
   onBranch: PropTypes.func.isRequired,
   onInstall: PropTypes.func,
+  onManage: PropTypes.func,
 };
 
 function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
@@ -462,12 +605,19 @@ export default function GitHubConnectFlow({
   const prefillProjectName =
     prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
-  const github = useGitHubConnection({ refetchOnWindowFocus: true });
-  const connection = github.data;
+  const github = useGitHubConnections({ refetchOnWindowFocus: true });
+  const connections = useMemo(
+    () => (Array.isArray(github.data) ? github.data : []),
+    [github.data],
+  );
   const keepsDraft = !onComplete || !!draftKey;
   const [draft] = useState(
     () => (keepsDraft && readConnectDraft(undefined, draftKey)) || {},
   );
+  const [selectedConnectionId, setSelectedConnectionId] = useState(
+    draft.connectionId || null,
+  );
+  const connection = activeConnectionOf(connections, selectedConnectionId);
   const [mode, setMode] = useState(draft.mode || "app");
   const [repository, setRepository] = useState(draft.repository || null);
   const [branch, setBranch] = useState(draft.branch || "");
@@ -507,6 +657,7 @@ export default function GitHubConnectFlow({
   useEffect(() => {
     const next = {
       mode,
+      connectionId: connection?.id || null,
       repository,
       branch,
       link,
@@ -531,6 +682,7 @@ export default function GitHubConnectFlow({
     keepsDraft,
     draftKey,
     mode,
+    connection?.id,
     repository,
     branch,
     link,
@@ -564,10 +716,30 @@ export default function GitHubConnectFlow({
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
   const canConnect = canInstall;
   const [connectedAtInstall, setConnectedAtInstall] = useState(false);
+  const [countAtInstall, setCountAtInstall] = useState(0);
+  const idsAtInstall = useRef(null);
   const install = () => {
     setInstallOutcome(null);
-    setConnectedAtInstall(connection?.status === "active");
+    setConnectedAtInstall(connections.some((item) => item.status === "active"));
+    setCountAtInstall(connections.length);
+    idsAtInstall.current = new Set(connections.map((item) => item.id));
     installWindow.open();
+  };
+
+  useEffect(() => {
+    if (!idsAtInstall.current) return;
+    const added = connections.find((item) => !idsAtInstall.current.has(item.id));
+    if (!added) return;
+    idsAtInstall.current = null;
+    setSelectedConnectionId(added.id);
+    setRepository(null);
+    setBranch("");
+  }, [connections]);
+
+  const selectConnection = (nextId) => {
+    setSelectedConnectionId(nextId);
+    setRepository(null);
+    setBranch("");
   };
 
   const pickRepository = (next) => {
@@ -768,33 +940,43 @@ export default function GitHubConnectFlow({
         waiting={installWindow.status === "waiting"}
       />
     );
-  } else if (connection.status !== "active") {
+  } else if (connections.length === 1 && connection.status !== "active") {
     appBody = (
-      <Alert
-        severity="warning"
-        action={
-          <Button
-            size="small"
-            color="inherit"
-            onClick={() => navigate(paths.dashboard.settings.integrations)}
-          >
-            Manage
-          </Button>
-        }
-      >
-        The GitHub App is suspended on GitHub. Unsuspend it to pick a
-        repository.
-      </Alert>
+      <Stack spacing={0.75}>
+        <Alert
+          severity="warning"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => navigate(paths.dashboard.settings.integrations)}
+            >
+              Manage
+            </Button>
+          }
+        >
+          The GitHub App is suspended on GitHub. Unsuspend it to pick a
+          repository.
+        </Alert>
+        {canInstall && (
+          <TextLink onClick={install}>
+            Connect another GitHub organization
+          </TextLink>
+        )}
+      </Stack>
     );
   } else {
     appBody = (
       <PickFromGitHub
+        connections={connections}
         connection={connection}
+        onConnection={selectConnection}
         repository={repository}
         onRepository={pickRepository}
         branch={branch}
         onBranch={setBranch}
         onInstall={canInstall ? install : undefined}
+        onManage={() => navigate(paths.dashboard.settings.integrations)}
       />
     );
   }
@@ -878,8 +1060,9 @@ export default function GitHubConnectFlow({
           <InstallWindowNote
             installWindow={installWindow}
             onInstall={install}
-            connected={connection?.status === "active"}
+            connected={connections.some((item) => item.status === "active")}
             connectedBefore={connectedAtInstall}
+            addedOrg={connections.length > countAtInstall}
           />
         )}
         {mode === "app" ? (

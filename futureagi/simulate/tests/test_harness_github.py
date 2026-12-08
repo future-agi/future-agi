@@ -492,3 +492,66 @@ class TestNames:
         assert short_ref("HEAD") is None
         assert short_ref(None) is None
         assert short_ref("") is None
+
+
+class TestOrgInstallationLookup:
+    def test_prefers_installation_matching_repository_owner_at_org_level(self):
+        from integrations.models import IntegrationConnection
+
+        rows = [
+            {"display_name": "acme", "external_project_name": "42"},
+            {"display_name": "BetaOrg", "external_project_name": "99"},
+        ]
+
+        class _FakeQS:
+            def __init__(self, items, filters=None):
+                self._items = items
+                self.filters = filters or {}
+
+            def filter(self, **kwargs):
+                matched = list(self._items)
+                if "display_name__iexact" in kwargs:
+                    needle = kwargs["display_name__iexact"].lower()
+                    matched = [
+                        r for r in matched if r["display_name"].lower() == needle
+                    ]
+                return _FakeQS(matched, {**self.filters, **kwargs})
+
+            def values_list(self, field, flat=False):
+                return _FakeValues([r[field] for r in self._items])
+
+        class _FakeValues:
+            def __init__(self, vals):
+                self._vals = vals
+
+            def first(self):
+                return self._vals[0] if self._vals else None
+
+        seen_filters = []
+
+        def _fake_filter(**kwargs):
+            seen_filters.append(kwargs)
+            return _FakeQS(rows, kwargs)
+
+        with patch.object(
+            IntegrationConnection.no_workspace_objects,
+            "filter",
+            side_effect=_fake_filter,
+        ):
+            assert (
+                github._workspace_installation(
+                    "org-1", "ws-other", repository="betaorg/agent"
+                )
+                == "99"
+            )
+            assert (
+                github._workspace_installation(
+                    "org-1", "ws-other", repository="unknown/public-repo"
+                )
+                == "42"
+            )
+            assert github._workspace_installation("org-1", "ws-other") == "42"
+
+        # Workspace ID must never be part of the query filter (org-level).
+        assert all("workspace_id" not in f for f in seen_filters)
+        assert all(f["organization_id"] == "org-1" for f in seen_filters)

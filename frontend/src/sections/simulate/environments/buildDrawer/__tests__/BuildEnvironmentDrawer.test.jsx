@@ -80,6 +80,7 @@ const mockStartInstall = vi.hoisted(() => vi.fn());
 vi.mock("src/api/integrations", () => ({
   integrationKeys: { all: ["integrations"] },
   useGitHubConnection: () => ({ data: null, isLoading: false }),
+  useGitHubConnections: () => ({ data: [], isLoading: false }),
   useSourceRepositories: () => ({ data: [] }),
   useSourceBranches: () => ({ data: [] }),
   useStartGitHubInstall: () => ({ mutate: mockStartInstall }),

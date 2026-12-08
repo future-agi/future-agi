@@ -29,8 +29,8 @@ class IntegrationCategory(models.TextChoices):
     - DATA_SYNC: pulls traces/spans/metrics on a recurring schedule.
       Owned by the Temporal sync orchestrator.
     - ACTION_ONLY: one-shot outbound actions (create ticket, post message).
-      Skipped by the sync orchestrator; restricted to one live connection
-      per (organization, workspace).
+      Skipped by the sync orchestrator; workspace-scoped action-only platforms
+      are restricted to one live connection per (organization, workspace).
     """
 
     DATA_SYNC = "data_sync", "Data Sync"
@@ -57,6 +57,18 @@ ACTION_ONLY_PLATFORMS: frozenset[str] = frozenset(
     p for p, cat in PLATFORM_CATEGORY.items() if cat == IntegrationCategory.ACTION_ONLY
 )
 
+# Organization-scoped platforms live at the organization level (workspace=None)
+# and are shared across all workspaces in the organization. Multiple live
+# connections are allowed per organization (one per external_project_name, e.g.
+# one per GitHub App installation / GitHub organization).
+ORG_SCOPED_PLATFORMS: frozenset[str] = frozenset({IntegrationPlatform.GITHUB.value})
+
+# Workspace-scoped action-only platforms remain restricted to one live
+# connection per (organization, workspace, platform).
+SINGLE_WORKSPACE_ACTION_PLATFORMS: frozenset[str] = frozenset(
+    p for p in ACTION_ONLY_PLATFORMS if p not in ORG_SCOPED_PLATFORMS
+)
+
 
 class ConnectionStatus(models.TextChoices):
     ACTIVE = "active", "Active"
@@ -78,6 +90,8 @@ class IntegrationConnection(BaseModel):
     workspace = models.ForeignKey(
         Workspace,
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="integration_connections",
     )
     created_by = models.ForeignKey(
@@ -156,16 +170,27 @@ class IntegrationConnection(BaseModel):
                 condition=models.Q(deleted=False),
                 name="uq_intconn_org_ws_plat_extproj",
             ),
-            # Action-only integrations (Linear, etc.) have org-wide credentials
-            # and no per-project mapping, so the broader (org, ws, platform,
+            # Workspace-scoped action-only integrations (Linear, Slack) have
+            # no per-project mapping, so the broader (org, ws, platform,
             # external_project_name) constraint above doesn't catch re-adds —
             # external_project_name is set non-deterministically. Restrict
-            # action-only platforms to one live connection per workspace.
+            # those platforms to one live connection per workspace.
             models.UniqueConstraint(
                 fields=["organization", "workspace", "platform"],
-                condition=models.Q(platform__in=sorted(ACTION_ONLY_PLATFORMS))
+                condition=models.Q(
+                    platform__in=sorted(SINGLE_WORKSPACE_ACTION_PLATFORMS)
+                )
                 & models.Q(deleted=False),
                 name="uq_intconn_org_ws_action_only_active",
+            ),
+            # Organization-scoped integrations (GitHub) are shared across all
+            # workspaces and allow multiple installations per organization,
+            # unique by external_project_name (installation_id).
+            models.UniqueConstraint(
+                fields=["organization", "platform", "external_project_name"],
+                condition=models.Q(platform__in=sorted(ORG_SCOPED_PLATFORMS))
+                & models.Q(deleted=False),
+                name="uq_intconn_org_plat_extproj_org_scoped",
             ),
         ]
 

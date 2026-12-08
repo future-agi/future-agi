@@ -64,6 +64,7 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
 
 vi.mock("src/api/integrations", () => ({
   useGitHubConnection: () => ({ data: null, isLoading: false }),
+  useGitHubConnections: () => ({ data: [], isLoading: false }),
   useSourceRepositories: () => ({ data: [] }),
   useSourceBranches: () => ({ data: [] }),
 }));
