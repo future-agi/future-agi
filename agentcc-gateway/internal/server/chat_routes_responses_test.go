@@ -187,7 +187,7 @@ func TestChatCompletionsRefusesWhatResponsesCannotCarry(t *testing.T) {
 	for _, tt := range []struct{ name, body, want string }{
 		{"custom tool beside a function tool", `{"model":"gpt-5.6-terra",
 			"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}},{"type":"custom","custom":{"name":"run_sql"}}],
-			"messages":[{"role":"user","content":"Hi"}]}`, `"custom" tool`},
+			"messages":[{"role":"user","content":"Hi"}]}`, `a non-function tool`},
 		{"audio input", `{"model":"gpt-5.6-terra",
 			"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}],
 			"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}`, `"input_audio" content part`},
