@@ -245,7 +245,7 @@ from simulate.utils.test_execution_utils import (
     reconcile_eval_column_order,
     reconcile_scenario_column_order,
 )
-from simulate.utils.verdicts import pending_placeholder
+from simulate.utils.verdicts import is_pending_placeholder, pending_placeholder
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.settings import settings as app_settings
@@ -1366,7 +1366,9 @@ class RunTestExecutionView(APIView):
         starts SimulationRunnerWorkflow; results stream back via ALK ingestion.
         """
         from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
             precreate_alk_sim_call_executions,
+            with_result_sink,
         )
         from simulate.temporal.client import start_simulation_runner_workflow
 
@@ -1380,9 +1382,11 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
-            exec_metadata: dict = {
-                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-            }
+            # The hosted runner records this execution's call results.
+            exec_metadata: dict = with_result_sink(
+                {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
+                HOSTED_RUNNER_RESULT_SINK,
+            )
             test_execution = TestExecution.objects.create(
                 run_test=run_test,
                 status=TestExecution.ExecutionStatus.PENDING,
@@ -7028,36 +7032,64 @@ def _save_eval_snapshot(call_execution):
 
 
 def _restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
-    """Restore eval outputs after eval-only rerun dispatch fails before work starts."""
-    for call_execution in CallExecution.objects.filter(id__in=call_execution_ids):
-        snapshot = (
-            CallExecutionSnapshot.objects.filter(
-                call_execution=call_execution,
-                rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-        if snapshot:
-            call_execution.eval_outputs = snapshot.eval_outputs or {}
-            call_execution.provider_call_data = snapshot.provider_call_data
-            call_execution.overall_score = snapshot.overall_score
-            call_execution.tool_outputs = snapshot.tool_outputs
+    """Put calls back from their eval-only snapshots after the rerun's dispatch failed.
 
-        call_execution.call_metadata = call_execution.call_metadata or {}
-        has_eval_outputs = bool(call_execution.eval_outputs)
-        call_execution.call_metadata["eval_started"] = has_eval_outputs
-        call_execution.call_metadata["eval_completed"] = has_eval_outputs
-        call_execution.call_metadata["rerun_dispatch_failed"] = dispatch_error_message
-        call_execution.save(
-            update_fields=[
-                "eval_outputs",
-                "provider_call_data",
-                "overall_score",
-                "tool_outputs",
-                "call_metadata",
-            ]
+    A slot gets its old row back only while it is as the rerun left it, empty: anything in it now was written since
+    (a verdict of a job the dispatch started after all, another request's placeholder) and stays. A job still
+    running saves its own copy of the call's verdicts and writes over what is restored here."""
+    with transaction.atomic():
+        calls = (
+            CallExecution.objects.select_for_update()
+            .filter(id__in=call_execution_ids)
+            .order_by("id")
         )
+        for call_execution in calls:
+            snapshot = (
+                CallExecutionSnapshot.objects.filter(
+                    call_execution=call_execution,
+                    rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
+                )
+                .order_by("-created_at")
+                .first()
+            )
+            outputs = call_execution.eval_outputs
+            outputs = dict(outputs) if isinstance(outputs, dict) else {}
+            if snapshot:
+                for key, row in (snapshot.eval_outputs or {}).items():
+                    if not outputs.get(key):
+                        outputs[key] = row
+            call_execution.eval_outputs = outputs
+
+            metadata = call_execution.call_metadata
+            metadata = dict(metadata) if isinstance(metadata, dict) else {}
+            # A placeholder's writer set both flags with it; a call with a pending slot is not complete.
+            if not any(is_pending_placeholder(row) for row in outputs.values()):
+                metadata["eval_started"] = bool(outputs)
+                metadata["eval_completed"] = bool(outputs)
+            metadata["rerun_dispatch_failed"] = dispatch_error_message
+            call_execution.call_metadata = metadata
+            call_execution.save(update_fields=["eval_outputs", "call_metadata"])
+
+
+def _reset_for_hosted_rerun(test_execution, call_execution) -> None:
+    """Reset one call for a hosted rerun and hand that call alone to the hosted
+    runner. One transaction under the execution's row lock, the lock ALK /batch
+    allocation takes first, then the call's: no batch sees the call reset and
+    claimable before it is the hosted runner's. The execution's other calls,
+    and who records them, are left as they are."""
+    from simulate.services.alk_simulate_ingestion import (
+        HOSTED_RUNNER_RESULT_SINK,
+        with_result_sink,
+    )
+
+    with transaction.atomic():
+        TestExecution.no_workspace_objects.select_for_update().get(id=test_execution.id)
+        clear_call_for_rerun(call_execution)
+        call_execution.call_metadata = with_result_sink(
+            call_execution.call_metadata, HOSTED_RUNNER_RESULT_SINK
+        )
+        call_execution.status = CallExecution.CallStatus.PENDING
+        call_execution.save(update_fields=["call_metadata", "status", "updated_at"])
 
 
 def _create_rerun_call_execution(call_execution):
@@ -7318,6 +7350,9 @@ def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     )
     from simulate.temporal.client import start_simulation_runner_workflow
 
+    # The calls it reruns were handed to the hosted runner when they were reset
+    # (``_reset_for_hosted_rerun``); who records the execution's other calls is
+    # left as it is.
     run_test = test_execution.run_test
     scenario_ids = [str(sid) for sid in (test_execution.scenario_ids or [])]
     agent_version = resolve_run_agent_version(run_test, test_execution)
@@ -7699,14 +7734,17 @@ class CallExecutionRerunView(APIView):
                         # would find nothing to adopt (400 → "failed, no
                         # transcript"). That reset is fine for the native path.
                         if is_hosted:
-                            clear_call_for_rerun(call_execution)
+                            _reset_for_hosted_rerun(test_execution, call_execution)
                         else:
-                            self._clear_call_execution_data(call_execution)
-                            # Native path only: prepare_call reads
-                            # CreateCallExecution for system_prompt / voice_settings
-                            # / phone. The hosted runner ignores it and drives the
-                            # released SDK instead.
-                            _create_rerun_call_execution(call_execution)
+                            # The reset and the queue record land together, so
+                            # the call is never reset without its queue record.
+                            with transaction.atomic():
+                                self._clear_call_execution_data(call_execution)
+                                # Native path only: prepare_call reads
+                                # CreateCallExecution for system_prompt /
+                                # voice_settings / phone. The hosted runner ignores
+                                # it and drives the released SDK instead.
+                                _create_rerun_call_execution(call_execution)
 
                         # Mark as pending - will be launched via Temporal below
                         call_execution.status = CallExecution.CallStatus.PENDING
@@ -8300,7 +8338,7 @@ class TestExecutionRerunView(APIView):
                     successful_reruns, failed_reruns = [], []
                     for call_execution in call_executions:
                         try:
-                            clear_call_for_rerun(call_execution)
+                            _reset_for_hosted_rerun(test_execution, call_execution)
                             successful_reruns.append(str(call_execution.id))
                         except Exception as e:
                             failed_reruns.append(

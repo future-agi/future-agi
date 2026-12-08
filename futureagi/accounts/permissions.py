@@ -41,6 +41,25 @@ class ClosedToActingKeys(BasePermission):
         return True
 
 
+class RefusesWorkspaceBoundKey(BasePermission):
+    """The organization's own key is read only by organization-wide callers.
+
+    A workspace-bound API key acts only in its own workspace, so it may not read
+    the organization's system key. The system key itself, keys without a
+    workspace and signed-in sessions are not limited by this check.
+    """
+
+    message = "This API key can act only in its own workspace."
+
+    def has_permission(self, request, view):
+        org_api_key = getattr(request, "org_api_key", None)
+        return (
+            org_api_key is None
+            or org_api_key.workspace_id is None
+            or org_api_key.type == "system"
+        )
+
+
 class RequiresPersonalSignIn(BasePermission):
     """Manage a person's sign-in methods only from that person's own sign-in.
 
