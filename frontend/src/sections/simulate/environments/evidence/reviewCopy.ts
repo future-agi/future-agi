@@ -40,6 +40,27 @@ export const HANDOFF_COPY = {
   agentsError: "Couldn't load your agents.",
   linkError: "Couldn't link that project",
   close: "Close",
+  noReadyEnvBody: (agent: string) =>
+    `${agent} is linked to this project, but it doesn't have a Ready environment yet. Build an environment to turn production traffic into scenarios.`,
+  existingNotReadyBody: (agent: string, envName: string, status?: string) =>
+    status === "failed"
+      ? `${agent} is linked to this project, but ${envName} stopped before finishing. Open it to rebuild, or build a new environment.`
+      : `${agent} is linked to this project, and ${envName} is still building. Wait for it to finish, or build a new environment.`,
+  unlinkedNotReadyBody: (envName: string, status?: string) =>
+    status === "failed"
+      ? `This project's environment ${envName} stopped before finishing. Open it to rebuild, or build a new environment.`
+      : `This project's environment ${envName} is still building. Wait for it to finish, or build a new environment.`,
+  buildEnvironment: "Build environment",
+  openEnvironment: (name: string) => `Open ${name}`,
+  blockedTitle: (itemLabel: string) => `Couldn't add ${itemLabel}`,
+  blockedFailedBody: (itemLabel: string) =>
+    `This environment's build stopped before it became Ready, so ${itemLabel} couldn't be added. Open Overview to rebuild it, or build a new environment.`,
+  blockedBuildingBody: (itemLabel: string) =>
+    `This environment is still building, so ${itemLabel} couldn't be added yet. Check progress on Overview and try again once it's Ready.`,
+  blockedLockedBody: (itemLabel: string, reason: string) =>
+    `${itemLabel[0].toUpperCase()}${itemLabel.slice(1)} couldn't be added here. ${reason}`,
+  goToOverview: "Go to Overview",
+  buildNewEnvironment: "Build new environment",
 };
 
 export const OBSERVE_COPY = {
@@ -55,7 +76,7 @@ export const OBSERVE_COPY = {
   picked: (k: number, m: string) =>
     `${k.toLocaleString("en-US")} of ${m} picked`,
   inRange: (m: string, kind: ObserveKind) =>
-    `${m} ${KIND_NOUN[kind]}s in this range`,
+    `${m} ${KIND_NOUN[kind]}${m === "1" ? "" : "s"} in this range`,
   selectAll: (m: string) => `Select all ${m} matching`,
   allMatching: (m: string, kind: ObserveKind) =>
     `Every ${KIND_NOUN[kind]} matching, ${m}`,

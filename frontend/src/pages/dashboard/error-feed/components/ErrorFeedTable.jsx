@@ -33,6 +33,7 @@ import {
 } from "src/api/errorFeed/epochFromIssue";
 import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { FEED_PAGE_STATE } from "../feedPageState";
+import { SCAN_EMPTY_KIND } from "../scanStatus";
 import { groupRowsByProject } from "../groupByProject";
 import ErrorFeedProjectGroupRow from "./ErrorFeedProjectGroupRow";
 import { useErrorFeedStore } from "../store";
@@ -219,10 +220,177 @@ function SkeletonRow() {
 }
 
 // ── empty state ────────────────────────────────────────────────────────────
-function EmptyState({ filtered }) {
+function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
+  if (!filtered && scanEmptyState?.kind === SCAN_EMPTY_KIND.OFF) {
+    const project = scanEmptyState.singleProject;
+    const body = project
+      ? `Error Feed isn't scanning traces for ${project.label} because its sampling rate is 0%. Turn on sampling to start detecting issues.`
+      : "Error Feed isn't scanning traces for your Observe projects because their sampling rate is 0%. Turn on sampling on a project to start detecting issues.";
+    return (
+      <TableRow>
+        <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+          <Stack
+            alignItems="center"
+            gap={1.5}
+            role="status"
+            data-testid="error-feed-scanning-off"
+          >
+            <Box
+              sx={{
+                width: 48,
+                height: 48,
+                borderRadius: "50%",
+                bgcolor: "action.hover",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Iconify
+                icon="solar:pause-circle-linear"
+                width={24}
+                sx={{ color: "text.secondary" }}
+              />
+            </Box>
+            <Typography
+              typography="m3"
+              color="text.primary"
+              fontWeight="fontWeightMedium"
+            >
+              Scanning is turned off (0% sampling)
+            </Typography>
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ maxWidth: 460 }}
+            >
+              {body}
+            </Typography>
+            <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+              {project && onConfigureProject ? (
+                <>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    onClick={() => onConfigureProject(project.value)}
+                  >
+                    Turn on scanning
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    component={RouterLink}
+                    href={`${paths.dashboard.observe}/${project.value}/llm-tracing`}
+                  >
+                    Open project
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    component={RouterLink}
+                    href={paths.dashboard.observe}
+                  >
+                    Configure in Observe
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    component="a"
+                    href="https://docs.futureagi.com/docs/error-feed/features/sampling"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Sampling docs
+                  </Button>
+                </>
+              )}
+            </Stack>
+          </Stack>
+        </TableCell>
+      </TableRow>
+    );
+  }
+
+  if (!filtered && scanEmptyState?.kind === SCAN_EMPTY_KIND.SCANNING) {
+    const project = scanEmptyState.singleProject;
+    const rateSuffix =
+      typeof scanEmptyState.samplingRatePercent === "number"
+        ? ` (${scanEmptyState.samplingRatePercent}% sampling)`
+        : "";
+    const body = project
+      ? `Scanning is active${rateSuffix} for ${project.label} and traces are arriving. Detected issues will appear here once scanning and grouping finish.`
+      : "Scanning is active on your Observe projects and traces are arriving. Detected issues will appear here once scanning and grouping finish.";
+    return (
+      <TableRow>
+        <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+          <Stack
+            alignItems="center"
+            gap={1.5}
+            role="status"
+            data-testid="error-feed-scanning-active"
+          >
+            <Box
+              sx={{
+                width: 48,
+                height: 48,
+                borderRadius: "50%",
+                bgcolor: "status.info.bg",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Iconify
+                icon="solar:radar-2-linear"
+                width={24}
+                sx={{ color: "status.info.fg" }}
+              />
+            </Box>
+            <Typography
+              typography="m3"
+              color="text.primary"
+              fontWeight="fontWeightMedium"
+            >
+              Scanning incoming traces
+            </Typography>
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ maxWidth: 460 }}
+            >
+              {body}
+            </Typography>
+            <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+              {onRetry ? (
+                <Button variant="outlined" size="small" onClick={onRetry}>
+                  Refresh
+                </Button>
+              ) : null}
+              <Button
+                variant="text"
+                size="small"
+                component={RouterLink}
+                href={
+                  project
+                    ? `${paths.dashboard.observe}/${project.value}/llm-tracing`
+                    : paths.dashboard.observe
+                }
+              >
+                Open Observe
+              </Button>
+            </Stack>
+          </Stack>
+        </TableCell>
+      </TableRow>
+    );
+  }
+
   return (
     <TableRow>
-      <TableCell colSpan={9} align="center" sx={{ py: 8 }}>
+      <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
         <Stack alignItems="center" gap={1.5}>
           <Box
             sx={{
@@ -260,7 +428,19 @@ function EmptyState({ filtered }) {
     </TableRow>
   );
 }
-EmptyState.propTypes = { filtered: PropTypes.bool };
+EmptyState.propTypes = {
+  filtered: PropTypes.bool,
+  scanEmptyState: PropTypes.shape({
+    kind: PropTypes.string,
+    singleProject: PropTypes.shape({
+      value: PropTypes.string,
+      label: PropTypes.string,
+    }),
+    samplingRatePercent: PropTypes.number,
+  }),
+  onConfigureProject: PropTypes.func,
+  onRetry: PropTypes.func,
+};
 
 // ── no Observe projects (TH-8209) ──────────────────────────────────────────
 // Shown only when the Observe catalog is empty AND the feed itself returned
@@ -360,6 +540,8 @@ export default function ErrorFeedTable({
   totalCount = 0,
   isLoading = false,
   pageState = FEED_PAGE_STATE.FEED,
+  scanEmptyState = null,
+  onConfigureProject,
   onRetry,
   selected,
   onSelect,
@@ -377,17 +559,22 @@ export default function ErrorFeedTable({
     selectedProject,
   } = useErrorFeedStore();
 
-  const isFiltered = useErrorFeedStore(
+  const hasAttributeFilters = useErrorFeedStore(
     (s) =>
       !!(
         s.searchQuery ||
-        s.selectedProject ||
         s.selectedEnvironment ||
         s.selectedStatus ||
         s.selectedSeverity ||
-        s.selectedErrorType
+        s.selectedErrorType ||
+        s.selectedFixLayer ||
+        s.selectedSource
       ),
   );
+  const isFiltered =
+    hasAttributeFilters ||
+    (Boolean(selectedProject) &&
+      (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
   // Each visible issue's latest epoch, in one read for the page.
@@ -528,7 +715,12 @@ export default function ErrorFeedTable({
             ) : showNoProjects ? (
               <NoProjectsState />
             ) : rows.length === 0 ? (
-              <EmptyState filtered={isFiltered} />
+              <EmptyState
+                filtered={isFiltered}
+                scanEmptyState={scanEmptyState}
+                onConfigureProject={onConfigureProject}
+                onRetry={onRetry}
+              />
             ) : (
               tableGroups.flatMap((group) => [
                 showGroupHeaders && (
@@ -752,6 +944,8 @@ ErrorFeedTable.propTypes = {
   totalCount: PropTypes.number,
   isLoading: PropTypes.bool,
   pageState: PropTypes.oneOf(Object.values(FEED_PAGE_STATE)),
+  scanEmptyState: PropTypes.object,
+  onConfigureProject: PropTypes.func,
   onRetry: PropTypes.func,
   selected: PropTypes.arrayOf(PropTypes.string),
   onSelect: PropTypes.func,

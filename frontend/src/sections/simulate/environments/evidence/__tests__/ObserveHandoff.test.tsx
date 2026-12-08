@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
+import { projectDetailQueryKey } from "src/api/project/project-detail";
 import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { PROJECT, renderWithQuery, serve } from "./evidenceTestKit";
 
@@ -251,6 +252,75 @@ describe("ObserveHandoff", () => {
     ).toBeNull();
     fireEvent.click(screen.getByText("Close", { selector: "button" }));
     expect(onClose).toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("explains that a linked agent has no Ready environment yet and offers Build environment", async () => {
+    serve(axios, {
+      [`GET ${LIST}`]: { results: [] },
+    });
+    const onClose = vi.fn();
+    const { client } = renderWithQuery(
+      <ObserveHandoff
+        anchorEl={document.body}
+        projectId={PROJECT}
+        kind="trace"
+        ids={["t1", "t2"]}
+        onClose={onClose}
+      />,
+    );
+    client.setQueryData(projectDetailQueryKey(PROJECT), {
+      data: {
+        result: {
+          id: PROJECT,
+          linked_agent: { id: "agent-a", name: "Support agent" },
+        },
+      },
+    });
+
+    expect(await screen.findByTestId("linked-no-ready-env")).toHaveTextContent(
+      "Support agent is linked to this project, but it doesn't have a Ready environment yet.",
+    );
+    expect(
+      screen.queryByText(/isn't linked to an agent yet/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Choose an agent")).toBeNull();
+
+    const buildButton = screen.getByRole("button", {
+      name: "Build environment",
+    });
+    expect(buildButton).toBeEnabled();
+    fireEvent.click(buildButton);
+
+    expect(onClose).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments?build=agent:agent-a",
+    );
+  });
+
+  it("offers to open a failed linked environment or build a new one instead of asking to link", async () => {
+    handOff(
+      [
+        { id: "env-failed", name: "Broken Refunds", status: "failed" } as {
+          id: string;
+          name: string;
+        },
+      ],
+      {
+        kind: "trace",
+        linkedAgent: { id: "agent-a", name: "Support agent" },
+      },
+    );
+
+    expect(await screen.findByTestId("linked-no-ready-env")).toHaveTextContent(
+      "Support agent is linked to this project, but Broken Refunds stopped before finishing.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Open Broken Refunds" }),
+    ).toHaveAttribute("href", "/dashboard/simulate/environments/env-failed");
+    expect(
+      screen.queryByText(/isn't linked to an agent yet/i),
+    ).not.toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
   });
 });

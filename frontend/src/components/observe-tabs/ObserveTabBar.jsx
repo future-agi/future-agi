@@ -368,22 +368,26 @@ const ObserveTabBar = ({
 
   return (
     <Box
+      data-observe-tab-bar
       sx={{
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
+        flexWrap: "wrap",
         minHeight: 36,
-        gap: 1,
+        columnGap: 1,
+        rowGap: 0.75,
       }}
     >
       {/* ── Left: Tabs ── */}
       <Box
+        data-observe-tabs-group
         sx={{
           display: "flex",
           alignItems: "center",
           gap: "4px",
-          flex: 1,
-          minWidth: 0,
+          flex: "1 1 auto",
+          maxWidth: "100%",
         }}
       >
         {/* Fixed tabs — always pinned */}
@@ -394,6 +398,8 @@ const ObserveTabBar = ({
             alignItems: "center",
             gap: "4px",
             flexShrink: 0,
+            maxWidth: "100%",
+            overflowX: "auto",
           }}
         >
           {visibleFixedTabs.map((tab) => (
@@ -572,12 +578,27 @@ const ObserveTabBar = ({
 
       {/* ── Right: Toolbar portal target + renderRight fallback ── */}
       <Box
-        sx={{ display: "flex", alignItems: "center", gap: 1, flexShrink: 0 }}
+        data-observe-toolbar-group
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 1,
+          flexShrink: 0,
+          ml: "auto",
+          maxWidth: "100%",
+        }}
       >
         {/* Portal target — ObserveToolbar renders into this */}
         <Box
           id="observe-toolbar-slot"
-          sx={{ display: "flex", alignItems: "center", gap: 1 }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 1,
+            maxWidth: "100%",
+          }}
         />
         {renderRight}
       </Box>
