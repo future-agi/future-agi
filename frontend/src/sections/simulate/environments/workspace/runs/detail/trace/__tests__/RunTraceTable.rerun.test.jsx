@@ -1088,6 +1088,33 @@ describe("RunTraceTable — asking a question about ticked calls", () => {
     expect(onAskCalls).not.toHaveBeenCalled();
   });
 
+  // A19
+  it("says nothing when a read fails after the selection changed", async () => {
+    const user = userEvent.setup();
+    total = 120;
+    let reject;
+    listMatchingCalls.mockReturnValue(
+      new Promise((_, r) => {
+        reject = r;
+      }),
+    );
+    const onAskCalls = vi.fn();
+    renderTable({ onAskCalls });
+    await openRows(user);
+    await user.click(pageBox());
+    await user.click(
+      screen.getByRole("button", { name: "Select all 120 matching scenarios" }),
+    );
+    await user.click(askButton());
+
+    await user.click(rowBox("refund · Trial 1"));
+    reject(new Error("network"));
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onAskCalls).not.toHaveBeenCalled();
+  });
+
   // A18
   it("asks about rows ticked on two pages", async () => {
     const user = userEvent.setup();

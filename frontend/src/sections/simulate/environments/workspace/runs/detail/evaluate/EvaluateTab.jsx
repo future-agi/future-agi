@@ -302,6 +302,7 @@ EvaluateTab.propTypes = {
     callIds: PropTypes.arrayOf(PropTypes.string).isRequired,
     seq: PropTypes.number.isRequired,
   }),
-  // Called once an ask on the handed-over calls has launched.
+  // Called when the person leaves the hand-off's composer: Cancel, a saved
+  // result, Ask again, or any launch.
   onAskCallsUsed: PropTypes.func,
 };

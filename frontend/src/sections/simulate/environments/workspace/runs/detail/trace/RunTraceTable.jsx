@@ -698,13 +698,21 @@ export default function RunTraceTable({
   );
   const askCalls = async () => {
     const read = selectionReadRef.current;
-    const rows = allMatching
-      ? await listMatchingCalls(executionId, serverFilters, selection.idList)
-      : selection.idList.map((id) => ({
-          id,
-          trialIds: trialIdsByIdRef.current.get(id),
-        }));
-    if (read !== selectionReadRef.current) return;
+    const stale = () => read !== selectionReadRef.current;
+    let rows;
+    try {
+      rows = allMatching
+        ? await listMatchingCalls(executionId, serverFilters, selection.idList)
+        : selection.idList.map((id) => ({
+            id,
+            trialIds: trialIdsByIdRef.current.get(id),
+          }));
+    } catch (failure) {
+      // A failed read of an earlier selection says nothing about this one.
+      if (stale()) return;
+      throw failure;
+    }
+    if (stale()) return;
     const callIds = trialCallIds(rows);
     if (callIds.length > MAX_ASK_CALLS)
       throw Object.assign(new Error("over the ask limit"), {
