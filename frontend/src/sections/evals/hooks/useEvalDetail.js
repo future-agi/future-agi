@@ -37,15 +37,25 @@ export function toEvalUpdatePayload(payload) {
 
 /**
  * Hook to update an eval template.
+ * Callers must explicitly state whether the update is a draft (`{ isDraft }`).
  * Invalidates the detail + list caches on success.
  */
-export function useUpdateEval(templateId) {
+export function useUpdateEval(templateId, options) {
+  if (typeof options?.isDraft !== "boolean") {
+    throw new TypeError(
+      "useUpdateEval requires an explicit boolean isDraft option",
+    );
+  }
+  const { isDraft } = options;
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
+      if (isDraft && payload?.publish) {
+        throw new TypeError("A draft update cannot set publish: true");
+      }
       const { data } = await axios.put(
         endpoints.develop.eval.updateEvalTemplate(templateId),
-        toEvalUpdatePayload(payload),
+        toEvalUpdatePayload({ ...payload, is_draft: isDraft }),
       );
       return data?.result;
     },

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -65,8 +67,84 @@ func (h *Handlers) modelFallbackChain(rc *models.RequestContext) []string {
 	return nil
 }
 
-// callModelFallbacks skips only locally refused candidates. The caller explicitly
-// supplies the entry point's ordinary-error policy, independently of admission.
+// fallbackModelAllowed applies to a fallback model the model checks the
+// requested model passed: the key's model list and access groups, and the
+// pipeline's model checks (role and team permissions, budgets). It is called
+// after the pre-plugins have run, whose results those checks read.
+func (h *Handlers) fallbackModelAllowed(ctx context.Context, rc *models.RequestContext, model string) bool {
+	if h.keyModelAllowed(rc, model) != nil {
+		return false
+	}
+	return h.engine.AdmitModel(ctx, rc, model) == nil
+}
+
+// fallbackProviderAllowed applies to the provider a fallback model resolved to
+// the provider checks a request is held to: the key's own provider list and
+// the pipeline's provider checks (role permissions). It is called after the
+// pre-plugins have run, whose results those checks read.
+func (h *Handlers) fallbackProviderAllowed(ctx context.Context, rc *models.RequestContext, id string) bool {
+	if !h.keyProviderAllowed(rc, id) {
+		return false
+	}
+	return h.engine.AdmitProvider(ctx, rc, id) == nil
+}
+
+// keyProviderAllowed applies the key's own provider list to a provider. It
+// reads the key store, so it also holds before the auth plugin has run.
+func (h *Handlers) keyProviderAllowed(rc *models.RequestContext, id string) bool {
+	key := h.lookupRequestKey(rc)
+	return key == nil || key.CanAccessProvider(id)
+}
+
+// requestedKeyProviderAllowed is keyProviderAllowed for a provider serving the
+// requested model itself, whether resolved or chosen by failover. Internal
+// service keys are not held to a provider list there.
+func (h *Handlers) requestedKeyProviderAllowed(rc *models.RequestContext, id string) bool {
+	return rc.Metadata["key_type"] == "internal" || h.keyProviderAllowed(rc, id)
+}
+
+// fallbackCandidates lists the fallback models after the one chosen while the
+// provider was resolved that the key's model limits allow, for Engine.Process
+// to put in its place if a plugin refuses it.
+func (h *Handlers) fallbackCandidates(rc *models.RequestContext) []string {
+	if rc.FallbackModel == "" {
+		return nil
+	}
+	chain := h.modelFallbackChain(rc)
+	at := slices.Index(chain, rc.FallbackModel)
+	if at < 0 {
+		return nil
+	}
+	var candidates []string
+	for _, model := range chain[at+1:] {
+		if h.keyModelAllowed(rc, model) == nil {
+			candidates = append(candidates, model)
+		}
+	}
+	return candidates
+}
+
+// resolvedFallbackRefused reports whether the pipeline refused the fallback
+// model the provider was resolved for, bound, or that provider, and put
+// another candidate in its place. The provider bound for it must then not be
+// called directly, even when a later candidate names the bound model again.
+func resolvedFallbackRefused(rc *models.RequestContext, bound string) bool {
+	return bound != "" && rc.FallbackUnbound
+}
+
+// refusedFallbackError is the error a request whose resolved fallback was
+// refused starts the fallback walk with, and fails with if no other fallback
+// serves it: the requested model's own resolution error.
+func refusedFallbackError(rc *models.RequestContext) error {
+	if rc.FallbackRefusal != nil {
+		return rc.FallbackRefusal
+	}
+	return models.ErrProvidersUnavailable(fmt.Sprintf("all providers for model %q are unavailable", rc.Model))
+}
+
+// callModelFallbacks skips only locally refused candidates, including fallback
+// models the request may not use. The caller explicitly supplies the entry
+// point's ordinary-error policy, independently of admission.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
@@ -76,17 +154,34 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	}
 	originalProvider := rc.Provider
 	originalMatch := rc.Metadata["org_provider_model_match"]
+	originalFallback := rc.FallbackModel
 	for _, model := range h.modelFallbackChain(rc) {
+		if !h.fallbackModelAllowed(ctx, rc, model) {
+			continue
+		}
 		excluded := make(map[string]bool)
+		// A provider the pipeline refused in this request is not called
+		// for any fallback model.
+		if rc.RefusedFallbackProvider != "" {
+			excluded[rc.RefusedFallbackProvider] = true
+		}
 		for ctx.Err() == nil {
 			p, id, resolvedModel, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, model, excluded)
 			if !ok || ctx.Err() != nil {
 				break
 			}
+			// A provider the request may not use is skipped like an open
+			// circuit, so another provider for the same model can serve it.
+			if !h.fallbackProviderAllowed(ctx, rc, id) {
+				excluded[id] = true
+				continue
+			}
 			rc.Provider, rc.Request.Model = id, resolvedModel
 			err := call(p)
 			if err == nil {
 				rc.Flags.FallbackUsed = true
+				// Spend is charged to the model that served the request.
+				rc.FallbackModel = model
 				rc.Metadata["original_model"] = originalModel
 				rc.Metadata["fallback_model"] = resolvedModel
 				return nil
@@ -102,5 +197,6 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	}
 	rc.Request.Model, rc.Provider = originalModel, originalProvider
 	rc.Metadata["org_provider_model_match"] = originalMatch
+	rc.FallbackModel = originalFallback
 	return firstErr
 }
