@@ -66,10 +66,10 @@ class DaytonaProcessProxy(DaytonaToolboxProxy):
     def execute_session_command(
         self, session_id: str, request: SandboxCommandRequest
     ) -> Any:
-        from daytona import SessionExecuteRequest
-
         if request.require_isolation:
             raise SandboxIsolationUnavailable("provider cannot isolate")
+
+        from daytona import SessionExecuteRequest
 
         command = request.command
         if request.env:
