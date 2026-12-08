@@ -8,6 +8,8 @@
 // them, and on any error returns a copy with every string cut at its first
 // "?" or "#".
 
+import { isSamlCallbackPath } from "./saml-telemetry-urls";
+
 const UNPARSED = "[unparsed]";
 const MAX_DEPTH = 8;
 
@@ -634,29 +636,45 @@ const scrubInsightsReplayEvent = failClosed((event) => {
   return result;
 });
 
+/**
+ * Pages where Sentry Replay records nothing at all: Insights pages, which show
+ * text from the customer's own traces, and the sign-in protocol paths. This is
+ * the one list used by the Replay route rule, its recording filter and the
+ * segment drop below. Takes a path, a URL or a location. PostHog keeps its own
+ * replay settings.
+ */
+export function isReplayExcludedPath(location) {
+  const raw =
+    typeof location === "string" ? location : location?.pathname ?? null;
+  if (typeof raw !== "string") return false;
+  const pathname = raw
+    .split(/[?#]/, 1)[0]
+    .replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, "")
+    .toLowerCase();
+  return isInsightsPage(pathname) || isSamlCallbackPath(pathname);
+}
+
 // rrweb Meta and DOM snapshot frames never pass through beforeAddRecordingEvent,
-// so a segment recorded while an Insights page was open (for example in the
-// moment before the route rule stops Replay on a first load) is dropped whole
-// here. This check sits outside failClosed, which would turn null into {}.
-function isInsightsReplaySegment(event) {
+// so a segment recorded while an excluded page was open (for example in the
+// moment before the route rule stops Replay on a first load), or that lists
+// one, is dropped whole here. This check sits outside failClosed, which would
+// turn null into {}.
+function isExcludedReplaySegment(event) {
   if (!isObject(event) || event.type !== "replay_event") return false;
   try {
     if (onInsightsPage()) return true;
-    if (
-      Array.isArray(event.urls) &&
-      event.urls.some((url) => typeof url === "string" && isInsightsPage(url))
-    ) {
+    if (isReplayExcludedPath(globalThis.location?.pathname)) return true;
+    if (Array.isArray(event.urls) && event.urls.some(isReplayExcludedPath)) {
       return true;
     }
-    const url = event.request?.url;
-    return typeof url === "string" && isInsightsPage(url);
+    return isReplayExcludedPath(event.request?.url);
   } catch {
     return true;
   }
 }
 
 export function processInsightsReplayEvent(event, hint) {
-  if (isInsightsReplaySegment(event)) return null;
+  if (isExcludedReplaySegment(event)) return null;
   return scrubInsightsReplayEvent(event, hint);
 }
 

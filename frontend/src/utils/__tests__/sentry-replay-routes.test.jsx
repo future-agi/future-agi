@@ -57,6 +57,9 @@ describe("pages Sentry Replay does not record", () => {
     "/dashboard/observe/p1/ask?split=a",
     "/saml2_auth",
     "/saml2_auth/acs/",
+    "https://app.invalid/saml2_auth",
+    "https://app.invalid/saml2_auth/acs/?SAMLResponse=x",
+    "https://app.invalid/dashboard/insights/p1/ask?split=a",
   ])("excludes %s", (path) => {
     expect(isReplayExcludedPath(path)).toBe(true);
     expect(isReplayExcludedPath({ pathname: path })).toBe(true);
@@ -67,6 +70,7 @@ describe("pages Sentry Replay does not record", () => {
     "/dashboard/observe/p1/llm-tracing",
     "/auth/jwt/login",
     "/",
+    "https://app.invalid/dashboard/projects?saml2_auth=1",
   ])("records %s", (path) => {
     expect(isReplayExcludedPath(path)).toBe(false);
   });
@@ -144,6 +148,37 @@ describe("the route rule", () => {
     expect(replay.startBuffering).not.toHaveBeenCalled();
   });
 
+  it("restarts once, after the last stop, across two visits", async () => {
+    const replay = fakeReplay();
+    const first = deferred();
+    const second = deferred();
+    replay.stop
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    applyReplayRouteRule("/dashboard/insights/p1", replay);
+    const leaveFirst = applyReplayRouteRule("/dashboard/projects", replay);
+    applyReplayRouteRule("/dashboard/insights/p1/ask", replay);
+    const leaveSecond = applyReplayRouteRule("/dashboard/projects", replay);
+    first.resolve();
+    await leaveFirst;
+    expect(replay.startBuffering).not.toHaveBeenCalled();
+    second.resolve();
+    await leaveSecond;
+    expect(replay.stop).toHaveBeenCalledTimes(2);
+    expect(replay.startBuffering).toHaveBeenCalledOnce();
+  });
+
+  it("settles without an error when buffering again throws", async () => {
+    const replay = fakeReplay();
+    replay.startBuffering.mockImplementation(() => {
+      throw new Error("cannot buffer");
+    });
+    await applyReplayRouteRule("/dashboard/insights/p1", replay);
+    await expect(
+      applyReplayRouteRule("/dashboard/projects", replay),
+    ).resolves.toBeUndefined();
+  });
+
   it("never starts a replay it did not stop", async () => {
     const replay = fakeReplay();
     await applyReplayRouteRule("/dashboard/projects", replay);
@@ -201,6 +236,16 @@ describe("a session on excluded routes", () => {
     // Replay is added first and records the page (meta href with the query)
     // before the route rule stops it, as AfterFirstPaint does.
     const path = "/dashboard/insights/p1/ask?split=a";
+    window.history.replaceState(null, "", path);
+    const { sent, record, replay } = flushingReplay();
+    record(path);
+    await applyReplayRouteRule(window.location.pathname, replay);
+    expect(replay.stop).toHaveBeenCalledOnce();
+    expect(sent).toEqual([]);
+  });
+
+  it("sends no segment from a first load straight onto a sign-in protocol page", async () => {
+    const path = "/saml2_auth/acs/?SAMLResponse=example";
     window.history.replaceState(null, "", path);
     const { sent, record, replay } = flushingReplay();
     record(path);

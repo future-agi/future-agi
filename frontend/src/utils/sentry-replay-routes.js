@@ -1,20 +1,9 @@
 import * as Sentry from "@sentry/react";
-import { isInsightsPage } from "./insights-telemetry";
-import { isSamlCallbackPath } from "./saml-telemetry-urls";
+import { isReplayExcludedPath } from "./insights-telemetry";
 
-/**
- * Pages where Sentry Replay records nothing at all: Insights pages, which show
- * text from the customer's own traces, and the sign-in protocol paths. This is
- * the one list used by the route guard and by the recording filter below.
- * PostHog keeps its own replay settings.
- */
-export function isReplayExcludedPath(location) {
-  const raw =
-    typeof location === "string" ? location : location?.pathname ?? null;
-  if (typeof raw !== "string") return false;
-  const pathname = raw.split(/[?#]/, 1)[0].toLowerCase();
-  return isInsightsPage(pathname) || isSamlCallbackPath(pathname);
-}
+// The one list of pages Sentry Replay does not record lives with the segment
+// drop in insights-telemetry.js.
+export { isReplayExcludedPath };
 
 function currentPathname() {
   return window.location.pathname;
@@ -53,12 +42,23 @@ export function applyReplayRouteRule(location, replay = replayIntegration()) {
     if (isReplayExcludedPath(location)) {
       if (!stoppedHere) {
         stoppedHere = true;
-        stopping = Promise.resolve(replay.stop()).catch(() => {});
+        // Each stop runs after the one before it has finished.
+        stopping = stopping.then(() => replay.stop()).catch(() => {});
       }
-    } else if (stoppedHere) {
+      return stopping;
+    }
+    if (stoppedHere) {
       stoppedHere = false;
-      return stopping.then(() => {
-        if (!stoppedHere) replay.startBuffering();
+      const awaited = stopping;
+      return awaited.then(() => {
+        // A later visit to an excluded page queued another stop: its own
+        // leave decides the restart, after that stop.
+        if (stoppedHere || stopping !== awaited) return;
+        try {
+          replay.startBuffering();
+        } catch {
+          // Leave Replay stopped; the recording filter still applies.
+        }
       });
     }
   } catch {

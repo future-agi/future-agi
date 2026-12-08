@@ -346,11 +346,12 @@ describe("the shipped Replay route hook", () => {
     "/saml2_auth/acs/",
     "/dashboard/projects",
   ])("applies the route rule with the new path on %s", (pathname) => {
-    const calls = mountAt(pathname);
-    expect(calls).toContain(`rule:${pathname}`);
-    // Token pages are noted before any recording decision.
-    expect(calls.indexOf(`note:${pathname}`)).toBeLessThan(
-      calls.indexOf(`rule:${pathname}`),
-    );
+    // Token pages are noted before any recording decision, then PostHog and
+    // Sentry Replay each apply their own rule to the new path.
+    expect(mountAt(pathname)).toEqual([
+      `note:${pathname}`,
+      `posthog:${pathname}`,
+      `rule:${pathname}`,
+    ]);
   });
 });

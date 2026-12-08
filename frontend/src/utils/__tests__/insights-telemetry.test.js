@@ -619,27 +619,82 @@ describe("spans (beforeSendSpan)", () => {
 });
 
 describe("Replay metadata (insightsUrlPrivacyIntegration)", () => {
-  it("cuts the Insights pages in replay_event urls", () => {
+  it("drops a replay segment that lists an Insights page", () => {
+    visit("/dashboard/develop");
     const integration = insightsUrlPrivacyIntegration();
     expect(integration.name).toBe("InsightsUrlPrivacy");
-    const result = integration.processEvent({
-      type: "replay_event",
-      urls: [`${app}${askRun}`, `${app}/dashboard/develop?keep=1`],
-    });
-    expect(result.urls).toEqual([
-      `${app}/dashboard/observe/p1/ask`,
-      `${app}/dashboard/develop?keep=1`,
-    ]);
+    expect(
+      integration.processEvent({
+        type: "replay_event",
+        urls: [`${app}/dashboard/develop?keep=1`, `${app}${askRun}`],
+      }),
+    ).toBe(null);
   });
 
-  it("cuts the request URL of a replay_event on an Insights page", () => {
+  it("drops a replay segment sent while an Insights page is open", () => {
     visit(askRun);
+    expect(
+      insightsUrlPrivacyIntegration().processEvent({
+        type: "replay_event",
+        urls: [],
+      }),
+    ).toBe(null);
+  });
+
+  it("drops a replay segment whose only Insights page is its request URL", () => {
+    visit("/dashboard/develop");
+    expect(
+      insightsUrlPrivacyIntegration().processEvent({
+        type: "replay_event",
+        urls: [],
+        request: { url: `${app}${askRun}` },
+      }),
+    ).toBe(null);
+  });
+
+  it.each([
+    `${app}/saml2_auth/acs/?SAMLResponse=example`,
+    `${app}/saml2_auth`,
+  ])("drops a replay segment that lists the sign-in protocol page %s", (url) => {
+    visit("/dashboard/develop");
+    expect(
+      insightsUrlPrivacyIntegration().processEvent({
+        type: "replay_event",
+        urls: [url],
+      }),
+    ).toBe(null);
+  });
+
+  it("drops a replay segment sent while a sign-in protocol page is open", () => {
+    visit("/saml2_auth/acs/");
+    expect(
+      insightsUrlPrivacyIntegration().processEvent({
+        type: "replay_event",
+        urls: [],
+      }),
+    ).toBe(null);
+  });
+
+  it("drops a replay segment it cannot read", () => {
+    visit("/dashboard/develop");
+    const unreadable = {
+      type: "replay_event",
+      get urls() {
+        throw new Error("no urls");
+      },
+    };
+    expect(insightsUrlPrivacyIntegration().processEvent(unreadable)).toBe(null);
+  });
+
+  it("keeps a replay segment from other pages, with its URLs as they were", () => {
+    visit("/dashboard/develop");
     const result = insightsUrlPrivacyIntegration().processEvent({
       type: "replay_event",
-      urls: [],
-      request: { url: `${app}${askRun}` },
+      urls: [`${app}/dashboard/develop?keep=1`],
+      request: { url: `${app}/dashboard/develop?keep=1` },
     });
-    expect(result.request.url).toBe(`${app}/dashboard/observe/p1/ask`);
+    expect(result.urls).toEqual([`${app}/dashboard/develop?keep=1`]);
+    expect(result.request.url).toBe(`${app}/dashboard/develop?keep=1`);
   });
 
   it("passes other events through", () => {
