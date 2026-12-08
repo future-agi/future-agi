@@ -1718,6 +1718,7 @@ import type {
   SkillsHubRemoveLabelRequestApi,
   SkillsHubRestoreRequestApi,
   SkillsHubSetLabelRequestApi,
+  SkillsHubSkillLibrarySearchRequestApi,
   SkillsHubTagsRequestApi,
   SkillsHubV11ApplyAssistRequestApi,
   SkillsHubV11AssistInputApi,
@@ -68598,6 +68599,115 @@ export const modelHubSkillsReviewInboxSeenCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsContextRevisionApi),
+    },
+  );
+};
+
+export type modelHubSkillsSearchCreateResponse200 = {
+  data: SkillsSkillPageResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsSearchCreateResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsSearchCreateResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsSearchCreateResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsSearchCreateResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsSearchCreateResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsSearchCreateResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsSearchCreateResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsSearchCreateResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsSearchCreateResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsSearchCreateResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsSearchCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsSearchCreateResponseSuccess =
+  modelHubSkillsSearchCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsSearchCreateResponseError = (
+  | modelHubSkillsSearchCreateResponse400
+  | modelHubSkillsSearchCreateResponse401
+  | modelHubSkillsSearchCreateResponse403
+  | modelHubSkillsSearchCreateResponse404
+  | modelHubSkillsSearchCreateResponse409
+  | modelHubSkillsSearchCreateResponse410
+  | modelHubSkillsSearchCreateResponse413
+  | modelHubSkillsSearchCreateResponse422
+  | modelHubSkillsSearchCreateResponse428
+  | modelHubSkillsSearchCreateResponse503
+  | modelHubSkillsSearchCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsSearchCreateResponse =
+  | modelHubSkillsSearchCreateResponseSuccess
+  | modelHubSkillsSearchCreateResponseError;
+
+export const getModelHubSkillsSearchCreateUrl = () => {
+  return `/model-hub/skills/search/`;
+};
+
+/**
+ * Search the skills library. Takes the filters and paging of GET /model-hub/skills/ plus typed text (search, content_search) in the JSON body, so that text never enters a URL. Returns the same page.
+ */
+export const modelHubSkillsSearchCreate = async (
+  skillsHubSkillLibrarySearchRequestApi: SkillsHubSkillLibrarySearchRequestApi,
+  options?: RequestInit,
+): Promise<modelHubSkillsSearchCreateResponse> => {
+  return apiMutator<modelHubSkillsSearchCreateResponse>(
+    getModelHubSkillsSearchCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(skillsHubSkillLibrarySearchRequestApi),
     },
   );
 };
