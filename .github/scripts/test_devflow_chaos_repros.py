@@ -358,6 +358,28 @@ class B10UnlabelledRollupIsClosed(unittest.TestCase):
         self.assertIn(("PATCH", "repos/o/r/pulls/900", {"state": "closed"}), app.calls)
 
 
+    def test_a_create_that_timed_out_after_github_opened_it_is_closed(self):
+        class App(fx.FakeGitHub):
+            def request(self, method, path, body=None, raw=False):
+                self.calls.append((method, path, body))
+                if path.endswith("/merges"):
+                    return 201, {"sha": fx.sha(77)}
+                if path.endswith("/pulls") and method == "POST":
+                    raise TimeoutError("timed out")  # GitHub opened #901 anyway
+                if "/pulls?head=" in path:
+                    return 200, [{"number": 901, "node_id": "PR_901"}]
+                if path.endswith("/branches/dev"):
+                    return 200, {"commit": {"sha": fx.DEV}}
+                return (204, None) if method == "DELETE" else (201, {})
+
+        app = App({})
+        live = train.Live("o/r", app, fx.FakeGitHub({}), fx.cfg(train_login=fx.APP))
+        members = [train.member_view(fx.pr_node(n), fx.REQUIRED, fx.APP) for n in (1, 2, 3)]
+        with mock.patch.object(train.merge_chain, "signed_by", lambda *a: True), self.assertRaises(TimeoutError):
+            live.open_rollup(members)
+        self.assertIn(("PATCH", "repos/o/r/pulls/901", {"state": "closed"}), app.calls)
+
+
 class B6MarkersPastFiftyComments(unittest.TestCase):
     """comments(last: 50): 50 newer comments hid the solo marker, and the
     train sent the same head alone again."""

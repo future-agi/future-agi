@@ -1061,6 +1061,10 @@ def world_api(self: World, role, method, path, body, raw=False, fault=None):
             if login in REVIEWERS or login in HUMANS:
                 return 200, {"permission": "write"}
             return 404, {"message": "Not a collaborator"}
+        if seg[0] == "pulls" and len(seg) == 1:
+            branch = q.get("head", "").split(":", 1)[-1]
+            return 200, [{"number": p.number, "node_id": f"PR_{p.number}", "head": {"sha": p.head}}
+                         for p in self.prs.values() if p.state == "OPEN" and p.branch == branch]
         if seg[0] == "pulls" and len(seg) == 2:
             pr = self.prs.get(int(seg[1]))
             return (200, {"number": pr.number, "state": pr.state.lower(), "head": {"sha": pr.head}}) if pr else (404, {})

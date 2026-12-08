@@ -4175,16 +4175,22 @@ class Live:
             self.delete_branch(branch)
             return {"opened": None, "conflicts": conflicts, "refused": sorted(refused)}
         manifest["members"], manifest["head_sha"] = included, head
-        pr = self.app.call(
-            "POST",
-            f"repos/{self.repo}/pulls",
-            {
-                "title": rollup_title(manifest),
-                "head": branch,
-                "base": BASE,
-                "body": render_manifest(manifest),
-            },
-        )
+        try:
+            pr = self.app.call(
+                "POST",
+                f"repos/{self.repo}/pulls",
+                {
+                    "title": rollup_title(manifest),
+                    "head": branch,
+                    "base": BASE,
+                    "body": render_manifest(manifest),
+                },
+            )
+        except WRITE_ERRORS:
+            # A timeout can come after GitHub opened it: unlabelled, no tick
+            # would ever see it (rollups_query). Find it by its branch.
+            self.close_orphan(branch, head)
+            raise
         try:
             self.app.call(
                 "POST",
@@ -4229,6 +4235,24 @@ class Live:
             "refused": sorted(refused),
             "included": [m["pr"] for m in included],
         }
+
+    def close_orphan(self, branch: str, head: str):
+        """Close the pull request a failed create may have opened on
+        `branch`, and delete the branch. Best effort: a failure only warns."""
+        try:
+            found = self.app.call(
+                "GET", f"repos/{self.repo}/pulls?head={self.owner}:{urllib.parse.quote(branch)}&state=open&per_page=5"
+            ) or []
+            for pr in found:
+                self.close(
+                    {"number": pr["number"], "id": pr.get("node_id"), "in_queue": False,
+                     "branch": branch, "head_sha": head},
+                    "Closed: the batch train could not finish opening this rollup. Its members re-batch.",
+                )
+            if not found:
+                self.delete_branch(branch)
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train rollup {branch}::a failed create was not cleaned up: {err}", flush=True)
 
     def fresh_members(self, numbers: list) -> dict | None:
         """pr -> (head, has a hold label), read now: the tick's read can be
