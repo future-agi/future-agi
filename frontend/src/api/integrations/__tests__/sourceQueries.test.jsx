@@ -64,6 +64,27 @@ describe("GitHub source queries", () => {
     expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 
+  it("does not refetch repositories when the window regains focus", async () => {
+    mocks.get.mockResolvedValue({ data: { result: { repositories: [] } } });
+    const { Wrapper } = setup();
+
+    const { result } = renderHook(
+      () => useSourceRepositories(LIVE_ID, "", { staleTime: 0 }),
+      {
+        wrapper: Wrapper,
+      },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    mocks.get.mockClear();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
   it("drops the cached repositories of a deleted connection only", async () => {
     mocks.delete.mockResolvedValue({ data: {} });
     const { queryClient, Wrapper } = setup();

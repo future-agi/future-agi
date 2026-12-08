@@ -135,6 +135,7 @@ export const useSourceRepositories = (connectionId, query, options = {}) =>
     enabled: !!connectionId && (options.enabled ?? true),
     staleTime: 1000 * 60,
     retry: retryUnlessGone,
+    refetchOnWindowFocus: false,
     ...options,
   });
 
@@ -154,6 +155,7 @@ export const useSourceBranches = (connectionId, repositoryId, options = {}) =>
     enabled: !!connectionId && !!repositoryId && (options.enabled ?? true),
     staleTime: 1000 * 60,
     retry: retryUnlessGone,
+    refetchOnWindowFocus: false,
     ...options,
   });
 
