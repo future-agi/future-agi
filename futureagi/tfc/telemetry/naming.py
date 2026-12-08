@@ -16,9 +16,9 @@ Usage:
 import re
 from typing import TYPE_CHECKING, Optional
 
-from .middleware import recorded_path
-
 from tfc.utils.path_redaction import redact_token_path
+
+from .middleware import recorded_path
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
