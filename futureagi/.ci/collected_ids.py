@@ -13,11 +13,14 @@ differ.
 """
 
 import faulthandler
+import fcntl
 import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
@@ -81,6 +84,13 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
+    # workerinput, not PYTEST_XDIST_WORKER: a pytest a test starts inherits the
+    # variable, and must not wait for the lock its parent holds.
+    if workerinput := getattr(config, "workerinput", None):
+        config.pluginmanager.register(
+            ExclusiveTests(xdist_lock_path(workerinput["testrunuid"])),
+            "ci-exclusive-tests",
+        )
     if (timeout := config.getoption("--ci-test-timeout")) is not None:
         config.pluginmanager.register(
             HangWatchdog(
@@ -243,6 +253,51 @@ def load_timeout_overrides(path):
                 f"{path}: {nodeid!r} needs a positive number of seconds"
             )
     return {nodeid: float(seconds) for nodeid, seconds in data.items()}
+
+
+def xdist_lock_path(testrunuid):
+    """The lock file the workers of one pytest-xdist run share."""
+    return os.path.join(tempfile.gettempdir(), f"ci-xdist-{testrunuid}.lock")
+
+
+@contextmanager
+def hold_test_lock(path, *, exclusive):
+    """Hold the run's test lock while one test runs on this xdist worker.
+
+    Every test holds it shared; an exclusive test holds it alone, so it runs
+    while no other worker runs a test. flock gives a waiting exclusive lock no
+    priority over new shared ones, so each test first passes a gate: an
+    exclusive test keeps the gate while it waits and runs, and the other
+    workers finish their current test, then wait at the gate. Closing the files
+    releases both locks, also when the process dies.
+    """
+    with open(f"{path}.gate", "a") as gate, open(path, "a") as tests:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        fcntl.flock(tests, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        if not exclusive:
+            fcntl.flock(gate, fcntl.LOCK_UN)
+        yield
+
+
+class ExclusiveTests:
+    """Under pytest-xdist, runs each `exclusive` test while no other worker runs one.
+
+    For tests whose deadlines or page budgets do not hold under the CPU and
+    ClickHouse load of the other workers. The `serial` xdist group only keeps
+    tests on one worker, and needs --dist loadgroup. Registered on xdist
+    workers only, so one process and the shard's -n 0 retry never wait.
+    """
+
+    def __init__(self, path):
+        self.path = path
+
+    # Outermost: the wait is outside the HangWatchdog's limit and outside the
+    # setup, call and teardown durations.
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_protocol(self, item, nextitem):
+        exclusive = item.get_closest_marker("exclusive") is not None
+        with hold_test_lock(self.path, exclusive=exclusive):
+            return (yield)
 
 
 class HangWatchdog:

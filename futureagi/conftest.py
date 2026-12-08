@@ -26,7 +26,6 @@ os.environ.setdefault("VAPI_API_BASE_URL", "https://test.vapi.local")
 
 from tfc.ee_loader import has_ee
 from tfc.logging.config import configure_structlog
-from tfc.settings.xdist_isolation import hold_test_lock, xdist_test_lock_path
 
 EE_AVAILABLE = has_ee("ee")
 
@@ -249,38 +248,12 @@ class _SerialGroupPlugin:
                 item.add_marker(pytest.mark.xdist_group(_XDIST_SERIAL_GROUP))
 
 
-class _ExclusiveTestPlugin:
-    """With ``-n N``, run each ``exclusive`` test while no other worker runs one.
-
-    For tests whose deadlines or page budgets do not hold under the CPU and
-    ClickHouse load of the other workers. ``serial`` only keeps tests on one
-    worker; the others keep running.
-    """
-
-    def __init__(self, path: str) -> None:
-        self.path = path
-
-    # Outermost: the wait is outside the CI hang watchdog's limit and outside
-    # the setup, call and teardown durations.
-    @pytest.hookimpl(wrapper=True, tryfirst=True)
-    def pytest_runtest_protocol(self, item: pytest.Item, nextitem: pytest.Item | None):
-        exclusive = item.get_closest_marker("exclusive") is not None
-        with hold_test_lock(self.path, exclusive=exclusive):
-            return (yield)
-
-
 def _configure_xdist_worker(config: pytest.Config) -> None:
-    # workerinput, not PYTEST_XDIST_WORKER: a pytest a test starts inherits the
-    # variable, and must not wait for the lock its parent holds.
     workerinput = getattr(config, "workerinput", None)
     if not workerinput:
         return
     if config.getoption("loadgroup", False):
         config.pluginmanager.register(_SerialGroupPlugin(), "fi-xdist-serial-group")
-    config.pluginmanager.register(
-        _ExclusiveTestPlugin(xdist_test_lock_path(workerinput["testrunuid"])),
-        "fi-xdist-exclusive",
-    )
     _reset_xdist_worker_ch_database(recreate=True)
 
 

@@ -5,12 +5,9 @@ Stdlib only: imported by ``tfc/settings/test.py`` before Django settings load.
 One ``-n`` run per test stack: two runs would share the ``gwN`` names.
 """
 
-import fcntl
 import os
 import re
-import tempfile
-from collections.abc import Iterator, Mapping, MutableMapping
-from contextlib import contextmanager
+from collections.abc import Mapping, MutableMapping
 from urllib.parse import urlsplit, urlunsplit
 
 # One Redis db per worker, skipping the serial dbs 0 (REDIS_URL) and 2 (locks).
@@ -94,29 +91,3 @@ def isolate_xdist_worker(environ: MutableMapping[str, str] = os.environ) -> str 
     # two worker databases would claim the same replica path.
     environ["CH_USE_REPLICATED_ENGINES"] = "false"
     return worker
-
-
-def xdist_test_lock_path(testrunuid: str) -> str:
-    """The lock file the workers of one ``-n`` run share (``workerinput``)."""
-
-    return os.path.join(tempfile.gettempdir(), f"fi-xdist-{testrunuid}.lock")
-
-
-@contextmanager
-def hold_test_lock(path: str, *, exclusive: bool) -> Iterator[None]:
-    """Hold the run's test lock while one test runs on this xdist worker.
-
-    Every test holds it shared; an ``exclusive`` test holds it alone, so it
-    runs while no other worker runs a test. ``flock`` gives a waiting
-    exclusive lock no priority over new shared ones, so each test first passes
-    a gate: an exclusive test keeps the gate while it waits and runs, and the
-    other workers finish their current test, then wait at the gate. Closing
-    the files releases both locks, also when the process dies.
-    """
-
-    with open(f"{path}.gate", "a") as gate, open(path, "a") as tests:
-        fcntl.flock(gate, fcntl.LOCK_EX)
-        fcntl.flock(tests, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
-        if not exclusive:
-            fcntl.flock(gate, fcntl.LOCK_UN)
-        yield
