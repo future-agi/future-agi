@@ -1920,6 +1920,8 @@ def calculate_cost_from_tokens(
     if price_key is None:
         return 0
     input_cost, output_cost = cost_per_token(
-        model=price_key, prompt_tokens=prompt_tokens, completion_tokens=completion_tokens
+        model=price_key,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
     )
     return input_cost + output_cost
