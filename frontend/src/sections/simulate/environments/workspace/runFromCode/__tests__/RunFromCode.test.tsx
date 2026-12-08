@@ -1,3 +1,4 @@
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -24,10 +25,12 @@ const policyState = vi.hoisted(() => ({
     billing_active: true,
   },
 }));
+
 vi.mock("src/hooks/useCapabilities", () => ({
   CAPABILITY: { FIX_MY_AGENT: "fix_my_agent" },
   useFeatureAllowed: () => ({ allowed: capability.allowed }),
 }));
+
 vi.mock("src/api/simulate-environments/runPolicy", () => ({
   useSimulationRunPolicy: () => ({ data: policyState.data }),
 }));
@@ -194,18 +197,24 @@ describe("Run from code", () => {
     renderMenu();
     const { user, panel } = await openPanel();
     await user.click(within(panel).getByRole("button", { name: "Python" }));
+
     expect(
-      within(panel).getByText(
-        /Needs the futureagi Python SDK release after 0\.8\.1/,
-      ),
+      within(panel).getByText(/Needs futureagi Python SDK 0\.9\.0 or later/),
     ).toBeVisible();
+
+    expect(
+      within(panel).getByText(/pip install "futureagi>=0\.9\.0"/),
+    ).toBeVisible();
+
     expect(
       within(panel).getByText(
         /env_id = "6f1c2a90-env"[\s\S]*environments\.run\(env_id, trials=3\)/,
       ),
     ).toBeVisible();
+
     expect(within(panel).getByText(/run_plan\(env_id\)/)).toBeVisible();
     expect(within(panel).getByText(/epochs\.launch\(/)).toBeVisible();
+
     // An Epoch starts only when the run has failing scenarios.
     expect(
       within(panel).getByText(/if targets:[\s\S]*epochs\.launch\(/),
@@ -216,15 +225,19 @@ describe("Run from code", () => {
     renderMenu();
     const { user, panel } = await openPanel();
     await user.click(within(panel).getByRole("button", { name: "Node" }));
+
     expect(
       within(panel).getByText(
         /const envId = "6f1c2a90-env";[\s\S]*environments\.run\(envId, \{\s*trials: 3,\s*\}\)/,
       ),
     ).toBeVisible();
+
     expect(
-      within(panel).getByText(
-        /Needs the @future-agi\/sdk release after 0\.3\.1/,
-      ),
+      within(panel).getByText(/Needs @future-agi\/sdk 0\.4\.0 or later/),
+    ).toBeVisible();
+
+    expect(
+      within(panel).getByText(/npm install @future-agi\/sdk@\^0\.4\.0/),
     ).toBeVisible();
   });
 

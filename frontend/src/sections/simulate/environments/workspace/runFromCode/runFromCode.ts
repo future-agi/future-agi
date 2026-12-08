@@ -54,11 +54,10 @@ export type RunFromCodeTab = TabBase &
     | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
   );
 
-// The SDK releases after these carry `client.simulation.environments.run` and
-// `client.simulation.epochs`. Write the released numbers here when they ship.
+// The first published SDK versions that include the methods shown below.
 export const CLIENT_NEEDS = Object.freeze({
-  python: "the futureagi Python SDK release after 0.8.1",
-  node: "the @future-agi/sdk release after 0.3.1",
+  python: "futureagi Python SDK 0.9.0 or later",
+  node: "@future-agi/sdk 0.4.0 or later",
   cli: "@future-agi/cli 0.3.0 or later",
 });
 
@@ -81,13 +80,13 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   mcpLink: "Settings → MCP Server",
 });
 
-const PY_SETUP = `# pip install --upgrade futureagi
+const PY_SETUP = `# pip install "futureagi>=0.9.0"
 # export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
 from fi import Client
 
 client = Client()`;
 
-const JS_SETUP = `// npm install @future-agi/sdk
+const JS_SETUP = `// npm install @future-agi/sdk@^0.4.0
 // export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
 import { Client } from "@future-agi/sdk";
 
