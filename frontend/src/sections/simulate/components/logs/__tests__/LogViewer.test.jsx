@@ -627,8 +627,23 @@ describe("LogViewer", () => {
       "Couldn't load the sandbox logs.",
     );
     expect(screen.getByRole("alert")).not.toHaveTextContent("Internal");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const failed = (retrying) => (
+      <LogViewer
+        log={null}
+        error={new Error("Internal stack trace")}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
+    );
+    const tryAgain = () => screen.getByRole("button", { name: "Try again" });
+    // A background poll doesn't spin the button; its own click does, until it ends.
+    rerender(failed(true));
+    expect(tryAgain()).toBeEnabled();
+    fireEvent.click(tryAgain());
     expect(onRetry).toHaveBeenCalled();
+    expect(tryAgain()).toBeDisabled();
+    rerender(failed(false));
+    expect(tryAgain()).toBeEnabled();
 
     rerender(
       <LogViewer

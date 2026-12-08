@@ -515,6 +515,14 @@ export default function LogViewer({
   const [open, setOpen] = useState(() => new Set());
   const [lit, setLit] = useState(focusLineId);
   const [downloadError, setDownloadError] = useState(null);
+  // `retrying` is also true on a background poll; Try again spins only for its
+  // own click, until that load ends.
+  const [retryClicked, setRetryClicked] = useState(false);
+  const wasRetrying = useRef(retrying);
+  useEffect(() => {
+    if (wasRetrying.current && !retrying) setRetryClicked(false);
+    wasRetrying.current = retrying;
+  }, [retrying]);
   const lineRefs = useRef({});
   const boxRef = useRef(null);
   const now = useLogClock(Boolean(log?.live), 1000);
@@ -703,8 +711,11 @@ export default function LogViewer({
             <LoadingButton
               variant="outlined"
               size="small"
-              loading={retrying}
-              onClick={() => onRetry()}
+              loading={retryClicked && retrying}
+              onClick={() => {
+                setRetryClicked(true);
+                onRetry();
+              }}
             >
               Try again
             </LoadingButton>
