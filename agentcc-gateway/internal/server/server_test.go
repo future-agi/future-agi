@@ -1937,16 +1937,64 @@ func TestCreateEmbedding_RoutedAliasLabelledFromServedModel(t *testing.T) {
 	}
 }
 
-// The Cohere adapter drops the "cohere/" prefix of a routing target's
-// model_override before sending it. The label follows the name the adapter
-// sent, a model the catalogue states is free, not the prefixed one it was
-// given, which the catalogue does not list. Nothing is priced.
 func TestCreateEmbedding_CohereRouteLabelledFromModelSent(t *testing.T) {
-	const alias, servedModel, internalKey = "team-embed-alias", "doubao-embedding", "sk-agentcc-embed-internal"
-	const override = "cohere/" + servedModel
+	const bare = "doubao-embedding"
+	base := embeddingRouteCase{
+		format: "cohere", provider: "embedder", target: "cohere/" + bare,
+		wire: bare, freeKey: bare, source: "catalogue",
+	}
+	t.Run("bare declaration", func(t *testing.T) {
+		checkEmbeddingRouteLabel(t, base)
+	})
+	t.Run("org prices configured target", func(t *testing.T) {
+		tc := base
+		tc.orgPricesTarget, tc.source = true, "unpriced"
+		checkEmbeddingRouteLabel(t, tc)
+	})
+	t.Run("qualified declaration on renamed provider", func(t *testing.T) {
+		zero := 0.0
+		tc := base
+		tc.target, tc.wire = "cohere/team-embed", "team-embed"
+		tc.freeKey = tc.target
+		tc.overrides = map[string]modeldb.ModelOverride{tc.target: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}}
+		checkEmbeddingRouteLabel(t, tc)
+	})
+	t.Run("catalogue prices configured target", func(t *testing.T) {
+		rate := 1e-7
+		tc := base
+		tc.provider, tc.target, tc.source = "cohere", "partner/"+bare, "unpriced"
+		tc.overrides = map[string]modeldb.ModelOverride{tc.target: {Pricing: &modeldb.PricingOverride{InputPerToken: &rate}}}
+		checkEmbeddingRouteLabel(t, tc)
+	})
+}
+
+func TestCreateEmbedding_AzureRouteLabelledFromDeployment(t *testing.T) {
+	zero := 0.0
+	const deployment = "team-embed"
+	overrides := map[string]modeldb.ModelOverride{deployment: {Pricing: &modeldb.PricingOverride{InputPerToken: &zero, OutputPerToken: &zero}}}
+	checkEmbeddingRouteLabel(t, embeddingRouteCase{
+		format: "azure", provider: "embedder", target: "azure/" + deployment,
+		wire: deployment, freeKey: deployment, source: "catalogue", overrides: overrides,
+	})
+}
+
+type embeddingRouteCase struct {
+	format, provider, target, wire, freeKey, source string
+	overrides                                       map[string]modeldb.ModelOverride
+	orgPricesTarget                                 bool
+}
+
+func checkEmbeddingRouteLabel(t *testing.T, tc embeddingRouteCase) {
+	t.Helper()
+	const alias, internalKey = "team-embed-alias", "sk-agentcc-embed-internal"
 	var sent atomic.Value
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if tc.format == "azure" && strings.HasSuffix(r.URL.Path, "/embeddings") {
+			sent.Store(r.URL.Path)
+			_, _ = io.WriteString(w, `{"object":"list","data":[],"usage":{"prompt_tokens":3,"total_tokens":3}}`)
+			return
+		}
 		if r.URL.Path != "/v2/embed" {
 			_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
 			return
@@ -1966,18 +2014,26 @@ func TestCreateEmbedding_CohereRouteLabelledFromModelSent(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "embed-internal", Key: internalKey, Owner: "test-org", KeyType: "internal", Metadata: map[string]string{"org_id": "org-embed"}}}
-	cfg.Providers["embedder"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: "cohere", Models: []string{servedModel}}
+	cfg.Providers[tc.provider] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-embed-key", APIFormat: tc.format, Models: []string{tc.wire}}
 	// A second provider, so the alias has no only-provider default.
 	cfg.Providers["other"] = config.ProviderConfig{BaseURL: mock.URL, APIKey: "platform-other-key", APIFormat: "openai", Models: []string{"other-model"}}
-	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: {{Provider: "embedder", ModelOverride: override}}}
+	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: {{Provider: tc.provider, ModelOverride: tc.target}}}
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatalf("creating registry: %v", err)
 	}
 	tenantStore := tenant.NewStore()
-	db := testModelDBPtr()
-	if !db.Load().StatedFree(servedModel, "embedder", "") || db.Load().StatedFree(override, "embedder", "") || db.Load().StatedFree(alias, "embedder", "") {
-		t.Fatalf("fixture: %s must be stated free, and %s and %s not", servedModel, override, alias)
+	if tc.orgPricesTarget {
+		tenantStore.Set("org-embed", &tenant.OrgConfig{CostTracking: &tenant.CostTrackingConfig{
+			Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{tc.target: {InputPerMTok: 1}},
+		}})
+	}
+	db := new(atomic.Pointer[modeldb.ModelDB])
+	db.Store(modeldb.New(modeldb.BundledModels, tc.overrides))
+	for _, key := range []string{alias, tc.target, tc.wire} {
+		if db.Load().StatedFree(key, "", "") != (key == tc.freeKey) {
+			t.Fatalf("fixture: only %q should have an exact free declaration, checked %q", tc.freeKey, key)
+		}
 	}
 	observer := &embeddingLabelObserver{}
 	cost := costplugin.New(true, db.Load, tenantStore, nil)
@@ -1995,8 +2051,12 @@ func TestCreateEmbedding_CohereRouteLabelledFromModelSent(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
 	}
-	if got, _ := sent.Load().(string); got != servedModel {
-		t.Fatalf("upstream model = %q, want %q", got, servedModel)
+	wantSent := tc.wire
+	if tc.format == "azure" {
+		wantSent = "/openai/deployments/" + tc.wire + "/embeddings"
+	}
+	if got, _ := sent.Load().(string); got != wantSent {
+		t.Fatalf("upstream target = %q, want %q", got, wantSent)
 	}
 	for _, header := range []string{"x-agentcc-cost", "x-agentcc-model-used"} {
 		if got := w.Header().Values(header); len(got) != 0 {
@@ -2009,14 +2069,14 @@ func TestCreateEmbedding_CohereRouteLabelledFromModelSent(t *testing.T) {
 		t.Fatalf("post plugins ran %d times, want 1", len(observer.seen))
 	}
 	got := observer.seen[0]
-	if got.metadata["cost_source"] != costplugin.CostSourceCatalogue {
-		t.Fatalf("cost_source = %q, want %q", got.metadata["cost_source"], costplugin.CostSourceCatalogue)
+	if got.metadata["cost_source"] != tc.source {
+		t.Fatalf("cost_source = %q, want %q", got.metadata["cost_source"], tc.source)
 	}
 	if amount, ok := got.metadata["cost"]; ok {
 		t.Fatalf("cost = %q, want none", amount)
 	}
-	if got.resolvedModel != "" || got.model != alias || got.provider != "embedder" {
-		t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, embedder", got.resolvedModel, got.model, got.provider, alias)
+	if got.resolvedModel != "" || got.model != alias || got.provider != tc.provider {
+		t.Fatalf("ResolvedModel=%q Model=%q Provider=%q; want \"\", %q, %q", got.resolvedModel, got.model, got.provider, alias, tc.provider)
 	}
 }
 

@@ -135,6 +135,9 @@ func TestRoutedEmbeddingServedKeyLabel(t *testing.T) {
 	if _, ok := db.CalculateCost("text-embedding-3-small", 1000, 0, modeldb.CostOptions{}); !ok {
 		t.Fatal("fixture: text-embedding-3-small must have a token price")
 	}
+	if _, ok := db.Get("gemini/lyria-3-clip-preview"); ok {
+		t.Fatal("fixture: the bundled image-rate alias must be absent from the monetary table")
+	}
 	served := func(model string) *models.EmbeddingRequest { return &models.EmbeddingRequest{Model: model} }
 	priceServed := map[string]*tenant.CustomPricing{"doubao-embedding": {InputPerMTok: 1}}
 	for _, tc := range []struct {
@@ -145,6 +148,8 @@ func TestRoutedEmbeddingServedKeyLabel(t *testing.T) {
 	}{
 		{"stated-free-served", "embedding", "team-embed-alias", "volcengine", served("doubao-embedding"), nil, "catalogue"},
 		{"priced-served", "embedding", "team-embed-alias", "openai", served("text-embedding-3-small"), nil, "unpriced"},
+		{"free-alias-priced-served", "embedding", "doubao-embedding", "openai", served("text-embedding-3-small"), nil, "unpriced"},
+		{"bundled-image-rate-alias", "embedding", "gemini/lyria-3-clip-preview", "volcengine", served("doubao-embedding"), nil, "unpriced"},
 		{"unknown-served", "embedding", "team-embed-alias", "volcengine", served("unknown-served-embed"), nil, "unpriced"},
 		{"prefixed-served-bare-only-entry", "embedding", "team-embed-alias", "volcengine", served("volcengine/doubao-embedding"), nil, "unpriced"},
 		{"served-is-alias-unknown", "embedding", "team-embed-alias", "volcengine", served("team-embed-alias"), nil, "unpriced"},

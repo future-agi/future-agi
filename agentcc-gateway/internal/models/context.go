@@ -162,6 +162,9 @@ type RequestContext struct {
 	// "provider/" prefix). Set by the handler when the call succeeds; "" when
 	// not recorded. It labels a stated-free target only, never prices one.
 	EmbeddingServedModel string
+	// EmbeddingPriceTable qualifies the wire model for provenance only. It
+	// does not change the price table used to charge the requested alias.
+	EmbeddingPriceTable string
 
 	// Per-org model map: model name → provider ID override.
 	OrgModelMap map[string]string
@@ -254,6 +257,7 @@ func (rc *RequestContext) Release() {
 	rc.EmbeddingRequest = nil
 	rc.EmbeddingResponse = nil
 	rc.EmbeddingServedModel = ""
+	rc.EmbeddingPriceTable = ""
 	rc.ImageRequest = nil
 	rc.ImageResponse = nil
 	rc.SpeechRequest = nil
