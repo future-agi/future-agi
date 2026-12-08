@@ -763,7 +763,10 @@ def derive_collector_end_user(
     project and ``user.id`` is set, as the OTLP paths do.
 
     *redacting* is whether the project redacts (``pii_redaction_for_project``).
-    When it does, the engines are checked before any value is read
+    The collector end-user resolver calls it only with *redacting* True: it
+    skips a project that does not redact now, and refuses a call without
+    redaction (``collector_end_users._derive``). When the project redacts,
+    the engines are checked before any value is read
     (``require_engines``), and the values are scrubbed as ingestion scrubs them:
     first by the batch scrubber's attribute rule, which scrubs the metadata
     whole, then the ids with the project's keyed tokens (``_scrub_end_user_ids``).

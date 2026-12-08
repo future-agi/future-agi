@@ -10,7 +10,10 @@ the scheduled pass's watermark, pending map or round-robin cursor.
   ``TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED`` on (no override), and key
   parity ``ok`` when a selected project may redact. ``--since`` may reach
   further back than the scheduled pass does; that is the remedy for its
-  ``pending_expired`` alarm.
+  ``pending_expired`` alarm. As in the scheduled pass, only a project that
+  redacts now is resolved: one that does not is counted as
+  ``skipped_not_redacting_now``, with or without ``--apply`` and whatever
+  ``--since`` is, and nothing is derived or written for it.
 * ``--revert --version-min V1 --version-max V2``: rebuilds, as the latest
   version, spans the resolver stamped with a version in [V1, V2], with no end
   user. Allowed with the flag off. With ``--apply`` it fails when it wrote fewer
@@ -286,6 +289,8 @@ class Command(BaseCommand):
         from tracer.utils.id_signer_fingerprint import PARITY_OK, id_signer_parity
 
         # Every project, or any selected one that redacts or cannot be resolved.
+        # A selection where none redacts needs neither the engines nor key
+        # parity: the resolver skips each such project with nothing derived.
         may_redact = project_ids is None or self._any_redacts(project_ids)
         if may_redact:
             self._require_engines()

@@ -4,9 +4,18 @@
 The collector stores a span without an ``end_user_id`` when it cannot derive
 one, such as in a redacting project, where the id must be the keyed token the
 Python ingestion paths give it. This module finds those spans in ClickHouse,
-derives each end user exactly as the OTLP paths do
-(``create_otel_span.derive_collector_end_user``), writes the ``end_users`` row
-when it is missing, and writes a new version of each span that carries the id.
+derives each end user exactly as the OTLP paths do for a redacting project
+(``create_otel_span.derive_collector_end_user``, keyed tokens), writes the
+``end_users`` row when it is missing, and writes a new version of each span
+that carries the id.
+
+Only a project that redacts when the pass runs is resolved, with key parity
+``ok`` and the PII engines required first. The collector leaves ``end_user_id`` NULL only where it saw the project as
+redacting or could not tell, so a project that does not redact now is skipped
+(``skipped_not_redacting_now``): nothing is derived or written for it, it
+gets no pending entry, and the gap gauge counts its rows as left NULL on
+purpose (``intentional_not_redacting_now``). An end user is never derived
+without redaction (``UnredactedDeriveRefused``).
 
 How a pass runs (``run_pass``, from the ``tracer.resolve_collector_end_users``
 activity):
@@ -19,7 +28,10 @@ activity):
   ``created_at``, in slices of ``SLICE_S`` from the watermark. The watermark
   moves to the end of the last slice that completed, so a wide window
   converges over passes. A failing Step A slice holds the watermark and counts
-  ``step_a_failed``.
+  ``step_a_failed``. Step A that stops at its share of the pass (or at the
+  deadline) with slices left counts ``step_a_partial`` and logs it on the
+  alarm event; the watermark still moves to the last completed slice, and
+  ``SLICE_S`` is longer than ``OVERLAP_S``, so each pass moves it forward.
 * Each project (the Step A projects plus every project in the pending map, in
   round-robin order from a stored cursor) is scanned per ``created_at`` slice
   and per ``start_time`` day. Step B reads each key's latest version; a key is
@@ -60,6 +72,10 @@ fired once from staging, for the alarm counters and events this module emits:
 * ``pending_expired``, ``pending_stalled``, ``lease_lost``, ``pending_full``,
   ``state_write_failed``, ``step_a_failed`` and ``replica_sync_failed``
   (event ``collector_end_user_alarm``).
+
+``step_a_partial`` is logged on the same alarm event, at warning level, but is
+not one of these counters: Step A is capped at half the pass by design, so it
+is expected on every pass of a catch-up and clears as the window converges.
 
 Until they exist, these counters are not a safety net. The flag
 (``TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED``) is off by default.
@@ -184,6 +200,11 @@ DEFERRED_SHARE = "share_reached"
 DEFERRED_CAP = "cap_reached"
 DEFERRED_DEADLINE = "deadline"
 DEFERRED_CH_ERROR = "ch_error"
+# Skipped: the project does not redact now. Its NULL rows are left NULL on
+# purpose (nothing is derived without redaction), counted under this name by
+# the pass and the command, and under ``GAUGE_NOT_REDACTING_NOW`` by the gauge.
+SKIPPED_NOT_REDACTING_NOW = "skipped_not_redacting_now"
+GAUGE_NOT_REDACTING_NOW = "intentional_not_redacting_now"
 
 # The session graph metrics a restamp would add to a second time in the
 # spans_per_session rollup. The resolver refuses to write while the session
@@ -244,6 +265,12 @@ class StatementFailed(CollectorEndUserResolveError):
     @property
     def overflow(self) -> bool:
         return self.code in _OVERFLOW_CODES
+
+
+class UnredactedDeriveRefused(CollectorEndUserResolveError):
+    """An end user was to be derived without redaction. The resolver derives
+    only for a project that redacts now, with keyed tokens; this stops the run
+    before anything derived that way is written."""
 
 
 class RevertShortfall(CollectorEndUserResolveError):
@@ -1198,7 +1225,8 @@ def _rebuild_attributes(row: Mapping[str, Any]) -> tuple[dict | None, str]:
 @dataclass
 class _Project:
     """A project being resolved in this run. The derive cache holds values for
-    this run only, in this process."""
+    this run only, in this process. ``redacting`` is True for every context
+    ``_prepare_project`` builds; ``_derive`` refuses any other."""
 
     project: Any
     project_id: str
@@ -1251,7 +1279,13 @@ def _prepare_project(
     """Whether *project* can be resolved now: ``(context, "ok", "")``,
     ``(None, "skip", count)`` for a project left NULL on purpose, or
     ``(None, "held", reason)`` for one blocked until *reason* clears. Reads no
-    span."""
+    span.
+
+    Only a project that redacts now is resolved, and only with key parity
+    ``ok`` and the PII engines ready. One that does not redact now is skipped
+    (``SKIPPED_NOT_REDACTING_NOW``): the collector leaves a row NULL only
+    where it saw the project as redacting or could not tell, so no end user is
+    derived for it without redaction."""
     if project is None or project.deleted:
         return None, "skip", "skipped_project_deleted"
     if project.simulation_agent_id is not None:
@@ -1264,25 +1298,30 @@ def _prepare_project(
         redacting = pii_redaction_for_project(project)
     except Exception:  # noqa: BLE001 - unresolved fails closed
         return None, "held", HELD_SETTING_UNRESOLVED
-    if redacting:
-        if not _parity_ok(parity):
-            return None, "held", HELD_KEY_PARITY_PREFIX + str(parity)
-        if not _engines_ready():
-            return None, "held", HELD_PII_ENGINES
+    if not redacting:
+        return None, "skip", SKIPPED_NOT_REDACTING_NOW
+    if not _parity_ok(parity):
+        return None, "held", HELD_KEY_PARITY_PREFIX + str(parity)
+    if not _engines_ready():
+        return None, "held", HELD_PII_ENGINES
     context = _Project(
         project=project,
         project_id=project_id,
         org=str(project.organization_id),
-        redacting=bool(redacting),
+        redacting=True,
     )
     return context, "ok", ""
 
 
 def _derive(pctx: _Project, attributes: dict[str, Any]) -> CuratedEndUser | None:
-    """``derive_collector_end_user`` for *attributes*, cached for the run.
-    Raises ``PIIScrubError`` as it does."""
+    """``derive_collector_end_user`` for *attributes*, with redaction, cached
+    for the run. Raises ``PIIScrubError`` as it does, and
+    ``UnredactedDeriveRefused``, before any value is read, for a context
+    without redaction."""
     from tracer.utils.create_otel_span import derive_collector_end_user
 
+    if pctx.redacting is not True:
+        raise UnredactedDeriveRefused("unredacted_derive_refused")
     cache_key = json.dumps(attributes, sort_keys=True, default=str)
     if cache_key in pctx.derive_cache:
         return pctx.derive_cache[cache_key]
@@ -1290,7 +1329,7 @@ def _derive(pctx: _Project, attributes: dict[str, Any]) -> CuratedEndUser | None
         attributes,
         pctx.project,
         pctx.org,
-        redacting=pctx.redacting,
+        redacting=True,
         scrub_cache=pctx.scrub_cache,
     )
     pctx.derive_cache[cache_key] = end_user
@@ -1709,7 +1748,7 @@ def _resolve_project(
     hash]`` is where that slice can resume (every key of an earlier day, and
     of that day up to the key hash, was handled), or None. *start* is such a
     position for the slice at *floor_us*, from an earlier turn. Raises only
-    ``LeaseLost``."""
+    ``LeaseLost`` and ``UnredactedDeriveRefused``."""
     slice_us = run.knobs["SLICE_S"] * _US
 
     def tally(name: str, n: int = 1) -> None:
@@ -1749,7 +1788,7 @@ def _resolve_project(
                     return False, lo, scan.reason, position
             lo = hi
             position = None
-    except LeaseLost:
+    except (LeaseLost, UnredactedDeriveRefused):
         raise
     except Exception as exc:  # noqa: BLE001 - counted, value-free, project held
         return False, lo, _project_failure(run, pctx, exc), position
@@ -1896,20 +1935,33 @@ def _step_a(
     """Projects with candidate rows created in ``[floor_us, ceiling_us)``,
     found in slices of ``SLICE_S``, and the end of the last slice that
     completed (None when none did). A failing slice ends Step A and counts
-    ``step_a_failed``; the slices after it are left to the next pass."""
+    ``step_a_failed``; the slices after it are left to the next pass. Stopping
+    with slices left, at *stop_at* or the deadline, counts ``step_a_partial``
+    and logs it on the alarm event with the range left and what stopped it."""
     slice_us = run.knobs["SLICE_S"] * _US
     found: set[str] = set()
     covered: int | None = None
     lo = int(floor_us)
+
+    def stopped_early(stopped_by: str) -> None:
+        run.count("step_a_partial")
+        _alarm(
+            run,
+            "step_a_partial",
+            left_lo_us=lo,
+            left_hi_us=int(ceiling_us),
+            stopped_by=stopped_by,
+        )
+
     while lo < ceiling_us:
         if stop_at is not None and time.monotonic() >= stop_at:
-            run.count("step_a_partial")
+            stopped_early("pass_share")
             break
         hi = min(lo + slice_us, int(ceiling_us))
         try:
             rows = run.query(_STEP_A_SQL, {"lo": lo, "hi": hi})
         except DeadlineReached:
-            run.count("step_a_partial")
+            stopped_early("deadline")
             break
         except StatementFailed as exc:
             run.count("step_a_failed")
@@ -1931,6 +1983,8 @@ def _step_a(
 def _failure_code(exc: BaseException) -> str:
     if isinstance(exc, _StateReadFailed):
         return "state_read_failed"
+    if isinstance(exc, UnredactedDeriveRefused):
+        return "unredacted_derive_refused"
     if isinstance(exc, StatementFailed):
         return "ch_error"
     if isinstance(exc, DeadlineReached):
@@ -2043,6 +2097,9 @@ def _run_pass(run: _Run) -> None:
             projects.get(project_id), project_id, parity
         )
         if kind == "skip":
+            # Left NULL on purpose, including a project that does not redact
+            # now: counted, nothing derived or written, and no pending entry.
+            # Its rows stay in the gap gauge's range, counted as intentional.
             run.count(reason, project_id=project_id)
             new_pending.pop(project_id, None)
             continue
@@ -2302,7 +2359,12 @@ def _gauge_attempt(
     if not candidates:
         return counts, 0, None, True
     if kind == "skip":
-        counts["intentional_project"] += candidates
+        # Left NULL on purpose: never a gap. A project that does not redact
+        # now has its own count, so its rows are told apart from the others.
+        if reason == SKIPPED_NOT_REDACTING_NOW:
+            counts[GAUGE_NOT_REDACTING_NOW] += candidates
+        else:
+            counts["intentional_project"] += candidates
         return counts, 0, None, True
     if kind == "held":
         counts["held_" + reason] += candidates
@@ -2621,6 +2683,11 @@ def resolve_range(
     reason, and (with *gauge*) a gap gauge sweep of the selected projects.
     With *apply* it writes, with no per-project share, up to *max_rows* rows.
 
+    Projects are prepared as the pass prepares them (``_prepare_project``),
+    in every mode and whatever *since_us* is: one that does not redact now is
+    counted as ``skipped_not_redacting_now`` and nothing is read, derived or
+    written for it.
+
     The lease is taken first, unless the caller holds it and passes its
     *lease_token*; it is then renewed under that token and left for the
     caller to release. Raises ``LeaseBusy``, ``LeaseLost``, or
@@ -2688,8 +2755,9 @@ def _resolve_range(
         ids = sorted(found)
     projects = _load_projects(ids)
     prepared = {pid: _prepare_project(projects.get(pid), pid, parity) for pid in ids}
-    # A project held for its engines or for key parity redacts; a run that
-    # selects one needs the engines, even to count.
+    # A project resolved, or held for its engines or for key parity, redacts;
+    # a run that selects one needs the engines, even to count. One that does
+    # not redact now is skipped below, with nothing read for it.
     redacting_held = any(
         kind == "held"
         and (reason == HELD_PII_ENGINES or reason.startswith(HELD_KEY_PARITY_PREFIX))

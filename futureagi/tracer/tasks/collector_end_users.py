@@ -44,7 +44,10 @@ ships off; neither is turned on until all of these hold:
   keeps failing holds the watermark where it is, pass after pass.
   ``pending_stalled`` is its per-project counterpart: a project whose pending
   entry has not moved for an hour (a slice that cannot be read or written in
-  a turn).
+  a turn). ``step_a_partial`` (Step A stopped at its share of the pass with
+  slices left) is logged on the resolver's alarm event at warning level but
+  is not in ``ALARM_COUNTERS``: the watermark still moves each pass, and it
+  is expected throughout a catch-up.
 * The session graph's unfiltered sum metrics no longer read the per-session
   rollup in that region.
 * The web, trace-ingestion and ``tasks_l`` processes run an image that
@@ -59,9 +62,16 @@ Turning on is two separate steps: the flag, then
 
 Once on, the first complete gauge sweep is reviewed: ``would_stamp`` is 0
 (or is 0 by the second complete sweep after a catch-up run),
-``unclassified_stalled`` and ``gauge_truncated`` are 0, and every ``held_*``
-and ``intentional_project`` count has a known cause. ``unclassified`` may be
-above 0; it is checked only for falling across sweeps.
+``unclassified_stalled`` and ``gauge_truncated`` are 0, and every ``held_*``,
+``intentional_project`` and ``intentional_not_redacting_now`` count has a
+known cause. ``unclassified`` may be above 0; it is checked only for falling
+across sweeps.
+
+Only projects that redact when the pass runs are resolved. The rows of a
+project that does not redact now are left NULL on purpose: the pass counts
+``skipped_not_redacting_now`` and keeps no pending entry for it, and the
+gauge counts its rows as ``intentional_not_redacting_now``, never as
+``would_stamp``.
 """
 
 import structlog

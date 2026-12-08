@@ -5,9 +5,11 @@ A private database gets the complete v2 schema. Collector-shaped spans (no
 are written to it, and the resolver runs against it through its own code
 path: Step B, the ``end_users`` insert, the restamp INSERT ... SELECT, the
 revert and retire statements, and the gap gauge's stage-1 count. Projects
-come from a stub rather than Postgres. They do not redact, except in the
-test of a redacting project, where the PII engines are stood in for as in
-``test_collector_end_users.py`` and the Users view reads the result.
+come from a stub rather than Postgres. They redact, as every project the
+resolver resolves does: key parity is ok and the PII engines are stood in for
+as in ``test_collector_end_users.py`` (each email is found and replaced; the
+other user ids hold none, so their ids are derived from them as stored). One
+test turns redaction off before the pass and checks that nothing is derived.
 """
 
 from __future__ import annotations
@@ -291,7 +293,7 @@ class _Live:
             user_id=user,
         )
         pctx = resolver._Project(
-            project=self.projects[pid], project_id=pid, org=ORG, redacting=False
+            project=self.projects[pid], project_id=pid, org=ORG, redacting=True
         )
         return resolver._restamp_chunk(
             run,
@@ -324,21 +326,30 @@ class _Live:
 
 @pytest.fixture
 def live(ch, settings, monkeypatch):
+    """Every project redacts, key parity is ok, and the PII engines are stood
+    in for: each email is found and replaced, as in the unit tests."""
     settings.TRACER_COLLECTOR_END_USER_RESOLVE_ENABLED = True
     settings.TRACER_COLLECTOR_END_USER_LAG_S = 0
     lent = _Lent(ch)
     env = _Live(ch)
+    analyzer = mock.Mock()
+    analyzer.analyze = mock.Mock(side_effect=_find)
     monkeypatch.setattr(resolver, "_get_restamp_client", lambda: lent)
     monkeypatch.setattr(resolver, "_new_restamp_client", lambda session_id=None: lent)
     monkeypatch.setattr(resolver, "_reset_restamp_client", lambda: None)
     monkeypatch.setattr(resolver, "rollup_sum_guard_ok", lambda: True)
-    monkeypatch.setattr(resolver, "_parity", lambda: "unshared")
+    monkeypatch.setattr(resolver, "_parity", lambda: "ok")
     monkeypatch.setattr(
         resolver,
         "_load_projects",
         lambda ids: {pid: env.projects[pid] for pid in ids if pid in env.projects},
     )
-    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: False)
+    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: True)
+    monkeypatch.setattr(pii_scrubber, "_ensure_engines", mock.Mock(return_value=True))
+    monkeypatch.setattr(pii_scrubber, "_analyzer", analyzer)
+    monkeypatch.setattr(
+        pii_scrubber, "scrub_pii_in_string", mock.Mock(side_effect=_scrub)
+    )
     cache.delete_many(list(STATE_KEYS))
     yield env
     cache.delete_many(list(STATE_KEYS))
@@ -359,18 +370,8 @@ def _scrub(text, *, strict=False):
 
 @pytest.fixture
 def redacting(live):
-    """Every project redacts, key parity is ok, and the PII engines are stood
-    in for: each email is found and replaced, as in the unit tests."""
-    analyzer = mock.Mock()
-    analyzer.analyze = mock.Mock(side_effect=_find)
-    with (
-        mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
-        mock.patch.object(pii_scrubber, "_analyzer", analyzer),
-        mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=_scrub),
-        mock.patch.object(resolver, "_parity", return_value="ok"),
-        mock.patch.object(pii_settings, "pii_redaction_for_project", return_value=True),
-    ):
-        yield live
+    """``live``, named for the tests that read a redacted value back."""
+    return live
 
 
 def _id_token(pid, value):
@@ -432,7 +433,7 @@ def test_a_restamp_copies_every_column_but_the_end_user_and_runs_once(live):
         user_id=USER,
     )
     pctx = resolver._Project(
-        project=live.projects[pid], project_id=pid, org=ORG, redacting=False
+        project=live.projects[pid], project_id=pid, org=ORG, redacting=True
     )
     written = resolver._restamp_chunk(
         run,
@@ -645,6 +646,30 @@ def test_a_redacting_project_shows_the_token_user_in_the_users_view(redacting):
     ).result_rows
     assert labels == [(token,)]
     assert EMAIL not in json.dumps(labels)
+
+
+def test_a_project_that_stopped_redacting_gets_no_end_user_and_no_span_version(
+    live, monkeypatch
+):
+    """The span arrived while its project redacted, so the collector left it
+    with no end user; redaction is off by the time the scheduled pass runs.
+    The pass derives nothing for it: no end_users row, raw or tokenised, no
+    new span version, and no pending entry."""
+    pid = live.project()
+    live.insert([live.span(pid, "s1", version=1_000, user=EMAIL)])
+    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: False)
+
+    result = resolver.run_pass()
+
+    assert result["skipped_not_redacting_now"] == 1
+    assert result.get("restamped", 0) == 0
+    assert live.latest(pid, "s1") == (None, 1_000, 0, 1)
+    end_users = live.ch.query(
+        "SELECT count() FROM end_users WHERE project_id = {p:UUID}",
+        parameters={"p": pid},
+    ).result_rows
+    assert end_users == [(0,)]
+    assert pid not in (cache.get(resolver.PENDING_KEY) or {})
 
 
 def test_a_revert_after_a_merge_rebuilds_the_null_and_spares_native_stamps(live):

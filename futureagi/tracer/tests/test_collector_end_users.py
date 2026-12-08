@@ -699,12 +699,70 @@ def test_a_redacting_project_is_held_unless_parity_is_ok(monkeypatch, parity):
     assert kind == "ok" and context.redacting is True
 
 
-def test_a_non_redacting_project_goes_ahead_whatever_the_parity(monkeypatch):
+@pytest.mark.parametrize("parity", ["ok", "absent", "absent_peer", "mismatch"])
+def test_a_project_that_does_not_redact_now_is_skipped_whatever_the_parity(
+    monkeypatch, parity
+):
+    """The collector leaves a row NULL only where it saw the project as
+    redacting or could not tell, so nothing is derived for a project whose
+    redaction is off now; the engines are not even checked."""
     monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: False)
+    ready = mock.Mock(side_effect=AssertionError("engines checked"))
+    monkeypatch.setattr(resolver, "_engines_ready", ready)
 
-    context, kind, _reason = resolver._prepare_project(_project(), "p", "absent")
+    assert resolver._prepare_project(_project(), "p", parity) == (
+        None,
+        "skip",
+        resolver.SKIPPED_NOT_REDACTING_NOW,
+    )
+    assert resolver.SKIPPED_NOT_REDACTING_NOW == "skipped_not_redacting_now"
+    ready.assert_not_called()
 
-    assert kind == "ok" and context.redacting is False
+
+def test_the_resolver_refuses_to_derive_without_redaction(monkeypatch):
+    """Defence in depth: a context without redaction never reaches the
+    derivation, and the refusal carries no value."""
+    derive = mock.Mock(side_effect=AssertionError("derived"))
+    monkeypatch.setattr(otel_span_module, "derive_collector_end_user", derive)
+    pid = str(uuid.uuid4())
+    pctx = resolver._Project(
+        project=_project(pid), project_id=pid, org=ORG, redacting=False
+    )
+
+    with pytest.raises(resolver.UnredactedDeriveRefused) as raised:
+        resolver._derive(pctx, {"user.id": EMAIL})
+
+    derive.assert_not_called()
+    assert pctx.derive_cache == {}
+    assert EMAIL not in str(raised.value) + repr(raised.value)
+    assert resolver._failure_code(raised.value) == "unredacted_derive_refused"
+
+
+def test_a_refused_derivation_leaves_the_scan_before_anything_is_written(
+    fake_ch, monkeypatch
+):
+    """The refusal is not turned into a pending reason: it leaves the
+    project's scan, and so the pass, before any end user or span version is
+    written."""
+    derive = mock.Mock(side_effect=AssertionError("derived"))
+    monkeypatch.setattr(otel_span_module, "derive_collector_end_user", derive)
+    fake_ch.answer(resolver._DAYS_SQL, [(DAY,)])
+    fake_ch.answer(resolver._SIM_TRACES_SQL, [])
+    fake_ch.answer(resolver._STEP_B_SQL, [_step_b_row(uid_s=EMAIL)])
+    run = _new_run()
+    pid = str(uuid.uuid4())
+    pctx = resolver._Project(
+        project=_project(pid), project_id=pid, org=ORG, redacting=False
+    )
+
+    with pytest.raises(resolver.UnredactedDeriveRefused):
+        resolver._resolve_project(run, pctx, 0, HOUR_US, mode="apply", row_budget=10)
+
+    derive.assert_not_called()
+    assert fake_ch.commands() == []
+    assert run.ledger == []
+    assert run.counts.get("ch_error", 0) == 0
+    assert fake_ch.unknown == []
 
 
 # --- Derivation: parity with ingestion ---------------------------------------------
@@ -1313,7 +1371,7 @@ class _PassEnv:
             raise RuntimeError("Code: 307. DB::Exception: read limit")
         return [(pid,) for pid in self.discovered]
 
-    def add(self, pid, *, redacting=False):
+    def add(self, pid, *, redacting=True):
         self.projects[pid] = _project(pid)
         self.redacting[pid] = redacting
 
@@ -1330,7 +1388,7 @@ def pass_env(settings, monkeypatch, enabled, fake_ch):
         run.columns = list(COLUMNS)
 
     def redacts(project):
-        value = env.redacting.get(str(project.pk), False)
+        value = env.redacting.get(str(project.pk), True)
         if isinstance(value, BaseException):
             raise value
         return value
@@ -1391,6 +1449,54 @@ def test_a_failing_project_discovery_slice_holds_the_watermark_and_converges(
     assert cache.get(resolver.WATERMARK_KEY) == NOW_US
 
 
+@pytest.mark.parametrize(
+    ("stopped_by", "deadline_s", "stop_at"),
+    [("pass_share", 200.0, 0.0), ("deadline", 12.0, None)],
+)
+def test_step_a_stopped_with_slices_left_is_counted_and_alarmed(
+    fake_ch, stopped_by, deadline_s, stop_at
+):
+    """At its share of the pass, or with too little time left for a slice,
+    Step A stops; it counts step_a_partial and logs it on the alarm event at
+    warning level, with the range left and what stopped it."""
+    fake_ch.answer(resolver._STEP_A_SQL, [])
+    run = _new_run(deadline_s=deadline_s, knobs={"SLICE_S": 3_600})
+    floor = NOW_US - 3 * HOUR_US
+
+    with capture_logs() as logs:
+        found, covered = resolver._step_a(run, floor, NOW_US, stop_at=stop_at)
+
+    assert (found, covered) == (set(), None)
+    assert run.counts["step_a_partial"] == 1
+    [alarm] = [e for e in logs if e.get("alarm") == "step_a_partial"]
+    assert alarm["event"] == "collector_end_user_alarm"
+    assert alarm["log_level"] == "warning"
+    assert (alarm["left_lo_us"], alarm["left_hi_us"]) == (floor, NOW_US)
+    assert alarm["stopped_by"] == stopped_by
+    assert fake_ch.statements == []
+
+
+@pytest.mark.parametrize("slice_s", [300, 600])
+def test_a_step_a_slice_no_longer_than_the_overlap_is_refused(slice_s):
+    """A pass that completes one slice must move the watermark forward:
+    with SLICE_S at or below OVERLAP_S, the next floor would never rise."""
+    from tfc.settings.runtime_setting_specs import (
+        RUNTIME_NUMERIC_SETTING_SPECS,
+        load_numeric_settings,
+        validate_runtime_numeric_settings,
+    )
+
+    values = load_numeric_settings(RUNTIME_NUMERIC_SETTING_SPECS, source={})
+    values["TRACER_COLLECTOR_END_USER_OVERLAP_S"] = 600
+    values["TRACER_COLLECTOR_END_USER_SLICE_S"] = slice_s
+
+    with pytest.raises(ValueError, match="slice must be longer than the overlap"):
+        validate_runtime_numeric_settings(values)
+
+    values["TRACER_COLLECTOR_END_USER_SLICE_S"] = 601
+    validate_runtime_numeric_settings(values)
+
+
 def test_a_project_held_for_key_parity_is_not_scanned_until_parity_is_ok(
     pass_env, fake_ch
 ):
@@ -1441,7 +1547,7 @@ def test_a_project_skipped_for_its_setting_is_scanned_from_its_floor_later(
     ]
 
     pass_env.discovered = []
-    pass_env.redacting[pid] = False
+    pass_env.redacting[pid] = True
     pass_env.now_us = NOW_US + 2 * HOUR_US
     resolver.run_pass()
 
@@ -1449,6 +1555,39 @@ def test_a_project_skipped_for_its_setting_is_scanned_from_its_floor_later(
         (pid, NOW_US - HOUR_US, NOW_US + 2 * HOUR_US, _share())
     ]
     assert cache.get(resolver.PENDING_KEY) == {}
+
+
+def test_a_project_that_stops_redacting_before_the_pass_gets_nothing_derived(
+    pass_env, fake_ch
+):
+    """Its rows arrived while it redacted, so the collector left them with no
+    end user, and they wait in the pending map (here: held for key parity).
+    Redaction is then turned off. The next pass derives nothing for them: no
+    end_users row and no span version is written, the project is counted
+    under its own reason, and its pending entry is dropped rather than kept
+    for days."""
+    pid = str(uuid.uuid4())
+    pass_env.add(pid, redacting=True)
+    pass_env.parity = "absent_peer"
+    floor, since = NOW_US - 5 * HOUR_US, NOW_US - 2 * HOUR_US
+    cache.set(resolver.WATERMARK_KEY, NOW_US - HOUR_US, None)
+    cache.set(
+        resolver.PENDING_KEY, {pid: [floor, "key_parity_absent_peer", since]}, None
+    )
+    resolver.run_pass()
+    assert cache.get(resolver.PENDING_KEY)[pid][1] == "key_parity_absent_peer"
+
+    pass_env.redacting[pid] = False
+    pass_env.parity = "ok"
+    result = resolver.run_pass()
+
+    assert pass_env.resolved == []
+    assert result["skipped_not_redacting_now"] == 1
+    assert result.get("held_over_1h", 0) == 0
+    assert pid not in cache.get(resolver.PENDING_KEY)
+    assert {sql for _k, sql, _p, _s in fake_ch.statements} == {resolver._STEP_A_SQL}
+    assert fake_ch.commands() == []
+    assert cache.get(resolver.WATERMARK_KEY) == NOW_US
 
 
 def test_a_floor_past_the_pending_reach_is_clamped_with_an_alarm(pass_env):
@@ -1621,13 +1760,15 @@ def test_a_deferred_project_that_stops_moving_raises_pending_stalled(pass_env):
 
 
 @pytest.fixture
-def engine(settings, monkeypatch, fake_ch):
+def engine(settings, monkeypatch, fake_ch, engines):
+    """A redacting project (the resolver resolves no other), key parity ok,
+    and the PII engines stood in for."""
     settings.TRACER_COLLECTOR_END_USER_LAG_S = 0
     project = _project()
     monkeypatch.setattr(resolver, "_prepare_run", _prepare())
     monkeypatch.setattr(resolver, "_load_projects", lambda ids: {project.pk: project})
-    monkeypatch.setattr(resolver, "_parity", lambda: "unshared")
-    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: False)
+    monkeypatch.setattr(resolver, "_parity", lambda: "ok")
+    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: True)
     fake_ch.answer(resolver._DAYS_SQL, [(DAY,)])
     fake_ch.answer(resolver._SIM_TRACES_SQL, [])
     fake_ch.answer(resolver._END_USER_STATES_SQL, [])
@@ -1785,7 +1926,7 @@ def test_a_slice_resumes_from_its_position_even_after_a_failure(fake_ch, monkeyp
     run = _new_run()
     pid = str(uuid.uuid4())
     pctx = resolver._Project(
-        project=_project(pid), project_id=pid, org=ORG, redacting=False
+        project=_project(pid), project_id=pid, org=ORG, redacting=True
     )
     start = [DAY.isoformat(), 42]
 
@@ -1801,7 +1942,9 @@ def test_a_slice_resumes_from_its_position_even_after_a_failure(fake_ch, monkeyp
     assert fake_ch.unknown == []
 
 
-def test_a_day_scan_reports_only_the_keys_it_sent_as_done(fake_ch, monkeypatch):
+def test_a_day_scan_reports_only_the_keys_it_sent_as_done(
+    fake_ch, monkeypatch, engines
+):
     """When the share stops a page part-way, the position is the last key
     sent, not the last key read; a failed write leaves it at the page
     before."""
@@ -1826,7 +1969,7 @@ def test_a_day_scan_reports_only_the_keys_it_sent_as_done(fake_ch, monkeypatch):
     run = _new_run(knobs={"CHUNK_ROWS": 2})
     pid = str(uuid.uuid4())
     pctx = resolver._Project(
-        project=_project(pid), project_id=pid, org=ORG, redacting=False
+        project=_project(pid), project_id=pid, org=ORG, redacting=True
     )
 
     def scan(progress):
@@ -1942,6 +2085,46 @@ def test_the_command_applies_to_a_redacting_project_only_with_parity_ok(
         )
 
     resolve.assert_not_called()
+    assert cache.get(resolver.LOCK_KEY) is None
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_the_command_derives_nothing_for_a_project_that_stopped_redacting(
+    settings, fake_ch, enabled, monkeypatch, apply
+):
+    """Through the real resolve_range, with a --since reaching back past the
+    scheduled pass: a project whose redaction is off now is counted under
+    its own reason, and nothing is derived, read from its spans or written,
+    with or without --apply. The count's gauge sweep classifies its rows as
+    intentional."""
+    settings.TRACER_COLLECTOR_END_USER_LAG_S = 0
+    project = _project()
+    monkeypatch.setattr(resolver, "_prepare_run", _prepare())
+    monkeypatch.setattr(resolver, "_load_projects", lambda ids: {project.pk: project})
+    monkeypatch.setattr(resolver, "_parity", lambda: "ok")
+    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: False)
+    monkeypatch.setattr(Command, "_any_redacts", lambda self, ids: False)
+    derive = mock.Mock(side_effect=AssertionError("derived"))
+    monkeypatch.setattr(otel_span_module, "derive_collector_end_user", derive)
+    fake_ch.answer(resolver._GAUGE_UNITS_SQL, [(project.pk, DAY, 5)])
+    fake_ch.answer(resolver._GAUGE_CANDIDATES_SQL, [(3,)])
+    out = io.StringIO()
+    args = ["--project", project.pk, "--since", "2026-01-01T00:00:00"]
+
+    call_command(CMD, *args, *(["--apply"] if apply else []), stdout=out)
+
+    text = out.getvalue()
+    assert "skipped_not_redacting_now=1" in text
+    assert "would_stamp" not in text and "restamped" not in text
+    derive.assert_not_called()
+    assert fake_ch.commands() == []
+    sent = {sql for _kind, sql, _p, _s in fake_ch.statements}
+    assert sent <= {resolver._GAUGE_UNITS_SQL, resolver._GAUGE_CANDIDATES_SQL}
+    if apply:
+        assert fake_ch.statements == []
+    else:
+        assert "intentional_not_redacting_now=" in text
+    assert fake_ch.unknown == []
     assert cache.get(resolver.LOCK_KEY) is None
 
 
@@ -2226,7 +2409,7 @@ def _gauge_scans(monkeypatch, outcome):
 def _gauge_sweep(run, sweep, project_id, prepared=None):
     partial = resolver._new_partial()
     pctx = resolver._Project(
-        project=_project(project_id), project_id=project_id, org=ORG, redacting=False
+        project=_project(project_id), project_id=project_id, org=ORG, redacting=True
     )
     prepared = prepared or (pctx, "ok", "")
     resolver._gauge_unit(run, sweep, partial, {}, prepared, project_id, DAY, 0, 10)
@@ -2288,7 +2471,7 @@ def test_two_slices_of_one_start_day_are_all_classified_within_the_bound(
     run = _new_run(knobs={"GAUGE_CLASSIFY_KEYS_PER_PROJECT": budget})
     pid = str(uuid.uuid4())
     pctx = resolver._Project(
-        project=_project(pid), project_id=pid, org=ORG, redacting=False
+        project=_project(pid), project_id=pid, org=ORG, redacting=True
     )
     total = per_slice * len(slices)
     bound = -(-total // budget) + 1
@@ -2320,7 +2503,8 @@ def test_the_gauge_keeps_its_classify_cursor_in_the_cache_between_sweeps(
     first_lo = NOW_US - resolver._DAY_US
     position = [resolver._slice_start(first_lo), DAY.isoformat()]
     monkeypatch.setattr(resolver, "_load_projects", lambda ids: {pid: _project(pid)})
-    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: False)
+    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: True)
+    monkeypatch.setattr(resolver, "_engines_ready", lambda: True)
     fake_ch.answer(
         resolver._GAUGE_UNITS_SQL,
         lambda _s, p: [(pid, DAY, 5)] if p["lo"] == first_lo else [],
@@ -2402,6 +2586,10 @@ def test_the_sweep_budget_rotates_to_the_project_it_starved(fake_ch, monkeypatch
     ("prepared", "counter"),
     [
         ((None, "skip", "skipped_not_observe"), "intentional_project"),
+        (
+            (None, "skip", "skipped_not_redacting_now"),
+            "intentional_not_redacting_now",
+        ),
         ((None, "held", "key_parity_absent"), "held_key_parity_absent"),
     ],
 )
@@ -2417,6 +2605,41 @@ def test_projects_left_null_on_purpose_or_held_are_never_a_gap(
 
     assert partial["projects"][pid] == {"candidates": 7, counter: 7}
     assert scans == []
+
+
+def test_the_gauge_counts_rows_of_a_project_that_stopped_redacting_as_intended(
+    fake_ch, monkeypatch
+):
+    """Through ``_maybe_gauge`` and the real project preparation: rows left
+    NULL while the project redacted, read after its redaction was turned off,
+    are counted as intentional under their own name, never as a row the pass
+    missed, and raise no alarm."""
+    pid = str(uuid.uuid4())
+    run = _new_run(knobs={"GAUGE_DAYS": 1})
+    run.ch_now_us = NOW_US
+    first_lo = NOW_US - resolver._DAY_US
+    monkeypatch.setattr(resolver, "_load_projects", lambda ids: {pid: _project(pid)})
+    monkeypatch.setattr(pii_settings, "pii_redaction_for_project", lambda p: False)
+    monkeypatch.setattr(
+        resolver, "_scan_day", mock.Mock(side_effect=AssertionError("scanned"))
+    )
+    fake_ch.answer(
+        resolver._GAUGE_UNITS_SQL,
+        lambda _s, p: [(pid, DAY, 5)] if p["lo"] == first_lo else [],
+    )
+    fake_ch.answer(resolver._GAUGE_CANDIDATES_SQL, [(7,)])
+
+    with capture_logs() as logs:
+        resolver._maybe_gauge(run, NOW_US - HOUR_US, {}, "ok")
+
+    gap = next(e for e in logs if e["event"] == "collector_end_user_gap")
+    assert gap["projects"] == {
+        pid: {"candidates": 7, "intentional_not_redacting_now": 7}
+    }
+    assert gap["totals"].get("would_stamp", 0) == 0
+    assert run.counts.get("gauge_would_stamp", 0) == 0
+    assert not [e for e in logs if e["event"] == "collector_end_user_alarm"]
+    assert fake_ch.unknown == []
 
 
 def test_an_overflowing_gauge_slice_is_split_once_then_counted_truncated(

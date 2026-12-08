@@ -1319,8 +1319,10 @@ def validate_collector_end_user_settings(values: Mapping[str, Numeric]) -> None:
     activity, schedule and client constants: the pass deadline ends inside the
     activity's time limit, which ends inside the lease and the schedule
     interval; a statement sent on a freshly renewed lease ends before the lease
-    expires and before the client gives up; and no row can leave both the
-    pass's reach and the gap gauge's range without the pending-expired alarm.
+    expires and before the client gives up; a Step A slice is longer than the
+    overlap, so a pass that completes one slice moves the watermark forward;
+    and no row can leave both the pass's reach and the gap gauge's range
+    without the pending-expired alarm.
     """
 
     def value(name: str) -> Numeric:
@@ -1364,6 +1366,11 @@ def validate_collector_end_user_settings(values: Mapping[str, Numeric]) -> None:
         value("PASS_DEADLINE_S"),
         value("GAUGE_BUDGET_S") + 1,
         "the collector end-user gauge budget must be below the pass deadline",
+    )
+    _require_at_least(
+        value("SLICE_S"),
+        value("OVERLAP_S") + 1,
+        "the collector end-user slice must be longer than the overlap",
     )
     _require_at_most(
         value("LOOKBACK_S"),
