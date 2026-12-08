@@ -24,7 +24,8 @@ const GROUPS = [
   { group: "Tools", kinds: ["tool"] },
   { group: "Actors", kinds: ["actor"] },
   { group: "Scenarios", kinds: ["scenario"] },
-  { group: "Reference for the agent", kinds: ["reference"] },
+  // Not "Reference": a file attached as Rules with no checkable rule lands here too.
+  { group: "Files", kinds: ["reference"] },
   { group: "Personal data, your choice", kinds: ["personal"] },
   {
     group: "Kept from the agent, and problems",
@@ -241,8 +242,7 @@ export const PROPOSALS_COPY = {
   personalReplaced: "Personal fields replaced",
   reference: {
     file: "File",
-    // What the file was attached as, in the picker's words; the group heading
-    // already says the agent can look things up in it.
+    // What the file was attached as, in the picker's words.
     usedAs: "Attached as",
     usedAsValue: (testedAgent, role) => {
       const used = role === "policy" ? "Rules" : "Reference";
