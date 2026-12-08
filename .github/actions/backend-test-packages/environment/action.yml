@@ -19,7 +19,8 @@ runs:
       env:
         PROFILE: ${{ inputs.profile }}
         UV_CACHE_HIT: ${{ steps.uv.outputs.cache-hit }}
-        UV_PYTHON: '3.12.3'
+        UV_PYTHON: "3.12.3"
+        SERVICES: ${{ inputs.services }}
       run: bash "$GITHUB_ACTION_PATH/setup.sh"
     - uses: ./.github/actions/backend-test-packages/lock-wheels
 inputs:
@@ -30,6 +31,10 @@ inputs:
     # Off-pool merge-queue shards pass "false": no uv cache restore or save.
     description: Whether setup-uv restores and saves its cache ("true" or "false").
     default: "true"
+  services:
+    # The plan job's own migrate needs no object store: it skips test-minio.
+    description: Compose services to pull and start, space-separated; empty starts them all.
+    default: ""
   apt-cache-prefix:
     # Off-pool merge-queue shards pass "mq-bs-", a key no other run asks for.
     description: Prefix for the apt package cache key; empty keeps the shared key.
