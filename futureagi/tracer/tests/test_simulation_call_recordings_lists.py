@@ -116,10 +116,12 @@ class _Seeded:
         children=(),
         metadata=None,
         child_types=(),
+        children_started=None,
     ):
         """Seed a trace whose root span has ``attributes`` (and ``metadata``),
         with one child span of each of ``children``, of the type at its
-        place in ``child_types`` (``tts`` where none is given)."""
+        place in ``child_types`` (``tts`` where none is given), started with
+        the root unless ``children_started`` is given."""
         index = len(self.trace_ids)
         started = self.start + timedelta(minutes=index)
         trace_id = str(uuid.uuid4())
@@ -129,8 +131,9 @@ class _Seeded:
         )
         spans = [root]
         types = list(child_types) + ["tts"] * len(children)
+        child_started = started if children_started is None else children_started
         spans.extend(
-            self._span(trace_id, root["id"], child_type, child, started)
+            self._span(trace_id, root["id"], child_type, child, child_started)
             for child, child_type in zip(children, types, strict=False)
         )
         seed_ch_spans(spans)
@@ -725,7 +728,12 @@ CONVERSATION_ONLY = {
 def _seed_page_over_the_row_limit(seeded):
     """Traces each well within the trace detail's bound, holding together more
     spans than one result of the span list may hold (its configured
-    ``max_result_rows``). Returns how many traces there are."""
+    ``max_result_rows``). Returns how many traces there are.
+
+    The children start an hour before every root, so the roots are the
+    newest spans of the window: the list's bounded read, which reads a
+    few hundred candidates for a page at most, finds every root before any
+    child, and the page holds them all."""
     from tracer.services.clickhouse.v2 import trace_detail_reads
     from tracer.views.observation_span import SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
 
@@ -741,6 +749,7 @@ def _seed_page_over_the_row_limit(seeded):
             f"big-{index}",
             {"conversation.recording.stereo": STEREO_URL, "call.status": "ended"},
             children=[{"tts.voice": "alloy"} for _ in range(children)],
+            children_started=seeded.start - timedelta(hours=1),
         )
     return traces
 

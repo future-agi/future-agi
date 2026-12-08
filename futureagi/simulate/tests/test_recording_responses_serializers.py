@@ -21,6 +21,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+import structlog
 from django.db import OperationalError
 from rest_framework import serializers
 from rest_framework.renderers import JSONRenderer
@@ -434,11 +435,19 @@ def test_a_snapshot_on_its_own_serves_no_url_where_the_lookup_fails(
     _assert_no_url(data)
 
 
+def _fresh_serializer_logger(monkeypatch):
+    """A logger of the serializers' module not yet bound, so ``capture_logs``
+    sees its events whatever an earlier test of the session bound it to."""
+    name = "simulate.serializers.test_execution"
+    monkeypatch.setattr(f"{name}.logger", structlog.get_logger(name))
+
+
 def test_rerun_snapshots_that_cannot_be_read_are_logged_by_type_only(
-    organization, workspace, caplog
+    organization, workspace, caplog, monkeypatch
 ):
     _, (call,) = _run(organization, workspace, None)
     _quoting_snapshot(call)
+    _fresh_serializer_logger(monkeypatch)
 
     with capture_logs() as logs:
         data = CallExecutionDetailSerializer(
@@ -467,6 +476,7 @@ def test_error_localizer_tasks_that_cannot_be_read_are_logged_by_type_only(
     monkeypatch.setattr(
         error_localizer, "list_error_localizer_tasks_for_call_execution", unreadable
     )
+    _fresh_serializer_logger(monkeypatch)
     call_id = str(uuid.uuid4())
 
     with capture_logs() as logs:

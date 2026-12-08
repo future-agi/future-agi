@@ -1159,9 +1159,10 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             for eval_config_id, el_state in state_by_eval_config.items():
                 metric = metrics.get(eval_config_id)
                 if metric:
-                    if not kept:
-                        el_state = _withheld_error_localizer_state(el_state) or {}
-                    metric.update(el_state)
+                    if kept:
+                        metric.update(el_state)
+                    else:
+                        metric.update(_withheld_error_localizer_state(el_state) or {})
 
         return metrics
 

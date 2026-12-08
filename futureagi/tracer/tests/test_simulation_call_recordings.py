@@ -2209,7 +2209,7 @@ def _trace_reader(lean_rows, heavy_rows, calls):
 
         def per_trace_root_span_start_times(self, trace_ids, *, project_ids=None):
             calls.append(("per_trace_root_span_start_times", tuple(trace_ids)))
-            return {trace_id: SPAN_START for trace_id in trace_ids}
+            return dict.fromkeys(trace_ids, SPAN_START)
 
     return Reader
 

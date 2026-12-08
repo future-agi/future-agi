@@ -303,7 +303,7 @@ def harness_artifact_level(run_test_id) -> str | None:
     return _strictest_level(levels)
 
 
-def _strictest_level(levels) -> str | None:
+def _strictest_level(levels: list[str]) -> str | None:
     """The level ``harness_artifact_level`` answers from a run test's job levels.
 
     ``levels`` are sorted. The first that keeps no recordings wins, else the

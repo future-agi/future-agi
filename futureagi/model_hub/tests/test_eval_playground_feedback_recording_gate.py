@@ -22,15 +22,13 @@ from rest_framework import status
 
 from model_hub.models.choices import SourceChoices
 from model_hub.models.evals_metric import Feedback
-from model_hub.tests.test_eval_playground_call_recording_gate import (  # noqa: F401
+from model_hub.tests import test_eval_playground_call_recording_gate as call_gate
+from model_hub.tests.test_eval_playground_call_recording_gate import (
     NO_RECORDING_LEVELS,
     RECORDING_LEVELS,
     RECORDING_URL,
     RECORDING_URL_VARIANTS,
     STEREO_URL,
-    artifact_level,
-    call_execution,
-    other_org_call,
 )
 from model_hub.views.utils.evals import PLAYGROUND_CALL_ID_LOG_KEY
 
@@ -40,11 +38,27 @@ APICallStatusChoices = usage_models.APICallStatusChoices
 pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db]
 
 
+# The playground gate's own fixtures, each built as it builds them.
+@pytest.fixture
+def artifact_level(monkeypatch):
+    return call_gate.artifact_level.__wrapped__(monkeypatch)
+
+
+@pytest.fixture
+def call_execution(organization, workspace):
+    return call_gate._create_call(organization, workspace)
+
+
+@pytest.fixture
+def other_org_call(user):
+    return call_gate.other_org_call.__wrapped__(user)
+
+
 def _log(organization, workspace, mappings, call_id=None):
     config = {
         "required_keys": list(mappings),
         "mappings": mappings,
-        "input_data_types": {key: "text" for key in mappings},
+        "input_data_types": dict.fromkeys(mappings, "text"),
         "output": {"output": "Passed", "reason": "matched"},
         "model": "",
     }

@@ -12,6 +12,7 @@ the server builds from ids alike, on the single playground and both
 composite routes.
 """
 
+import json
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -457,7 +458,9 @@ class _Reader:
 
     def __init__(self, span=None, trace_spans=None):
         self.span = span
-        self.trace_spans = trace_spans
+        # Not ``self.trace_spans``: that name is the reader's bounded read
+        # below, which an attribute would hide.
+        self.spans_of_trace = trace_spans
 
     def __enter__(self):
         return self
@@ -470,8 +473,8 @@ class _Reader:
 
     def list_by_trace(self, trace_id, *, include_heavy=True, project_id=None):
         # The spans of the span's trace: the span alone unless given.
-        if self.trace_spans is not None:
-            return list(self.trace_spans)
+        if self.spans_of_trace is not None:
+            return list(self.spans_of_trace)
         return [self.span] if self.span is not None else []
 
     def list_by_trace_ids(
@@ -573,10 +576,12 @@ def server_context(monkeypatch, organization, workspace):
             "bookmarked": False,
             "first_seen": None,
         }
+        # The session mapping also pins the read to the organization's
+        # projects (``project_ids``).
         monkeypatch.setattr(
             "tracer.services.clickhouse.v2.trace_session_dict_reader."
             "resolve_session_fields",
-            lambda ids: {session_id: fields},
+            lambda ids, **_kwargs: {session_id: fields},
         )
         monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _Reader)
         monkeypatch.setattr(
@@ -1011,10 +1016,13 @@ def _linked_span(project, call_execution_id):
     from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
 
     combined, mono = PROVIDER_RECORDING_URLS
-    raw_log = (
-        '{"recordingUrl": "%s", "stereoRecordingUrl": "%s",'
-        ' "artifact": {"recording": {"mono": {"combinedUrl": "%s"}}},'
-        ' "endedReason": "customer-ended-call"}' % (combined, STEREO_URL, mono)
+    raw_log = json.dumps(
+        {
+            "recordingUrl": combined,
+            "stereoRecordingUrl": STEREO_URL,
+            "artifact": {"recording": {"mono": {"combinedUrl": mono}}},
+            "endedReason": "customer-ended-call",
+        }
     )
     return SimpleNamespace(
         id=str(uuid.uuid4()),

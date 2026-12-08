@@ -701,7 +701,7 @@ def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
     """
     latest_run = optimiser.latest_run if optimiser is not None else None
 
-    if not latest_run:
+    if optimiser is None or not latest_run:
         return {
             "response": None,
             "status": "completed",

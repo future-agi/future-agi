@@ -636,7 +636,7 @@ def resolve_provider_call_ids(
         looked_up: dict[str, set[str]] = {}
         for call_id, customer_call_id, service_call_id, run_test_id in rows:
             memo[_linked_key(call_id, organization)] = run_test_id
-            for provider_call_id in {customer_call_id, service_call_id} & unknown:
+            for provider_call_id in unknown & {customer_call_id, service_call_id}:
                 looked_up.setdefault(provider_call_id, set()).add(str(call_id))
         for provider_call_id in unknown:
             memo[("provider_call", organization_id, provider_call_id)] = frozenset(
@@ -933,7 +933,7 @@ def _scrub(value: Any, urls: frozenset, depth: int = 0) -> tuple[Any, bool]:
     while stack:
         source, target = stack.pop()
         is_dict = isinstance(source, dict)
-        items = source.items() if is_dict else enumerate(source)
+        items = source.items() if isinstance(source, dict) else enumerate(source)
         for key, child in items:
             named = is_dict and names_recording(key) and _holds_url(child)
             if named or _is_recording_value(child, urls):

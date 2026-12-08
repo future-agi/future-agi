@@ -184,10 +184,12 @@ def without_span_recordings(span: dict, urls=()) -> dict:
         without_recordings,
     )
 
-    return without_recordings(
+    served = without_recordings(
         {key: value for key, value in span.items() if key not in SPAN_RECORDING_KEYS},
         recording_urls_in(span) | set(urls),
     )
+    # A dict is always read back as a dict; anything else is served empty.
+    return served if isinstance(served, dict) else {}
 
 
 def _span_field(span, name):
@@ -352,7 +354,9 @@ def span_for_run(
     for other in trace_spans:
         urls |= recording_urls_in(_span_field(other, "span_attributes"))
         urls |= recording_urls_in(_span_field(other, "metadata"))
-    return without_urls(without_span_recordings(span, urls))
+    served = without_urls(without_span_recordings(span, urls))
+    # A dict is always read back as a dict; anything else is served empty.
+    return served if isinstance(served, dict) else {}
 
 
 def span_attributes_for_run(
