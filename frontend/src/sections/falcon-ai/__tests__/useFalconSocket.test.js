@@ -114,6 +114,84 @@ describe("useFalconSocket event routing", () => {
     });
   });
 
+  it("moves a chart with no stored position inside the grid with default spans", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: null,
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, position: { col: 6 } },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, position: { row: 0, col: 6, colSpan: 6, rowSpan: 1 } },
+      ]);
+    });
+  });
+
+  it("keeps the position when an update omits it and clears it when sent as null", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 },
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, title: "P95 latency" },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, title: "P95 latency" },
+      ]);
+    });
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, position: null },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, title: "P95 latency", position: null },
+      ]);
+    });
+  });
+
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
     const convId = "conv-123";
     const placeholderId = "assistant-temp-456";
