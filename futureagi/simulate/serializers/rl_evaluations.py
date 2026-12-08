@@ -3,6 +3,8 @@ the counts it reads back. No field names a task; the split is not a field."""
 
 from rest_framework import serializers
 
+from simulate.serializers.rl_runs import RlReleaseRefSerializer
+
 
 class RlEvaluationPolicySerializer(serializers.Serializer):
     """The checkpoint's endpoint. Where it points is checked by the service; ``model`` is the
@@ -31,14 +33,9 @@ class RlEvaluationRequestSerializer(serializers.Serializer):
     )
 
 
-class _EnvironmentReleaseSerializer(serializers.Serializer):
-    name = serializers.CharField()
-    digest = serializers.CharField()
-
-
 class RlEvaluationProvenanceSerializer(serializers.Serializer):
-    environment = _EnvironmentReleaseSerializer()
-    suite = _EnvironmentReleaseSerializer()
+    environment = RlReleaseRefSerializer()
+    suite = RlReleaseRefSerializer()
 
 
 class RlEvaluationSerializer(serializers.Serializer):

@@ -12834,6 +12834,14 @@
                 "description": "",
                 "parameters": [
                     {
+                        "name": "status_code",
+                        "in": "query",
+                        "description": "Comma-separated HTTP status codes from 100 to 599.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -12885,14 +12893,6 @@
                         "name": "provider",
                         "in": "query",
                         "description": "Comma-separated provider names.",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    {
-                        "name": "status_code",
-                        "in": "query",
-                        "description": "Comma-separated HTTP status codes.",
                         "required": false,
                         "type": "string",
                         "minLength": 1
@@ -69308,6 +69308,13 @@
                         "schema": {
                             "$ref": "#/definitions/SDKStandaloneEvalV2Request"
                         }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "Optional opaque key: 1 to 255 printable ASCII characters (0x20-0x7E; spaces allowed inside, leading and trailing spaces ignored), for example a UUID or \"order-42/retry\". Keys are case-sensitive. An empty or whitespace-only value is treated as no key. A retry with the same key and body within 24 hours returns the original result without running or billing again. Any other value is a 400 idempotency_key_invalid.",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -69335,8 +69342,20 @@
                             "$ref": "#/definitions/SDKEvaluationDenialResponse"
                         }
                     },
+                    "409": {
+                        "description": "Idempotency-Key conflict: idempotency_in_progress (the first request is still running; retry later with the same key), idempotency_stale (the first request never finished; use a new key), idempotency_original_failed (the first request failed with a server error and will not run again under this key; use a new key), idempotency_key_reused (the key was used with a different body) or idempotency_replay_unavailable.",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SDKErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "idempotency_unavailable: the Idempotency-Key could not be checked, so nothing ran. Retry later with the same key; if that reports in progress or stale, a new key will work.",
                         "schema": {
                             "$ref": "#/definitions/SDKErrorResponse"
                         }
@@ -83175,6 +83194,279 @@
                 "tags": [
                     "simulate"
                 ]
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/catalogue/": {
+            "get": {
+                "operationId": "simulate_api_harness-releases_catalogue",
+                "description": "List the unified environment catalogue with 7 facets, search, and sort.",
+                "parameters": [
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "chat",
+                            "coding",
+                            "browser",
+                            "mcp"
+                        ]
+                    },
+                    {
+                        "name": "task_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "customer_support",
+                            "scheduling",
+                            "transactions_billing",
+                            "knowledge_search",
+                            "claims_intake",
+                            "operations_logistics",
+                            "coding_terminal",
+                            "hr_it_ops",
+                            "sales_crm"
+                        ]
+                    },
+                    {
+                        "name": "category",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "banking",
+                            "healthcare",
+                            "retail",
+                            "travel",
+                            "insurance",
+                            "logistics",
+                            "hr",
+                            "it_ops",
+                            "sales",
+                            "software",
+                            "saas",
+                            "knowledge",
+                            "legal",
+                            "energy",
+                            "safety",
+                            "education",
+                            "general"
+                        ]
+                    },
+                    {
+                        "name": "support",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "ready_to_run",
+                            "checks_pending",
+                            "discovered_unsupported"
+                        ]
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "validation",
+                            "test"
+                        ]
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "futureagi",
+                            "public_benchmark",
+                            "open_environments"
+                        ]
+                    },
+                    {
+                        "name": "release",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "locked",
+                            "preview",
+                            "unreleased"
+                        ]
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "most_used",
+                            "name",
+                            "tasks",
+                            "recent"
+                        ],
+                        "default": "most_used"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessCatalogueListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/catalogue/interest/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_catalogue_interest",
+                "description": "Record demand for a catalogue environment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessCatalogueInterestRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessCatalogueInterestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/catalogue/open-environments/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_catalogue_open_environments",
+                "description": "Add an OpenReward or GitHub environment link to this workspace's catalogue.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessCatalogueAddLinkRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessCatalogueAddLinkResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessCatalogueAddLinkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -107209,7 +107501,7 @@
             "get": {
                 "operationId": "tracer_trace_agent_graph",
                 "summary": "Return one cached exact Agent Graph.",
-                "description": "``path_edges`` remains an empty compatibility field until telemetry\nrecords authoritative chronological execution transitions.",
+                "description": "``edges`` are parent-to-child topology transitions. ``path_edges`` link\nadjacent children of one parent, ordered by start time, when the first\nended at or before the next started. They are marked ``observed_start_order``:\nobserved sibling order, not recorded causality, and they carry no usage\nmetrics.",
                 "parameters": [
                     {
                         "name": "page",
@@ -107290,7 +107582,7 @@
             "post": {
                 "operationId": "tracer_trace_agent_graph_create",
                 "summary": "Return one cached exact Agent Graph.",
-                "description": "``path_edges`` remains an empty compatibility field until telemetry\nrecords authoritative chronological execution transitions.",
+                "description": "``edges`` are parent-to-child topology transitions. ``path_edges`` link\nadjacent children of one parent, ordered by start time, when the first\nended at or before the next started. They are marked ``observed_start_order``:\nobserved sibling order, not recorded causality, and they carry no usage\nmetrics.",
                 "parameters": [
                     {
                         "name": "data",
@@ -152172,6 +152464,11 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "use_working_copy": {
+                    "title": "Use working copy",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -152212,6 +152509,10 @@
                 "error_details": {
                     "title": "Error details",
                     "type": "object"
+                },
+                "ran_working_copy": {
+                    "title": "Ran working copy",
+                    "type": "boolean"
                 }
             }
         },
@@ -153963,6 +154264,7 @@
                 "created_by_name",
                 "version_count",
                 "current_version",
+                "has_unsaved_changes",
                 "tags",
                 "check_internet",
                 "error_localizer_enabled",
@@ -154072,6 +154374,10 @@
                     "title": "Current version",
                     "type": "string",
                     "minLength": 1
+                },
+                "has_unsaved_changes": {
+                    "title": "Has unsaved changes",
+                    "type": "boolean"
                 },
                 "tags": {
                     "type": "array",
@@ -154560,7 +154866,6 @@
                 "instructions": {
                     "title": "Instructions",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "model": {
@@ -154684,6 +154989,11 @@
                     "title": "Publish",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "is_draft": {
+                    "title": "Is draft",
+                    "type": "boolean",
+                    "default": false
                 },
                 "template_format": {
                     "title": "Template format",
@@ -154931,6 +155241,10 @@
                     "title": "Version number",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "working_copy": {
+                    "title": "Working copy",
+                    "type": "boolean"
                 },
                 "children": {
                     "type": "array",
@@ -200074,6 +200388,39 @@
                 }
             }
         },
+        "HarnessReleaseSplitCount": {
+            "required": [
+                "runnable",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "runnable": {
+                    "title": "Runnable",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "HarnessReleaseSplitCoverage": {
+            "required": [
+                "train",
+                "test"
+            ],
+            "type": "object",
+            "properties": {
+                "train": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCount"
+                },
+                "test": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCount"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessReleaseFitRow": {
             "required": [
                 "world",
@@ -200125,6 +200472,7 @@
         },
         "HarnessReleaseFitResponse": {
             "required": [
+                "split_coverage",
                 "agent",
                 "agent_tools",
                 "rows",
@@ -200134,6 +200482,9 @@
             ],
             "type": "object",
             "properties": {
+                "split_coverage": {
+                    "$ref": "#/definitions/HarnessReleaseSplitCoverage"
+                },
                 "agent": {
                     "$ref": "#/definitions/HarnessReleaseFitAgent"
                 },
@@ -200235,6 +200586,7 @@
                     "type": "string",
                     "enum": [
                         "checking",
+                        "needs_input",
                         "awaiting_approval",
                         "building",
                         "ready",
@@ -200251,6 +200603,18 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "recovery": {
+                    "title": "Recovery",
+                    "description": "Proof blocker awaiting a user decision; never final approval.",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "ready_environment_id": {
+                    "title": "Ready environment id",
+                    "description": "Ready release to use for a fresh adaptation with a revised agent or pairing.",
+                    "type": "string",
+                    "format": "uuid"
                 },
                 "agent": {
                     "$ref": "#/definitions/HarnessReleaseFitAgent"
@@ -202554,6 +202918,7 @@
                     "type": "string",
                     "enum": [
                         "checking",
+                        "needs_input",
                         "awaiting_approval",
                         "building",
                         "ready",
@@ -205953,7 +206318,7 @@
             "properties": {
                 "error": {
                     "title": "Error",
-                    "description": "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
+                    "description": "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
                     "type": "string",
                     "minLength": 1
                 },
@@ -214709,6 +215074,38 @@
                 }
             }
         },
+        "HarnessReadyRelease": {
+            "required": [
+                "id",
+                "name",
+                "train",
+                "test"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "train": {
+                    "title": "Train",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "test": {
+                    "title": "Test",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessLockedVersion": {
             "required": [
                 "id",
@@ -214722,7 +215119,9 @@
                 "unlocked_at",
                 "unlocked_by",
                 "train",
-                "test"
+                "test",
+                "ready_release",
+                "comparable_with_ready"
             ],
             "type": "object",
             "properties": {
@@ -214782,6 +215181,15 @@
                 "test": {
                     "title": "Test",
                     "type": "integer"
+                },
+                "ready_release": {
+                    "$ref": "#/definitions/HarnessReadyRelease"
+                },
+                "comparable_with_ready": {
+                    "title": "Comparable with ready",
+                    "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -220426,7 +220834,9 @@
                 "refusal",
                 "train",
                 "test",
-                "test_target"
+                "test_target",
+                "ready_release",
+                "comparable_with_ready"
             ],
             "type": "object",
             "properties": {
@@ -220467,6 +220877,15 @@
                 "test_target": {
                     "title": "Test target",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "ready_release": {
+                    "$ref": "#/definitions/HarnessReadyRelease"
+                },
+                "comparable_with_ready": {
+                    "title": "Comparable with ready",
+                    "description": "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }
@@ -223546,6 +223965,55 @@
                 }
             }
         },
+        "HarnessReleaseLock": {
+            "required": [
+                "id",
+                "digest",
+                "locked_at",
+                "train",
+                "test",
+                "scorer_digest",
+                "rl_access"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "locked_at": {
+                    "title": "Locked at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "train": {
+                    "title": "Train",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "test": {
+                    "title": "Test",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "scorer_digest": {
+                    "title": "Scorer digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rl_access": {
+                    "title": "Rl access",
+                    "type": "boolean"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessSuiteSummary": {
             "required": [
                 "id",
@@ -223553,7 +224021,8 @@
                 "name",
                 "scenario_count",
                 "origins",
-                "policy_profile"
+                "policy_profile",
+                "lock"
             ],
             "type": "object",
             "properties": {
@@ -223582,6 +224051,9 @@
                 "policy_profile": {
                     "title": "Policy profile",
                     "type": "object"
+                },
+                "lock": {
+                    "$ref": "#/definitions/HarnessReleaseLock"
                 }
             }
         },
@@ -223787,6 +224259,448 @@
                     "items": {
                         "$ref": "#/definitions/HarnessRelease"
                     }
+                }
+            }
+        },
+        "HarnessCatalogueEntry": {
+            "required": [
+                "id",
+                "entry_key",
+                "name",
+                "tagline",
+                "description",
+                "source_kind",
+                "source_label",
+                "source_host",
+                "source_url",
+                "agent_type",
+                "agent_type_label",
+                "task_type",
+                "task_type_label",
+                "category",
+                "category_label",
+                "support_status",
+                "support_label",
+                "support_note",
+                "can_run",
+                "tasks_count",
+                "splits",
+                "split_counts",
+                "rl_access",
+                "rl_access_label",
+                "release_version",
+                "release_status",
+                "release_status_label",
+                "usage_count",
+                "interest_count",
+                "user_requested",
+                "is_user_added",
+                "system",
+                "created_at",
+                "release"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "entry_key": {
+                    "title": "Entry key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tagline": {
+                    "title": "Tagline",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "enum": [
+                        "futureagi",
+                        "public_benchmark",
+                        "open_environments"
+                    ]
+                },
+                "source_label": {
+                    "title": "Source label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_host": {
+                    "title": "Source host",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_url": {
+                    "title": "Source url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_type": {
+                    "title": "Agent type",
+                    "type": "string",
+                    "enum": [
+                        "voice",
+                        "chat",
+                        "coding",
+                        "browser",
+                        "mcp"
+                    ],
+                    "x-nullable": true
+                },
+                "agent_type_label": {
+                    "title": "Agent type label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "task_type": {
+                    "title": "Task type",
+                    "type": "string",
+                    "enum": [
+                        "customer_support",
+                        "scheduling",
+                        "transactions_billing",
+                        "knowledge_search",
+                        "claims_intake",
+                        "operations_logistics",
+                        "coding_terminal",
+                        "hr_it_ops",
+                        "sales_crm"
+                    ],
+                    "x-nullable": true
+                },
+                "task_type_label": {
+                    "title": "Task type label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "enum": [
+                        "banking",
+                        "healthcare",
+                        "retail",
+                        "travel",
+                        "insurance",
+                        "logistics",
+                        "hr",
+                        "it_ops",
+                        "sales",
+                        "software",
+                        "saas",
+                        "knowledge",
+                        "legal",
+                        "energy",
+                        "safety",
+                        "education",
+                        "general"
+                    ],
+                    "x-nullable": true
+                },
+                "category_label": {
+                    "title": "Category label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "support_status": {
+                    "title": "Support status",
+                    "type": "string",
+                    "enum": [
+                        "ready_to_run",
+                        "checks_pending",
+                        "discovered_unsupported"
+                    ]
+                },
+                "support_label": {
+                    "title": "Support label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "support_note": {
+                    "title": "Support note",
+                    "type": "string"
+                },
+                "can_run": {
+                    "title": "Can run",
+                    "type": "boolean"
+                },
+                "tasks_count": {
+                    "title": "Tasks count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "splits": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "validation",
+                            "test"
+                        ]
+                    }
+                },
+                "split_counts": {
+                    "title": "Split counts",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "rl_access": {
+                    "title": "Rl access",
+                    "type": "string",
+                    "enum": [
+                        "rl_ready",
+                        "eval_only",
+                        "not_runnable"
+                    ]
+                },
+                "rl_access_label": {
+                    "title": "Rl access label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "release_version": {
+                    "title": "Release version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "release_status": {
+                    "title": "Release status",
+                    "type": "string",
+                    "enum": [
+                        "locked",
+                        "preview",
+                        "unreleased"
+                    ]
+                },
+                "release_status_label": {
+                    "title": "Release status label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "usage_count": {
+                    "title": "Usage count",
+                    "type": "integer"
+                },
+                "interest_count": {
+                    "title": "Interest count",
+                    "type": "integer"
+                },
+                "user_requested": {
+                    "title": "User requested",
+                    "type": "boolean"
+                },
+                "is_user_added": {
+                    "title": "Is user added",
+                    "type": "boolean"
+                },
+                "system": {
+                    "title": "System",
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "release": {
+                    "$ref": "#/definitions/HarnessRelease"
+                }
+            }
+        },
+        "HarnessCatalogueFacetOption": {
+            "required": [
+                "value",
+                "label",
+                "count"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                }
+            }
+        },
+        "HarnessCatalogueFacets": {
+            "required": [
+                "agent_type",
+                "task_type",
+                "category",
+                "support",
+                "split",
+                "source",
+                "release"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueFacetOption"
+                    }
+                },
+                "task_type": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueFacetOption"
+                    }
+                },
+                "category": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueFacetOption"
+                    }
+                },
+                "support": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueFacetOption"
+                    }
+                },
+                "split": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueFacetOption"
+                    }
+                },
+                "source": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueFacetOption"
+                    }
+                },
+                "release": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueFacetOption"
+                    }
+                }
+            }
+        },
+        "HarnessCatalogueListResponse": {
+            "required": [
+                "results",
+                "total",
+                "filtered_total",
+                "facets"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCatalogueEntry"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "filtered_total": {
+                    "title": "Filtered total",
+                    "type": "integer"
+                },
+                "facets": {
+                    "$ref": "#/definitions/HarnessCatalogueFacets"
+                }
+            }
+        },
+        "HarnessCatalogueInterestRequest": {
+            "required": [
+                "entry_key"
+            ],
+            "type": "object",
+            "properties": {
+                "entry_key": {
+                    "title": "Entry key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessCatalogueInterestResponse": {
+            "required": [
+                "entry_key",
+                "requested",
+                "interest_count"
+            ],
+            "type": "object",
+            "properties": {
+                "entry_key": {
+                    "title": "Entry key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "requested": {
+                    "title": "Requested",
+                    "type": "boolean"
+                },
+                "interest_count": {
+                    "title": "Interest count",
+                    "type": "integer"
+                }
+            }
+        },
+        "HarnessCatalogueAddLinkRequest": {
+            "required": [
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 1024
+                }
+            }
+        },
+        "HarnessCatalogueAddLinkResponse": {
+            "required": [
+                "entry",
+                "created"
+            ],
+            "type": "object",
+            "properties": {
+                "entry": {
+                    "$ref": "#/definitions/HarnessCatalogueEntry"
+                },
+                "created": {
+                    "title": "Created",
+                    "type": "boolean"
                 }
             }
         },
@@ -227492,7 +228406,7 @@
                 }
             }
         },
-        "_EnvironmentRelease": {
+        "RlReleaseRef": {
             "required": [
                 "name",
                 "digest"
@@ -227519,10 +228433,10 @@
             "type": "object",
             "properties": {
                 "environment": {
-                    "$ref": "#/definitions/_EnvironmentRelease"
+                    "$ref": "#/definitions/RlReleaseRef"
                 },
                 "suite": {
-                    "$ref": "#/definitions/_EnvironmentRelease"
+                    "$ref": "#/definitions/RlReleaseRef"
                 }
             }
         },
@@ -227792,25 +228706,6 @@
                 },
                 "state": {
                     "title": "State",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "RlReleaseRef": {
-            "required": [
-                "name",
-                "digest"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "digest": {
-                    "title": "Digest",
                     "type": "string",
                     "minLength": 1
                 }
@@ -234222,7 +235117,7 @@
                 },
                 "completed_calls": {
                     "title": "Completed calls",
-                    "description": "Calls with status completed, counted like every other KPI here: soft-deleted calls included. The run-level add's 202 counts live calls only, so the two can differ for a run with a deleted call (TH-8057).",
+                    "description": "Number of non-deleted calls with status completed.",
                     "type": "integer",
                     "readOnly": true
                 },
@@ -265938,6 +266833,59 @@
                 }
             }
         },
+        "TraceAgentGraphPathEdge": {
+            "required": [
+                "source",
+                "target",
+                "transition_count",
+                "trace_count",
+                "is_self_loop",
+                "ordering_basis"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "target": {
+                    "title": "Target",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "transition_count": {
+                    "title": "Transition count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "trace_count_exact": {
+                    "title": "Trace count exact",
+                    "type": "boolean"
+                },
+                "is_self_loop": {
+                    "title": "Is self loop",
+                    "type": "boolean"
+                },
+                "is_aggregate": {
+                    "title": "Is aggregate",
+                    "type": "boolean"
+                },
+                "ordering_basis": {
+                    "title": "Ordering basis",
+                    "type": "string",
+                    "enum": [
+                        "observed_start_order"
+                    ]
+                }
+            }
+        },
         "TraceAgentGraphResult": {
             "required": [
                 "nodes",
@@ -265961,8 +266909,16 @@
                 "path_edges": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/TraceAgentGraphEdge"
+                        "$ref": "#/definitions/TraceAgentGraphPathEdge"
                     }
+                },
+                "path_ordering_basis": {
+                    "title": "Path ordering basis",
+                    "description": "How path_edges were ordered; set on every computed graph.",
+                    "type": "string",
+                    "enum": [
+                        "observed_start_order"
+                    ]
                 },
                 "graph_collapsed": {
                     "title": "Graph collapsed",

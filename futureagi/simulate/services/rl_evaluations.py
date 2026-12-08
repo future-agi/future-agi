@@ -187,6 +187,8 @@ _TRAINER_SIDE_CODES = [
     "checkpoint_timeout",
     "checkpoint_refused",
     "checkpoint_bad_output",
+    "checkpoint_busy",
+    "checkpoint_unreadable",
     "policy_not_called",
     "not_graded",
     "out_of_credits",
@@ -203,19 +205,30 @@ def _counted(queryset):
         ~Q(stop_reason="evaluation_timeout")
         & Q(graded__lt=F("total") * (min_coverage / 100.0))
     )
+    from simulate.models import RlEvaluationTrial
+
+    # Once the checkpoint was sent a test prompt it has seen the test split, so the place is
+    # kept whatever failed afterwards: no output it sends can buy a free re-run.
+    checkpoint_asked = RlEvaluationTrial.no_workspace_objects.filter(
+        evaluation_id=OuterRef("pk"), checkpoint_asked_at__isnull=False
+    )
     platform_failed = (
         Q(state=RlEvaluation.State.FAILED)
         & insufficient_coverage
         & ~Q(ungraded_by__has_any_keys=_TRAINER_SIDE_CODES)
         & ~Q(stop_reason__in=[*_TRAINER_SIDE_CODES, "out_of_credits"])
+        & ~Exists(checkpoint_asked)
     )
     # A policy_only evaluation that timed out before any trial started (the org's test places were
     # full, or admissions were closed): its checkpoint saw nothing, so the place comes back.
-    from simulate.models import RlEvaluationTrial
-
     started_trial = RlEvaluationTrial.no_workspace_objects.filter(
         evaluation_id=OuterRef("pk")
-    ).filter(Q(claimed_at__isnull=False) | Q(attempts__gt=0) | Q(session__isnull=False))
+    ).filter(
+        Q(claimed_at__isnull=False)
+        | Q(attempts__gt=0)
+        | Q(session__isnull=False)
+        | Q(checkpoint_asked_at__isnull=False)
+    )
     never_played = Q(
         state=RlEvaluation.State.FAILED, mode=RlEvaluation.Mode.POLICY_ONLY
     ) & ~Exists(started_trial)
@@ -316,7 +329,9 @@ def start_evaluation(
             "evaluation_too_large",
             f"test tasks x trials must not exceed {limit}; ask for fewer trials.",
         )
-    if mode == HOSTED_AGENT and target.lock is None:
+    # Checked before anything is written, so a hosted_agent evaluation never commits without one.
+    hosted_lock = target.lock if mode == HOSTED_AGENT else None
+    if mode == HOSTED_AGENT and hosted_lock is None:
         raise _refuse(
             "environment_not_found",
             "A locked environment is required.",
@@ -393,14 +408,8 @@ def start_evaluation(
             from simulate.services.rl_test_trials import begin
 
             begin(evaluation, target.test_keys, target.unserved)
-    if mode == HOSTED_AGENT:
-        if target.lock is None:
-            raise _refuse(
-                "environment_not_found",
-                "A locked environment is required.",
-                404,
-            )
-        _launch_hosted(request, evaluation, target.lock)
+    if hosted_lock is not None:
+        _launch_hosted(request, evaluation, hosted_lock)
     return evaluation, True
 
 

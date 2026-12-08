@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
-        ("simulate", "0156_harness_image_world_inspection"),
+        ("simulate", "0158_harness_catalogue_entries_and_interest"),
     ]
 
     operations = [

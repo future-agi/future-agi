@@ -163,10 +163,17 @@ class _Checkpoint:
             return SimpleNamespace(
                 status_code=200, raw=SimpleNamespace(read=read), close=lambda: None
             )
-        payload = __import__("json").dumps({"choices": [{"message": step}]}).encode()
+        if isinstance(step, bytes):
+            # A raw body, sent as is.
+            payload = step
+        else:
+            payload = (
+                __import__("json").dumps({"choices": [{"message": step}]}).encode()
+            )
+        body = __import__("io").BytesIO(payload)
         return SimpleNamespace(
             status_code=self.status,
-            raw=SimpleNamespace(read=lambda size, decode_content=True: payload[:size]),
+            raw=SimpleNamespace(read=lambda size, decode_content=True: body.read(size)),
             close=lambda: None,
         )
 
@@ -443,6 +450,69 @@ def test_bad_checkpoint_output_is_ungraded(trainer, lock, provider, checkpoint, 
     assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_bad_output")
 
 
+def _call(function):
+    return {
+        "content": None,
+        "tool_calls": [{"id": "c1", "type": "function", "function": function}],
+    }
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        pytest.param(
+            _call({"name": "say", "arguments": {"message": "Hi"}}),
+            id="object_arguments",
+        ),
+        pytest.param(_call("say"), id="function_not_a_dict"),
+        pytest.param(
+            {"content": None, "tool_calls": "say"}, id="tool_calls_not_a_list"
+        ),
+        pytest.param(b"[" * 500000, id="deeply_nested_body"),
+    ],
+)
+def test_unparseable_checkpoint_output_is_the_checkpoints_fault(
+    trainer, lock, provider, checkpoint, kicked, step
+):
+    # Output that does not parse is the trainer's side: ungraded at once as bad output, never
+    # retried or settled as a platform failure (which would give the test place back).
+    checkpoint.script = [step]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code) == ("ungraded", "checkpoint_bad_output")
+    assert trial.attempts == 0
+
+
+def test_deeply_nested_tool_arguments_are_answered_as_invalid(
+    trainer, lock, provider, checkpoint, kicked
+):
+    # Arguments too deep to parse get the same tool error as any unparseable arguments; the
+    # episode goes on and is not a platform failure.
+    checkpoint.script = [
+        _call({"name": "say", "arguments": "[" * 500000}),
+        {"content": None},
+    ]
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert trial.state != "pending"
+    assert trial.ungraded_code != "sandbox_failed"
+    assert len(checkpoint.seen) == 2
+    tool_replies = [
+        m for m in checkpoint.seen[1]["body"]["messages"] if m["role"] == "tool"
+    ]
+    assert [json.loads(m["content"]) for m in tool_replies] == [
+        {"error": "invalid_arguments"}
+    ]
+
+
 def test_an_ungraded_episode_is_not_graded(trainer, lock, provider, checkpoint, kicked):
     SANDBOX["graded"] = False
     evaluation = _evaluation(_start(trainer))
@@ -585,6 +655,8 @@ def test_no_judge_reason_reaches_the_trainer(
         "checkpoint_unreachable",
         "checkpoint_refused",
         "checkpoint_bad_output",
+        "checkpoint_busy",
+        "checkpoint_unreadable",
         "sandbox_failed",
         "worker_lost",
         "evaluation_timeout",
@@ -1235,9 +1307,11 @@ def test_trial_cut_off_by_deadline_is_ungraded_evaluation_timeout(
     assert (trial.state, trial.ungraded_code) == ("ungraded", "evaluation_timeout")
 
 
-def test_mid_run_429_waits_instead_of_failing_trial(
+def test_mid_run_429_before_any_customer_turn_waits_instead_of_failing_trial(
     trainer, lock, provider, checkpoint, kicked, monkeypatch
 ):
+    # No simulated customer, so nothing billable has run: the trial waits for the checkpoint.
+    SANDBOX["speaks"] = False
     monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
     evaluation = _evaluation(_start(trainer))
     trial = _claim(evaluation)[0]
@@ -1259,6 +1333,45 @@ def test_mid_run_429_waits_instead_of_failing_trial(
     trial.refresh_from_db()
     assert (trial.state, trial.attempts, trial.session_id) == ("pending", 0, None)
     assert abs((trial.not_before - before).total_seconds() - 12) < 5
+
+
+def test_a_busy_checkpoint_after_the_customer_spoke_ends_the_episode_as_its_fault(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    # Waiting would replay the episode with a second, unbilled customer turn, so a 429 once the
+    # customer spoke ends the trial as the checkpoint's, charged once by the terminal call.
+    monkeypatch.setattr(rl_test_trials, "CHECKPOINT_RETRY_SECONDS", 0)
+    checkpoint.script = [
+        _call({"name": "say", "arguments": '{"message": "Hello"}'}),
+        {"content": None},
+        {"content": None},
+    ]
+    orig_post = checkpoint.post
+
+    def _busy_after_first_turn(url, json=None, headers=None, **kwargs):
+        resp = orig_post(url, json=json, headers=headers, **kwargs)
+        if (json or {}).get("max_tokens") != 1 and len(checkpoint.seen) > 1:
+            resp.status_code = 429
+            resp.headers = {"Retry-After": "12"}
+        return resp
+
+    monkeypatch.setattr(checkpoint, "post", _busy_after_first_turn)
+    evaluation = _evaluation(_start(trainer))
+    trial = _claim(evaluation)[0]
+
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+
+    trial.refresh_from_db()
+    assert (trial.state, trial.ungraded_code, trial.attempts) == (
+        "ungraded",
+        "checkpoint_busy",
+        0,
+    )
+    assert [call["name"] for call in provider.server.calls] == [
+        "say",
+        "end_conversation",
+    ]
+    assert trial.checkpoint_asked_at is not None
 
 
 def test_play_trial_settles_before_close_and_logs_close_error(
@@ -1588,9 +1701,11 @@ def test_slow_drip_headers_abort_at_total_deadline_and_close_socket(
     assert closed_by_client.is_set()
 
 
-def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_allows_retry(
+def test_partly_graded_with_platform_failures_keeps_the_place_once_the_checkpoint_was_asked(
     trainer, lock, provider, checkpoint, kicked, settings
 ):
+    # The checkpoint already saw test prompts and the graded part shows a score, so however the
+    # rest failed the place is kept: no free re-run of the same checkpoint.
     from simulate.services.rl_evaluations import _counted
 
     settings.RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = 90
@@ -1600,6 +1715,7 @@ def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_a
 
     rows = list(evaluation.trial_rows.order_by("trial_index", "task"))
     assert len(rows) >= 2
+    evaluation.trial_rows.update(checkpoint_asked_at=timezone.now())
     rows[0].state = "graded"
     rows[0].reward = 1.0
     rows[0].save(update_fields=["state", "reward"])
@@ -1613,11 +1729,52 @@ def test_partly_graded_with_platform_failures_finalizes_failed_refunds_cap_and_a
     assert evaluation.state == "failed"
     assert evaluation.stop_reason == "sandbox_failed"
     assert evaluation.graded == 1
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
+
+    settings.RL_TEST_EVALUATIONS_PER_TARGET = 1
+    retry_res = _start(trainer, {"trials": 2, "checkpoint_id": "ckpt-partly-pf"})
+    assert (retry_res.status_code, retry_res.json()["error"]) == (
+        429,
+        "evaluation_target_cap",
+    )
+
+
+def test_platform_failures_before_the_checkpoint_was_asked_give_the_place_back(
+    trainer, lock, provider, checkpoint, kicked
+):
+    from simulate.services.rl_evaluations import _counted
+
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-never-asked"}))
+    evaluation.trial_rows.update(
+        state="ungraded",
+        ungraded_code="sandbox_failed",
+        attempts=2,
+        claimed_at=timezone.now(),
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "failed"
     assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 0
 
-    retry_res = _start(trainer, {"trials": 2, "checkpoint_id": "ckpt-partly-pf"})
-    assert retry_res.status_code == 202
-    assert retry_res.json()["evaluation_id"] != str(evaluation.id)
+
+@pytest.mark.parametrize("code", ["checkpoint_busy", "checkpoint_unreadable"])
+def test_new_checkpoint_codes_keep_the_place(
+    trainer, lock, provider, checkpoint, kicked, code
+):
+    from simulate.services.rl_evaluations import _counted
+
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": f"ckpt-{code}"}))
+    evaluation.trial_rows.update(
+        state="ungraded", ungraded_code=code, claimed_at=timezone.now()
+    )
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert (evaluation.state, evaluation.stop_reason) == ("failed", code)
+    assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
 
 
 def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_keep_cap(
@@ -1640,6 +1797,47 @@ def test_all_checkpoint_faults_finalize_failed_with_checkpoint_stop_reason_and_k
     assert evaluation.state == "failed"
     assert evaluation.stop_reason == "checkpoint_timeout"
     assert _counted(RlEvaluation.no_workspace_objects.all()).count() == 1
+
+
+@pytest.mark.parametrize("worker", ["finishes", "lost"])
+def test_a_release_removed_stop_always_ends_the_evaluation(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch, settings, worker
+):
+    # While trials are still running the evaluation stays running with the rest canceled; it
+    # ends CANCELED once each running trial settles, or once a lost worker's trial is recovered.
+    settings.RL_TEST_EVALUATION_PARALLELISM = 2
+    evaluation = _evaluation(_start(trainer))
+    running = _claim(evaluation)
+    assert len(running) == 2
+    monkeypatch.setattr(rl_test_trials, "stop_reason_of", lambda e: "release_removed")
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+    assert (evaluation.state, evaluation.stop_reason) == ("running", "release_removed")
+    assert evaluation.ended_at is None
+
+    if worker == "finishes":
+        # The cancel closed their sessions, so each worker's next call fails on the platform's
+        # side and settles under the stop.
+        def _session_gone(*args, **kwargs):
+            raise rl_test_trials._PlatformFault("session_closed")
+
+        monkeypatch.setattr(rl_test_trials, "_play", _session_gone)
+        for trial in running:
+            rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    else:
+        old = timezone.now() - rl_test_trials.LOST_AFTER - timedelta(seconds=1)
+        evaluation.trial_rows.filter(state="running").update(claimed_at=old)
+
+    rl_evaluations.advance_one(evaluation.id)
+    evaluation.refresh_from_db()
+
+    assert evaluation.state == "canceled"
+    assert evaluation.ended_at is not None
+    assert not evaluation.trial_rows.filter(state__in=("pending", "running")).exists()
+    assert set(evaluation.trial_rows.values_list("ungraded_code", flat=True)) == {
+        "canceled"
+    }
 
 
 def test_interrupted_usage_skips_moves_without_customer_turn_and_release_removed_stop(

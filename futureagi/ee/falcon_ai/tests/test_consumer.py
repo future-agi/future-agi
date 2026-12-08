@@ -66,13 +66,19 @@ def _make_org(org_id=None):
 @pytest.mark.django_db
 class TestFalconAIConsumer:
     # --- Authentication ---
+    #
+    # A refusal accepts the handshake only to deliver its close code: a
+    # browser cannot read a code sent before acceptance, so the client would
+    # keep reconnecting. Nothing else is sent and no group is joined.
 
     async def test_rejects_unauthenticated_connection(self):
         """Should close with 4001 when user is not in scope."""
         consumer = _make_consumer(user=None)
         await consumer.connect()
         consumer.close.assert_called_with(code=4001)
-        consumer.accept.assert_not_called()
+        consumer.accept.assert_awaited_once()
+        consumer.send_json.assert_not_called()
+        consumer.channel_layer.group_add.assert_not_called()
 
     async def test_rejects_anonymous_user(self):
         """Should close with 4001 when user.is_authenticated is False."""
@@ -91,7 +97,9 @@ class TestFalconAIConsumer:
         consumer = _make_consumer(query_string="", user=user)
         await consumer.connect()
         consumer.close.assert_called_with(code=4002)
-        consumer.accept.assert_not_called()
+        consumer.accept.assert_awaited_once()
+        consumer.send_json.assert_not_called()
+        consumer.channel_layer.group_add.assert_not_called()
 
     # --- Valid connection ---
 
@@ -133,8 +141,12 @@ class TestFalconAIConsumer:
 
         await consumer.connect()
 
-        consumer.close.assert_called_once_with(code=4003)
-        consumer.accept.assert_not_called()
+        # The OSS stub's upgrade-required code; 4003 would make the client
+        # treat the refusal as a rejected token and refresh it.
+        consumer.close.assert_called_once_with(code=4402)
+        consumer.accept.assert_awaited_once()
+        consumer.send_json.assert_not_called()
+        consumer.channel_layer.group_add.assert_not_called()
 
     # --- Ping / pong ---
 
@@ -634,7 +646,9 @@ def test_removed_member_connect_is_refused_before_former_org():
     consumer = _make_consumer(query_string="", user=user)
     async_to_sync(consumer.connect)()
     consumer.close.assert_called_once_with(code=4002)
-    consumer.accept.assert_not_called()
+    # Accepted only to deliver the refusal code; no group joined.
+    consumer.accept.assert_awaited_once()
+    consumer.channel_layer.group_add.assert_not_called()
 
 
 REPLAY_TEXT_MARKER = "synthetic-replay-text"
