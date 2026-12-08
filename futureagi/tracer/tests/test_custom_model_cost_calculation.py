@@ -9,6 +9,7 @@ https://github.com/future-agi/future-agi/issues/2634.
 
 import inspect
 import json
+import os
 from unittest.mock import Mock
 
 import pytest
@@ -18,6 +19,10 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.custom_models import CustomAIModel
+from tfc.settings.xdist_isolation import (
+    BASE_CH_DATABASE_VARIABLE,
+    worker_scoped_name,
+)
 from tracer.models.observation_span import ObservationSpan
 from tracer.utils.otel import calculate_cost, calculate_cost_from_tokens
 from tracer.views.observation_span import _matches_resolved_project
@@ -256,7 +261,9 @@ def test_observe_bulk_project_identity_over_http(
             ).result_rows,
         )
 
-    with closing(_open_ch_test_http_client(database="test_tfc")) as ch:
+    base = os.environ.get(BASE_CH_DATABASE_VARIABLE, "test_tfc")
+    database = worker_scoped_name(base)
+    with closing(_open_ch_test_http_client(database=database)) as ch:
         before = snapshot(ch)
         # Reject during validation: even attempting persistence is a failure.
         projects = type(project).objects
