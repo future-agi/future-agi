@@ -1344,7 +1344,12 @@ def _boot(session_id) -> None:
     )
     health = _wait_until_up(preview)
     isolation = health.get("isolation")
-    if isolation == "unavailable" or (require_isolation and isolation != "per_user"):
+    # Older templates with the isolation marker grant ambient capabilities to a harness=True
+    # command; an older server that omits "isolation" from /health never drops them, so refuse
+    # even when require_isolation=False.
+    if isolation not in ("per_user", "fixed_user") or (
+        require_isolation and isolation != "per_user"
+    ):
         logger.error(
             "rl_session_isolation_unavailable",
             session_id=str(session.id),

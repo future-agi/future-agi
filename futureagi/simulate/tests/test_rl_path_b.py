@@ -1371,3 +1371,25 @@ def test_boot_logs_isolation(trainer, lock, monkeypatch, settings):
     booted = [entry for entry in logged if entry["event"] == "rl_session_booted"]
     assert len(booted) == 1
     assert booted[0]["isolation"] == "per_user"
+
+
+def test_boot_refuses_missing_health_isolation_when_setting_off(
+    trainer, lock, monkeypatch, settings
+):
+    from simulate.services.hosted_sandbox import SandboxCommandStep
+    from simulate.services.rl_sessions import SERVER_COMMAND
+
+    run_boot = _isolation_boot(
+        monkeypatch,
+        settings,
+        require_isolation=False,
+        health_payload={"status": "ok"},
+    )
+    _sid, session, _first, second, requests_sent, provider = run_boot(trainer)
+
+    assert requests_sent[0].steps == (SandboxCommandStep(SERVER_COMMAND, harness=True),)
+    assert session.state == session.State.FAILED
+    assert session.failure is not None
+    assert session.failure["code"] == "sandbox_isolation_unavailable"
+    assert provider.deleted == ["sbx-0"]
+    assert second.status_code == 410
