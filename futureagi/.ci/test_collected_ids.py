@@ -2575,6 +2575,65 @@ class PluginProtocolTest(unittest.TestCase):
             for row in skips:
                 self.assertIn("missing", str(row["skips"]))
 
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_xdist_receipts_match_one_process(self):
+        # Backend CI's BACKEND_PYTEST_WORKERS runs the shard with -n. The
+        # workers and the controller all load this plugin: each receipt must
+        # still hold every test once, as in one process.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_cases.py").write_text(
+                textwrap.dedent("""\
+                    import pytest
+                    import unittest
+
+                    @pytest.mark.parametrize("value", range(6))
+                    def test_value(value): pass
+
+                    @pytest.mark.skip(reason="declared")
+                    def test_declared(): pass
+
+                    def test_runtime(): pytest.skip("missing service")
+
+                    @pytest.mark.xfail(strict=True)
+                    def test_expected_failure(): assert False
+
+                    class Cases(unittest.TestCase):
+                        def test_sub(self):
+                            for value in (1, 2):
+                                with self.subTest(value=value):
+                                    self.assertGreater(value, 0)
+                    """)
+            )
+            inventory = root / "expected.json"
+            self.pytest_run(root, "--collect-only", f"--ci-eligible-ids={inventory}")
+            expected = json.loads(inventory.read_text())
+            receipts = {}
+            for workers in ("0", "3"):
+                collected = root / f"collected-{workers}.txt"
+                terminal = root / f"terminal-{workers}.jsonl"
+                failed = root / f"failed-{workers}.txt"
+                self.pytest_run(
+                    root,
+                    "-p",
+                    "xdist",
+                    "-n",
+                    workers,
+                    "--max-worker-restart=0",
+                    f"--ci-collected-ids={collected}",
+                    f"--ci-terminal-ids={terminal}",
+                    f"--ci-failed-ids={failed}",
+                )
+                rows = [json.loads(line) for line in terminal.read_text().splitlines()]
+                checker.check_terminals(expected, rows)
+                self.assertEqual(failed.read_text(), "")
+                receipts[workers] = (
+                    collected.read_text(),
+                    sorted(map(json.dumps, rows)),
+                )
+            self.assertEqual(len(receipts["3"][1]), len(expected))
+            self.assertEqual(receipts["3"], receipts["0"])
+
     def test_only_the_excluded_examples_may_take_their_declared_collection_skip(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
