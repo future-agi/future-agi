@@ -27,6 +27,7 @@ const NO_MATCH_MESSAGE = "No environments match these filters";
 export default function MyEnvironmentsTab({
   onBuild,
   onPickWay,
+  onBrowseCatalogue,
   drawerOpen = false,
 }) {
   const navigate = useNavigate();
@@ -140,6 +141,7 @@ export default function MyEnvironmentsTab({
       ) : firstRun ? (
         <InlineBuildCatalog
           onPickWay={(way) => (onPickWay ? onPickWay(way) : onBuild?.())}
+          onBrowseCatalogue={onBrowseCatalogue}
           covered={drawerOpen}
         />
       ) : (
@@ -169,5 +171,6 @@ export default function MyEnvironmentsTab({
 MyEnvironmentsTab.propTypes = {
   onBuild: PropTypes.func,
   onPickWay: PropTypes.func,
+  onBrowseCatalogue: PropTypes.func,
   drawerOpen: PropTypes.bool,
 };

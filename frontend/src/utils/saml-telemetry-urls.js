@@ -1,3 +1,5 @@
+import { isMandatoryReplayBlockedPath } from "./sessionReplayPolicy";
+
 // Normalizes sign-in callback URLs in the Sentry URL fields listed below. It
 // does not rewrite other strings or DOM content; normal diagnostics and the
 // Replay text/media masking are unchanged.
@@ -139,6 +141,51 @@ export function scrubProtocolUrl(value) {
   return prefix + result;
 }
 
+// Invitation and reset URLs can include a deployment prefix. The public
+// shared-resource viewer also uses a path segment as a bearer credential.
+const TOKEN_PATH =
+  /(?:\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm))\/[^/]+\/[^/]+|^\/shared\/[^/]+)(?:\/|$)/i;
+
+function isTokenReplayPath(pathname) {
+  if (typeof pathname !== "string") return false;
+  if (TOKEN_PATH.test(decodeOnce(pathname))) return true;
+  // The router also accepts an encoded slash inside a single path parameter.
+  return (
+    /%2f/i.test(pathname) &&
+    TOKEN_PATH.test(decodeOnce(pathname.replace(/%2f/gi, "_")))
+  );
+}
+
+function replayUrlPathname(value) {
+  if (typeof value !== "string") return null;
+  // Performance span descriptions may include the request method before the URL.
+  const raw = value.replace(
+    /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i,
+    "",
+  );
+  try {
+    return new URL(raw, BASE).pathname;
+  } catch {
+    return null;
+  }
+}
+
+function isBlockedReplayUrl(value) {
+  const pathname = replayUrlPathname(value);
+  return (
+    pathname !== null &&
+    (isMandatoryReplayBlockedPath(pathname) || isTokenReplayPath(pathname))
+  );
+}
+
+// Recording frames need not carry their page URL. Only a new document can
+// establish that no frame in a segment came from a token-bearing page.
+let visitedTokenPath = false;
+
+export function noteSentryReplayPath(pathname) {
+  if (!visitedTokenPath && isTokenReplayPath(pathname)) visitedTokenPath = true;
+}
+
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
@@ -167,6 +214,33 @@ export function scrubSamlSpan(span) {
 
 export function scrubSamlTelemetryEvent(event) {
   if (!event || typeof event !== "object") return event;
+  // rrweb Meta frames bypass beforeAddRecordingEvent. Drop the whole segment
+  // before projecting URLs: Replay 9.28.1 index.js:8103–8110 skips the send on null.
+  if (event.type === "replay_event") {
+    // A flush can also observe the URL before the router commits it.
+    noteSentryReplayPath(globalThis.window?.location?.pathname);
+    if (visitedTokenPath) return null;
+    // Replay can observe a visit the router missed. Only visited URLs count,
+    // not a request or referrer pointing at a token-bearing page.
+    let blockedHistory = false;
+    if (Array.isArray(event.urls)) {
+      for (const url of event.urls) {
+        const pathname = replayUrlPathname(url);
+        noteSentryReplayPath(pathname);
+        if (visitedTokenPath) return null;
+        if (isMandatoryReplayBlockedPath(pathname)) blockedHistory = true;
+      }
+    }
+    // Non-token auth pages use these URL checks and default input masking;
+    // mixed segments without an auth URL rely on the Sentry project setting.
+    if (
+      blockedHistory ||
+      isBlockedReplayUrl(event.request?.url) ||
+      isBlockedReplayUrl(event.request?.headers?.Referer)
+    ) {
+      return null;
+    }
+  }
   return {
     ...event,
     ...(event.request ? { request: urlsIn(event.request) } : {}),
@@ -237,6 +311,7 @@ export function scrubSamlEnvelopeHeaders(headers) {
 }
 
 export function samlUrlPrivacyIntegration() {
+  noteSentryReplayPath(globalThis.window?.location?.pathname);
   return {
     name: "SamlUrlPrivacy",
     setup(client) {
@@ -246,10 +321,86 @@ export function samlUrlPrivacyIntegration() {
         envelope[0] = scrubSamlEnvelopeHeaders(envelope[0]);
       });
     },
-    // Replay metadata does not use beforeSend/Transaction in SDK9.47. Its public
-    // event-processor path still covers replay_event.urls before transport.
+    // Replay 9.28.1 index.js:8091–8104 sends urls through prepareReplayEvent;
+    // it runs event processors (8026–8039), not beforeSend.
     processEvent: scrubSamlTelemetryEvent,
   };
+}
+
+const REPLAY_URL_FIELDS = [
+  ...URL_FIELDS,
+  "description",
+  "route",
+  "src",
+  "action",
+];
+const CONSOLE_STRING_LIMIT = 4096;
+// Console formatting can join URLs without whitespace. Stop at list/query
+// delimiters or a new scheme rather than parsing the list as a single URL.
+const CONSOLE_URL =
+  /(?:https?:\/\/|\/)(?:(?!https?:\/\/)[^\s"'<>`,;|()[\]{}?#&=])*/gi;
+
+function shouldDropConsoleString(value) {
+  if (typeof value !== "string") return false;
+  if (value.length > CONSOLE_STRING_LIMIT) return true;
+  if (isBlockedReplayUrl(value)) return true;
+  let candidates = 0;
+  for (const [url] of value.matchAll(CONSOLE_URL)) {
+    if (++candidates > 20 || isBlockedReplayUrl(url)) return true;
+    // Without a delimiter a second root-relative path is ambiguous.
+    if (/\/(?:auth(?:\/|$)|shared\/[^/])/i.test(decodeOnce(url))) return true;
+  }
+  return false;
+}
+
+function shouldDropConsoleArguments(args) {
+  let remaining = 200;
+  function visit(value, depth) {
+    remaining--;
+    if (typeof value === "string") return shouldDropConsoleString(value);
+    if (!value || typeof value !== "object") return false;
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
+      // Inspect one key per visited child, within the same traversal budget.
+      if (
+        depth === 0 ||
+        remaining === 0 ||
+        shouldDropConsoleString(key) ||
+        visit(value[key], depth - 1)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return visit(args, 4);
+}
+
+export function filterReplayRecordingEvent(event) {
+  const data = event?.data;
+  const payload = data?.payload;
+  // In navigation.push spans, description is the destination and data.previous
+  // is the source. Breadcrumbs can also carry URLs on clicked elements.
+  const fields = [
+    data,
+    payload,
+    payload?.data,
+    payload?.attributes,
+    payload?.data?.node?.attributes,
+  ];
+  const isConsole = payload?.category === "console";
+  const blocked = isConsole ? shouldDropConsoleString : isBlockedReplayUrl;
+  if (
+    fields.some(
+      (field) => field && REPLAY_URL_FIELDS.some((key) => blocked(field[key])),
+    ) ||
+    (isConsole &&
+      (shouldDropConsoleString(payload.message) ||
+        shouldDropConsoleArguments(payload.data?.arguments)))
+  ) {
+    return null;
+  }
+  return scrubSamlRecordingEvent(event);
 }
 
 export function scrubSamlRecordingEvent(event) {

@@ -463,6 +463,8 @@ class TestLock:
             "train": 14,
             "test": 6,
             "test_target": 6,
+            "ready_release": None,
+            "comparable_with_ready": None,
         }
 
     def test_unscorable_scenarios_get_no_split(
