@@ -5,6 +5,7 @@ Tests for user registration, logout, password reset, and account management.
 """
 
 import os
+from unittest.mock import patch
 
 import pytest
 from django.conf import settings
@@ -12,7 +13,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
-from unittest.mock import patch
+from structlog.testing import capture_logs
 
 
 def assert_unknown_field(response, field_name):
@@ -960,23 +961,30 @@ class TestAccountTakeoverVulnerabilityFixed:
         assert user.email == original_email
         assert user.password == original_password_hash
 
+    @override_settings(AUTH_TRUSTED_PROXY_CIDRS="")
     def test_signup_rejects_existing_email_even_with_update_true(
         self, api_client, user
     ):
         """Signup must reject when target email exists, regardless of update_true."""
-        response = api_client.post(
-            "/accounts/signup/",
-            {
-                "email": user.email,
-                "full_name": "Attacker",
-                "company_name": "",
-                "update_true": True,
-                "old_email": user.email,
-                "allow_email": True,
-            },
-            format="json",
-        )
+        with capture_logs() as records:
+            response = api_client.post(
+                "/accounts/signup/",
+                {
+                    "email": user.email,
+                    "full_name": "Test User",
+                    "company_name": "",
+                    "update_true": True,
+                    "old_email": user.email,
+                    "allow_email": True,
+                },
+                format="json",
+                REMOTE_ADDR="192.0.2.5",
+                HTTP_X_FORWARDED_FOR="198.51.100.4",
+            )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert [
+            r["ip"] for r in records if r["event"] == "signup_blocked_update_attempt"
+        ] == ["192.0.2.5"]
 
     def test_old_email_param_is_stripped(self, api_client, user):
         """The old_email parameter must be stripped and never reach first_signup."""

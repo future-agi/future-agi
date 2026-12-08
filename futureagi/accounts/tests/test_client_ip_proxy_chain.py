@@ -1,8 +1,8 @@
 """Client address resolution through configured proxies (AUTH_TRUSTED_PROXY_CIDRS).
 
 With it set, every caller takes the client address from X-Forwarded-For only
-through the listed proxies. With it empty, no proxy is listed: the callers
-that key limits and blocks use the connection's address, whatever the header.
+through the listed proxies. With it empty, every caller uses the connection's
+address, whatever the header.
 """
 
 from types import SimpleNamespace
@@ -333,33 +333,14 @@ def test_empty_values_count_as_unset(settings, monkeypatch, value):
     assert client_ip.get_client_ip(request) == ("10.0.0.1", False)
 
 
-# The callers that key a limit, a lockout or a block on the address.
-LIMIT_CALLERS = ("authentication", "mcp", "monitoring", "totp", "webhook")
-
-
-@pytest.mark.parametrize("caller", LIMIT_CALLERS)
+@pytest.mark.parametrize("caller", sorted(CALLERS))
 @pytest.mark.parametrize(
     "forwarded",
     ["", "1.2.3.4", "not-an-ip, 1.2.3.4, 10.0.0.2", " 1.2.3.4 , 10.0.0.2"],
 )
-def test_unset_limit_callers_key_on_the_connection(unset, caller, forwarded):
+def test_unset_callers_use_the_connection(unset, caller, forwarded):
     request = _request("203.0.113.7", forwarded, real_ip="9.9.9.9")
     assert CALLERS[caller](request) == "203.0.113.7"
-
-
-@pytest.mark.parametrize(
-    "caller,forwarded,real_ip,expected",
-    [
-        ("general_methods", "1.2.3.4, 10.0.0.2", None, "1.2.3.4"),
-        ("telemetry", " 1.2.3.4 , 10.0.0.2", None, "1.2.3.4"),
-        ("telemetry", "", "9.9.9.9", "9.9.9.9"),
-    ],
-)
-def test_unset_reporting_callers_resolve_as_before(
-    unset, caller, forwarded, real_ip, expected
-):
-    request = _request("203.0.113.7", forwarded, real_ip=real_ip)
-    assert CALLERS[caller](request) == expected
 
 
 def test_unset_activation_limit_keys_on_the_connection(unset):

@@ -6,7 +6,7 @@ resolver 127.0.0.11 valid=5s ipv6=off;
 # the proxy is restarted manually.
 upstream dev_backend {
     zone dev_backend 64k;
-    server backend:80 resolve;
+    server ${DEV_API_PROXY_BACKEND_HOST}:80 resolve;
 }
 
 upstream dev_fi_collector {
