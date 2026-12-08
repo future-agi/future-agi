@@ -44,9 +44,14 @@ import {
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
+  MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+  MARKETPLACE_RESUME_NOTICE,
+  OAUTH_DENIAL,
   WORK_ACCOUNT_SOCIAL_NOTICE,
-  forgetSocialProvider,
+  getOAuthDenial,
+  rememberMarketplaceSignup,
   rememberSocialProvider,
+  withoutDenial,
 } from "./social-signup";
 import RecaptchaAlert, { RECAPTCHA_UNAVAILABLE_MESSAGE } from "./recaptcha-alert";
 
@@ -77,9 +82,25 @@ const isRecaptchaRejection = (error) =>
   error?.statusCode === 400 &&
   [error?.error, error?.result].includes(RECAPTCHA_REJECTED_MESSAGE);
 
+// Refusals tied to the account that was used, so finishing the Marketplace
+// sign-up needs a different one.
+const OTHER_ACCOUNT_DENIALS = new Set([
+  OAUTH_DENIAL.accountExists,
+  OAUTH_DENIAL.accountInactive,
+]);
+
+// A refused Google Marketplace sign-up comes back to this page with its
+// onboarding token while the sign-up can still finish here. No other refusal
+// is shown on this page.
+const readMarketplaceDenial = () => {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("onboarding_gcp_token") ? getOAuthDenial(params) : null;
+};
+
 export default function JwtRegisterView() {
   const { register, login, marketplaceRegister } = useAuthContext();
-  const [errorMsg, setErrorMsg] = useState("");
+  const [marketplaceDenial] = useState(readMarketplaceDenial);
+  const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
   const [registerSuccess, setRegisterSuccess] = useState(false);
   // reCAPTCHA failed to load or the server rejected its token.
   const [recaptchaFailed, setRecaptchaFailed] = useState(false);
@@ -114,6 +135,12 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  // The banner offers the Marketplace next step only while it shows the
+  // refusal itself.
+  const shownMarketplaceDenial =
+    marketplaceDenial && errorMsg === marketplaceDenial.message
+      ? marketplaceDenial.kind
+      : null;
 
   const RegisterSchema = Yup.object().shape({
     fullName: Yup.string().required("Full name required"),
@@ -483,9 +510,10 @@ export default function JwtRegisterView() {
 
       if (response.data?.result?.url) {
         // A retry from the login page cannot send the Marketplace token, so a
-        // Marketplace sign-up leaves no provider to retry.
+        // Marketplace sign-up leaves no provider to retry; it leaves only the
+        // fact that a Marketplace sign-up started, never the token.
         if (onboarding_gcp_token) {
-          forgetSocialProvider();
+          rememberMarketplaceSignup();
         } else {
           rememberSocialProvider(provider);
         }
@@ -635,7 +663,16 @@ export default function JwtRegisterView() {
           }
           severity="error"
         >
-          {errorMsg}
+          {/* Own element, so the refusal text stays a whole match apart from
+              the next-step line below it. */}
+          <Box>{errorMsg}</Box>
+          {shownMarketplaceDenial && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              {OTHER_ACCOUNT_DENIALS.has(shownMarketplaceDenial)
+                ? MARKETPLACE_OTHER_ACCOUNT_NOTICE
+                : MARKETPLACE_RESUME_NOTICE}
+            </Typography>
+          )}
         </Alert>
       )}
       {recaptchaFailed && (
@@ -815,7 +852,7 @@ export default function JwtRegisterView() {
           <Link
             variant="subtitle2"
             component={RouterLink}
-            to={paths.auth.jwt.login + search}
+            to={paths.auth.jwt.login + withoutDenial(search)}
             sx={{ color: "primary.main" }}
           >
             {" "}

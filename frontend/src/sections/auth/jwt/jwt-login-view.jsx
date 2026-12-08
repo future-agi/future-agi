@@ -51,11 +51,13 @@ import {
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
+  MARKETPLACE_LINK_NOTICE,
   OAUTH_DENIAL,
   RETRYABLE_DENIALS,
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
+  marketplaceSignupStarted,
   rememberSocialProvider,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
@@ -509,6 +511,21 @@ export default function JwtLoginView() {
   const shownDenial =
     denial && errorMsg === denial.message ? denial.kind : null;
 
+  // A refused Google Marketplace sign-up whose onboarding this page cannot
+  // keep: the callback says the onboarding can no longer finish, or this tab
+  // started a Marketplace sign-up and the callback could not tell which
+  // sign-in it ended. For as long as the page holds that refusal, the banner
+  // sends the buyer back to their Marketplace link, under whatever message it
+  // shows, and the page offers no Google or GitHub sign-in and no sign-up:
+  // they would make a separate account outside the Marketplace subscription.
+  // Email, passkey and SSO sign-in only reach accounts that exist.
+  const marketplaceRefusal =
+    denial?.kind === OAUTH_DENIAL.marketplaceExpired ||
+    (!!denial && marketplaceSignupStarted());
+  const showSocialSignIn = showSocial && !marketplaceRefusal;
+  // The refusal whose own next step the banner offers.
+  const nextStep = marketplaceRefusal ? null : shownDenial;
+
   const renderHead = (
     <Stack sx={{ mb: 4 }}>
       <Typography
@@ -581,7 +598,7 @@ export default function JwtLoginView() {
           }
           severity="error"
           action={
-            RETRYABLE_DENIALS.has(shownDenial) && retryProvider ? (
+            RETRYABLE_DENIALS.has(nextStep) && retryProvider ? (
               <Button
                 color="inherit"
                 size="small"
@@ -596,12 +613,17 @@ export default function JwtLoginView() {
           {/* Own element, so the refusal text stays a whole match apart from
               the next-step line below it. */}
           <Box>{errorMsg}</Box>
-          {shownDenial === OAUTH_DENIAL.callbackFailed && (
+          {marketplaceRefusal && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              {MARKETPLACE_LINK_NOTICE}
+            </Typography>
+          )}
+          {nextStep === OAUTH_DENIAL.callbackFailed && (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               Try again, or sign in with your email and password.
             </Typography>
           )}
-          {shownDenial === OAUTH_DENIAL.emailUnverified && (
+          {nextStep === OAUTH_DENIAL.emailUnverified && (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               Verify the address with your provider and try again, or{" "}
               <Link
@@ -615,7 +637,7 @@ export default function JwtLoginView() {
               .
             </Typography>
           )}
-          {shownDenial === OAUTH_DENIAL.workEmailRequired && (
+          {nextStep === OAUTH_DENIAL.workEmailRequired && (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               <Link
                 component={RouterLink}
@@ -638,7 +660,7 @@ export default function JwtLoginView() {
               .
             </Typography>
           )}
-          {shownDenial === OAUTH_DENIAL.accountInactive && (
+          {nextStep === OAUTH_DENIAL.accountInactive && (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               If you are the administrator,{" "}
               <Link
@@ -653,7 +675,7 @@ export default function JwtLoginView() {
               .
             </Typography>
           )}
-          {shownDenial === OAUTH_DENIAL.accountExists && (
+          {nextStep === OAUTH_DENIAL.accountExists && (
             <Typography variant="body2" sx={{ mt: 0.5 }}>
               Sign in to that account with its email and password, or{" "}
               <Link
@@ -783,22 +805,24 @@ export default function JwtLoginView() {
         )}
         {showSocial && (
           <>
-            <LoadingButton
-              size="large"
-              variant="outlined"
-              color="inherit"
-              loading={socialLoading === "google"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("google")}
-              startIcon={<Iconify icon="logos:google-icon" width={20} />}
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px" }}
+            {showSocialSignIn && (
+              <LoadingButton
+                size="large"
+                variant="outlined"
+                color="inherit"
+                loading={socialLoading === "google"}
+                disabled={!!socialLoading}
+                onClick={() => handleServiceProvider("google")}
+                startIcon={<Iconify icon="logos:google-icon" width={20} />}
               >
-                Continue with Google
-              </Typography>
-            </LoadingButton>
+                <Typography
+                  fontWeight={"fontWeightMedium"}
+                  sx={{ fontSize: "12px" }}
+                >
+                  Continue with Google
+                </Typography>
+              </LoadingButton>
+            )}
 
             {/* <Button
         sx={{
@@ -828,28 +852,30 @@ export default function JwtLoginView() {
           Continue with Microsoft
         </Typography>
       </Button> */}
-            <LoadingButton
-              size="large"
-              variant="outlined"
-              color="inherit"
-              loading={socialLoading === "github"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("github")}
-              startIcon={
-                <Iconify
-                  icon="bi:github"
-                  width={24}
-                  sx={{ color: "text.primary" }}
-                />
-              }
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px", color: "text.primary" }}
+            {showSocialSignIn && (
+              <LoadingButton
+                size="large"
+                variant="outlined"
+                color="inherit"
+                loading={socialLoading === "github"}
+                disabled={!!socialLoading}
+                onClick={() => handleServiceProvider("github")}
+                startIcon={
+                  <Iconify
+                    icon="bi:github"
+                    width={24}
+                    sx={{ color: "text.primary" }}
+                  />
+                }
               >
-                Continue with Github
-              </Typography>
-            </LoadingButton>
+                <Typography
+                  fontWeight={"fontWeightMedium"}
+                  sx={{ fontSize: "12px", color: "text.primary" }}
+                >
+                  Continue with Github
+                </Typography>
+              </LoadingButton>
+            )}
             <Button
               size="large"
               variant="outlined"
@@ -874,23 +900,25 @@ export default function JwtLoginView() {
         )}
 
         {/* ✅ Added Create Account Link */}
-        <Typography
-          fontSize={"12px"}
-          fontWeight={"fontWeightMedium"}
-          color="text.secondary"
-          sx={{ textAlign: "center" }}
-        >
-          Don’t have an account?
-          <Link
-            variant="subtitle2"
-            component={RouterLink}
-            to={paths.auth.jwt.register + search}
-            sx={{ color: "primary.main" }}
+        {!marketplaceRefusal && (
+          <Typography
+            fontSize={"12px"}
+            fontWeight={"fontWeightMedium"}
+            color="text.secondary"
+            sx={{ textAlign: "center" }}
           >
-            {" "}
-            Sign up
-          </Link>
-        </Typography>
+            Don’t have an account?
+            <Link
+              variant="subtitle2"
+              component={RouterLink}
+              to={paths.auth.jwt.register + search}
+              sx={{ color: "primary.main" }}
+            >
+              {" "}
+              Sign up
+            </Link>
+          </Typography>
+        )}
       </Stack>
     </Stack>
   );
