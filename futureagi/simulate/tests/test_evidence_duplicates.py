@@ -16,12 +16,14 @@ from rest_framework import status
 
 from model_hub.models.develop_dataset import Cell
 from simulate.models import EvidenceImport, EvidenceImportCase, HostedHarnessJob
-from simulate.selectors.evidence_import import RETRIED_LATER
+from simulate.selectors.evidence_import import RETRIED_LATER, evidence_origins
 from simulate.services import evidence_import as evidence_import_service
 from simulate.services.evidence_import import (
     TranscriptInput,
     create_transcript_import,
     discard_evidence_import,
+    merge_cases,
+    reject_cases,
 )
 from tracer.models.project import Project
 from tracer.selectors.observe_evidence import Label, Turn
@@ -679,6 +681,64 @@ class TestDiscard:
         still.refresh_from_db()
         assert (promoted.status, promoted.duplicate_of_id) == ("pending", None)
         assert (still.status, still.duplicate_of_id) == ("duplicate", promoted.id)
+
+
+class TestReview:
+    """Rejecting or merging a case handles its repeats in other imports as a
+    discard does."""
+
+    def test_rejecting_the_case_it_repeats_makes_the_duplicate_the_case(
+        self, environment, user
+    ):
+        first = _transcript_import(environment, user, "first")
+        second = _transcript_import(environment, user, "second")
+        third = _transcript_import(environment, user, "third")
+        [rejected] = first.cases.all()
+        [promoted] = second.cases.all()
+        [still] = third.cases.all()
+        assert (promoted.status, still.status) == ("duplicate", "duplicate")
+        first.cases.update(status=EvidenceImportCase.Status.DRAFTED)
+
+        reject_cases(first, [str(rejected.id)], reason="Not a real failure")
+
+        rejected.refresh_from_db()
+        promoted.refresh_from_db()
+        still.refresh_from_db()
+        assert rejected.status == "rejected"
+        assert (promoted.status, promoted.duplicate_of_id) == ("pending", None)
+        assert (still.status, still.duplicate_of_id) == ("duplicate", promoted.id)
+
+    def test_a_repeat_of_a_merged_case_counts_as_a_source_of_the_kept_one(
+        self, environment, user
+    ):
+        made = create_transcript_import(
+            environment=environment,
+            transcripts=[
+                TranscriptInput("merged", "text", _CHAT),
+                TranscriptInput("kept", "text", "User: Refund me\nAgent: Done."),
+            ],
+            production=True,
+            user=user,
+        )
+        again = _transcript_import(environment, user, "again")
+        merged, kept = list(made.cases.order_by("position"))
+        [repeat] = again.cases.all()
+        assert (repeat.status, repeat.duplicate_of_id) == ("duplicate", merged.id)
+        made.cases.update(status=EvidenceImportCase.Status.DRAFTED)
+
+        merge_cases(made, [str(merged.id), str(kept.id)], keep=str(kept.id))
+
+        repeat.refresh_from_db()
+        assert (repeat.status, repeat.duplicate_of_id) == ("duplicate", kept.id)
+        # As adding the kept case to the suite leaves it.
+        EvidenceImportCase.objects.filter(id=kept.id).update(
+            status=EvidenceImportCase.Status.ADDED, scenario_key="refund-twice"
+        )
+        origins = evidence_origins(environment, ["refund-twice"])
+        assert [(one.import_id, one.source_ids) for one in origins] == [
+            (str(made.id), [merged.source_id, kept.source_id]),
+            (str(again.id), [repeat.source_id]),
+        ]
 
 
 def test_another_label_column_does_not_split_a_case(
