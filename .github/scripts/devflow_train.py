@@ -124,12 +124,15 @@ gets a devflow-train:culprit marker with the prediction and that member,
 and culprit-report counts the markers. It reads nothing more: the tick
 already has the logs and the files. culprit-backtest runs the same rule
 over the rollups that split since a date, from their kept logs.
+culprit-simulate runs it on rollups built from real reds: a pull request
+whose own run failed a test twice, with pull requests that merged green.
 
     python3 -I .github/scripts/devflow_train.py tick [--mode dark|live] [--loop-minutes N]
     python3 -I .github/scripts/devflow_train.py approve-rollup --pr N
     python3 -I .github/scripts/devflow_train.py parity --candidate SHA --landed SHA
     python3 -I .github/scripts/devflow_train.py culprit-report [--days N]
     python3 -I .github/scripts/devflow_train.py culprit-backtest --since ISO [--budget N]
+    python3 -I .github/scripts/devflow_train.py culprit-simulate --since ISO [--trials N] [--seed S] [--data FILE]
 
 State lives only in GitHub (labels, the rollup's merge commits, counters in
 the rollup body, marker comments), so every tick rebuilds it and a crash loses nothing. A live run
@@ -145,6 +148,7 @@ import http.client
 import json
 import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -1396,7 +1400,11 @@ def predict_culprit(rollup: dict, members: dict, logs: list) -> dict | None:
     better than it does (two tests, two suspects: rollup 7225 on 7 Dec), or
     when another member's file list was cut at GitHub's 100
     (files_complete), "none" when it names nobody."""
-    tests, frames = failing_tests(logs)
+    return predict_from_tests(rollup, members, *failing_tests(logs))
+
+
+def predict_from_tests(rollup: dict, members: dict, tests: list, frames: list) -> dict | None:
+    """predict_culprit from the failing test files and traceback frames."""
     if not tests:
         return None
     pairs = [
@@ -1849,6 +1857,275 @@ def culprit_backtest(reader, train_login: str, since: str, required: list, signa
         ),
         "rows": rows,
     }
+
+
+# culprit-simulate: rollups built from real pull requests, with a known red
+# member. Sizes as the train builds them (MIN_BATCH to MAX_BATCH and more).
+SIMULATED_SIZES = (3, 4, 6, 8)
+# Innocents ride with a culprit only if they merged this close to its red run.
+SIMULATED_WINDOW_SECONDS = 2 * 86400
+# A culprit is held out of any rule tuning; its trials are the reported ones.
+HELD_OUT_SHARE = 0.3
+
+
+def halving_rounds(order: list, red) -> int:
+    """Split rounds until `red` is alone, halving as on_red does (the first
+    half takes the extra member). Each round runs two rollups."""
+    rounds = 0
+    while len(order) > 1:
+        mid = (len(order) + 1) // 2
+        order = order[:mid] if red in order[:mid] else order[mid:]
+        rounds += 1
+    return rounds
+
+
+def culprit_first_rounds(order: list, red, predicted) -> int:
+    """Split rounds in on mode: [predicted] and the rest first, then halving
+    of a red rest (no second prediction). No prediction: halving."""
+    if predicted is None or len(order) < 2:
+        return halving_rounds(order, red)
+    if predicted == red:
+        return 1
+    return 1 + halving_rounds([m for m in order if m != predicted], red)
+
+
+def simulate_trials(culprits: list, innocents: list, trials: int, seed: int,
+                    sizes: tuple = SIMULATED_SIZES) -> dict:
+    """Run predict_from_tests on synthetic rollups: each culprit
+    ({"pr", "at", "tests", "frames", "files", "files_complete"}) with k - 1
+    innocents ({"pr", "at", "files", "files_complete"}) that merged within
+    SIMULATED_WINDOW_SECONDS of it, shuffled; `trials` rollups per size.
+    Seeded per culprit, size and trial, so a sample does not shift when
+    another culprit joins. A seeded HELD_OUT_SHARE of the culprits is held
+    out: report those, tune rules only on the rest. Per confidence: n,
+    right, wrong, named nobody, and the mean split rounds under halving and
+    in on mode if that level were allowed."""
+    order = sorted(culprits, key=lambda c: str(c["pr"]))
+    random.Random(f"{seed}-holdout").shuffle(order)
+    held = {c["pr"] for c in order[: round(len(order) * HELD_OUT_SHARE)]}
+    sets: dict = {"held_out": {}, "tuning": {}}
+    wrong_calls, skipped = [], 0
+    for culprit in sorted(culprits, key=lambda c: str(c["pr"])):
+        pool = sorted(
+            (i for i in innocents
+             if i["pr"] != culprit["pr"] and i.get("branch") != culprit.get("branch")
+             and abs(i["at"] - culprit["at"]) <= SIMULATED_WINDOW_SECONDS),
+            key=lambda i: i["pr"],
+        )
+        name = "held_out" if culprit["pr"] in held else "tuning"
+        for size in sizes:
+            for trial in range(trials):
+                if len(pool) < size - 1:
+                    skipped += 1
+                    continue
+                rng = random.Random(f"{seed}-{culprit['pr']}-{size}-{trial}")
+                members = [*rng.sample(pool, size - 1), culprit]
+                rng.shuffle(members)
+                rollup = {"number": 0, "manifest": {"id": "simulated", "members": [{"pr": m["pr"]} for m in members]}}
+                views = {m["pr"]: {"files": m["files"], "files_complete": m["files_complete"]} for m in members}
+                record = predict_from_tests(rollup, views, culprit["tests"], culprit["frames"])
+                prs = [m["pr"] for m in members]
+                predicted = record["predicted"] if record else None
+                halving = halving_rounds(prs, culprit["pr"])
+                on = culprit_first_rounds(prs, culprit["pr"], predicted)
+                verdict = (
+                    "named nobody" if predicted is None else "right" if predicted == culprit["pr"] else "wrong"
+                )
+                level = sets[name].setdefault(
+                    record["confidence"] if record else "none",
+                    {"n": 0, "right": 0, "wrong": 0, "named nobody": 0, "halving_rounds": 0, "on_rounds": 0,
+                     "wrong_extra_rounds_max": 0},
+                )
+                level["n"] += 1
+                level[verdict] += 1
+                level["halving_rounds"] += halving
+                level["on_rounds"] += on
+                if verdict == "wrong":
+                    level["wrong_extra_rounds_max"] = max(level["wrong_extra_rounds_max"], on - halving)
+                    wrong_calls.append({
+                        "set": name, "culprit": culprit["pr"], "predicted": predicted, "size": size,
+                        "confidence": record["confidence"], "tests": culprit["tests"][:3],
+                        "ranked": record["ranked"], "extra_rounds": on - halving,
+                    })
+    for levels in sets.values():
+        for level in levels.values():
+            level["right_share"] = round(level["right"] / level["n"], 3)
+            level["halving_rounds"] = round(level["halving_rounds"] / level["n"], 2)
+            level["on_rounds"] = round(level["on_rounds"] / level["n"], 2)
+    held_out = sets["held_out"]
+    return {
+        "culprits": len(culprits),
+        "held_out_culprits": len(held),
+        "innocents": len(innocents),
+        "trials_skipped_for_too_few_innocents": skipped,
+        **sets,
+        # A level may turn on with 80% or more right on the held-out trials,
+        # and a wrong call costing at most one more round than halving.
+        "recommended_levels": sorted(
+            name for name, level in held_out.items()
+            if name != "none" and level["right_share"] >= 0.8 and level["wrong_extra_rounds_max"] <= 1
+        ),
+        "wrong_calls": sorted(wrong_calls, key=lambda w: (w["set"] != "held_out", -w["extra_rounds"], str(w["culprit"]))),
+    }
+
+
+# A test that dev's own push run failed this close to a pull request's red
+# is the base's red, not the pull request's.
+BASE_RED_SECONDS = 12 * 3600
+# A test file red on two pull requests with no common changed file this
+# close together is flaky or the base's (the coverage design's rule).
+FLAKY_SECONDS = 6 * 3600
+# Failed backend shard jobs read per run: one confirmed failure names the
+# culprit's tests; more cost a log each.
+SIMULATED_SHARD_LOGS = 2
+# backend-ci.yml has re-run a shard's failed tests in the job since this
+# commit landed on dev (4f47fee338): an older red is never confirmed.
+IN_JOB_RETRY_SINCE = "2026-12-07T06:40:48Z"
+
+
+def flaky_culprits(culprits: list) -> set:
+    """Pull requests whose failing test file also failed on another pull
+    request within FLAKY_SECONDS when the two share no changed file."""
+    out = set()
+    for i, a in enumerate(culprits):
+        for b in culprits[i + 1 :]:
+            if (
+                abs(a["at"] - b["at"]) <= FLAKY_SECONDS
+                and set(a["tests"]) & set(b["tests"])
+                and not set(a["files"]) & set(b["files"])
+            ):
+                out |= {a["pr"], b["pr"]}
+    return out
+
+
+def gather_simulation(reader, since: str, required: list, signatures: list, budget: int, seed: int) -> tuple:
+    """(culprits, innocents, notes) for simulate_trials, from GitHub.
+
+    Culprits: pull requests into dev whose own Backend CI pull_request run
+    failed a test that failed its in-job retry too (classify_failure
+    "test"), one run per head, read in a seeded order until `budget` REST
+    calls: SIMULATED_SHARD_LOGS failed shard logs a run, then the files of
+    that head (the compare API from the run's base: 300 at most). Left out:
+    a test dev's push run failed within BASE_RED_SECONDS, or one red on
+    another pull request with no common file (flaky_culprits). The run
+    listing reads the newest 1,000 failed runs (GitHub's cap), and no run
+    before IN_JOB_RETRY_SINCE can be confirmed, so the window may start
+    after `since`: notes say where. Innocents: pull
+    requests merged into dev in the window (GraphQL, their merged head's
+    files, 100 at most)."""
+    since_at = max(iso_seconds(since if "T" in since else since + "T00:00:00Z"), iso_seconds(IN_JOB_RETRY_SINCE))
+    start = reader.calls
+
+    def listed(query: str) -> list:
+        runs = []
+        for page in range(1, 11):  # GitHub lists at most 1,000
+            batch = reader.call("GET", f"{query}&per_page=100&page={page}").get("workflow_runs") or []
+            runs += [r for r in batch if (iso_seconds(r.get("created_at")) or 0) >= since_at]
+            if len(batch) < 100 or (iso_seconds(batch[-1].get("created_at")) or 0) < since_at:
+                break
+        return runs
+
+    base = f"repos/{reader.repo}/actions/workflows/backend-ci.yml/runs?status=failure"
+    pr_runs = listed(f"{base}&event=pull_request")
+    dev_runs = listed(f"{base}&event=push&branch={BASE}")
+    window_start = min((iso_seconds(r["created_at"]) for r in pr_runs), default=since_at)
+
+    def shard_logs(run: dict) -> list:
+        try:
+            jobs = reader.failed_jobs([run], required)
+        except RuntimeError:  # the jobs listing answers 502 now and then: once more
+            jobs = reader.failed_jobs([run], required)
+        jobs = [j for j in jobs if "shard" in j["name"]]
+        return reader.job_logs(jobs[:SIMULATED_SHARD_LOGS])
+
+    dev_red = []  # (test file, epoch seconds)
+    for run in dev_runs:
+        if reader.calls - start >= budget:
+            break
+        try:
+            tests, _ = failing_tests(shard_logs(run))
+        except WRITE_ERRORS as err:
+            print(f"::warning::dev run {run['id']} not read: {err}", flush=True)
+            continue
+        dev_red += [(test, iso_seconds(run["created_at"])) for test in tests]
+
+    heads, candidates = set(), []
+    for run in pr_runs:
+        branch = run.get("head_branch") or ""
+        if run["head_sha"] in heads or branch.startswith(BRANCH_PREFIX):
+            continue
+        if (run.get("head_repository") or {}).get("full_name") != reader.repo:
+            continue  # a fork's branch name is not unique
+        # GitHub drops pull_requests from a run once its pull request closes.
+        prs = [p for p in run.get("pull_requests") or [] if (p.get("base") or {}).get("ref") == BASE]
+        if run.get("pull_requests") and not prs:
+            continue
+        heads.add(run["head_sha"])
+        candidates.append((run, prs[0] if prs else None))
+    candidates.sort(key=lambda c: c[0]["id"])
+    random.Random(f"{seed}-candidates").shuffle(candidates)
+    culprits, read, base_red = [], 0, 0
+    for run, pr in candidates:
+        if reader.calls - start >= budget:
+            break
+        if any(c["branch"] == run["head_branch"] for c in culprits):
+            continue  # one culprit a pull request: its first red head in this order
+        read += 1
+        try:
+            logs = shard_logs(run)
+            if not logs or classify_failure(logs, signatures) != "test":
+                continue
+            tests, frames = failing_tests(logs)
+            at = iso_seconds(run["created_at"])
+            if any(t in tests and abs(when - at) <= BASE_RED_SECONDS for t, when in dev_red):
+                base_red += 1
+                continue
+            if pr:
+                base_sha = pr["base"]["sha"]
+            else:  # dev as it was then: its fork point is the merge base
+                base_sha = reader.call(
+                    "GET", f"repos/{reader.repo}/commits?sha={BASE}&until={run['created_at']}&per_page=1"
+                )[0]["sha"]
+            diff = reader.call("GET", f"repos/{reader.repo}/compare/{base_sha}...{run['head_sha']}")
+        except WRITE_ERRORS as err:
+            print(f"::warning::run {run['id']} not read: {err}", flush=True)
+            continue
+        files = [f["filename"] for f in diff.get("files") or []]
+        files += [f["previous_filename"] for f in diff.get("files") or [] if f.get("previous_filename")]
+        if not files:
+            continue  # the head is on dev now, or the base was not its own
+        culprits.append({"pr": pr["number"] if pr else run["head_branch"], "branch": run["head_branch"],
+                         "head": run["head_sha"], "at": at, "tests": tests, "frames": frames,
+                         "files": files, "files_complete": len(diff.get("files") or []) < 300})
+    flaky = flaky_culprits(culprits)
+    culprits = [c for c in culprits if c["pr"] not in flaky]
+
+    since_day = time.strftime("%Y-%m-%d", time.gmtime(window_start - SIMULATED_WINDOW_SECONDS))
+    query = (
+        "query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 50, after: $after) "
+        + PAGE.format("... on PullRequest { number mergedAt headRefName changedFiles files(first: 100) { nodes { path } } }")
+        + " }"
+    )
+    merged = reader.pages(query, lambda d: d["search"], q=f"repo:{reader.repo} is:pr is:merged base:{BASE} merged:>={since_day}")
+    innocents = [
+        {"pr": n["number"], "branch": n.get("headRefName"), "at": iso_seconds(n["mergedAt"]),
+         "files": [f["path"] for f in (n.get("files") or {}).get("nodes") or []],
+         "files_complete": len((n.get("files") or {}).get("nodes") or []) >= (n.get("changedFiles") or 0)}
+        for n in merged
+        if n.get("number") and n.get("mergedAt") and not (n.get("headRefName") or "").startswith(BRANCH_PREFIX)
+    ]
+    notes = {
+        "window_start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(window_start)),
+        "failed_pr_runs_listed": len(pr_runs),
+        "red_heads": len(candidates),
+        "red_heads_read": read,
+        "left_out_base_red": base_red,
+        "left_out_flaky": len(flaky),
+        "dev_red_runs_listed": len(dev_runs),
+        "rest_calls": reader.calls - start,
+        "innocents_search_capped": len(merged) >= 1000,
+    }
+    return culprits, innocents, notes
 
 
 def stale_members(manifest: dict, live: dict, cfg: Config, in_queue: bool = False) -> list:
@@ -4454,6 +4731,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     backtest = sub.add_parser("culprit-backtest", help="the culprit rule over past splits")
     backtest.add_argument("--since", required=True, help="ISO date or time, UTC")
     backtest.add_argument("--budget", type=int, default=600, help="REST reads at most (about)")
+    simulate = sub.add_parser("culprit-simulate", help="the culprit rule on rollups built from real reds")
+    simulate.add_argument("--since", required=True, help="ISO date or time, UTC")
+    simulate.add_argument("--trials", type=int, default=5, help="rollups per culprit and size")
+    simulate.add_argument("--seed", type=int, default=1)
+    simulate.add_argument("--budget", type=int, default=800, help="REST reads at most (about)")
+    simulate.add_argument("--data", help="JSON file: read the culprits and innocents from it if it exists, else save them there")
     return parser.parse_args(argv)
 
 
@@ -4484,6 +4767,25 @@ def run_cmd(args: argparse.Namespace) -> int:
     if args.cmd == "culprit-report":
         report = culprit_report(reader, Config().train_login, args.days)
         print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
+    if args.cmd == "culprit-simulate":
+        if args.data and os.path.exists(args.data):
+            with open(args.data) as src:
+                saved = json.load(src)
+        else:
+            left = reader.call("GET", "rate_limit")["resources"]["core"]["remaining"]
+            if left < args.budget + RATE_FLOOR:
+                raise RuntimeError(f"{left} REST calls left: below the budget {args.budget} plus {RATE_FLOOR}")
+            culprits, innocents, notes = gather_simulation(
+                reader, args.since, reader.required_checks(),
+                parse_signatures(reader.file_text(SIGNATURES_FILE)), args.budget, args.seed,
+            )
+            saved = {"culprits": culprits, "innocents": innocents, "notes": notes}
+            if args.data:
+                with open(args.data, "w") as out:
+                    json.dump(saved, out)
+        report = simulate_trials(saved["culprits"], saved["innocents"], args.trials, args.seed)
+        print(json.dumps({**saved["notes"], **report}, indent=2, sort_keys=True))
         return 0
     if args.cmd == "culprit-backtest":
         left = reader.call("GET", "rate_limit")["resources"]["core"]["remaining"]

@@ -5507,6 +5507,144 @@ class CulpritLog(unittest.TestCase):
         self.assertIn("actual=2", train.culprit_marker(live.culprit_outcomes[70]))
         self.assertNotIn("tested alone first", train.summary({**result, "mode": "live", "culprit": out}))
 
+    def test_split_rounds_under_halving_and_culprit_first(self):
+        eight = list(range(1, 9))
+        self.assertEqual([train.halving_rounds(eight, r) for r in (1, 5, 8)], [3, 3, 3])
+        self.assertEqual([train.halving_rounds([1, 2, 3], r) for r in (1, 2, 3)], [2, 2, 1])
+        self.assertEqual(train.halving_rounds([7], 7), 0)
+        self.assertEqual(train.culprit_first_rounds(eight, 5, 5), 1, "right: one round")
+        # Wrong: one round for the member alone, then halving of the other seven.
+        self.assertEqual(train.culprit_first_rounds(eight, 5, 2), 1 + train.halving_rounds([1, 3, 4, 5, 6, 7, 8], 5))
+        self.assertEqual(train.culprit_first_rounds(eight, 5, None), 3, "no prediction: halving")
+
+    def simulated(self, pr, files, at=0.0, tests=(), branch=None):
+        return {"pr": pr, "branch": branch or f"b{pr}", "at": at, "files": list(files), "files_complete": True,
+                **({"tests": list(tests), "frames": []} if tests else {})}
+
+    def test_simulation_scores_the_real_predictor_on_built_rollups(self):
+        test = "futureagi/accounts/tests/test_signup.py"
+        culprits = [
+            # Changed the failing test: named, high.
+            *(self.simulated(f"c{i}", [test], at=1000.0 * i, tests=[test]) for i in range(10)),
+            # Changed the app only, while innocent 900 changed the test itself.
+            self.simulated("w", ["futureagi/accounts/models.py"], at=0.0, tests=[test]),
+        ]
+        innocents = [self.simulated(n, [f"futureagi/tracer/m{n}.py"], at=0.0) for n in range(1, 12)]
+        innocents += [
+            self.simulated(900, [test], at=0.0),
+            self.simulated(901, ["futureagi/x.py"], at=10 * 86400.0),  # outside the window
+            self.simulated(902, ["futureagi/x.py"], at=0.0, branch="bw"),  # the culprit "w" merged later
+        ]
+        out = train.simulate_trials(culprits, innocents, trials=3, seed=7)
+        self.assertEqual(out, train.simulate_trials(culprits, innocents, trials=3, seed=7), "seeded")
+        self.assertEqual(out["held_out_culprits"], 3)
+        both = {}
+        for name in ("held_out", "tuning"):
+            for level, counts in out[name].items():
+                for key in ("n", "right", "wrong", "named nobody"):
+                    both.setdefault(level, dict.fromkeys(("n", "right", "wrong", "named nobody"), 0))[key] += counts[key]
+        # Every wrong call is culprit "w", and it is "high": an innocent
+        # that changed the failing test file looks like the red member.
+        self.assertEqual({w["culprit"] for w in out["wrong_calls"]}, {"w"})
+        self.assertEqual(both["high"]["right"] + both["high"]["wrong"], both["high"]["n"])
+        self.assertGreater(both["high"]["right"], 0)
+        # When innocent 900 rides with a test-file culprit, they tie: nobody is named.
+        self.assertGreater(both["none"]["named nobody"], 0)
+        self.assertEqual(sum(level["n"] for level in both.values()), 11 * 4 * 3)
+        wrong = [w for w in out["wrong_calls"] if w["culprit"] == "w"]
+        self.assertTrue(wrong and all(w["predicted"] == 900 for w in wrong), "the innocent on the test file is named")
+        self.assertTrue(all(w["extra_rounds"] <= 2 for w in out["wrong_calls"]))
+        sampled = {p for w in out["wrong_calls"] for p, *_ in w["ranked"]}
+        self.assertFalse({901, 902} & sampled, "outside the window, or the culprit's own pull request")
+        # Too few innocents in the window: those trials are skipped, not padded.
+        few = train.simulate_trials(culprits[:1], innocents[:2], trials=1, seed=7)
+        self.assertEqual(few["trials_skipped_for_too_few_innocents"], 3)
+        # A level is recommended with 80% right on the held-out set and a
+        # wrong call costing at most one round.
+        self.assertEqual(out["recommended_levels"], ["high"] if out["held_out"].get("high") else [])
+
+    def test_flaky_culprits_share_a_test_but_no_file(self):
+        test = "futureagi/a/tests/test_x.py"
+        a, b = self.simulated(1, ["f1"], tests=[test]), self.simulated(2, ["f2"], at=3600.0, tests=[test])
+        c = self.simulated(3, ["f1"], at=7200.0, tests=[test])
+        late = self.simulated(4, ["f9"], at=86400.0, tests=[test])
+        self.assertEqual(train.flaky_culprits([a, b, c, late]), {1, 2, 3})
+        self.assertEqual(train.flaky_culprits([a, c]), set(), "a common file: one change, two heads")
+
+    def test_simulation_gathers_confirmed_red_heads_and_their_files(self):
+        test_red = shard_log("accounts/tests/test_signup.py::test_a")
+        flaky_only = shard_log("accounts/tests/test_signup.py::test_a", retry_passed=True)
+        repo = {"full_name": "o/r"}
+
+        def run(i, branch, created, prs=True, head_repo=repo):
+            pr = [{"number": i, "base": {"ref": "dev", "sha": sha(9000 + i)}}] if prs else []
+            return {"id": i, "head_sha": sha(i), "head_branch": branch, "created_at": created,
+                    "pull_requests": pr, "head_repository": head_repo, "path": ".github/workflows/backend-ci.yml"}
+
+        pr_runs = [
+            run(1, "feat/one", "2026-12-07T10:00:00Z"),
+            run(2, "feat/two", "2026-12-07T11:00:00Z", prs=False),  # closed since: dev's commit then
+            run(3, "feat/three", "2026-12-07T12:00:00Z"),  # its test passed on retry
+            run(4, "feat/four", "2026-12-07T13:00:00Z"),  # dev failed the same test
+            run(5, train.BRANCH_PREFIX + "x", "2026-12-07T13:00:00Z"),
+            run(6, "feat/fork", "2026-12-07T13:00:00Z", head_repo={"full_name": "someone/r"}),
+            run(7, "feat/old", "2026-11-01T13:00:00Z"),
+            run(8, "feat/early", "2026-12-07T05:00:00Z"),  # before the in-job retry existed
+        ]
+        dev_runs = [run(50, "dev", "2026-12-07T14:00:00Z", prs=False)]
+        logs = {1: test_red, 2: test_red, 3: flaky_only, 4: test_red, 50: shard_log("ee/tests/test_x.py::t")}
+        logs[4] = shard_log("tracer/tests/test_base.py::t")
+        logs[50] = shard_log("tracer/tests/test_base.py::t")
+        test_files = {"futureagi/accounts/tests/test_signup.py"}
+        paths = []
+
+        class Reader(train.GitHub):
+            def request(self, method, path, body=None, raw=False):
+                self.calls += 1
+                paths.append(path)
+                if "event=pull_request" in path:
+                    return 200, {"workflow_runs": pr_runs if path.endswith("page=1") else []}
+                if "event=push" in path:
+                    return 200, {"workflow_runs": dev_runs if path.endswith("page=1") else []}
+                found = re.search(r"actions/runs/(\d+)/jobs", path)
+                if found:
+                    i = int(found.group(1))
+                    return 200, {"jobs": [failed_job(i * 10, f"pytest shard {i}"), failed_job(1, "Backend Tests Pass")]}
+                found = re.search(r"actions/jobs/(\d+)/logs", path)
+                if found:
+                    return 200, logs[int(found.group(1)) // 10]
+                if "/commits?sha=dev&until=" in path:
+                    return 200, [{"sha": sha(8000)}]
+                found = re.search(r"compare/([0-9a-f]{40})\.\.\.([0-9a-f]{40})", path)
+                if found:
+                    i = int(found.group(2), 16)
+                    return 200, {"files": [{"filename": f"futureagi/accounts/m{i}.py"},
+                                           {"filename": "futureagi/new.py", "previous_filename": "futureagi/old.py"}]}
+                raise AssertionError(path)
+
+            def graphql(self, query, optional=(), **variables):
+                self.calls += 1
+                return {"search": {"pageInfo": {"hasNextPage": False}, "nodes": [
+                    {"number": 30, "mergedAt": "2026-12-07T09:00:00Z", "headRefName": "feat/thirty", "changedFiles": 1,
+                     "files": {"nodes": [{"path": "futureagi/tracer/a.py"}]}},
+                    {"number": 31, "mergedAt": "2026-12-07T09:00:00Z", "headRefName": train.BRANCH_PREFIX + "y",
+                     "changedFiles": 1, "files": {"nodes": [{"path": "x"}]}},
+                ]}}
+
+        culprits, innocents, notes = train.gather_simulation(Reader("t", "o/r"), "2026-11-25", REQUIRED, [], 800, seed=1)
+        self.assertEqual(sorted(str(c["pr"]) for c in culprits), ["1", "feat/two"])
+        one = next(c for c in culprits if c["pr"] == 1)
+        self.assertEqual(set(one["tests"]), test_files)
+        self.assertEqual(one["files"], [f"futureagi/accounts/m{1}.py", "futureagi/new.py", "futureagi/old.py"])
+        self.assertIn(f"repos/o/r/compare/{sha(9001)}...{sha(1)}", paths, "the base the run had")
+        self.assertIn(f"repos/o/r/compare/{sha(8000)}...{sha(2)}", paths, "dev then, for a closed one")
+        self.assertEqual([i["pr"] for i in innocents], [30])
+        self.assertEqual((notes["left_out_base_red"], notes["red_heads"]), (1, 4))
+        self.assertFalse([p for p in paths if any(f"/runs/{i}/" in p for i in (5, 6, 7, 8))])
+        # The budget stops the reads.
+        culprits, _, notes = train.gather_simulation(Reader("t", "o/r"), "2026-11-25", REQUIRED, [], 2, seed=1)
+        self.assertEqual((culprits, notes["red_heads_read"]), ([], 0))
+
     def test_backtest_reads_each_first_split_and_the_trains_record_below_it(self):
         test_red = shard_log("accounts/tests/test_signup.py::test_a")
         other_red = "2026-12-08T09:00:00.0000000Z ##[error]Process completed with exit code 1.\n"
