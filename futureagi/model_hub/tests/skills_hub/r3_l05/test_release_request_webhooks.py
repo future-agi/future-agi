@@ -91,9 +91,7 @@ def pool():
             "tfc.utils.ssrf_guard.socket.getaddrinfo",
             return_value=address_info(PUBLIC_ADDRESS),
         ),
-        patch(
-            "tfc.utils.webhook_delivery._open_pinned_pool", return_value=connection
-        ),
+        patch("tfc.utils.webhook_delivery._open_pinned_pool", return_value=connection),
     ):
         yield connection
 
