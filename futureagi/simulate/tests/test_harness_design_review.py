@@ -784,7 +784,7 @@ def test_approve_checks_the_authoring_allowance(
     assert waiting.state == HostedHarnessJob.State.RECEIVED
 
 
-def test_build_proposal_detects_untestable_rules_for_unsupported_tools_and_explicit_entries():
+def test_build_proposal_detects_untestable_rules_for_unsupported_tools():
     contract = {
         **copy.deepcopy(CONTRACT),
         "tools": [
@@ -802,14 +802,6 @@ def test_build_proposal_detects_untestable_rules_for_unsupported_tools_and_expli
         "hard_constraints": [
             "Run check_otp before any refund",
             "Always call charge_stripe with idempotency key",
-            "Transfer to a human supervisor on escalation",
-        ],
-        "hard_constraint_details": [
-            {
-                "text": "Transfer to a human supervisor on escalation",
-                "untestable": True,
-                "untestable_reason": "Requires live human agent handoff",
-            }
         ],
     }
     with patch(
@@ -822,7 +814,6 @@ def test_build_proposal_detects_untestable_rules_for_unsupported_tools_and_expli
     by_id = {one["id"]: one for one in untestable}
     assert "rule-1" not in by_id
     assert by_id["rule-2"]["reason"] == "References unsupported tool charge_stripe"
-    assert by_id["rule-3"]["reason"] == "Requires live human agent handoff"
 
 
 @pytest.mark.django_db
@@ -866,12 +857,36 @@ def test_design_review_surfaces_untestable_rules_when_tool_removed_or_stage_outp
 
 
 @pytest.mark.django_db
-def test_contract_section_surfaces_untestable_rules(waiting):
+def test_contract_section_uses_heuristic_pre_build_and_runtime_only_post_build(waiting):
     from simulate.services.harness_environment import _contract_untestable_rules
 
+    contract = {
+        **copy.deepcopy(CONTRACT),
+        "dependencies": [
+            {
+                "name": "twilio",
+                "engine": "https",
+                "reached": {"url": "https://api.twilio.com"},
+                "used_by": ["check_otp"],
+            }
+        ],
+    }
+
+    # Pre-build (no environment stage output): heuristic detects unsupported tool.
+    waiting.stage_outputs = []
+    assert _contract_untestable_rules(waiting, contract) == [
+        {
+            "id": "rule-1",
+            "text": "Run check_otp before any refund",
+            "reason": "References unsupported tool check_otp",
+        }
+    ]
+
+    # Post-build (environment stage output exists): uses ALK's runtime list only,
+    # so rule-1 covered by ALK's build is NOT re-flagged by the heuristic.
     waiting.stage_outputs = [
         {
-            "kind": "report",
+            "kind": "environment",
             "data": {
                 "untestable_rules": [
                     {
@@ -882,30 +897,17 @@ def test_contract_section_surfaces_untestable_rules(waiting):
             },
         }
     ]
-    rules = _contract_untestable_rules(
-        waiting,
-        {
-            **copy.deepcopy(CONTRACT),
-            "untestable_rules": [
-                {
-                    "text": "Run check_otp before any refund",
-                    "reason": "OTP provider disabled",
-                }
-            ],
-        },
-    )
-    assert rules == [
-        {
-            "id": "rule-1",
-            "text": "Run check_otp before any refund",
-            "reason": "OTP provider disabled",
-        },
+    assert _contract_untestable_rules(waiting, contract) == [
         {
             "id": "rule-2",
             "text": "Refunds over 25 need a manager",
             "reason": "Channel cannot simulate manager approval",
-        },
+        }
     ]
+
+    # Post-build with empty ALK untestable_rules: returns [] rather than heuristic hits.
+    waiting.stage_outputs = [{"kind": "environment", "data": {"untestable_rules": []}}]
+    assert _contract_untestable_rules(waiting, contract) == []
 
 
 def test_extract_runtime_untestable_rules_handles_missing_stage_outputs():
@@ -1026,14 +1028,14 @@ def test_alk_hash_rule_id_maps_to_platform_rule_id_without_duplication(waiting):
         ],
     }
 
-    # Contract section: pre-detected unsupported tool + ALK hash-id runtime entry
-    # must merge into a single platform rule-1 entry.
+    # Contract section: post-build with environment stage output uses ALK's
+    # runtime entry only (resolving hash id to rule-1) without merging heuristics.
     contract_entries = _contract_untestable_rules(waiting, contract)
     assert contract_entries == [
         {
             "id": "rule-1",
             "text": rule_text,
-            "reason": "References unsupported tool check_otp; No OTP channel in test world",
+            "reason": "No OTP channel in test world",
         }
     ]
 

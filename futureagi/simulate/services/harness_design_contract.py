@@ -189,32 +189,9 @@ def detect_untestable_rules(
     removed_tools: set[str] | None = None,
     removed_tables: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Identify rules that cannot be tested automatically (explicitly flagged or referencing
+    """Identify rules that cannot be tested automatically (referencing
     unsupported/removed tools or removed tables)."""
-    rules_by_id = {str(rule["id"]): rule for rule in rules if rule.get("id")}
-    rules_by_text = {
-        str(rule["text"]).strip().casefold(): rule
-        for rule in rules
-        if str(rule.get("text") or "").strip()
-    }
     collected: list[dict[str, Any]] = []
-
-    for raw in contract.get("untestable_rules") or []:
-        entry = normalize_untestable_rule(raw, rules_by_id, rules_by_text)
-        if entry is not None:
-            collected.append(entry)
-
-    for detail in contract.get("hard_constraint_details") or []:
-        if not isinstance(detail, Mapping):
-            continue
-        if (
-            detail.get("untestable") is True
-            or detail.get("testable") is False
-            or detail.get("untestable_reason")
-        ):
-            entry = normalize_untestable_rule(detail, rules_by_id, rules_by_text)
-            if entry is not None:
-                collected.append(entry)
 
     unsupported_names = [
         str(one["tool"])
