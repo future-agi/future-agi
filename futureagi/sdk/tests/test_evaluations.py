@@ -77,6 +77,30 @@ def eval_template(user, db):
 
 
 @pytest.fixture
+def org_scoped_templates(user, workspace):
+    from accounts.models import Organization
+    from model_hub.models.evals_metric import EvalTemplate
+
+    # The SDK key and workspace membership stay in the resolved organization.
+    user.organization = Organization.objects.create(name="Legacy organization")
+    user.save(update_fields=["organization"])
+    legacy_template = EvalTemplate.no_workspace_objects.create(
+        name="org_scoped_eval",
+        owner="user",
+        organization=user.organization,
+        config={"custom_eval": True, "required_keys": ["legacy_input"]},
+    )
+    resolved_template = EvalTemplate.no_workspace_objects.create(
+        name=legacy_template.name,
+        owner="user",
+        organization=workspace.organization,
+        workspace=workspace,
+        config={"custom_eval": True, "required_keys": ["input"]},
+    )
+    return resolved_template, legacy_template
+
+
+@pytest.fixture
 def function_param_eval_template(user, db):
     """Create a function-eval template with function_params_schema."""
     from model_hub.models.evals_metric import EvalTemplate
@@ -711,6 +735,29 @@ class TestStandaloneEvalV2API:
         assert "ee.usage.services.metering" in standalone_billing_unavailable
         assert not Evaluation.objects.filter(eval_template=eval_template).exists()
 
+    def test_new_eval_post_uses_resolved_organization_template(
+        self, sdk_client, org_scoped_templates
+    ):
+        from model_hub.models.evaluation import Evaluation
+
+        resolved_template, legacy_template = org_scoped_templates
+        with patch("tfc.temporal.evaluations.start_evaluation_workflow"):
+            response = sdk_client.post(
+                "/sdk/api/v1/new-eval/",
+                {
+                    "eval_name": resolved_template.name,
+                    "inputs": {"input": "one"},
+                    "is_async": True,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        eval_id = response.json()["result"][0]["evaluations"][0]["eval_id"]
+        evaluation = Evaluation.objects.get(pk=eval_id)
+        assert evaluation.eval_template_id == resolved_template.pk
+        assert evaluation.eval_template_id != legacy_template.pk
+
     def test_new_eval_post_async_persists_function_params(
         self, auth_client, function_param_eval_template
     ):
@@ -831,6 +878,35 @@ class TestConfigureEvaluationsAPI:
         errors = response.data["errors"]["eval_config.eval_templates"]
         assert any(name in message for message in errors)
         create.assert_not_called()
+
+    def test_configure_evaluations_uses_resolved_organization_template(
+        self, sdk_client, workspace, org_scoped_templates
+    ):
+        from tracer.models.external_eval_config import ExternalEvalConfig
+
+        resolved_template, legacy_template = org_scoped_templates
+
+        response = sdk_client.post(
+            "/sdk/api/v1/configure-evaluations/",
+            {
+                "eval_config": {
+                    "eval_templates": resolved_template.name,
+                    "inputs": {"input": "one"},
+                },
+                "platform": "langfuse",
+                "custom_eval_name": "org-scoped-config",
+                "langfuse_secret_key": "test-secret",
+                "langfuse_public_key": "test-public",
+                "langfuse_host": "https://example.invalid",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        config = ExternalEvalConfig.no_workspace_objects.get(name="org-scoped-config")
+        assert config.organization_id == workspace.organization_id
+        assert config.eval_template_id == resolved_template.pk
+        assert config.eval_template_id != legacy_template.pk
 
     def test_configure_evaluations_with_a_built_in_template(
         self, sdk_client, eval_template
