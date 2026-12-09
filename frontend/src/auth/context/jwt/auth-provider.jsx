@@ -7,6 +7,7 @@ import axiosPackage from "axios";
 import { HOST_API } from "src/config-global";
 
 import { AuthContext } from "./auth-context";
+import { confirmPendingAuthMethod } from "../../last-auth-method";
 import {
   clearTokens,
   getRefreshToken,
@@ -123,6 +124,12 @@ async function readStoredSession(accessToken) {
 export function AuthProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const queryClient = useQueryClient();
+
+  // A sign-in method the user started becomes "last used" once a session
+  // exists (see src/auth/last-auth-method.js).
+  useEffect(() => {
+    if (state.user) confirmPendingAuthMethod();
+  }, [state.user]);
 
   const initialize = useCallback(async () => {
     try {
