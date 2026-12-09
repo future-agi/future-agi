@@ -3,6 +3,7 @@ import { alpha } from "@mui/material/styles";
 import { Box, Stack, Typography, Button, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { textTone } from "../components/textTone";
+import CompareVerdictLabel from "./CompareVerdictLabel";
 import { noiseBandText, PAIR_FLOOR, verdictWithMustPass } from "../_mock/pairs";
 
 /* Red is for regressions only. Everything else stays neutral. */
@@ -345,64 +346,14 @@ export default function CompareVerdict({
               spacing={1.25}
               sx={{ flexWrap: "wrap", rowGap: 0.75 }}
             >
-              <Tooltip
-                arrow
-                title={
+              <CompareVerdictLabel
+                label={label}
+                tip={
                   sameAgent
                     ? label.note
                     : `${label.note} Improved or Regressed when the 95% interval excludes zero${band && band.source !== "estimate" && band.source !== "default" ? " and the change beats the noise" : ""}; No meaningful change when it sits inside the noise; Inconclusive otherwise. ${noiseBandText(band) || ""}`
                 }
-              >
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  spacing={0.5}
-                  sx={{
-                    px: 0.875,
-                    py: 0.25,
-                    borderRadius: "4px",
-                    border: "1px solid",
-                    cursor: "default",
-                    borderColor: (t) =>
-                      label.id === "regressed"
-                        ? "status.danger.border"
-                        : t.palette.divider,
-                    bgcolor: (t) =>
-                      label.id === "regressed"
-                        ? t.palette.status.danger.bg
-                        : "transparent",
-                  }}
-                >
-                  <Iconify
-                    icon={
-                      {
-                        improved: "solar:arrow-up-linear",
-                        regressed: "solar:arrow-down-linear",
-                        same: "solar:minus-circle-linear",
-                      }[label.id] || "solar:question-circle-linear"
-                    }
-                    width={14}
-                    sx={{
-                      color:
-                        label.id === "regressed"
-                          ? "status.danger.fg"
-                          : "text.secondary",
-                    }}
-                  />
-                  <Typography
-                    sx={{
-                      typography: "s2",
-                      fontWeight: 600,
-                      color:
-                        label.id === "regressed"
-                          ? "status.danger.fg"
-                          : "text.primary",
-                    }}
-                  >
-                    {label.label}
-                  </Typography>
-                </Stack>
-              </Tooltip>
+              />
               {!sameAgent && (
                 <Typography
                   sx={{

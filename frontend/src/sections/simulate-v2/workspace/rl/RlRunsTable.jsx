@@ -78,7 +78,7 @@ Testing.propTypes = {
 /* The run's score on the test split: a button until it has one, Testing
    while it runs, then the score and the change against the last scored run
    of the same way in. Started and read in the same cell. */
-function TestCell({ test, now, onScore }) {
+export function TestCell({ test, now, onScore }) {
   const { run, result, prev, prevResult, delta, verdict, endsAt, shortcut } =
     test;
   if (verdict === "testing") return <Testing endsAt={endsAt} now={now} />;

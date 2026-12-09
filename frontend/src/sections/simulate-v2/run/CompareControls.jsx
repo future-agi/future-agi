@@ -32,6 +32,19 @@ import {
 } from "../_mock/compareView";
 import { clickable, focusRing } from "../components/clickable";
 
+/* What the Display panel offers by default: simulation's columns and chart.
+   Training Compare passes its own lists. */
+const COLUMNS = [
+  { id: "csat", label: "CSAT" },
+  { id: "turns", label: "Turns" },
+  { id: "latency", label: "Latency" },
+  { id: "duration", label: "Duration" },
+  { id: "tokens", label: "Tokens" },
+  { id: "cost", label: "Cost" },
+  { id: "scorers", label: "Eval scores" },
+];
+const CHARTS = [{ id: "showChart", label: "Score distribution" }];
+
 /**
  * The controls above a comparison.
  *
@@ -385,6 +398,12 @@ export default function CompareActions({
   rechecked = 0,
   includeRechecked = true,
   onIncludeRechecked,
+  groupBy = true,
+  filter = true,
+  views = VIEWS,
+  sorts = SORTS,
+  columns = COLUMNS,
+  charts = CHARTS,
 }) {
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [displayAnchor, setDisplayAnchor] = useState(null);
@@ -405,28 +424,30 @@ export default function CompareActions({
     >
       {/* Group by — hoisted out of the Display panel so the grouping
           axis is one click, matching the single-run traces table. */}
-      <Button
-        variant="outlined"
-        size="small"
-        onClick={(e) => setGroupAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="solar:widget-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-        }}
-      >
-        Group by
-        <Box
-          component="span"
-          sx={{ mx: 0.5, color: "text.tertiary", fontWeight: 400 }}
+      {groupBy && (
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={(e) => setGroupAnchor(e.currentTarget)}
+          startIcon={<Iconify icon="solar:widget-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+          }}
         >
-          ·
-        </Box>
-        <Box component="span" sx={{ color: "primary.main", fontWeight: 600 }}>
-          {currentGroup.label}
-        </Box>
-      </Button>
+          Group by
+          <Box
+            component="span"
+            sx={{ mx: 0.5, color: "text.tertiary", fontWeight: 400 }}
+          >
+            ·
+          </Box>
+          <Box component="span" sx={{ color: "primary.main", fontWeight: 600 }}>
+            {currentGroup.label}
+          </Box>
+        </Button>
+      )}
       <Menu
         anchorEl={groupAnchor}
         open={!!groupAnchor}
@@ -447,19 +468,21 @@ export default function CompareActions({
         ))}
       </Menu>
 
-      <Button
-        variant="outlined"
-        size="small"
-        onClick={(e) => setFilterMenuAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="solar:filter-linear" width={16} />}
-        sx={{
-          color: filterCount ? "primary.main" : "text.secondary",
-          border: "1px solid",
-          borderColor: filterCount ? "primary.main" : "divider",
-        }}
-      >
-        Filter{filterCount ? ` · ${filterCount}` : ""}
-      </Button>
+      {filter && (
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={(e) => setFilterMenuAnchor(e.currentTarget)}
+          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+          sx={{
+            color: filterCount ? "primary.main" : "text.secondary",
+            border: "1px solid",
+            borderColor: filterCount ? "primary.main" : "divider",
+          }}
+        >
+          Filter{filterCount ? ` · ${filterCount}` : ""}
+        </Button>
+      )}
 
       <Button
         variant="outlined"
@@ -547,15 +570,17 @@ export default function CompareActions({
           Add filter…
         </MenuItem>
       </Menu>
-      <ObjectFilterPanel
-        anchorEl={filterAnchor}
-        open={!!filterAnchor}
-        onClose={() => setFilterAnchor(null)}
-        filterFields={filterFields(evals)}
-        currentFilters={filters}
-        onApply={onFilters}
-        aiPlaceholder="e.g. 'must-pass that regressed'"
-      />
+      {filter && (
+        <ObjectFilterPanel
+          anchorEl={filterAnchor}
+          open={!!filterAnchor}
+          onClose={() => setFilterAnchor(null)}
+          filterFields={filterFields(evals)}
+          currentFilters={filters}
+          onApply={onFilters}
+          aiPlaceholder="e.g. 'must-pass that regressed'"
+        />
+      )}
       <DisplayPanel
         anchor={displayAnchor}
         onClose={() => setDisplayAnchor(null)}
@@ -563,6 +588,10 @@ export default function CompareActions({
         onView={onView}
         onSaveDefault={onSaveDefault}
         onResetView={onResetView}
+        views={views}
+        sorts={sorts}
+        columns={columns}
+        charts={charts}
       />
       <Menu
         open={!!actionsAnchor}
@@ -611,10 +640,24 @@ CompareActions.propTypes = {
   onRerun: PropTypes.func,
   onRegrade: PropTypes.func,
   onOptimize: PropTypes.func,
+  /* Off where the rows have no groupings or filter fields (training). */
+  groupBy: PropTypes.bool,
+  filter: PropTypes.bool,
+  /* The Display panel's lists; empty views hides the view switcher. */
+  views: PropTypes.array,
+  sorts: PropTypes.array,
+  columns: PropTypes.array,
+  charts: PropTypes.array,
 };
 
 /** Search and Show diff: the two controls that only concern the rows below. */
-export function CompareSearchBar({ query, onQuery, view, onView }) {
+export function CompareSearchBar({
+  query,
+  onQuery,
+  view,
+  onView,
+  showDiff = true,
+}) {
   return (
     <Stack
       direction="row"
@@ -644,28 +687,30 @@ export function CompareSearchBar({ query, onQuery, view, onView }) {
 
       {/* A switch rather than a menu item: it changes what every row says, and
           that should be reversible without opening anything. */}
-      <Stack direction="row" alignItems="center" spacing={0.5}>
-        <Switch
-          size="small"
-          checked={view.diff}
-          onChange={() => onView({ ...view, diff: !view.diff })}
-        />
-        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          Show diff
-        </Typography>
-        <Tooltip
-          arrow
-          title="Shows what each run did differently from the baseline."
-        >
-          <Box sx={{ display: "flex" }}>
-            <Iconify
-              icon="solar:info-circle-linear"
-              width={14}
-              sx={{ color: "text.tertiary" }}
-            />
-          </Box>
-        </Tooltip>
-      </Stack>
+      {showDiff && (
+        <Stack direction="row" alignItems="center" spacing={0.5}>
+          <Switch
+            size="small"
+            checked={view.diff}
+            onChange={() => onView({ ...view, diff: !view.diff })}
+          />
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            Show diff
+          </Typography>
+          <Tooltip
+            arrow
+            title="Shows what each run did differently from the baseline."
+          >
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:info-circle-linear"
+                width={14}
+                sx={{ color: "text.tertiary" }}
+              />
+            </Box>
+          </Tooltip>
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -675,6 +720,8 @@ CompareSearchBar.propTypes = {
   onQuery: PropTypes.func,
   view: PropTypes.object,
   onView: PropTypes.func,
+  /* Off where there is no transcript to diff (training). */
+  showDiff: PropTypes.bool,
 };
 
 function ActionItem({ icon, label, onClick, disabled }) {
@@ -714,6 +761,10 @@ function DisplayPanel({
   onView,
   onSaveDefault,
   onResetView,
+  views = VIEWS,
+  sorts = SORTS,
+  columns = COLUMNS,
+  charts = CHARTS,
 }) {
   const set = (patch) => onView({ ...view, ...patch });
   const toggleColumn = (id) =>
@@ -729,39 +780,41 @@ function DisplayPanel({
         paper: { sx: { width: 320, borderRadius: "8px", maxHeight: 560 } },
       }}
     >
-      <Stack direction="row" spacing={0.75} sx={{ p: 1.25 }}>
-        {VIEWS.map((v) => {
-          const on = view.view === v.id;
-          return (
-            <Tooltip key={v.id} arrow title={v.blurb}>
-              <ButtonBase
-                aria-pressed={on}
-                onClick={() => set({ view: v.id })}
-                sx={{
-                  flex: 1,
-                  py: 1,
-                  borderRadius: 1,
-                  flexDirection: "column",
-                  textAlign: "center",
-                  bgcolor: on ? "status.discovery.bg" : "transparent",
-                  color: on ? "primary.main" : "text.secondary",
-                  "&:hover": { bgcolor: on ? undefined : "action.hover" },
-                  ...focusRing,
-                }}
-              >
-                <Iconify icon={v.icon} width={16} />
-                <Typography
-                  sx={{ typography: "s3", fontWeight: 600, mt: 0.25 }}
+      {views.length > 0 && (
+        <Stack direction="row" spacing={0.75} sx={{ p: 1.25 }}>
+          {views.map((v) => {
+            const on = view.view === v.id;
+            return (
+              <Tooltip key={v.id} arrow title={v.blurb}>
+                <ButtonBase
+                  aria-pressed={on}
+                  onClick={() => set({ view: v.id })}
+                  sx={{
+                    flex: 1,
+                    py: 1,
+                    borderRadius: 1,
+                    flexDirection: "column",
+                    textAlign: "center",
+                    bgcolor: on ? "status.discovery.bg" : "transparent",
+                    color: on ? "primary.main" : "text.secondary",
+                    "&:hover": { bgcolor: on ? undefined : "action.hover" },
+                    ...focusRing,
+                  }}
                 >
-                  {v.label}
-                </Typography>
-              </ButtonBase>
-            </Tooltip>
-          );
-        })}
-      </Stack>
+                  <Iconify icon={v.icon} width={16} />
+                  <Typography
+                    sx={{ typography: "s3", fontWeight: 600, mt: 0.25 }}
+                  >
+                    {v.label}
+                  </Typography>
+                </ButtonBase>
+              </Tooltip>
+            );
+          })}
+        </Stack>
+      )}
 
-      <Divider />
+      {views.length > 0 && <Divider />}
 
       <Section title="Rows">
         <Row label="Row height">
@@ -783,7 +836,7 @@ function DisplayPanel({
           <Select
             value={view.sort}
             onChange={(v) => set({ sort: v || "movement" })}
-            options={SORTS}
+            options={sorts}
             placeholder="Regressions first"
           />
         </Row>
@@ -792,15 +845,7 @@ function DisplayPanel({
       <Divider />
 
       <Section title="Columns">
-        {[
-          { id: "csat", label: "CSAT" },
-          { id: "turns", label: "Turns" },
-          { id: "latency", label: "Latency" },
-          { id: "duration", label: "Duration" },
-          { id: "tokens", label: "Tokens" },
-          { id: "cost", label: "Cost" },
-          { id: "scorers", label: "Eval scores" },
-        ].map((c) => (
+        {columns.map((c) => (
           <Check
             key={c.id}
             label={c.label}
@@ -813,11 +858,14 @@ function DisplayPanel({
       <Divider />
 
       <Section title="Charts">
-        <Check
-          label="Score distribution"
-          checked={view.showChart}
-          onChange={() => set({ showChart: !view.showChart })}
-        />
+        {charts.map((c) => (
+          <Check
+            key={c.id}
+            label={c.label}
+            checked={!!view[c.id]}
+            onChange={() => set({ [c.id]: !view[c.id] })}
+          />
+        ))}
       </Section>
 
       <Divider />
@@ -867,6 +915,10 @@ DisplayPanel.propTypes = {
   onView: PropTypes.func,
   onSaveDefault: PropTypes.func,
   onResetView: PropTypes.func,
+  views: PropTypes.array,
+  sorts: PropTypes.array,
+  columns: PropTypes.array,
+  charts: PropTypes.array,
 };
 
 function Section({ title, children }) {

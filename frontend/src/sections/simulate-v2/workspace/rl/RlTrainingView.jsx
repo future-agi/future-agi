@@ -153,7 +153,7 @@ export default function RlTrainingView({
       (x, y) => Date.parse(x.startedAt) - Date.parse(y.startedAt),
     );
     return (
-      <Box ref={rootRef} sx={{ p: 2 }}>
+      <Box ref={rootRef}>
         <RlCompareView
           runs={ordered}
           all={runs}
@@ -275,8 +275,8 @@ export default function RlTrainingView({
                     <Tooltip arrow title={selected.length ? why : ""}>
                       <span>
                         <Button
-                          variant="outlined"
-                          color="inherit"
+                          variant="contained"
+                          color="primary"
                           size="small"
                           disabled={!!why}
                           onClick={() => {
@@ -287,7 +287,6 @@ export default function RlTrainingView({
                             });
                             setSelected([]);
                           }}
-                          sx={{ borderColor: "divider" }}
                         >
                           Compare
                         </Button>

@@ -757,7 +757,8 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                 Select 2 or more finished runs to compare
               </Typography>
               <Button
-                variant="outlined"
+                variant="contained"
+                color="primary"
                 size="small"
                 disabled
                 sx={{ flexShrink: 0 }}
@@ -899,15 +900,10 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                 selectedFinished.length >= 2 &&
                 !selectedQueued && (
                   <Button
-                    variant="outlined"
+                    variant="contained"
+                    color="primary"
                     size="small"
                     onClick={compare}
-                    startIcon={
-                      <Iconify
-                        icon="solar:transfer-horizontal-linear"
-                        width={15}
-                      />
-                    }
                     sx={{ flexShrink: 0 }}
                   >
                     Compare
