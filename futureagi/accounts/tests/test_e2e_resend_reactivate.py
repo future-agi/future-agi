@@ -8,16 +8,18 @@ End-to-end tests for:
 """
 
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 import pytest
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.hashers import make_password
-from django.test import RequestFactory, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
+from django.utils.http import urlsafe_base64_decode
 from rest_framework import status
 
 from accounts.admin import CustomUserAdmin
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -28,7 +30,11 @@ from accounts.models.user import (
     User,
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.utils import build_invite_links
+from accounts.utils import (
+    build_invite_accept_link,
+    build_invite_links,
+    send_invite_email,
+)
 from accounts.views import signup as signup_views
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
@@ -1197,6 +1203,406 @@ def _pending_invite(organization, inviter, workspace, email, created_at=None):
     return invite
 
 
+def _assert_invite_address_refused(response):
+    message = get_error_message("CANNOT_INVITE_ADDRESS")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json() == {
+        "status": False,
+        "type": "validation_error",
+        "code": "CANNOT_INVITE_ADDRESS",
+        "detail": message,
+        "message": message,
+        "error": message,
+        "result": message,
+    }
+
+
+@pytest.mark.django_db
+class TestResendAccountIdentity:
+    @pytest.fixture
+    def pending_account(self, org, owner):
+        def create(email):
+            return User.objects.create(
+                email=email, organization=org, invited_by=owner, is_active=False
+            )
+
+        return create
+
+    def assert_delivery(self, client, invite, account):
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            patch(
+                "accounts.utils.build_invite_accept_link",
+                wraps=build_invite_accept_link,
+            ) as build_link,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = client.post(
+                INVITE_RESEND_URL, {"invite_id": str(invite.pk)}, format="json"
+            )
+            build_link.assert_called_once_with(account)
+            mail.assert_not_called()
+
+        assert response.status_code == status.HTTP_200_OK
+        self.assert_recipient(mail, account)
+
+    @staticmethod
+    def assert_recipient(mail, account):
+        mail.assert_called_once()
+        _, template, context, recipients = mail.call_args.args
+        assert template == "invite_user.html"
+        assert recipients == [account.email]
+        _, uid, token = context["invite_link"].rsplit("/", 2)
+        assert urlsafe_base64_decode(uid).decode() == str(account.pk)
+        assert invite_token_generator.check_token(account, token)
+
+    def test_each_exact_spelling_gets_its_own_link(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        first = pending_account("Reader@example.com")
+        second = pending_account("reader@example.com")
+        for account in (first, second):
+            invite = _pending_invite(org, owner, default_ws, account.email)
+            self.assert_delivery(owner_client, invite, account)
+
+    def test_repeat_invite_updates_and_delivers_to_the_exact_account(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        mixed = pending_account("Reader@example.com")
+        lower = pending_account("reader@example.com")
+        selected = _pending_invite(org, owner, default_ws, mixed.email)
+        other = _pending_invite(org, owner, default_ws, lower.email)
+
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            patch("tfc.ee_gating.is_oss", return_value=True),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _invite_user(owner_client, [mixed.email], Level.VIEWER)
+            mail.assert_not_called()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        self.assert_recipient(mail, mixed)
+        assert response.json()["result"]["invites"] == [
+            {"email": mixed.email, "invite_link": mail.call_args.args[2]["invite_link"]}
+        ]
+        selected.refresh_from_db()
+        other.refresh_from_db()
+        assert selected.level == Level.VIEWER
+        assert other.level == Level.MEMBER
+        assert other.workspace_access == _member_access(default_ws)
+
+    @pytest.mark.parametrize("pending", [False, True])
+    def test_delivery_match_does_not_grant_an_active_member_access(
+        self, pending, owner_client, org, owner, default_ws
+    ):
+        member = _make_user(org, "Reader@example.com", "Viewer", Level.VIEWER)
+        if pending:
+            offer = _pending_invite(org, owner, default_ws, member.email)
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _invite_user(
+                owner_client,
+                ["READER@example.com"],
+                Level.ADMIN,
+                _member_access(default_ws),
+            )
+
+        _assert_invite_address_refused(response)
+        mail.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=member, organization=org
+        )
+        assert membership.level == Level.VIEWER
+        assert not WorkspaceMembership.all_objects.filter(user=member).exists()
+        if pending:
+            offer.refresh_from_db()
+            assert offer.status == InviteStatus.PENDING
+            assert offer.level == Level.MEMBER
+        else:
+            assert not OrganizationInvite.objects.filter(organization=org).exists()
+
+    def test_self_check_uses_the_recipient_account(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        sibling = pending_account("Owner@resend.com")
+        offer = _pending_invite(org, owner, default_ws, sibling.email)
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            exact = _invite_user(owner_client, [sibling.email], Level.VIEWER)
+            ambiguous = _invite_user(owner_client, ["OWNER@resend.com"], Level.ADMIN)
+            own = _invite_user(owner_client, [owner.email], Level.ADMIN)
+
+        assert exact.status_code == status.HTTP_200_OK, exact.content
+        self.assert_recipient(mail, sibling)
+        _assert_invite_address_refused(ambiguous)
+        assert own.status_code == status.HTTP_400_BAD_REQUEST
+        assert own.json()["message"] == get_error_message("CANNOT_INVITE_SELF")
+        offer.refresh_from_db()
+        assert offer.level == Level.VIEWER
+
+    def test_workspace_admin_checks_only_the_selected_offer(
+        self, pending_account, org, owner, default_ws, second_ws
+    ):
+        admin = _make_user(org, "manager@example.com", "Viewer", Level.VIEWER)
+        WorkspaceMembership.no_workspace_objects.create(
+            user=admin,
+            workspace=default_ws,
+            organization_membership=OrganizationMembership.all_objects.get(user=admin),
+            level=Level.WORKSPACE_ADMIN,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            is_active=True,
+        )
+        managed = pending_account("Reader@example.com")
+        other = pending_account("reader@example.com")
+        selected = _pending_invite(org, owner, default_ws, managed.email)
+        sibling = _pending_invite(org, owner, second_ws, other.email)
+        OrganizationInvite.objects.filter(pk__in=[selected.pk, sibling.pk]).update(
+            level=Level.VIEWER
+        )
+        client = _make_client(admin, default_ws)
+        try:
+            with (
+                patch("accounts.utils.email_helper") as mail,
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                exact = _invite_user(client, [managed.email], Level.VIEWER)
+                ambiguous = _invite_user(client, ["READER@example.com"], Level.VIEWER)
+                forbidden = _invite_user(client, [other.email], Level.VIEWER)
+        finally:
+            client.stop_workspace_injection()
+
+        assert exact.status_code == status.HTTP_200_OK, exact.content
+        self.assert_recipient(mail, managed)
+        _assert_invite_address_refused(ambiguous)
+        assert forbidden.status_code == status.HTTP_403_FORBIDDEN
+        selected.refresh_from_db()
+        sibling.refresh_from_db()
+        assert selected.workspace_access == []
+        assert selected.invited_by == admin
+        assert sibling.workspace_access == _member_access(second_ws)
+        assert sibling.invited_by == owner
+
+    def test_batches_write_in_offer_order_and_answer_in_request_order(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        readers = [pending_account(name + "@example.com") for name in ("Amy", "zed")]
+        offers = [
+            _pending_invite(org, owner, default_ws, reader.email.lower())
+            for reader in readers
+        ]
+        saved = []
+        save = OrganizationInvite.save
+
+        def record_save(offer, *args, **kwargs):
+            saved.append(offer.pk)
+            return save(offer, *args, **kwargs)
+
+        amy, zed = (reader.email for reader in readers)
+        batches = [
+            ([zed.upper(), amy.lower(), amy], [zed, amy]),
+            ([amy, zed], [amy, zed]),
+        ]
+        with patch.object(OrganizationInvite, "save", record_save):
+            for addresses, expected in batches:
+                saved.clear()
+                with (
+                    patch("accounts.utils.email_helper") as mail,
+                    TestCase.captureOnCommitCallbacks(execute=True),
+                ):
+                    response = _invite_user(owner_client, addresses, Level.VIEWER)
+                assert response.status_code == status.HTTP_200_OK, response.content
+                assert response.json()["result"]["invited"] == expected
+                assert saved == [offer.pk for offer in offers]
+                assert mail.call_count == len(expected)
+
+    def test_failed_batch_keeps_both_offers_and_sends_no_mail(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        accounts = [pending_account(name + "@example.com") for name in ("amy", "zed")]
+        offers = [_pending_invite(org, owner, default_ws, a.email) for a in accounts]
+        save = OrganizationInvite.save
+
+        def save_offer(offer, *args, **kwargs):
+            if offer.pk == offers[1].pk:
+                raise RuntimeError("Offer update unavailable")
+            return save(offer, *args, **kwargs)
+
+        with (
+            patch.object(OrganizationInvite, "save", save_offer),
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _invite_user(
+                owner_client, [a.email for a in accounts], Level.VIEWER
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        mail.assert_not_called()
+        for offer in offers:
+            offer.refresh_from_db()
+            assert offer.level == Level.MEMBER
+            assert offer.workspace_access == _member_access(default_ws)
+
+    def test_create_then_repeat_preserves_the_non_ascii_mailbox(self, owner_client):
+        address = "Reader@Bücher.example"
+        for level in (Level.MEMBER, Level.VIEWER):
+            with (
+                patch("accounts.utils.email_helper") as mail,
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                response = _invite_user(owner_client, [address], level)
+            assert response.status_code == status.HTTP_200_OK, response.content
+            assert response.json()["result"]["invited"] == [address]
+            self.assert_recipient(mail, User.objects.get(email=address))
+            assert OrganizationInvite.objects.get(target_email=address).level == level
+
+    @pytest.mark.parametrize("ambiguous", [False, True])
+    def test_existing_offer_resolves_again_after_an_initial_miss(
+        self, ambiguous, pending_account, owner_client, org, owner, default_ws
+    ):
+        address = "READER@example.com"
+        account = pending_account("Reader@example.com")
+        if ambiguous:
+            pending_account(address.lower())
+        offer = _pending_invite(org, owner, default_ws, address.lower())
+        with (
+            patch(
+                "accounts.views.rbac_views.send_invite_email",
+                wraps=send_invite_email,
+                side_effect=[None, DEFAULT],
+            ),
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _invite_user(owner_client, [address], Level.VIEWER)
+
+        offer.refresh_from_db()
+        if ambiguous:
+            _assert_invite_address_refused(response)
+            mail.assert_not_called()
+            assert offer.level == Level.MEMBER
+        else:
+            assert response.status_code == status.HTTP_200_OK, response.content
+            assert response.json()["result"]["invited"] == [account.email]
+            self.assert_recipient(mail, account)
+            assert offer.level == Level.VIEWER
+            assert User.objects.filter(email__iexact=address).count() == 1
+
+    def test_repeat_invite_updates_the_only_offer_for_a_unique_ascii_match(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        account = pending_account("Reader@example.com")
+        offer = _pending_invite(org, owner, default_ws, "reader@example.com")
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _invite_user(owner_client, ["READER@example.com"], Level.VIEWER)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        self.assert_recipient(mail, account)
+        offer.refresh_from_db()
+        assert offer.level == Level.VIEWER
+        assert OrganizationInvite.objects.filter(organization=org).count() == 1
+
+    def test_repeat_invite_refuses_a_third_spelling_without_writes_or_mail(
+        self, pending_account, owner_client, org, owner, default_ws
+    ):
+        address = "READER@example.com"
+        accounts = [pending_account(e) for e in ("Reader@example.com", address.lower())]
+        invites = [_pending_invite(org, owner, default_ws, a.email) for a in accounts]
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            patch("accounts.utils.build_invite_accept_link") as build_link,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = _invite_user(owner_client, [address], Level.VIEWER)
+
+        _assert_invite_address_refused(response)
+        build_link.assert_not_called()
+        mail.assert_not_called()
+        assert not User.objects.filter(email=address).exists()
+        assert not OrganizationInvite.objects.filter(target_email=address).exists()
+        for invite in invites:
+            invite.refresh_from_db()
+            assert invite.level == Level.MEMBER
+            assert invite.workspace_access == _member_access(default_ws)
+
+    @pytest.mark.parametrize(
+        ("stored", "address"),
+        [
+            ("Reader@example.com", "READER@example.com"),
+            ("René@example.com", "René@example.com"),
+        ],
+        ids=["unique-ascii-fallback", "exact-unicode"],
+    )
+    def test_resend_delivers_to_the_resolved_mailbox(
+        self, stored, address, pending_account, owner_client, org, owner, default_ws
+    ):
+        account = pending_account(stored)
+        invite = _pending_invite(org, owner, default_ws, address)
+        self.assert_delivery(owner_client, invite, account)
+
+    @pytest.mark.parametrize(
+        ("stored", "address", "event"),
+        [
+            (
+                ("Reader@example.com", "reader@example.com"),
+                "READER@example.com",
+                "invite_address_ambiguous",
+            ),
+            (
+                ("René@example.com",),
+                "rené@example.com",
+                "invite_address_requires_exact_match",
+            ),
+        ],
+        ids=["ambiguous-ascii", "nonexact-unicode"],
+    )
+    def test_refused_resend_preserves_invite_and_sends_nothing(
+        self,
+        stored,
+        address,
+        event,
+        pending_account,
+        owner_client,
+        org,
+        owner,
+        default_ws,
+    ):
+        accounts = [pending_account(email) for email in stored]
+        invite = _pending_invite(org, owner, default_ws, address)
+        created_at = invite.created_at
+        with (
+            patch("accounts.services.invite_identity.logger") as logger,
+            patch("accounts.utils.build_invite_accept_link") as build_link,
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = owner_client.post(
+                INVITE_RESEND_URL,
+                {"invite_id": str(invite.pk), "org_level": Level.VIEWER},
+                format="json",
+            )
+
+        _assert_invite_address_refused(response)
+        if len(accounts) > 1:
+            ids = sorted(str(account.pk) for account in accounts)
+            logger.info.assert_called_once_with(event, user_ids=ids)
+        else:
+            logger.info.assert_called_once_with(event, user_id=None)
+        build_link.assert_not_called()
+        mail.assert_not_called()
+        invite.refresh_from_db()
+        assert invite.created_at == created_at
+        assert invite.level == Level.MEMBER
+
+
 def _has_active_membership(account, organization):
     return (
         OrganizationMembership.all_objects.filter(
@@ -1419,9 +1825,10 @@ class TestDeactivatedAccountStaysInactive:
                 owner_client, [former_member.email], Level.MEMBER, access
             )
             mail.assert_not_called()
-            fresh = _invite_user(
-                owner_client, ["never_invited@test.com"], Level.MEMBER, access
-            )
+            with TestCase.captureOnCommitCallbacks(execute=True):
+                fresh = _invite_user(
+                    owner_client, ["never_invited@test.com"], Level.MEMBER, access
+                )
             mail.assert_called_once()
 
         # The answer is the plain one for an address that cannot be invited.
@@ -1530,20 +1937,36 @@ class TestDeactivatedAccountStaysInactive:
 
         assert set(links) == {"link_invitee@test.com"}
 
-    def test_invite_resend_sends_no_link(
+    def test_deactivated_resend_is_refused_without_changing_the_invite(
         self, former_member, deactivate, owner, owner_client, org, default_ws
     ):
-        # An invite left pending from before the account was turned off.
         deactivate(former_member, org)
         invite = _pending_invite(org, owner, default_ws, former_member.email)
-
-        with patch("accounts.utils.email_helper") as mail:
+        created_at = invite.created_at
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            patch("accounts.utils.build_invite_accept_link") as build_link,
+            patch("accounts.utils.logger") as logger,
+            patch("accounts.views.rbac_views.log_audit") as audit,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
             resp = owner_client.post(
-                INVITE_RESEND_URL, {"invite_id": str(invite.id)}, format="json"
+                INVITE_RESEND_URL,
+                {"invite_id": str(invite.id), "org_level": Level.VIEWER},
+                format="json",
             )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.content
+        _assert_invite_address_refused(resp)
+        logger.info.assert_called_once_with(
+            "invite_email_skipped_deactivated_account", user_id=str(former_member.pk)
+        )
+        audit.assert_not_called()
+        build_link.assert_not_called()
         mail.assert_not_called()
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == Level.MEMBER
+        assert invite.created_at == created_at
         former_member.refresh_from_db()
         assert former_member.is_active is False
 
@@ -1736,7 +2159,10 @@ class TestFirstActivationStillWorks:
         assert accepted.status == InviteStatus.ACCEPTED
         assert accepted.accepted_by_id is None
 
-        with patch("accounts.utils.email_helper") as mail:
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
             resp = _invite_user(
                 owner_client, [email], Level.MEMBER, _member_access(default_ws)
             )
@@ -2560,7 +2986,10 @@ class TestInvitingAnAccountTurnedOffElsewhere:
         fresh = "batch_fresh@example.com"
         emails = [fresh, former_member.email]
 
-        with patch("accounts.utils.email_helper") as mail:
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
             resp = _invite_user(
                 client, emails, Level.MEMBER, _member_access(inviting_ws)
             )

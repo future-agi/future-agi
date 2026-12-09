@@ -7,8 +7,8 @@ Old endpoints remain untouched until Phase 4 cutover.
 
 import structlog
 from django.conf import settings
-from django.db import IntegrityError, transaction
-from django.db.models.functions import Lower
+from django.db import transaction
+from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -45,6 +45,7 @@ from accounts.services.invite_grants import (
     check_pending_invite_grant,
     invite_workspace_levels,
 )
+from accounts.services.invite_identity import InviteAddressRefused
 from accounts.services.member_role_service import _revocable_workspace_ids
 from accounts.services.workspace_members import list_workspace_members
 from accounts.utils import (
@@ -55,6 +56,7 @@ from accounts.utils import (
     resolve_org,
     send_invite_email,
 )
+from tfc import ee_gating
 from tfc.constants.levels import Level
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
@@ -167,6 +169,61 @@ def _actor_manages_invite_workspaces(actor, invite):
 # =====================================================================
 
 
+class _SelfInviteRefused(Exception):
+    pass
+
+
+class _InviteWorkspaceRefused(Exception):
+    pass
+
+
+def _invite_storage_email(address):
+    return address.lower() if address.isascii() else address
+
+
+def _prepare_invite(address, organization, inviter):
+    message = send_invite_email(address, organization, inviter, prepare_only=True)
+    if message and message.account.pk == inviter.pk:
+        raise _SelfInviteRefused
+    return message
+
+
+def _check_offer_workspaces(invite, managed):
+    if managed is not None and not managed.issuperset(invite_workspace_levels(invite)):
+        raise _InviteWorkspaceRefused
+
+
+def _pending_target_email(organization, account, address):
+    """Keep the stored spelling of a pending invite belonging to this account."""
+    if not account.email.isascii():
+        return account.email
+    key = account.email.lower()
+    pending = set(
+        OrganizationInvite.objects.using("default")
+        .filter(organization=organization, status=InviteStatus.PENDING)
+        .alias(mailbox=Lower(Collate("target_email", "C")))
+        .filter(mailbox=key)
+        .values_list("target_email", flat=True)
+    )
+    if not pending or account.email in pending:
+        return account.email
+    if address in pending:
+        return address
+    # Another spelling can name this account only while it is the sole match.
+    if (
+        User.objects.using("default")
+        .alias(mailbox=Lower(Collate("email", "C")))
+        .filter(mailbox=key)
+        .exclude(pk=account.pk)
+        .exists()
+    ):
+        return account.email
+    if len(pending) == 1:
+        return pending.pop()
+    logger.info("invite_multiple_pending_for_account", user_id=str(account.pk))
+    raise InviteAddressRefused
+
+
 class InviteCreateAPIView(APIView):
     """
     POST /accounts/organization/invite/
@@ -234,188 +291,193 @@ class InviteCreateAPIView(APIView):
                         get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
                     )
 
-        # ── Validate emails upfront ──
-        emails = [e.lower().strip() for e in data["emails"]]
-
-        for email in emails:
-            if email == user.email.lower():
-                return gm.bad_request(get_error_message("CANNOT_INVITE_SELF"))
-
-        # A deactivated account gets no invite, membership or link: it comes
-        # back only through Reactivate. The whole request is refused before
-        # any write, with an answer that does not say why.
-        inactive_accounts = User.objects.annotate(email_lower=Lower("email")).filter(
-            email_lower__in=emails, is_active=False
-        )
-        for inactive_account in inactive_accounts:
-            if inactive_account.is_deactivated:
-                logger.info(
-                    "invite_refused_deactivated_account",
-                    user_id=str(inactive_account.id),
-                )
-                return gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
-
-        # The upsert below replaces a pending invite's workspace access. Below
-        # org Admin, the actor may only do that when every workspace already on
-        # the invite is one they administer; otherwise nothing is written.
+        managed = None
         if actor_level < Level.ADMIN:
             managed_ids = _revocable_workspace_ids(organization, user) or set()
             managed = {str(ws_id) for ws_id in managed_ids}
-            pending_invites = OrganizationInvite.objects.annotate(
-                email_lower=Lower("target_email")
-            ).filter(
-                organization=organization,
-                email_lower__in=emails,
-                status=InviteStatus.PENDING,
-            )
-            for pending in pending_invites:
-                for ws_entry in pending.workspace_access or []:
-                    ws_id = ws_entry.get("workspace_id")
-                    if ws_id and str(ws_id) not in managed:
-                        return gm.forbidden_response(
-                            get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
+
+        try:
+            with transaction.atomic():
+                targets = {}
+                account_ids = set()
+                for address in dict.fromkeys(e.strip() for e in data["emails"]):
+                    message = _prepare_invite(address, organization, user)
+                    if message:
+                        if message.account.pk in account_ids:
+                            continue
+                        account_ids.add(message.account.pk)
+                        key = _pending_target_email(
+                            organization, message.account, address
                         )
+                    else:
+                        key = _invite_storage_email(address)
+                    targets.setdefault(key, (address, message))
 
-        created_invites = []
-        already_members = []
-
-        for email in emails:
-            # Ids for the failure log lines below, which never name the address.
-            existing_user = None
-            invite_id = None
-            try:
-                # For already-active org members, add them to the requested
-                # workspaces without creating a new invite.
-                existing_user = User.objects.filter(email=email).first()
-                if existing_user and existing_user.is_active:
-                    if OrganizationMembership.all_objects.filter(
-                        user=existing_user,
-                        organization=organization,
-                        is_active=True,
-                        deleted=False,
-                    ).exists():
-                        access_will_change = existing_member_access_will_change(
-                            existing_user,
-                            organization,
-                            target_org_level,
-                            workspace_access,
-                        )
-                        with transaction.atomic():
-                            self._dual_write_legacy(
-                                email,
-                                organization,
-                                user,
-                                target_org_level,
-                                workspace_access,
-                            )
-                        if access_will_change:
-                            send_invite_email(email, organization, user)
-                        already_members.append(email)
-                        continue
-
-                if existing_user and existing_user.is_deactivated:
-                    # Refused above; an account turned off since that check
-                    # still gets no invite, membership or link, and is not
-                    # listed as invited.
-                    logger.info(
-                        "invite_skipped_deactivated_account",
-                        user_id=str(existing_user.id),
-                    )
-                    continue
-
-                with transaction.atomic():
-                    # Read before the upsert below: an invite already pending
-                    # here means this call re-sends it, not a return.
-                    awaiting_accept = OrganizationInvite.objects.filter(
-                        organization=organization,
-                        target_email=email,
-                        status=InviteStatus.PENDING,
-                    ).exists()
-                    invite, created = OrganizationInvite.objects.update_or_create(
-                        organization=organization,
-                        target_email=email,
-                        status=InviteStatus.PENDING,
-                        defaults={
-                            "level": target_org_level,
-                            "workspace_access": workspace_access,
-                            "invited_by": user,
-                        },
-                    )
-                    invite_id = invite.id
-
-                    self._dual_write_legacy(
-                        email,
+                # Take locks by the stored offer key, including first-time inserts.
+                outcomes = {}
+                for key in sorted(targets, key=lambda k: (_invite_storage_email(k), k)):
+                    address, message = targets[key]
+                    outcomes[key] = self._invite_one(
                         organization,
                         user,
                         target_org_level,
                         workspace_access,
-                        awaiting_accept=awaiting_accept,
+                        managed,
+                        key,
+                        address,
+                        message,
                     )
+        except InviteAddressRefused as exc:
+            return gm.bad_request(exc)
+        except _SelfInviteRefused:
+            return gm.bad_request(get_error_message("CANNOT_INVITE_SELF"))
+        except _InviteWorkspaceRefused:
+            return gm.forbidden_response(
+                get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
+            )
+        except Exception as exc:  # noqa: BLE001 - keep failure details private
+            logger.error("invite_unexpected_error", error_type=type(exc).__name__)
+            return gm.internal_server_error_response()
 
-                    existing = User.objects.filter(email=email).first()
-                    # Accept only when this invite activated the membership.
-                    # A first invite of a user from another org stays pending
-                    # until they accept; marking it accepted here would hide
-                    # the invite while the membership is still inactive.
-                    if (
-                        existing
-                        and existing.is_active
-                        and OrganizationMembership.all_objects.filter(
-                            user=existing,
-                            organization=organization,
-                            is_active=True,
-                            deleted=False,
-                        ).exists()
-                    ):
-                        invite.status = InviteStatus.ACCEPTED
-                        invite.accepted_by = existing
-                        invite.save(update_fields=["status", "accepted_by"])
-
-                    send_invite_email(email, organization, user)
-
-                    log_audit(
-                        organization=organization,
-                        action="member.invited",
-                        scope="organization",
-                        target_id=invite_id,
-                        changes={
-                            "email": email,
-                            "level": target_org_level,
-                            "workspace_access": workspace_access,
-                        },
+        result = {"invited": []}
+        for key in targets:
+            message, already_member = outcomes[key]
+            email = message.account.email
+            if already_member:
+                result.setdefault("already_members", []).append(email)
+            else:
+                result["invited"].append(email)
+                if message.link and ee_gating.is_oss():
+                    result.setdefault("invites", []).append(
+                        {"email": email, "invite_link": message.link}
                     )
-
-                    created_invites.append(email)
-
-            except IntegrityError:
-                logger.error(
-                    "invite_integrity_error",
-                    invite_id=str(invite_id) if invite_id else None,
-                    user_id=str(existing_user.id) if existing_user else None,
-                )
-            except Exception as e:  # noqa: BLE001 - per-invite boundary; class only
-                # Database errors can repeat the address, so log the failure
-                # class only, without the exception text or traceback.
-                logger.error(
-                    "invite_unexpected_error",
-                    invite_id=str(invite_id) if invite_id else None,
-                    user_id=str(existing_user.id) if existing_user else None,
-                    error_type=type(e).__name__,
-                )
-
-        result = {"invited": created_invites}
-        if already_members:
-            result["already_members"] = already_members
-        # Saves the admin a round trip to the members list, which is the only
-        # other place the link is exposed.
-        links = build_invite_links(created_invites)
-        if links:
-            result["invites"] = [
-                {"email": email, "invite_link": links[email.lower()]}
-                for email in created_invites
-                if email.lower() in links
-            ]
         return gm.success_response(result)
+
+    def _invite_one(
+        self,
+        organization,
+        inviter,
+        level,
+        workspace_access,
+        managed,
+        target_email,
+        address,
+        message,
+    ):
+        # A direct membership grant uses the exact legacy storage key, not the
+        # account chosen for delivery. A pending offer may have another spelling.
+        storage_email = _invite_storage_email(address)
+        grant_account = (
+            User.objects.using("default").filter(email=storage_email).first()
+        )
+        offers = OrganizationInvite.objects.select_for_update()
+        offer_key = {
+            "organization": organization,
+            "target_email": target_email,
+            "status": InviteStatus.PENDING,
+        }
+        if (
+            grant_account
+            and grant_account.is_active
+            and message
+            and grant_account.pk == message.account.pk
+            and OrganizationMembership.all_objects.filter(
+                user=grant_account,
+                organization=organization,
+                is_active=True,
+                deleted=False,
+            ).exists()
+        ):
+            if managed is not None:
+                offer = offers.filter(**offer_key).first()
+                if offer:
+                    _check_offer_workspaces(offer, managed)
+            changed = existing_member_access_will_change(
+                grant_account, organization, level, workspace_access
+            )
+            self._dual_write_legacy(
+                storage_email,
+                organization,
+                inviter,
+                level,
+                workspace_access,
+                existing_user=grant_account,
+                allow_active_grant=True,
+            )
+            if changed:
+                transaction.on_commit(message.deliver)
+            return message, True
+
+        invite, created = offers.get_or_create(
+            **offer_key,
+            defaults={
+                "level": level,
+                "workspace_access": workspace_access,
+                "invited_by": inviter,
+            },
+        )
+        if not created:
+            if message is None:
+                # A concurrent first invite may have supplied both rows while
+                # get_or_create was waiting for the unique pending offer.
+                message = _prepare_invite(address, organization, inviter)
+                if message:
+                    key = _pending_target_email(organization, message.account, address)
+                    if key != target_email:
+                        logger.info(
+                            "invite_recipient_changed", user_id=str(message.account.pk)
+                        )
+                        raise InviteAddressRefused
+            _check_offer_workspaces(invite, managed)
+            invite.level = level
+            invite.workspace_access = workspace_access
+            invite.invited_by = inviter
+            invite.save(
+                update_fields=["level", "workspace_access", "invited_by", "updated_at"]
+            )
+
+        recipient = message.account if message else None
+        if created and recipient != grant_account:
+            logger.info(
+                "invite_requires_exact_grant_account",
+                user_id=str(recipient.pk) if recipient else None,
+            )
+            raise InviteAddressRefused
+        account = self._dual_write_legacy(
+            recipient.email if recipient else storage_email,
+            organization,
+            inviter,
+            level,
+            workspace_access,
+            existing_user=grant_account if created else recipient,
+            awaiting_accept=not created,
+            allow_active_grant=recipient == grant_account,
+        )
+        if account.is_active and OrganizationMembership.all_objects.filter(
+            user=account, organization=organization, is_active=True, deleted=False
+        ).exists():
+            invite.status = InviteStatus.ACCEPTED
+            invite.accepted_by = account
+            invite.save(update_fields=["status", "accepted_by"])
+
+        if message is None:
+            message = _prepare_invite(address, organization, inviter)
+            if not message or message.account.pk != account.pk:
+                logger.info("invite_recipient_changed", user_id=str(account.pk))
+                raise InviteAddressRefused
+        transaction.on_commit(message.deliver)
+        log_audit(
+            organization=organization,
+            action="member.invited",
+            scope="organization",
+            target_id=invite.pk,
+            changes={
+                "email": account.email,
+                "level": level,
+                "workspace_access": workspace_access,
+            },
+        )
+        return message, False
 
     def _dual_write_legacy(
         self,
@@ -424,6 +486,9 @@ class InviteCreateAPIView(APIView):
         inviter,
         org_level,
         workspace_access,
+        *,
+        existing_user,
+        allow_active_grant,
         awaiting_accept=False,
     ):
         """
@@ -432,7 +497,6 @@ class InviteCreateAPIView(APIView):
         """
         org_role_string = Level.to_org_string(org_level)
 
-        existing_user = User.objects.filter(email=email).first()
         if existing_user:
             # Multi-org support: users can belong to multiple organizations
             # OrganizationMembership table handles multi-org relationships
@@ -453,6 +517,12 @@ class InviteCreateAPIView(APIView):
                 and existing_membership.is_active
                 and not existing_membership.deleted
             ):
+                if existing_user.is_active and not allow_active_grant:
+                    logger.info(
+                        "invite_requires_exact_grant_account",
+                        user_id=str(existing_user.pk),
+                    )
+                    raise InviteAddressRefused
                 # Already active member — only update org role if the new level
                 # is higher (avoid accidental demotion when just adding to a workspace).
                 # A soft-deleted row is not a current member, so it takes the
@@ -498,15 +568,17 @@ class InviteCreateAPIView(APIView):
 
             target_user = existing_user
         else:
-            # Create new user
-            target_user = User.objects.create_user(
+            # Store the offer spelling, including its domain. A non-ASCII
+            # address must match exactly on the next invite.
+            target_user = User(
                 email=email,
-                password=generate_password(),
                 name=email.split("@")[0],
                 invited_by=inviter,
                 is_active=False,
                 organization=organization,
             )
+            target_user.set_password(generate_password())
+            target_user.save(force_insert=True)
             target_user.invited_organizations.add(organization)
             OrganizationMembership.all_objects.update_or_create(
                 user=target_user,
@@ -556,6 +628,7 @@ class InviteCreateAPIView(APIView):
                 )
             except Workspace.DoesNotExist:
                 continue
+        return target_user
 
 
 class InviteResendAPIView(APIView):
@@ -621,12 +694,16 @@ class InviteResendAPIView(APIView):
                 return gm.forbidden_response(
                     get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
                 )
-            invite.level = new_org_level
-            invite.save(update_fields=["level"])
 
-        invite.refresh_expiration()
-
-        send_invite_email(invite.target_email, organization, request.user)
+        try:
+            with transaction.atomic():
+                if new_org_level is not None:
+                    invite.level = new_org_level
+                    invite.save(update_fields=["level"])
+                invite.refresh_expiration()
+                send_invite_email(invite.target_email, organization, request.user)
+        except InviteAddressRefused as exc:
+            return gm.bad_request(exc)
 
         log_audit(
             organization=organization,

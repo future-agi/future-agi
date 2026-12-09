@@ -5,6 +5,8 @@ import secrets
 import string
 import threading
 import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import requests
 import structlog
@@ -26,6 +28,10 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.serializers.user import UserSignupSerializer
+from accounts.services.invite_identity import (
+    InviteAddressRefused,
+    resolve_invite_account,
+)
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -614,60 +620,69 @@ def build_password_reset_link(uidb64, token):
     return f"{settings.APP_BASE_URL}/auth/jwt/verify/{uidb64}/{token}"
 
 
-def send_invite_email(email, organization, inviter):
-    """Send invite email to the target user.
+@dataclass(frozen=True)
+class InviteEmail:
+    account: User
+    link: str | None
+    deliver: Callable[[], None]
 
-    Log lines name the account and organization by id, never the address.
+
+def send_invite_email(
+    email, organization, inviter, *, prepare_only=False
+) -> InviteEmail | None:
+    """Prepare mail for the resolved account and deliver it after commit.
+
+    A caller deciding whether to update an existing invite can request the
+    prepared message and schedule delivery once that decision is made.
     """
-    existing = None
-    try:
-        org_name = organization.display_name or organization.name
-
-        existing = User.objects.filter(email__iexact=email).first()
-        if existing and existing.is_active:
-            template = "existing_user_invite.html"
-            extra_context = {}
-        elif existing and existing.is_deactivated:
-            # A deactivated account gets no link; it comes back only through
-            # Reactivate.
-            logger.info(
-                "invite_email_skipped_deactivated_account", user_id=str(existing.id)
-            )
-            return
-        elif existing:
-            # Inactive user — send invite with activation token
-            template = "invite_user.html"
-            extra_context = {"invite_link": build_invite_accept_link(existing)}
-        else:
-            # No user record yet; email will be sent once the user signs up.
+    existing = resolve_invite_account(email, allow_new=prepare_only)
+    if existing is None:
+        if not prepare_only:
             logger.info(
                 "invite_email_skipped_no_user",
                 user_id="unknown account",
                 organization_id=str(organization.id),
             )
-            return
+        return None
+    if existing.is_deactivated:
+        logger.info(
+            "invite_email_skipped_deactivated_account", user_id=str(existing.id)
+        )
+        raise InviteAddressRefused
 
-        email_helper(
-            f"You are invited to join {org_name} - Future AGI",
-            template,
-            {
-                "org_name": org_name,
-                "invited_by": inviter.name,
-                "app_url": settings.APP_URL,
-                "ssl": ssl,
-                **extra_context,
-            },
-            [email],
-        )
-    except Exception as e:  # noqa: BLE001 - mail send boundary; class only
-        # Mail errors often repeat the recipient address, so log the failure
-        # class only, without the exception text or traceback.
-        logger.error(
-            "invite_email_failed",
-            user_id=str(existing.id) if existing else "unknown account",
-            organization_id=str(getattr(organization, "id", "")),
-            error_type=type(e).__name__,
-        )
+    org_name = organization.display_name or organization.name
+    subject = f"You are invited to join {org_name} - Future AGI"
+    context = {
+        "org_name": org_name,
+        "invited_by": inviter.name,
+        "app_url": settings.APP_URL,
+        "ssl": ssl,
+    }
+    template = "existing_user_invite.html"
+    link = None
+    if not existing.is_active:
+        template = "invite_user.html"
+        link = build_invite_accept_link(existing)
+        context["invite_link"] = link
+
+    recipient = existing.email
+    user_id = str(existing.pk)
+    organization_id = str(organization.pk)
+
+    def deliver():
+        try:
+            email_helper(subject, template, context, [recipient])
+        except Exception as exc:  # noqa: BLE001 - mail failures log the class only
+            logger.error(
+                "invite_email_failed",
+                user_id=user_id,
+                organization_id=organization_id,
+                error_type=type(exc).__name__,
+            )
+
+    if not prepare_only:
+        transaction.on_commit(deliver)
+    return InviteEmail(existing, link, deliver)
 
 
 def send_signup_email(generated_password, user_email, user_name):
