@@ -2200,6 +2200,33 @@ def _organization_member(organization):
     return member
 
 
+def _move_project_out(project, workspace, monkeypatch, refused_at):
+    """Move ``project`` into ``workspace`` so the export's next chunk is
+    refused: before the worker's first check (``before_the_read``), or while it
+    reads the spans, so the check under the write lock refuses
+    (``under_the_lock``)."""
+    import tracer.tasks.dataset as dataset_tasks
+
+    project_rows = Project.no_workspace_objects.filter(pk=project.pk)
+    if refused_at == "before_the_read":
+        project_rows.update(workspace=workspace)
+        return
+    read_span_rows = dataset_tasks._export_span_rows
+
+    def read_then_move(*args, **kwargs):
+        rows = read_span_rows(*args, **kwargs)
+        project_rows.update(workspace=workspace)
+        return rows
+
+    monkeypatch.setattr(dataset_tasks, "_export_span_rows", read_then_move)
+
+
+def _cell_count(dataset_id):
+    from model_hub.models.develop_dataset import Cell
+
+    return Cell.objects.filter(dataset_id=dataset_id).count()
+
+
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
 class TestExportCopiesOnlyTheRowsOwnMetrics:
@@ -2632,11 +2659,11 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         monkeypatch,
         refused_at,
     ):
-        """A refused chunk writes no row or cell, and the columns it maps show
-        the Failed status. That holds for a refusal before the span read and
-        for one under the write lock, whose transaction rolls back."""
-        import tracer.tasks.dataset as dataset_tasks
-
+        """A refused chunk into a new dataset writes no row or cell, the columns
+        it created show the Failed status, and the job's failure records the
+        refusal with the dataset and the columns marked. That holds for a
+        refusal before the span read and for one under the write lock, whose
+        transaction rolls back."""
         trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
         columns = INPUT_COLUMN + METRIC_COLUMNS
         payload = _export_body(observe_project, columns, trace_ids=[trace_id])
@@ -2647,25 +2674,83 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         completed = dict.fromkeys(names, StatusType.COMPLETED.value)
         assert _column_statuses(dataset_id) == completed
 
-        project_rows = Project.no_workspace_objects.filter(pk=observe_project.pk)
-        if refused_at == "before_the_read":
-            project_rows.update(workspace=other_workspace)
-        else:
-            read_span_rows = dataset_tasks._export_span_rows
-
-            def read_then_move(*args, **kwargs):
-                rows = read_span_rows(*args, **kwargs)
-                project_rows.update(workspace=other_workspace)
-                return rows
-
-            monkeypatch.setattr(dataset_tasks, "_export_span_rows", read_then_move)
+        _move_project_out(observe_project, other_workspace, monkeypatch, refused_at)
         with pytest.raises(ApplicationError) as refused:
             _run_dispatched(dispatched)
         assert refused.value.type == EXPORT_DENIED
+        assert refused.value.non_retryable is True
+        assert refused.value.details == (
+            {
+                "reason": "project_out_of_scope",
+                "dataset_id": dataset_id,
+                "columns_marked_failed": len(names),
+            },
+        )
         assert _row_count(dataset_id) == 0
-        assert _cell_values(dataset_id) == {}
+        assert _cell_count(dataset_id) == 0
         failed = dict.fromkeys(names, StatusType.FAILED.value)
         assert _column_statuses(dataset_id) == failed
+
+    @pytest.mark.parametrize("refused_at", ["before_the_read", "under_the_lock"])
+    @pytest.mark.parametrize("creates_a_column", [False, True])
+    def test_a_refused_chunk_into_an_existing_dataset_keeps_columns_that_hold_rows(
+        self,
+        auth_client,
+        observe_project,
+        other_workspace,
+        ch_seed,
+        monkeypatch,
+        refused_at,
+        creates_a_column,
+    ):
+        """An earlier export filled the dataset's input column. A later export
+        that maps that column is refused: it writes no row or cell, the input
+        column keeps its Completed status, and the job's failure records the
+        refusal, the dataset and how many columns were marked. A column the
+        refused export created holds no rows, so it alone shows Failed."""
+        earlier, later = _seed_ch_traces(ch_seed, observe_project, 2)
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[earlier[0]])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        dataset_id = get_result(response)["dataset_id"]
+        _run_dispatched(dispatched)
+        assert _row_count(dataset_id) == 1
+        assert _cell_count(dataset_id) == 1
+        earlier_cells = _cell_values(dataset_id)
+
+        payload = {
+            "dataset_id": dataset_id,
+            "project": str(observe_project.id),
+            "trace_ids": [later[0]],
+            "mapping_config": [{"col_name": "input", "span_field": "input"}],
+        }
+        expected = {"input": StatusType.COMPLETED.value}
+        if creates_a_column:
+            payload["new_mapping_config"] = [
+                {"col_name": "output", "span_field": "output", "data_type": "text"},
+            ]
+            expected["output"] = StatusType.FAILED.value
+        response, dispatched = _dispatch_export(
+            auth_client, payload, EXISTING_DATASET_URL
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+
+        _move_project_out(observe_project, other_workspace, monkeypatch, refused_at)
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched(dispatched)
+        assert refused.value.type == EXPORT_DENIED
+        assert refused.value.non_retryable is True
+        assert refused.value.details == (
+            {
+                "reason": "project_out_of_scope",
+                "dataset_id": dataset_id,
+                "columns_marked_failed": int(creates_a_column),
+            },
+        )
+        assert _row_count(dataset_id) == 1
+        assert _cell_count(dataset_id) == 1
+        assert _cell_values(dataset_id) == earlier_cells
+        assert _column_statuses(dataset_id) == expected
 
     @pytest.mark.parametrize("route", ["new", "existing"])
     def test_a_chunk_without_the_requests_scope_writes_nothing(

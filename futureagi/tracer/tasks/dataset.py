@@ -567,7 +567,9 @@ def process_spans_chunk_task(
             any read and again, with the dataset and project rows locked,
             before the write. A payload without a valid scope, such as one
             with only the five positional arguments, writes no rows or cells;
-            a refused chunk marks the Completed columns it maps Failed.
+            a refused chunk marks Failed the Completed columns it maps that
+            hold no rows yet, and fails with the refusal's reason, the
+            dataset id and how many columns it marked.
 
     Returns:
         Dict with rows_created and cells_created counts
@@ -577,6 +579,7 @@ def process_spans_chunk_task(
     from tracer.services.dataset_export_scope import (
         is_export_refusal,
         mark_refused_export_columns_failed,
+        refused_export_failure,
         verify_export_scope,
     )
 
@@ -785,10 +788,13 @@ def process_spans_chunk_task(
         )
         if is_export_refusal(exc):
             # After the write transaction has rolled back: the refusal shows as
-            # the Failed status on the Completed columns this chunk maps. That
-            # status is the only change; no row or cell is written.
+            # the Failed status on the Completed columns this chunk maps that
+            # hold no rows yet; a column that already holds rows keeps its
+            # status. That status is the only change; no row or cell is
+            # written. The job's failure records the refusal either way.
+            columns_marked_failed: int | None = None
             try:
-                mark_refused_export_columns_failed(
+                columns_marked_failed = mark_refused_export_columns_failed(
                     column_span_mapping_data, dataset_id=dataset_id, org_id=org_id
                 )
             except (DatabaseError, InterfaceError):
@@ -796,6 +802,11 @@ def process_spans_chunk_task(
                     "dataset_export_refusal_columns_not_marked",
                     dataset_id=str(dataset_id),
                 )
+            raise refused_export_failure(
+                exc,
+                dataset_id=dataset_id,
+                columns_marked_failed=columns_marked_failed,
+            ) from exc
         raise  # Re-raise for Temporal to handle retry
     finally:
         close_old_connections()

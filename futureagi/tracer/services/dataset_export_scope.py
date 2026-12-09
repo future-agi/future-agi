@@ -6,8 +6,9 @@ organization Admin or Owner who resolved no workspace, every workspace of the
 organization. The worker writes rows only while that still holds: the actor
 may still write there, and the dataset and the source project are still in
 the organization and inside the workspace rule the request applied. When it
-no longer holds, the worker writes no rows and marks the columns the export
-maps Failed.
+no longer holds, the worker writes no rows, marks Failed the mapped columns
+that hold no rows yet, and ends the job with a failure that records the
+refusal.
 """
 
 from __future__ import annotations
@@ -15,13 +16,13 @@ from __future__ import annotations
 import uuid
 from typing import Any, NamedTuple
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from temporalio.exceptions import ApplicationError
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
-from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.develop_dataset import Cell, Column, Dataset
 from tfc.routers import force_primary
 from tracer.models.project import Project
 
@@ -72,11 +73,11 @@ def export_scope(organization: Any, workspace: Any, user: Any) -> dict[str, Any]
     }
 
 
-def _denied(reason: str) -> ApplicationError:
+def _denied(reason: str, **record: Any) -> ApplicationError:
     # Not retried: a refusal gives the same answer on every attempt.
     return ApplicationError(
         f"Dataset export refused: {reason}",
-        {"reason": reason},
+        {"reason": reason, **record},
         type=DENIED_ERROR_TYPE,
         non_retryable=True,
     )
@@ -199,7 +200,17 @@ def mark_refused_export_columns_failed(
     column_span_mapping_data: Any, *, dataset_id: Any, org_id: Any
 ) -> int:
     """Set the Failed status on the columns a refused export maps span fields
-    into, so the refusal shows on the dataset. Returns how many changed.
+    into that hold no rows yet, so the refusal shows on the dataset. Returns
+    how many changed.
+
+    A column holds a row once it has a live cell, whatever that cell's status,
+    on a live row: an export writes each row with its cells in one
+    transaction. Every column the export created starts with none, as does an
+    existing column no row has reached, so those are marked. A column that
+    already holds rows, from an earlier export or any other writer, keeps its
+    status; so does a column this export created that an earlier chunk of the
+    same export has already filled. The refusal then shows only in the job's
+    failure (``refused_export_failure``).
 
     Only the status of those columns changes, only from Completed, and only
     for columns of the payload's dataset in the payload's organization. An
@@ -221,10 +232,34 @@ def mark_refused_export_columns_failed(
     column_pks.discard(None)
     if not column_pks:
         return 0
+    holds_a_row = Cell.no_workspace_objects.filter(
+        column_id=OuterRef("pk"), row__deleted=False
+    )
     columns = Column.no_workspace_objects.using("default").filter(
+        ~Exists(holds_a_row),
         pk__in=column_pks,
         dataset_id=dataset_pk,
         dataset__organization_id=organization_pk,
         status=StatusType.COMPLETED.value,
     )
     return columns.update(status=StatusType.FAILED.value)
+
+
+def refused_export_failure(
+    error: BaseException, *, dataset_id: Any, columns_marked_failed: int | None
+) -> ApplicationError:
+    """The failure a refused chunk ends its job with, recorded by Temporal as
+    the activity's failure: for a refusal ``error``, the same message, type
+    and non-retryable flag, with details naming the refusal's reason, the
+    target dataset and how many of its mapped columns were marked Failed
+    (None when that mark could not be written). Ids and a count only, never a
+    span or cell value; a dataset id that does not parse is recorded as None."""
+    details = error.details if isinstance(error, ApplicationError) else ()
+    first = details[0] if details else None
+    reason = first.get("reason") if isinstance(first, dict) else None
+    dataset_pk = _as_uuid(dataset_id)
+    return _denied(
+        str(reason),
+        dataset_id=str(dataset_pk) if dataset_pk is not None else None,
+        columns_marked_failed=columns_marked_failed,
+    )
