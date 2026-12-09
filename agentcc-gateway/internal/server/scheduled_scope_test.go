@@ -670,7 +670,8 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyIsRevokedBeforeTheRetry(t *t
 				[]config.RoutingTargetConfig{{Provider: "sched-a"}, {Provider: "sched-b"}},
 				map[string]*scheduledTargetUpstream{"sched-a": first, "sched-b": second},
 				nil, func(cfg *config.Config) {
-					cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond, Multiplier: 1, OnStatusCodes: []int{http.StatusServiceUnavailable}}
+					// The OpenAI adapter reports the target's 503 as a 502 to the retryer.
+					cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond, Multiplier: 1, OnStatusCodes: []int{http.StatusBadGateway}}
 				})
 			var change func(keys *auth.KeyStore, id string)
 			if revoke {
@@ -787,7 +788,8 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyChangesBeforeTheRetry(t *tes
 				[]config.RoutingTargetConfig{{Provider: "sched-a"}, {Provider: "sched-b"}},
 				map[string]*scheduledTargetUpstream{"sched-a": first, "sched-b": second},
 				nil, func(cfg *config.Config) {
-					cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond, Multiplier: 1, OnStatusCodes: []int{http.StatusServiceUnavailable}}
+					// The OpenAI adapter reports the target's 503 as a 502 to the retryer.
+					cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond, Multiplier: 1, OnStatusCodes: []int{http.StatusBadGateway}}
 				})
 			id := f.srv.keyStore.Lookup(scheduledCreator).ID
 			resync(f.srv.keyStore, id, hash, "alpha", time.Now().Add(time.Hour))

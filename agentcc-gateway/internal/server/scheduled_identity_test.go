@@ -347,7 +347,7 @@ func TestScheduledRoutesApplyKeyAllowedIPs(t *testing.T) {
 		t.Fatalf("GET from allowed IP: status %d, want 200", got.Code)
 	}
 	if got := f.cancel(key, id); got.Code != http.StatusOK {
-		t.Fatalf("DELETE from allowed IP: status %d, want 200", got.Code)
+		t.Fatalf("cancel scheduled job from allowed IP: status %d, want 200", got.Code)
 	}
 }
 

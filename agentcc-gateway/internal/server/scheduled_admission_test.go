@@ -187,7 +187,9 @@ func newScheduledSelectedPolicyFixture(t *testing.T) *scheduledSelectedPolicyFix
 		t.Fatal(err)
 	}
 	keys := auth.NewKeyStore(cfg.Auth)
-	plugins := pipeline.NewEngine(authplugin.New(keys, true), guardrails.NewPlugin(engine, static, textViewR4Factory, nil, f.store))
+	plugin := guardrails.NewPlugin(engine, static, textViewR4Factory, nil, f.store)
+	f.store.SetOnChange(plugin.InvalidateDynamicCache)
+	plugins := pipeline.NewEngine(authplugin.New(keys, true), plugin)
 	f.srv = New(cfg, "", registry, plugins, keys, engine, nil, nil, testModelDBPtr(), f.store, nil)
 	f.srv.ready.Store(true)
 	f.srv.scheduler.SetWebhookClient(&http.Client{Transport: f.done})
@@ -238,9 +240,10 @@ func TestScheduledJobRunsAgainstAPolicySelectedForItsKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newScheduledSelectedPolicyFixture(t)
 			id := f.submit(t, tc.content)
-			f.store.Set("org-sched", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{
+			org := &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{
 				KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("topic-restriction", "enforce", "block", true, topic)},
-			}})
+			}}
+			f.store.MergeBulk(map[string]*tenant.OrgConfig{"org-sched": org}, map[string]struct{}{"org-sched": {}})
 			store := f.srv.handlers.scheduledStore
 			stored, err := store.Get(id)
 			if err != nil {
