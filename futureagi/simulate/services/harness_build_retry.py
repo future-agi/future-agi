@@ -19,7 +19,11 @@ from simulate.services.harness_design_review import (
     stored_review,
 )
 from simulate.services.harness_reviewed_builds import sourced
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HOSTED_JOB_SCHEMA_VERSION,
+    HostedHarnessError,
+    revoke_prior_attempt_credentials,
+)
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -34,7 +38,8 @@ def retryable(job: HostedHarnessJob) -> bool:
     failed in a way trying again won't fix; or a build the user stopped after its
     design was approved, or that had no design to approve."""
     return (
-        job.environment_id is None
+        job.schema_version == HOSTED_JOB_SCHEMA_VERSION
+        and job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
         and not _sources_unaccepted(job)
@@ -187,7 +192,10 @@ def retry_failed_build(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        if locked.environment_id is not None:
+        if (
+            locked.environment_id is not None
+            or locked.schema_version != HOSTED_JOB_SCHEMA_VERSION
+        ):
             raise HostedHarnessError(
                 "build_retry_not_a_build",
                 "Only an environment's build can be tried again; start a new run instead",
@@ -232,6 +240,7 @@ def retry_failed_build(
         # A LiveKit or phone version whose check never passed is built again
         # by no retry, as no new build of it is.
         refuse_unready_pin(locked)
+        revoke_prior_attempt_credentials(locked)
         reread = _reading_failed(locked)
         point: ResumePoint = "start" if reread else resume_point(locked)
         if reread:

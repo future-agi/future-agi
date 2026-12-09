@@ -68,7 +68,11 @@ class HarnessAttemptAuthentication(BaseAuthentication):
         from django.utils import timezone
 
         from simulate.models import HostedHarnessAttempt
-        from simulate.services.hosted_harness import HostedHarnessError, hash_secret
+        from simulate.services.hosted_harness import (
+            HostedHarnessError,
+            attempt_displaced,
+            hash_secret,
+        )
 
         resolver_match = getattr(request, "resolver_match", None)
         kwargs = getattr(resolver_match, "kwargs", {}) if resolver_match else {}
@@ -96,9 +100,11 @@ class HarnessAttemptAuthentication(BaseAuthentication):
             ) from exc
         fence = request.headers.get("X-Harness-Fence", "")
         try:
-            attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
-                "job", "job__organization"
-            ).get(id=attempt_id)
+            attempt = (
+                HostedHarnessAttempt.no_workspace_objects.using("default")
+                .select_related("job", "job__organization")
+                .get(id=attempt_id)
+            )
         except HostedHarnessAttempt.DoesNotExist as exc:
             raise HostedHarnessError(
                 "attempt_not_found",
@@ -125,7 +131,7 @@ class HarnessAttemptAuthentication(BaseAuthentication):
                 "attempt bearer has expired",
                 status_code=401,
             )
-        if attempt.attempt_number < attempt.job.current_attempt_number:
+        if attempt_displaced(attempt, attempt.job):
             raise HostedHarnessError(
                 "attempt_superseded",
                 "attempt has been superseded",

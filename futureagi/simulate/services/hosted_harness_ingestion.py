@@ -40,6 +40,7 @@ from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
+    attempt_displaced,
     canonical_digest,
     canonical_json_bytes,
     update_execution_counts,
@@ -192,12 +193,7 @@ def ingest_event_batch(
     )
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         for event in events:
             rejection = _validate_event(attempt, event)
             if rejection:
@@ -252,12 +248,7 @@ def ingest_result_receipt(
     if body.get("call") is not None:
         receipt_call_times(body["call"])
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         execution = (
             HostedHarnessExecution.no_workspace_objects.select_related(
                 "source_scenario", "call_execution"
@@ -405,15 +396,8 @@ def ingest_artifact(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
+        attempt = lock_current_attempt(attempt)
+        job = attempt.job
         if kind not in _ALLOWED_ARTIFACTS[job.artifact_level]:
             raise HostedHarnessError(
                 "artifact_level_forbidden",
@@ -486,9 +470,7 @@ def ingest_artifact(
 
     budget_exceeded = False
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
+        job = lock_current_attempt(attempt).job
         try:
             artifact = HostedHarnessArtifact.no_workspace_objects.create(
                 job=job,
@@ -553,12 +535,7 @@ def ingest_manifest(
         )
     _assert_body_binding(attempt, body)
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         if not attempt.terminal_event_received:
             raise HostedHarnessError(
                 "terminal_event_required",
@@ -934,8 +911,19 @@ def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) ->
         )
 
 
+def lock_current_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt:
+    """Read the writable attempt and its job inside the caller's transaction."""
+    current: HostedHarnessAttempt = (
+        HostedHarnessAttempt.no_workspace_objects.select_for_update()
+        .select_related("job")
+        .get(pk=attempt.pk)
+    )
+    _assert_current_attempt(current)
+    return current
+
+
 def _assert_current_attempt(attempt: HostedHarnessAttempt) -> None:
-    if attempt.attempt_number < attempt.job.current_attempt_number:
+    if attempt_displaced(attempt, attempt.job):
         raise HostedHarnessError(
             "attempt_superseded", "attempt has been superseded", status_code=409
         )

@@ -62,6 +62,7 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     canonical_json_bytes,
     create_hosted_job,
+    revoke_prior_attempt_credentials,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -2962,6 +2963,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             )
             # A previous pause must not replace the newer validated-world checkpoint.
             metadata.pop("customization_parked", None)
+        revoke_prior_attempt_credentials(locked)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
         metadata["attempt_cycle_start"] = locked.current_attempt_number + 1

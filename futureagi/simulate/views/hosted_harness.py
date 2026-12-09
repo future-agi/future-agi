@@ -95,7 +95,7 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
         if payload["operation"] == "check":
             decision = check_harness_usage(self._attempt, payload["action"])
             return Response(decision, status=200 if decision["allowed"] else 402)
-        return Response(record_harness_usage(self._attempt, payload))
+        return Response(record_harness_usage(self._attempt, payload, guest=True))
 
     @validated_request(
         request_serializer=HarnessEventBatchSerializer,

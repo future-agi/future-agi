@@ -35,6 +35,7 @@ from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
 )
+from simulate.services.hosted_harness_ingestion import lock_current_attempt
 from tfc.ee_gating import is_oss
 
 _ACTIONS = frozenset({"agent_fix", "harness_authoring", "text_call", "voice_call"})
@@ -405,9 +406,7 @@ def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
 def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     decision = check_harness_action(str(attempt.job.organization_id), action)
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
+        job = lock_current_attempt(attempt).job
         limit_hit = False
         if (
             decision["allowed"]
@@ -748,7 +747,11 @@ def require_harness_source_call_usage(
 
 
 def record_harness_usage(
-    attempt: HostedHarnessAttempt, report: dict, *, emit: bool = True
+    attempt: HostedHarnessAttempt,
+    report: dict,
+    *,
+    emit: bool = True,
+    guest: bool = False,
 ) -> dict:
     normalized = json.loads(json.dumps(report, cls=DjangoJSONEncoder))
     records = normalized["records"]
@@ -759,8 +762,12 @@ def record_harness_usage(
         )
 
     with transaction.atomic():
-        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-            id=attempt.id
+        current = (
+            lock_current_attempt(attempt)
+            if guest
+            else HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                id=attempt.id
+            )
         )
         old = current.usage_report
         if old is None:

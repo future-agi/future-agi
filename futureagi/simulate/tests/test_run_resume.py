@@ -27,6 +27,7 @@ from simulate.services.scoring_status import settle_run
 
 # The in-run re-run's fixtures: a finished two-call Run, its calls, and the workflow mocks.
 from simulate.tests.test_rerun_calls_in_run import (  # noqa: F401
+    _assert_earlier_attempt_closed,
     calls,
     finished_run,
     workflow,
@@ -121,6 +122,11 @@ def test_resume_runs_only_the_calls_that_did_not_finish(
     interrupted_run.refresh_from_db()
     # The same Run, queued again, scoped to the one unfinished call.
     assert interrupted_run.state == HostedHarnessJob.State.QUEUED
+    assert interrupted_run.credentials_revoked_through == 1
+    _assert_earlier_attempt_closed(interrupted_run)
+    assert not HostedHarnessReceipt.no_workspace_objects.filter(
+        job=interrupted_run, execution__call_execution=unfinished
+    ).exists()
     keys = interrupted_run.payload["metadata"][RERUN_EXECUTION_KEYS]
     assert keys == [
         HostedHarnessExecution.no_workspace_objects.get(

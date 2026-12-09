@@ -892,8 +892,13 @@ class TestPausedSandbox:
         assert response.status_code == 202, response.content
         job.refresh_from_db()
         assert job.payload["metadata"]["attempt_cycle_start"] == 2
+        assert job.credentials_revoked_through == attempt.attempt_number == 1
         resumed = _attempted(job)
         assert resumed.attempt_number == 2
+        unchanged, continued = harness_releases.continue_customization(job)
+        assert not continued
+        unchanged.refresh_from_db()
+        assert unchanged.credentials_revoked_through == 1
         # Its first infrastructure failure is retried, as a new copy's would be.
         assert _gateway()._should_retry(resumed, "infrastructure")
 

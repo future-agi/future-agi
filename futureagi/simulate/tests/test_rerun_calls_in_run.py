@@ -5,13 +5,18 @@ re-runs one of them through ``POST /simulate/test-executions/{id}/rerun-calls/``
 """
 
 import asyncio
+from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.db import transaction
 from django.utils import timezone
 
+from accounts.models import User, Workspace
 from simulate.models import CallExecution, HostedHarnessJob, TestExecution
 from simulate.services.hosted_harness import (
+    AttemptCapability,
+    HostedHarnessError,
     create_hosted_job,
     create_selected_harness_run,
     provision_scenarios,
@@ -19,6 +24,7 @@ from simulate.services.hosted_harness import (
     register_attempt,
 )
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+from simulate.services.hosted_harness_ingestion import lock_current_attempt
 from simulate.tests.test_harness_provider import _v1_payload
 
 BASE_URL = "https://harness.example.test"
@@ -50,8 +56,9 @@ def _finish(attempt, terminal_stage, provider_ref):
     return record_cleanup(attempt.id, provider_ref=provider_ref, verified_absent=True)
 
 
-@pytest.fixture
-def finished_run(user, workspace, settings):
+def _finished_run(
+    user: User, workspace: Workspace, settings: Any
+) -> tuple[HostedHarnessJob, AttemptCapability]:
     """A Run of two calls, both finished and graded, its first attempt cleaned up."""
     settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
     environment, _ = create_hosted_job(
@@ -87,7 +94,7 @@ def finished_run(user, workspace, settings):
         trials=1,
         idempotency_key="run",
     )
-    first = register_attempt(run.id, endpoint_base_url=BASE_URL).attempt
+    capability = register_attempt(run.id, endpoint_base_url=BASE_URL)
     for call in CallExecution.no_workspace_objects.filter(
         test_execution_id=run.test_execution_id
     ):
@@ -95,11 +102,24 @@ def finished_run(user, workspace, settings):
         call.completed_at = timezone.now()
         call.call_metadata = {**(call.call_metadata or {}), "eval_completed": True}
         call.save(update_fields=["status", "completed_at", "call_metadata"])
-    _finish(first, "completed", "sandbox-1")
+    _finish(capability.attempt, "completed", "sandbox-1")
     TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
         status=TestExecution.ExecutionStatus.COMPLETED
     )
     run.refresh_from_db()
+    return run, capability
+
+
+@pytest.fixture
+def finished_run_capability(
+    user: User, workspace: Workspace, settings: Any
+) -> tuple[HostedHarnessJob, AttemptCapability]:
+    return _finished_run(user, workspace, settings)
+
+
+@pytest.fixture
+def finished_run(user: User, workspace: Workspace, settings: Any) -> HostedHarnessJob:
+    run, _ = _finished_run(user, workspace, settings)
     return run
 
 
@@ -131,6 +151,13 @@ def _rerun(auth_client, run, call):
         {"rerun_type": "call_and_eval", "call_execution_ids": [str(call.id)]},
         format="json",
     )
+
+
+def _assert_earlier_attempt_closed(job: HostedHarnessJob) -> None:
+    with transaction.atomic(), pytest.raises(HostedHarnessError) as refused:
+        lock_current_attempt(job.attempts.get())
+    assert refused.value.code == "attempt_superseded"
+    assert refused.value.status_code == 409
 
 
 def _status(model, obj):
@@ -197,6 +224,7 @@ def test_rerun_is_refused_while_the_previous_workflow_is_still_exiting(
     assert _status(CallExecution, chosen) == CallExecution.CallStatus.COMPLETED
     finished_run.refresh_from_db()
     assert finished_run.state == HostedHarnessJob.State.COMPLETED
+    assert finished_run.credentials_revoked_through == 0
 
 
 @pytest.mark.django_db
@@ -249,6 +277,9 @@ def test_launch_failure_before_a_new_attempt_fails_the_chosen_call_with_its_reas
     finished_run.refresh_from_db()
     assert finished_run.state == HostedHarnessJob.State.FAILED
     assert finished_run.failure["code"] == "hosted_launch_failed"
+    assert finished_run.credentials_revoked_through == 1
+    assert finished_run.current_attempt_number == 1
+    _assert_earlier_attempt_closed(finished_run)
     chosen.refresh_from_db()
     assert chosen.status == CallExecution.CallStatus.FAILED
     assert (
@@ -282,6 +313,10 @@ def test_unschedulable_rerun_fails_only_the_chosen_call(
 
     assert response.status_code == 503, response.content
     assert response.json()["error"] == "scheduler_unavailable"
+    finished_run.refresh_from_db()
+    assert finished_run.credentials_revoked_through == 1
+    assert finished_run.current_attempt_number == 1
+    _assert_earlier_attempt_closed(finished_run)
     chosen.refresh_from_db()
     assert chosen.status == CallExecution.CallStatus.FAILED
     assert chosen.ended_reason

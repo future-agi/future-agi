@@ -880,6 +880,7 @@ def create_alk_sim_test_execution(
     harness_job_id: str | None = None,
     agent_version: AgentVersion | None = None,
     result_sink: str | None = None,
+    notify_after_commit: bool = False,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
@@ -957,16 +958,22 @@ def create_alk_sim_test_execution(
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than
     # waiting for the first call result.
-    try:
-        notify_simulation_update(
-            organization_id=str(run_test.organization_id),
-            run_test_id=str(run_test.id),
-            test_execution_id=str(test_execution.id),
-        )
-    except Exception:
-        logger.exception(
-            "alk_sim_start_notify_failed", test_execution_id=str(test_execution.id)
-        )
+    def notify() -> None:
+        try:
+            notify_simulation_update(
+                organization_id=str(run_test.organization_id),
+                run_test_id=str(run_test.id),
+                test_execution_id=str(test_execution.id),
+            )
+        except Exception:  # noqa: BLE001 - notification is best effort
+            logger.exception(
+                "alk_sim_start_notify_failed", test_execution_id=str(test_execution.id)
+            )
+
+    if notify_after_commit:
+        transaction.on_commit(notify)
+    else:
+        notify()
     return test_execution
 
 

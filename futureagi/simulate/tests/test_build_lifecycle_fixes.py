@@ -238,6 +238,8 @@ class TestRetryAfterAFailedReading:
             user, workspace, django_capture_on_commit_callbacks, can_retry=True
         )
         assert retryable(job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start, patch(SCHEDULE) as schedule:
             retried, point = retry_failed_build(job, user=user, base_url=BASE_URL)
@@ -253,6 +255,7 @@ class TestRetryAfterAFailedReading:
         assert (job.failure, job.terminal_at) == (None, None)
         assert stored_review(job)["status"] == READING
         assert retried.state == HostedHarnessJob.State.RECEIVED
+        assert job.credentials_revoked_through == 1
 
     def test_a_reading_stuck_past_its_deadline_can_be_tried_again(
         self, user, workspace, django_capture_on_commit_callbacks
@@ -3819,6 +3822,8 @@ class TestRetryACanceledBuild:
     ):
         job = _canceled(user, workspace, review=APPROVED)
         stopped_at = job.terminal_at
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with (
             patch(AUTHORING),
@@ -3835,6 +3840,7 @@ class TestRetryACanceledBuild:
             USER_CANCELED,
         )
         assert job.terminal_at == stopped_at
+        assert job.credentials_revoked_through == 1
         assert job.cancel_requested_at is not None
         assert retryable(job)
 
@@ -3949,6 +3955,8 @@ class TestRetryAnUnapprovedDesign:
         review,
     ):
         job = _failed_build(user, workspace, review)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start:
             response = _retry(client, workspace, job)
@@ -3958,6 +3966,7 @@ class TestRetryAnUnapprovedDesign:
         start.assert_called_once()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.QUEUED
+        assert job.credentials_revoked_through == 1
 
 
 def _fail_the_reading(job):
