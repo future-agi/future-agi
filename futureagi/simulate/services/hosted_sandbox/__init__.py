@@ -1,4 +1,5 @@
 from .base import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommand,
     SandboxCommandLogs,
     SandboxCommandRequest,
@@ -6,6 +7,7 @@ from .base import (
     SandboxConflictError,
     SandboxExecResult,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -28,6 +30,7 @@ from .factory import (
 __all__ = [
     "DaytonaSandboxRuntimeProvider",
     "E2BSandboxRuntimeProvider",
+    "SANDBOX_ISOLATION_UNAVAILABLE",
     "SandboxCommand",
     "SandboxCommandLogs",
     "SandboxCommandRequest",
@@ -35,6 +38,7 @@ __all__ = [
     "SandboxExecResult",
     "SandboxConflictError",
     "SandboxFileNotFoundError",
+    "SandboxIsolationUnavailable",
     "SandboxLaunchSpec",
     "SandboxPreview",
     "SandboxNotFoundError",
