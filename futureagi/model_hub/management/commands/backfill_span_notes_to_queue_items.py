@@ -16,20 +16,36 @@ field.
 
 Safe to run repeatedly: only creates a QueueItemNote if one doesn't
 already exist for (queue_item, annotator).
+
+A span note has no organization column, and the same span id can exist in
+several organizations. The organization a note is copied into is the one of
+the span's relational row, so a note is copied only if its author is, or
+was, a member of that organization, by the same rule as the span note reads
+(``span_note_author_in_org``). Other notes are skipped and only their count
+is reported.
+
+Do not run until this change is merged: without the author check, a note
+can be copied into an organization its author never joined.
 """
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import OuterRef
 
 from model_hub.models.annotation_queues import QueueItemNote
 from model_hub.utils.annotation_queue_helpers import (
     resolve_default_queue_item_for_source,
+    span_note_author_in_org,
 )
 from tracer.models.span_notes import SpanNotes
 
 
 class Command(BaseCommand):
-    help = "Mirror legacy SpanNotes into per-queue QueueItemNote rows."
+    help = (
+        "Mirror legacy SpanNotes into per-queue QueueItemNote rows, only into"
+        " an organization whose membership rule the note's author meets. Do not run"
+        " until the change adding that author check is merged."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -48,9 +64,14 @@ class Command(BaseCommand):
         dry_run = options["dry_run"]
         batch_size = options["batch_size"]
 
-        notes_qs = SpanNotes.objects.select_related(
-            "span", "span__project", "created_by_user"
+        # The same author-membership rule as the span note reads, for the
+        # organization of the span's relational row, which the note would be
+        # copied into.
+        author_in_org = span_note_author_in_org(
+            OuterRef("span__project__organization_id")
         )
+        notes_qs = SpanNotes.objects.annotate(author_in_span_org=author_in_org)
+        notes_qs = notes_qs.select_related("span", "span__project", "created_by_user")
 
         total = notes_qs.count()
         self.stdout.write(self.style.NOTICE(f"Found {total} SpanNotes rows."))
@@ -61,6 +82,7 @@ class Command(BaseCommand):
             "mirrored": 0,
             "skipped_no_scope": 0,
             "skipped_no_user": 0,
+            "skipped_author_not_in_org": 0,
             "skipped_already_mirrored": 0,
         }
 
@@ -78,6 +100,10 @@ class Command(BaseCommand):
             organization = getattr(organization, "organization", None)
             if organization is None:
                 stats["skipped_no_scope"] += 1
+                continue
+            if not span_note.author_in_span_org:
+                # Counted only: no ids, addresses or note text are printed.
+                stats["skipped_author_not_in_org"] += 1
                 continue
 
             with transaction.atomic():
@@ -126,6 +152,10 @@ class Command(BaseCommand):
         )
         self.stdout.write(
             f"  Skipped (no created_by_user):      {stats['skipped_no_user']}"
+        )
+        self.stdout.write(
+            "  Skipped (author not in span org):  "
+            f"{stats['skipped_author_not_in_org']}"
         )
         self.stdout.write(
             f"  Skipped (already mirrored):        {stats['skipped_already_mirrored']}"

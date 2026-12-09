@@ -236,13 +236,17 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
 
 
 def _auto_create_queue_items_for_default_queues(
-    source_type, source_obj, label_ids, organization=None
+    source_type, source_obj, label_ids, organization=None, *, score_project_id=None
 ):
     """
     For default queues: auto-create a QueueItem when someone annotates a source
     that belongs to the queue's scope (project, dataset, or agent_definition).
     This enables lazy queue item creation — labels show up for all sources in
     the scope, but queue items are only created when someone actually annotates.
+
+    ``score_project_id`` limits the scores attached to the item to those stored
+    for that tracer project (or with none), for a span id that has a copy in
+    several projects.
     """
     from model_hub.models.annotation_queues import (
         SOURCE_TYPE_FK_MAP,
@@ -322,7 +326,7 @@ def _auto_create_queue_items_for_default_queues(
                 "status": QueueItemStatus.PENDING.value,
             },
         )
-        Score.no_workspace_objects.filter(
+        scores = Score.no_workspace_objects.filter(
             source_type=source_type,
             **{f"{fk_field}_id": source_obj.pk},
             label_id__in=queue.queue_labels.filter(deleted=False).values_list(
@@ -331,7 +335,13 @@ def _auto_create_queue_items_for_default_queues(
             organization=queue.organization,
             queue_item__isnull=True,
             deleted=False,
-        ).update(queue_item=item)
+        )
+        if score_project_id is not None:
+            scores = scores.filter(
+                Q(tracer_project_id=score_project_id)
+                | Q(tracer_project_id__isnull=True)
+            )
+        scores.update(queue_item=item)
 
 
 class ScoreViewSet(viewsets.ModelViewSet):
@@ -496,9 +506,16 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # ``TransactionManagementError``. ``on_commit`` runs the work
             # outside the transaction, so a failure there can't poison the
             # write that already happened.
+            # A trace / span id can have a copy in several projects: attach
+            # only the resolved copy's scores (or unattributed ones) to its
+            # project's default queue items.
             transaction.on_commit(
                 lambda: _safe_auto_create_queue_items_for_default_queues(
-                    source_type, source_obj, [label_id], request.organization
+                    source_type,
+                    source_obj,
+                    [label_id],
+                    request.organization,
+                    score_project_id=tracer_project_id or None,
                 )
             )
             transaction.on_commit(
@@ -720,9 +737,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # Score rows. Single hooks per side-effect (not N) since both
             # operate on the source object, not per-score.
             if active_label_ids:
+                # Only the resolved copy's scores; see create().
                 transaction.on_commit(
                     lambda: _safe_auto_create_queue_items_for_default_queues(
-                        source_type, source_obj, active_label_ids, request.organization
+                        source_type,
+                        source_obj,
+                        active_label_ids,
+                        request.organization,
+                        score_project_id=tracer_project_id or None,
                     )
                 )
                 transaction.on_commit(
@@ -966,11 +988,19 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # for this span) — keep them in the list as backward-compat
             # context until the SpanNotes backfill runs. Gated on the
             # org-scoped span check above so cross-org callers can't read
-            # this org's legacy notes. SpanNotes carry no project, so a pinned
-            # read keeps them on every copy.
+            # this org's legacy notes. That check passes for the caller's own
+            # copy of a span id another organization also holds, and a span
+            # note has no organization column, so only notes whose author is
+            # (or was) a member of the reading organization are listed, as in
+            # the annotation queue reads. SpanNotes carry no project, so a
+            # pinned read keeps them on every copy.
+            from model_hub.views.annotation_queues import _span_notes_for_org
+
             legacy_notes = (
                 (
-                    SpanNotes.objects.filter(span_id=source_id)
+                    _span_notes_for_org(
+                        source_id, getattr(request.organization, "id", None)
+                    )
                     .exclude(created_by_user_id__in=users_with_queue_notes)
                     .select_related("created_by_user")
                     .order_by("-created_at")

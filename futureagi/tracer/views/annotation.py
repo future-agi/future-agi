@@ -16,9 +16,14 @@ from accounts.authentication import APIKeyAuthentication
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils.annotation_queue_helpers import (
+    _CH_TRACE_ID_BATCH,
+    _org_workspace_project_scope,
+)
 from model_hub.views.scores import (
     _auto_complete_queue_items,
     _auto_create_queue_items_for_default_queues,
+    _span_source_trace_id,
 )
 from tfc.utils.api_contracts import (
     hide_swagger_schema_for_actions,
@@ -95,6 +100,53 @@ def _annotation_label_workspace_scope_q(request):
             scope &= Q(workspace=workspace)
 
     return scope
+
+
+class _CollectorSpan:
+    """A span that exists only in ClickHouse, with its verified project.
+
+    Carries the fields the bulk annotation path reads off an ObservationSpan.
+    It is not a model, so writes store the span id instead of a relation.
+    """
+
+    __slots__ = ("id", "pk", "project", "project_id", "trace_id")
+
+    def __init__(self, span_id, project, trace_id):
+        self.id = str(span_id)
+        self.pk = self.id
+        self.project = project
+        self.project_id = project.id
+        self.trace_id = trace_id
+
+
+_SPAN_SCOPE_TOO_LARGE_ERROR = (
+    "Span not found: this workspace has too many projects to look up spans"
+    " recorded only by the collector"
+)
+
+_COLLECTOR_SPAN_NOTE_ERROR = (
+    "Note not saved: notes are not supported yet on spans recorded only by the"
+    " collector"
+)
+
+
+def _newest_copy(rows):
+    """One project's copy of a span id when that project holds several (rare):
+    the copy the collector wrote last. list_by_ids rows carry no ``_version``;
+    ``created_at`` is the ingestion time of the row's newest version, so the
+    latest of it wins. A row without it ranks below one with it. Ties fall to
+    the latest start time, then the highest trace id, so the pick is fixed."""
+
+    def freshness(row):
+        arrived = row.created_at
+        return (
+            arrived is not None,
+            arrived if arrived is not None else 0,
+            row.start_time,
+            str(row.trace_id),
+        )
+
+    return max(rows, key=freshness)
 
 
 @hide_swagger_schema_for_actions(
@@ -434,16 +486,24 @@ class TraceAnnotationView(ModelViewSet):
 
     @staticmethod
     def _get_notes_from_pg(request, observation_span_id):
-        """Fetch span notes from PostgreSQL."""
+        """Fetch span notes from PostgreSQL.
+
+        A span note is keyed on the bare span id, which other organizations'
+        collector-only copies can share, so the relational span's project does
+        not tell whose note it is. Only notes whose author is (or was) a member
+        of the reading organization are listed, and the span's project must
+        still be in the caller's organization and workspace.
+        """
+        from model_hub.views.annotation_queues import _span_notes_for_org
+
         notes_details = []
         if not observation_span_id:
             return notes_details
 
+        organization = _get_request_organization(request)
         notes = (
-            SpanNotes.objects.filter(
-                _project_workspace_scope_q(request, "span__project__"),
-                span_id=observation_span_id,
-            )
+            _span_notes_for_org(observation_span_id, getattr(organization, "id", None))
+            .filter(_project_workspace_scope_q(request, "span__project__"))
             .select_related("created_by_user")
             .order_by("-created_at")
         )
@@ -518,6 +578,7 @@ class BulkAnnotationView(APIView):
                 results["annotations_to_update"],
                 results["notes_to_create"],
                 request.user,
+                prefetch_data["span_map"],
             )
 
             # Format and return response
@@ -569,6 +630,24 @@ class BulkAnnotationView(APIView):
                 id__in=span_ids,
             )
         }
+        # Spans exported through the collector live only in ClickHouse.
+        missing_span_ids = list(
+            dict.fromkeys(str(s) for s in span_ids if str(s) not in span_map)
+        )
+        span_not_found_error = "Span not found"
+        if missing_span_ids:
+            ch_span_map, scope_too_large = self._resolve_collector_spans(
+                request, missing_span_ids
+            )
+            span_map.update(ch_span_map)
+            if scope_too_large:
+                span_not_found_error = _SPAN_SCOPE_TOO_LARGE_ERROR
+        collector_spans = [
+            span for span in span_map.values() if isinstance(span, _CollectorSpan)
+        ]
+        relational_spans = [
+            span for span in span_map.values() if not isinstance(span, _CollectorSpan)
+        ]
 
         # Prefetch all annotation labels used in the request
         label_ids = {
@@ -611,15 +690,54 @@ class BulkAnnotationView(APIView):
                     observation_span_id=span_id,
                     label_id=label_id,
                 )
-            existing_duplicates = Score.objects.filter(
-                _project_workspace_scope_q(request, "observation_span__project__"),
-                tuple_filter,
-                annotator_id=current_user_id,
-                organization=organization,
-                deleted=False,
-            )
+            existing_duplicates = []
+            # A relational span's scores must also be of its own project: a
+            # score on another project's collector-only copy of the same span
+            # id stores that id too, so the join to the span alone matches it.
+            # A score with no project (written before it was recorded) still
+            # counts, as when scores are attached to a default queue item.
+            if relational_spans:
+                relational_scope = Q()
+                for span in relational_spans:
+                    relational_scope |= Q(
+                        Q(tracer_project_id=span.project_id)
+                        | Q(tracer_project_id__isnull=True),
+                        observation_span_id=span.id,
+                    )
+                span_project_scope = _project_workspace_scope_q(
+                    request, "observation_span__project__"
+                )
+                existing_duplicates += list(
+                    Score.objects.filter(
+                        span_project_scope,
+                        relational_scope,
+                        tuple_filter,
+                        annotator_id=current_user_id,
+                        organization=organization,
+                        deleted=False,
+                    )
+                )
+            # Collector spans have no Postgres row to join: match their scores
+            # on the stored span id and the verified project of the copy being
+            # annotated: each project's copy of a span id has its own scores.
+            if collector_spans:
+                collector_scope = Q()
+                for span in collector_spans:
+                    collector_scope |= Q(
+                        observation_span_id=span.id,
+                        tracer_project_id=span.project_id,
+                    )
+                existing_duplicates += list(
+                    Score.objects.filter(
+                        collector_scope,
+                        tuple_filter,
+                        annotator_id=current_user_id,
+                        organization=organization,
+                        deleted=False,
+                    )
+                )
         else:
-            existing_duplicates = Score.objects.none()
+            existing_duplicates = []
 
         existing_key_map = {
             (str(s.observation_span_id), str(s.label_id), str(s.annotator_id)): s
@@ -636,12 +754,15 @@ class BulkAnnotationView(APIView):
 
         existing_notes_set = set()
         if note_keys:
-            existing_notes = SpanNotes.objects.filter(
-                _project_workspace_scope_q(request, "span__project__"),
-                span_id__in=[k[0] for k in note_keys],
-                created_by_annotator=current_user_id,
-                notes__in=[k[2] for k in note_keys],
+            existing_notes = list(
+                SpanNotes.objects.filter(
+                    _project_workspace_scope_q(request, "span__project__"),
+                    span_id__in=[k[0] for k in note_keys],
+                    created_by_annotator=current_user_id,
+                    notes__in=[k[2] for k in note_keys],
+                )
             )
+            # Collector spans get no notes (see _process_notes): nothing to match.
             existing_notes_set = {
                 (n.span_id, n.created_by_annotator, n.notes) for n in existing_notes
             }
@@ -652,7 +773,93 @@ class BulkAnnotationView(APIView):
             "existing_key_map": existing_key_map,
             "existing_key_set": set(existing_key_map.keys()),
             "existing_notes_set": existing_notes_set,
+            "span_not_found_error": span_not_found_error,
         }
+
+    def _resolve_collector_spans(self, request, span_ids):
+        """Resolve spans with no Postgres row from ClickHouse, scoped to the
+        caller's organization and workspace. Returns ``(spans, scope_too_large)``:
+        the spans keyed by the requested id, and whether the caller has more
+        projects than ClickHouse lookups cover (then no span is resolved).
+
+        Batch reads of up to ``_CH_TRACE_ID_BATCH`` ids each cover every id; a
+        deleted span is absent from them, so it reads as "Span not found". For
+        ids held by more than one of the caller's projects, one key-columns read
+        per batch (``newest_span_projects``) names the project whose copy is
+        newest, as in the single-source resolver; an id it does not return
+        reads as "Span not found"."""
+        from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+        organization = _get_request_organization(request)
+        project_ids, scope_too_large = _org_workspace_project_scope(
+            organization=organization, workspace=getattr(request, "workspace", None)
+        )
+        if not project_ids:
+            return {}, scope_too_large
+
+        ch_spans = {}
+        try:
+            with get_reader() as reader:
+                copies = {}
+                for start in range(0, len(span_ids), _CH_TRACE_ID_BATCH):
+                    for ch_span in reader.list_by_ids(
+                        span_ids[start : start + _CH_TRACE_ID_BATCH],
+                        project_ids=project_ids,
+                        include_heavy=False,
+                        dedup_via_limit_by=True,
+                    ):
+                        copies.setdefault(str(ch_span.id), []).append(ch_span)
+                ambiguous_ids = []
+                for span_id, rows in copies.items():
+                    if len({str(row.project_id) for row in rows}) > 1:
+                        ambiguous_ids.append(span_id)
+                    else:
+                        ch_spans[span_id] = _newest_copy(rows)
+                newest_projects = {}
+                for start in range(0, len(ambiguous_ids), _CH_TRACE_ID_BATCH):
+                    newest_projects.update(
+                        reader.newest_span_projects(
+                            ambiguous_ids[start : start + _CH_TRACE_ID_BATCH],
+                            project_ids,
+                        )
+                    )
+            for span_id in ambiguous_ids:
+                rows = [
+                    row
+                    for row in copies[span_id]
+                    if str(row.project_id) == newest_projects.get(span_id)
+                ]
+                if rows:  # none: no live copy left, or one written since the read
+                    ch_spans[span_id] = _newest_copy(rows)
+        except UnscopedSpanReadError:
+            raise  # a missing org/workspace scope is a bug, never a missing span
+        except Exception as exc:  # any CH read failure: deny
+            logger.warning(
+                "bulk_annotation_ch_resolve_error",
+                count=len(span_ids),
+                error=str(exc),
+            )
+            return {}, False
+        if not ch_spans:
+            return {}, False
+
+        projects = {
+            str(project.id): project
+            for project in Project.objects.select_related("workspace").filter(
+                organization=organization,
+                id__in={str(span.project_id) for span in ch_spans.values()},
+            )
+        }
+        collector_spans = {}
+        for span_id, ch_span in ch_spans.items():
+            project = projects.get(str(ch_span.project_id))
+            if project is None:
+                continue
+            collector_spans[span_id] = _CollectorSpan(
+                ch_span.id, project, ch_span.trace_id
+            )
+        return collector_spans, False
 
     def _process_records(self, request, records, prefetch_data):
         """Process all records and collect annotations/notes to create and any errors."""
@@ -670,7 +877,11 @@ class BulkAnnotationView(APIView):
             for idx, record in enumerate(records, start=1):
                 # Validate individual record
                 record_validation = self._validate_record(
-                    record, prefetch_data["span_map"], caller_org, idx
+                    record,
+                    prefetch_data["span_map"],
+                    caller_org,
+                    idx,
+                    not_found_error=prefetch_data["span_not_found_error"],
                 )
 
                 if record_validation["errors"]:
@@ -710,7 +921,9 @@ class BulkAnnotationView(APIView):
             "warnings": warnings,
         }
 
-    def _validate_record(self, record, span_map, caller_org, idx):
+    def _validate_record(
+        self, record, span_map, caller_org, idx, *, not_found_error="Span not found"
+    ):
         """Validate a single record and return the span if valid."""
         PER_RECORD_LIMIT = 20
         MAX_NOTE_LENGTH = 5000
@@ -769,7 +982,7 @@ class BulkAnnotationView(APIView):
         span = span_map.get(str(span_id))
         if not span:
             errors.append(
-                {"record_index": idx, "span_id": span_id, "error": "Span not found"}
+                {"record_index": idx, "span_id": span_id, "error": not_found_error}
             )
             return {"errors": errors, "span": None}
 
@@ -921,10 +1134,6 @@ class BulkAnnotationView(APIView):
             # Update existing Score
             existing_obj = existing_key_map[duplicate_key]
             existing_obj.value = value_fields
-            # The span loaded from the primary above: the save's queue
-            # step reads score.observation_span, and a lazy load would go
-            # to a replica that may not have a span exported moments ago.
-            existing_obj.observation_span = span
             warning = {
                 "record_index": idx,
                 "span_id": str(span.id),
@@ -946,8 +1155,15 @@ class BulkAnnotationView(APIView):
         # already filters by ``organization`` for tenancy, and the
         # ``project`` FK is only used for DevelopAI scoping (which doesn't
         # apply to tracer-side annotations), so it's safe to leave NULL.
+        # The span is stored by id: a collector span has no Postgres row.
+        trace_ref = {}
+        if isinstance(span, _CollectorSpan):
+            # Stamp the trace so reads can roll the score up to it.
+            trace_id = _span_source_trace_id("observation_span", span)
+            if trace_id:
+                trace_ref["trace_id"] = trace_id
         score = Score(
-            observation_span=span,
+            observation_span_id=span.pk,
             label=annotation_label,
             annotator=request.user,
             source_type="observation_span",
@@ -956,6 +1172,7 @@ class BulkAnnotationView(APIView):
             organization=span.project.organization,
             workspace=getattr(request, "workspace", None) or span.project.workspace,
             tracer_project_id=span.project_id,
+            **trace_ref,
         )
         return {
             "error": None,
@@ -1221,6 +1438,21 @@ class BulkAnnotationView(APIView):
         notes_to_create = []
         errors = []
 
+        # A span note has no project or organization column, so a note on a
+        # span id held only by the collector could surface for another
+        # organization's copy of that id. Save the record's scores, not its
+        # notes.
+        if isinstance(span, _CollectorSpan):
+            if record.get("notes"):
+                errors.append(
+                    {
+                        "record_index": idx,
+                        "span_id": span.id,
+                        "note_error": _COLLECTOR_SPAN_NOTE_ERROR,
+                    }
+                )
+            return {"to_create": notes_to_create, "errors": errors}
+
         for note_data in record.get("notes", []):
             try:
                 note_key = (str(span.id), str(request.user.id), note_data["text"])
@@ -1233,7 +1465,7 @@ class BulkAnnotationView(APIView):
                     continue
 
                 note = SpanNotes(
-                    span=span,
+                    span_id=span.pk,
                     notes=note_data["text"],
                     created_by_user=request.user,
                     created_by_annotator=request.user.id,
@@ -1247,7 +1479,12 @@ class BulkAnnotationView(APIView):
         return {"to_create": notes_to_create, "errors": errors}
 
     def _save_data(
-        self, annotations_to_create, annotations_to_update, notes_to_create, user
+        self,
+        annotations_to_create,
+        annotations_to_update,
+        notes_to_create,
+        user,
+        span_map,
     ):
         """Perform bulk operations to save Score objects and notes."""
         annotations_created = 0
@@ -1277,22 +1514,34 @@ class BulkAnnotationView(APIView):
         # Auto-create queue items for default queues and auto-complete
         all_scores = list(annotations_to_create) + list(annotations_to_update)
         if all_scores:
+            # Read spans from the prefetch, not score.observation_span: a lazy
+            # load would go to a replica that may not have a span exported
+            # moments ago, and a collector span has no Postgres row at all.
+            spans_by_pk = {str(span.pk): span for span in span_map.values()}
             # Group scores by (source_type, source_obj) for batched queue operations
             source_groups = {}
             for score in all_scores:
                 source_type = score.source_type
-                source_obj = (
-                    score.observation_span
-                )  # BulkAnnotationView only handles observation_span
+                # BulkAnnotationView only handles observation_span
+                source_obj = spans_by_pk.get(str(score.observation_span_id))
                 key = (source_type, source_obj.pk if source_obj else None)
                 if key not in source_groups:
                     source_groups[key] = {"source_obj": source_obj, "label_ids": []}
                 source_groups[key]["label_ids"].append(score.label_id)
 
             for (source_type, _), group in source_groups.items():
+                source_obj = group["source_obj"]
+                # A span id can have a copy in several projects: attach only
+                # the scores of the copy annotated here (or unattributed ones).
+                # Both collector and relational spans stamp their project on
+                # the score, and the default queues are that project's.
+                score_project_id = getattr(source_obj, "project_id", None)
                 try:
                     _auto_create_queue_items_for_default_queues(
-                        source_type, group["source_obj"], group["label_ids"]
+                        source_type,
+                        source_obj,
+                        group["label_ids"],
+                        score_project_id=score_project_id,
                     )
                     _auto_complete_queue_items(source_type, group["source_obj"], user)
                 except Exception:

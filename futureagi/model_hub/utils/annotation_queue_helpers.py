@@ -5,7 +5,7 @@ import structlog
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError
-from django.db.models import DateTimeField, F, FloatField, Q
+from django.db.models import DateTimeField, Exists, F, FloatField, OuterRef, Q
 from django.db.models.functions import Cast
 
 from model_hub.constants import ANNOTATION_LABEL_VALUE_KEYS
@@ -583,8 +583,21 @@ def _tenant_scoped_project_ids(*, organization=None, workspace=None, project_id=
             project_id, organization=organization, workspace=workspace
         )
         return [str(project.id)] if project is not None else []
+    project_ids, _ = _org_workspace_project_scope(
+        organization=organization, workspace=workspace
+    )
+    return project_ids
+
+
+def _org_workspace_project_scope(*, organization=None, workspace=None):
+    """``(project_ids, over_cap)``: every project of *organization* (narrowed to
+    *workspace*) a CH trace / span id may resolve in. More than
+    ``_MAX_SOURCE_SCOPE_PROJECTS`` of them gives ``([], True)``, so a caller can
+    tell that case from an org or workspace with no projects. FAIL CLOSED: an
+    empty list denies.
+    """
     if organization is None:
-        return []
+        return [], False
     from tracer.models.project import Project
 
     projects = Project.objects.filter(organization=organization)
@@ -601,8 +614,58 @@ def _tenant_scoped_project_ids(*, organization=None, workspace=None, project_id=
     ]
     if len(project_ids) > _MAX_SOURCE_SCOPE_PROJECTS:
         logger.warning("ch_source_scope_too_large", organization=str(organization.pk))
-        return []
-    return project_ids
+        return [], True
+    return project_ids, False
+
+
+def span_note_author_in_org(organization_id):
+    """``Exists`` filter for a ``SpanNotes`` queryset: the note's author
+    (``created_by_user``) is treated as a member of *organization_id*, now
+    or in the past.
+
+    *organization_id* is an id or an ``OuterRef`` on the notes queryset. A
+    membership row counts if it is not deleted and there is positive evidence
+    that the author belonged: the membership is active, or the organization
+    is the author's own organization, or the author accepted an invite to it
+    (an accepted, not deleted invite whose ``accepted_by`` is the author). An
+    inactive membership with none of these, such as one written by an invite
+    the author never accepted, does not count. A member who accepted and was
+    later removed or deactivated keeps an inactive row next to the accepted
+    invite, so their notes still count.
+
+    Known gaps:
+
+    - A membership written before invites existed, for an account whose own
+      organization is elsewhere and that is no longer active, has no accepted
+      invite and does not count (fail closed).
+    - An older invite flow wrote the membership as active at once for an
+      account active in another organization, and cancelling the invite did
+      not delete it. Such a row counts as a member; no field tells it apart.
+      A data check is tracked separately.
+    - An author who is a member of both organizations has their notes on a
+      shared span id listed in both, since a span note has no organization
+      column. Tracked separately.
+    """
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+
+    # Positive evidence only: a live invite to this organization that this
+    # account accepted. Anything else fails closed.
+    accepted_invite = OrganizationInvite._base_manager.filter(
+        organization_id=OuterRef("organization_id"),
+        accepted_by_id=OuterRef("user_id"),
+        status=InviteStatus.ACCEPTED,
+        deleted=False,
+    )
+    return Exists(
+        OrganizationMembership.objects.filter(
+            Q(is_active=True)
+            | Q(user__organization_id=F("organization_id"))
+            | Q(Exists(accepted_invite)),
+            user=OuterRef("created_by_user"),
+            organization_id=organization_id,
+        )
+    )
 
 
 def pinned_source_project_ids(
