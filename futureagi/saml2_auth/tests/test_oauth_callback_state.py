@@ -60,6 +60,7 @@ MARKETPLACE_EMAIL = "oauth-state-marketplace@example.test"
 DIRECTORY = "3f2a8c1e-5b7d-4e9a-8c6f-1a2b3c4d5e6f"
 OBJECT_ID = "b5c1e7a2-9d3f-4a6b-8e2c-0f1a2b3c4d5e"
 GENERIC = b"Unable to process OAuth callback"
+CANCELLED = b"Sign-in was cancelled. Please try again."
 START_AGAIN = (
     b"This sign-in is no longer available. "
     b"Restart from your original sign-in or Marketplace setup page."
@@ -260,14 +261,24 @@ def _signed_in(response):
     return query
 
 
-def _assert_refused(response: HttpResponse, reason: bytes = GENERIC) -> None:
+def _assert_refused(
+    response: HttpResponse, reason: bytes = GENERIC, reason_code: str | None = None
+) -> None:
     assert response.status_code == 302
     encoded = urlsafe_base64_encode(reason)
-    assert response["Location"] == f"{views.default_error_next_url}&reason={encoded}"
+    expected = f"{views.default_error_next_url}&reason={encoded}"
+    if reason_code:
+        expected += f"&reason_code={reason_code}"
+    assert response["Location"] == expected
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
     assert urlsafe_base64_decode(query["reason"][0]) == reason
     assert "sso_token" not in query
+
+
+def _failed_code(provider: str) -> str | None:
+    """The reason_code on a failed callback; only Google's callback sets one."""
+    return "oauth_callback_failed" if provider == "google" else None
 
 
 def _counts():
@@ -387,7 +398,9 @@ def test_only_the_cookie_name_for_the_current_mode_is_read(
     assert str(refused.value) == "browser_mismatch"
     other = APIClient()
     other.cookies[other_name] = value
-    _assert_refused(_callback(other, provider, state))
+    _assert_refused(
+        _callback(other, provider, state), reason_code=_failed_code(provider)
+    )
     assert providers.token_exchanges() == []
     # Neither refusal used the state up for the browser that started it.
     _signed_in(_callback(client, provider, state))
@@ -481,19 +494,57 @@ def test_each_sign_in_gets_a_new_state(providers, provider):
         assert first["nonce"] != second["nonce"]
 
 
+def _denied(reason: str):
+    return call.warning("oauth_callback_denied", provider="auth0", reason=reason)
+
+
+def _authorize_failed(error_code: str):
+    return call.error("oauth_authorize_failed", provider="auth0", error_code=error_code)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("params", "reason"),
+    ("params", "expected", "message", "reason_code"),
     [
-        ({"error": "access_denied"}, "authorization_incomplete"),
-        ({"error": "consent_required", "code": CODE}, "authorization_incomplete"),
-        ({"error": "server_error"}, "provider_error"),
-        ({"error": "synthetic-provider-detail", "code": CODE}, "provider_error"),
-        ({}, "code_missing"),
-        ({"code": ""}, "code_missing"),
+        (
+            {"error": "access_denied"},
+            _denied("authorization_cancelled"),
+            CANCELLED,
+            "authorization_cancelled",
+        ),
+        (
+            {"error": "consent_required", "code": CODE},
+            _denied("authorization_incomplete"),
+            INCOMPLETE,
+            "authorization_incomplete",
+        ),
+        (
+            {"error": "server_error"},
+            _authorize_failed("server_error"),
+            GENERIC,
+            "oauth_callback_failed",
+        ),
+        (
+            {"error": "synthetic-provider-detail", "code": CODE},
+            _authorize_failed("other"),
+            GENERIC,
+            "oauth_callback_failed",
+        ),
+        ({}, _denied("code_missing"), GENERIC, "code_missing"),
+        ({"code": ""}, _denied("code_missing"), GENERIC, "code_missing"),
+    ],
+    ids=[
+        "cancelled",
+        "incomplete-with-code",
+        "provider-error",
+        "unknown-error-with-code",
+        "no-code",
+        "blank-code",
     ],
 )
-def test_google_authorization_return_stops_before_exchange(providers, params, reason):
+def test_google_authorization_return_stops_before_exchange(
+    providers, params, expected, message, reason_code
+):
     client = APIClient()
     state = _start(client, "google", providers)["state"]
     counts = _counts()
@@ -502,12 +553,7 @@ def test_google_authorization_return_stops_before_exchange(providers, params, re
             reverse("auth0_callback"),
             {**params, "state": state, "error_description": EMAIL},
         )
-    if reason == "authorization_incomplete":
-        _assert_refused(response, INCOMPLETE)
-        expected = call.info("oauth_callback_stopped", provider="auth0", reason=reason)
-    else:
-        _assert_refused(response)
-        expected = call.error("oauth_callback_failed", provider="auth0", reason=reason)
+    _assert_refused(response, message, reason_code)
     assert log.mock_calls == [expected]
     assert providers.calls == []
     assert _counts() == counts
@@ -515,16 +561,33 @@ def test_google_authorization_return_stops_before_exchange(providers, params, re
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("reply", "reason"),
+    ("reply", "event", "fields"),
     [
-        (requests.Timeout(CODE), "token_exchange_failed"),
-        (_Reply(503, {"error_description": EMAIL}), "token_exchange_failed"),
-        (_Reply(200, []), "token_exchange_failed"),
-        (_Reply(200, {"access_token": ACCESS_TOKEN}), "id_token_missing"),
-        (_Reply(200, {"id_token": CODE}), "identity_verification_failed"),
+        (
+            requests.Timeout(CODE),
+            "oauth_callback_failed",
+            {"reason": "token_exchange_failed", "error_class": "Timeout"},
+        ),
+        (
+            _Reply(503, {"error_description": EMAIL}),
+            "oauth_token_exchange_failed",
+            {"status_code": 503},
+        ),
+        (
+            _Reply(200, []),
+            "oauth_callback_failed",
+            {"reason": "token_exchange_failed", "error_class": "AttributeError"},
+        ),
+        (_Reply(200, {"access_token": ACCESS_TOKEN}), "oauth_id_token_missing", {}),
+        (
+            _Reply(200, {"id_token": CODE}),
+            "oauth_identity_rejected",
+            {"error_class": "DecodeError"},
+        ),
     ],
+    ids=["timeout", "status", "not-an-object", "no-id-token", "unreadable-id-token"],
 )
-def test_google_exchange_fault_returns_a_fixed_reason(providers, reply, reason):
+def test_google_exchange_fault_returns_a_fixed_reason(providers, reply, event, fields):
     client = APIClient()
     state = _start(client, "google", providers)["state"]
     counts = _counts()
@@ -534,10 +597,9 @@ def test_google_exchange_fault_returns_a_fixed_reason(providers, reply, reason):
     ):
         response = _callback(client, "google", state)
     post.assert_called_once()
-    _assert_refused(response)
-    log.error.assert_called_once_with(
-        "oauth_callback_failed", provider="auth0", reason=reason
-    )
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    log.error.assert_called_once_with(event, provider="auth0", **fields)
+    log.warning.assert_not_called()
     for marker in (CODE, state, ACCESS_TOKEN, EMAIL):
         assert marker not in repr(log.mock_calls)
     assert _counts() == counts
@@ -553,10 +615,14 @@ def test_google_state_store_fault_is_reported_before_exchange(providers):
     ):
         store.get.side_effect = RuntimeError(state)
         response = _callback(client, "google", state)
-    _assert_refused(response)
+    _assert_refused(response, reason_code="oauth_callback_failed")
     log.error.assert_called_once_with(
-        "oauth_callback_failed", provider="auth0", reason="state_check_failed"
+        "oauth_callback_failed",
+        provider="auth0",
+        reason="state_check_failed",
+        error_class="RuntimeError",
     )
+    assert state not in repr(log.mock_calls)
     assert providers.calls == []
 
 
@@ -568,9 +634,10 @@ def test_google_profile_fault_stops_sign_in(providers, owner):
     providers.google_name = None
     with patch.object(views, "logger") as log:
         response = _callback(client, "google", state)
-    _assert_refused(response)
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    # The fake profile endpoint answers 404.
     log.error.assert_called_once_with(
-        "oauth_callback_failed", provider="auth0", reason="profile_exchange_failed"
+        "oauth_profile_exchange_failed", provider="auth0", status_code=404
     )
     assert [method for method, _url in providers.calls] == ["POST", "GET"]
     assert _counts() == counts
@@ -596,10 +663,14 @@ def test_google_account_store_fault_does_not_complete_sign_in(
     ):
         response = _callback(client, "google", state)
     store.assert_called_once()
-    _assert_refused(response)
+    _assert_refused(response, reason_code="oauth_callback_failed")
     log.error.assert_called_once_with(
-        "oauth_callback_failed", provider="auth0", reason=reason
+        "oauth_callback_failed",
+        provider="auth0",
+        reason=reason,
+        error_class="RuntimeError",
     )
+    assert EMAIL not in repr(log.mock_calls)
     assert len(providers.token_exchanges()) == 1
     assert _counts() == counts
 
@@ -642,14 +713,17 @@ def test_callback_this_browser_did_not_start_is_refused_before_token_exchange(
     ):
         response = _callback(client, provider, state)
     if provider == "google" and case in {"expired", "forged"}:
-        _assert_refused(response, START_AGAIN)
         reason = "state_expired" if case == "expired" else "state_unknown"
+        _assert_refused(response, START_AGAIN, reason)
         store.info.assert_called_once_with(
             "oauth_state_refused", provider="google", reason=reason
         )
+        log.warning.assert_called_once_with(
+            "oauth_callback_denied", provider="auth0", reason=reason
+        )
         log.error.assert_not_called()
     else:
-        _assert_refused(response)
+        _assert_refused(response, reason_code=_failed_code(provider))
         if provider == "google":
             log.error.assert_called_once_with(
                 "oauth_callback_failed", provider="auth0", reason="state_refused"
@@ -671,9 +745,15 @@ def test_replayed_state_is_refused_before_token_exchange(providers, owner, provi
     # The same browser, the same state and code: the state is already used.
     with patch.object(views, "logger") as log:
         response = _callback(client, provider, state)
-    _assert_refused(response, START_AGAIN if provider == "google" else GENERIC)
     if provider == "google":
+        # A completed sign-in removes its stored entry, so the state is unknown.
+        _assert_refused(response, START_AGAIN, "state_unknown")
+        log.warning.assert_called_once_with(
+            "oauth_callback_denied", provider="auth0", reason="state_unknown"
+        )
         log.error.assert_not_called()
+    else:
+        _assert_refused(response)
     assert len(providers.token_exchanges()) == 1
     assert _counts() == counts
 
@@ -694,9 +774,12 @@ def test_two_callbacks_for_one_state_complete_at_most_once(providers, owner):
         patch.object(views, "logger") as log,
         patch.object(oauth_state, "logger") as store,
     ):
-        _assert_refused(_callback(client, "google", state), START_AGAIN)
+        _assert_refused(_callback(client, "google", state), START_AGAIN, "state_used")
     store.info.assert_called_once_with(
         "oauth_state_refused", provider="google", reason="state_used"
+    )
+    log.warning.assert_called_once_with(
+        "oauth_callback_denied", provider="auth0", reason="state_used"
     )
     log.error.assert_not_called()
     assert len(providers.token_exchanges()) == 1
@@ -710,7 +793,9 @@ def test_state_shown_to_another_browser_still_completes_in_its_own(
 ):
     started = APIClient()
     state = _start(started, provider, providers)["state"]
-    _assert_refused(_callback(APIClient(), provider, state))
+    _assert_refused(
+        _callback(APIClient(), provider, state), reason_code=_failed_code(provider)
+    )
     assert providers.token_exchanges() == []
     # The refusal did not use the state up for the browser that started it.
     _signed_in(_callback(started, provider, state))

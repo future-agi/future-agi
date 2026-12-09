@@ -42,6 +42,8 @@ from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
 from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
 from .harness_release import (
     HarnessAgentBinding,
+    HarnessCatalogueExternalEntry,
+    HarnessCatalogueInterest,
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
     HarnessReleaseLock,
@@ -88,6 +90,7 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
@@ -138,6 +141,8 @@ __all__ = [
     "HarnessEnvironmentCredentials",
     "HarnessImageWorldInspection",
     "HarnessAgentBinding",
+    "HarnessCatalogueExternalEntry",
+    "HarnessCatalogueInterest",
     "HarnessDesignDocument",
     "HarnessEnvironmentRelease",
     "HarnessRunManifest",
@@ -166,6 +171,8 @@ __all__ = [
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlEvaluation",
+    "RlEvaluationTrial",
     "RlSession",
     "RunTest",
     "SimulateEvalConfig",

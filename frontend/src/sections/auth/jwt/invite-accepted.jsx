@@ -20,6 +20,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useParams } from "src/routes/hooks";
 import { useAuthContext } from "src/auth/hooks";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import RightSectionAuth from "./RightSectionAuth";
 import { redirectToLoginWithNotice } from "./password-success-notice";
 
@@ -91,6 +92,9 @@ export default function InviteAcceptedPage() {
     resolver: zodResolver(ResetPasswordSchema),
   });
 
+  // The submit stays busy while the page leaves, so a used link cannot be
+  // submitted a second time.
+  const [leaving, setLeaving] = useState(false);
   const { mutate: setNewPassword, isPending } = useMutation({
     mutationFn: (body) =>
       axiosInstance.post(endpoints.invite.accept_invitation(uuid, token), {
@@ -98,6 +102,7 @@ export default function InviteAcceptedPage() {
         repeat_password: body.repeatPassword,
       }),
     onSuccess: async (response) => {
+      setLeaving(true);
       try {
         await login(response);
         window.location.replace(
@@ -243,7 +248,7 @@ export default function InviteAcceptedPage() {
         size="large"
         type="submit"
         variant="contained"
-        loading={isPending}
+        loading={isPending || leaving}
         color="primary"
       >
         Set Password & Continue
@@ -385,7 +390,11 @@ export default function InviteAcceptedPage() {
   };
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
+    // Session replay masks text and input values inside this root.
+    <Box
+      className={AUTH_REPLAY_MASK_CLASS}
+      sx={{ width: "100%", height: "100vh", display: "flex" }}
+    >
       <Box
         sx={{
           width: "50%",

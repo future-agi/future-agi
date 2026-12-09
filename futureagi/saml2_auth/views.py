@@ -5,6 +5,7 @@ import secrets
 import traceback
 from urllib.parse import urlencode
 
+import jwt
 import requests
 import structlog
 from django.conf import settings
@@ -201,14 +202,132 @@ def _saml_denial_redirect(reason):
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
 
 
-def _oauth_sign_in_redirect(message: bytes) -> HttpResponseRedirect:
-    encoded = urlsafe_base64_encode(message)
-    return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+OAUTH_DENIED_WORK_EMAIL = "work_email_required"
 
 
 def _work_email_required_redirect(provider: str) -> HttpResponseRedirect:
-    logger.info("oauth_signup_rejected_personal_email", provider=provider)
-    return _oauth_sign_in_redirect(WORK_EMAIL_REQUIRED_MESSAGE.encode())
+    logger.info(
+        "oauth_signup_rejected_personal_email",
+        provider=provider,
+        reason_code=OAUTH_DENIED_WORK_EMAIL,
+        email_class="personal",
+    )
+    # A fixed message, so the login page never shows exception text.
+    encoded = urlsafe_base64_encode(WORK_EMAIL_REQUIRED_MESSAGE.encode())
+    return HttpResponseRedirect(
+        f"{default_error_next_url}&reason={encoded}"
+        f"&reason_code={OAUTH_DENIED_WORK_EMAIL}"
+    )
+
+
+OAUTH_FAILED_MESSAGE = "Unable to process OAuth callback"
+OAUTH_CANCELLED_MESSAGE = "Sign-in was cancelled. Please try again."
+OAUTH_CODE_REJECTED_MESSAGE = (
+    "This sign-in has expired or was already used. Please sign in again."
+)
+OAUTH_ACCOUNT_INACTIVE_MESSAGE = (
+    "Your account is inactive. Please contact your administrator."
+)
+OAUTH_ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists"
+# A Marketplace sign-in keeps its onboarding token with the sign-in it started,
+# so these two point the user back to where that sign-in began.
+OAUTH_INCOMPLETE_MESSAGE = (
+    "Google sign-in was not completed. "
+    "Restart from your original sign-in or Marketplace setup page."
+)
+OAUTH_SIGN_IN_UNAVAILABLE_MESSAGE = (
+    "This sign-in is no longer available. "
+    "Restart from your original sign-in or Marketplace setup page."
+)
+
+
+class OAuthDenied(Exception):
+    """A sign-in refused because of the user's own action or account state.
+
+    Logged at warning, not error: it is not a server fault. ``reason`` is a
+    code-owned constant and ``message`` the text the login page shows; neither
+    carries provider data, the email address or a token.
+    """
+
+    def __init__(self, reason, message=OAUTH_FAILED_MESSAGE):
+        super().__init__(reason)
+        self.reason = reason
+        self.message = message
+
+
+# Authorize-step error codes from RFC 6749 section 4.1.2.1, other than
+# access_denied. Only these literal values are ever logged.
+OAUTH_AUTHORIZE_ERROR_CODES = frozenset(
+    {
+        "invalid_request",
+        "unauthorized_client",
+        "unsupported_response_type",
+        "invalid_scope",
+        "server_error",
+        "temporarily_unavailable",
+    }
+)
+
+# Authorize-step error codes from OpenID Connect Core 1.0 section 3.1.2.6. The
+# user did not finish at Google's screens, which is not a fault here, so these
+# are a denial. Only these literal values are compared.
+OAUTH_INCOMPLETE_ERROR_CODES = frozenset(
+    {
+        "account_selection_required",
+        "consent_required",
+        "interaction_required",
+        "login_required",
+    }
+)
+
+# State refusals a user reaches by reloading the callback, waiting too long or
+# opening an old link. The sign-in has to start again, so these are a denial.
+OAUTH_STATE_RESTART_REASONS = frozenset(
+    {"state_expired", "state_unknown", "state_used"}
+)
+
+
+class OAuthStageFailed(Exception):
+    """A server-side sign-in failure at a known stage.
+
+    Logged at error under its own event name, so the error tracker titles the
+    issue by stage. ``fields`` hold only code-owned values such as a status
+    code or an exception class name.
+    """
+
+    def __init__(self, event, **fields):
+        super().__init__(event)
+        self.event = event
+        self.fields = fields
+
+
+def _oauth_error_redirect(message, reason_code=None):
+    encoded = urlsafe_base64_encode(message.encode())
+    url = f"{default_error_next_url}&reason={encoded}"
+    if reason_code:
+        url += f"&reason_code={reason_code}"
+    return HttpResponseRedirect(url)
+
+
+def _oauth_denied_redirect(provider, exc):
+    logger.warning("oauth_callback_denied", provider=provider, reason=exc.reason)
+    return _oauth_error_redirect(exc.message, reason_code=exc.reason)
+
+
+def _code_refused(response):
+    """True when the token endpoint refused the authorization code itself.
+
+    ``invalid_grant`` (RFC 6749 section 5.2) means the code was already used,
+    has expired or was revoked: a reloaded or repeated callback, not a fault
+    here. Only that literal is compared; the response body is never logged.
+    """
+    if response.status_code != 400:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("error") == "invalid_grant"
 
 
 class ACSView(APIView):
@@ -724,7 +843,10 @@ class IDPUploadViews(viewsets.ModelViewSet):
 
 import urllib.parse  # noqa: E402
 
-from saml2_auth.google_oauth import verify_google_id_token  # noqa: E402
+from saml2_auth.google_oauth import (  # noqa: E402
+    UnverifiedEmailError,
+    verify_google_id_token,
+)
 from saml2_auth.microsoft_oauth import (  # noqa: E402
     PERSONAL_ACCOUNTS_TENANT_ID,
     email_domain_owner_verified,
@@ -814,10 +936,10 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
     try:
         user_model = User.objects.get(email=user_email)
         if not user_model.is_active:
-            raise Exception("User is no longer active.")
+            raise OAuthDenied("account_inactive", OAUTH_ACCOUNT_INACTIVE_MESSAGE)
 
         if onboarding_token:
-            raise Exception("An account with this email already exists")
+            raise OAuthDenied("account_exists", OAUTH_ACCOUNT_EXISTS_MESSAGE)
 
         properties = get_mixpanel_properties(user=user_model, mode=mode)
         track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
@@ -835,11 +957,6 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
         return user_model, get_started_url, "true"
 
 
-def _google_callback_failure(reason: str) -> HttpResponseRedirect:
-    logger.error("oauth_callback_failed", provider="auth0", reason=reason)
-    return _oauth_sign_in_redirect(b"Unable to process OAuth callback")
-
-
 class Auth0CallbackView(APIView):
     permission_classes = (AllowAny,)
     authentication_classes = []
@@ -850,37 +967,50 @@ class Auth0CallbackView(APIView):
         responses=SAML_REDIRECT_RESPONSES,
     )
     def get(self, request, *args, **kwargs):
+        # The step the callback is on. An unexpected exception is logged with
+        # this step and its class, never with its own text.
         fault_reason = "callback_failed"
         try:
             new_org = "false"
             query = request.validated_query_data
+            # An authorize error ends the sign-in before any code is exchanged,
+            # even when a code came with it. A user who cancels Google's
+            # consent screen comes back with error=access_denied (RFC 6749
+            # section 4.1.2.1). Only known literals are compared; the value is
+            # never logged.
             error = query.get("error")
-            if error in {
-                "access_denied",
-                "account_selection_required",
-                "consent_required",
-                "interaction_required",
-                "login_required",
-            }:
-                logger.info(
-                    "oauth_callback_stopped",
-                    provider="auth0",
-                    reason="authorization_incomplete",
-                )
-                return _oauth_sign_in_redirect(
-                    b"Google sign-in was not completed. "
-                    b"Restart from your original sign-in or Marketplace setup page."
-                )
+            if error == "access_denied":
+                raise OAuthDenied("authorization_cancelled", OAUTH_CANCELLED_MESSAGE)
+            if error in OAUTH_INCOMPLETE_ERROR_CODES:
+                raise OAuthDenied("authorization_incomplete", OAUTH_INCOMPLETE_MESSAGE)
             if error:
-                return _google_callback_failure("provider_error")
+                # Any other authorize error is a provider or configuration
+                # fault, so it stays an error. Only a known RFC code is
+                # logged; anything else is logged as "other".
+                raise OAuthStageFailed(
+                    "oauth_authorize_failed",
+                    error_code=(
+                        error if error in OAUTH_AUTHORIZE_ERROR_CODES else "other"
+                    ),
+                )
             code = query.get("code")
             if not code:
-                return _google_callback_failure("code_missing")
+                raise OAuthDenied("code_missing")
             logger.info("oauth_callback_received", provider="auth0")
 
             # Only a sign-in this browser started may exchange its code.
             fault_reason = "state_check_failed"
-            login = consume_oauth_login(request, "google", query.get("state"))
+            try:
+                login = consume_oauth_login(request, "google", query.get("state"))
+            except OAuthStateRefused as exc:
+                # The state store logs the specific refusal at info.
+                if exc.reason in OAUTH_STATE_RESTART_REASONS:
+                    raise OAuthDenied(
+                        exc.reason, OAUTH_SIGN_IN_UNAVAILABLE_MESSAGE
+                    ) from None
+                raise OAuthStageFailed(
+                    "oauth_callback_failed", reason="state_refused"
+                ) from None
 
             fault_reason = "token_exchange_failed"
             # Exchange code for access token
@@ -902,16 +1032,30 @@ class Auth0CallbackView(APIView):
             )
 
             if response.status_code != 200:
-                return _google_callback_failure(fault_reason)
+                if _code_refused(response):
+                    raise OAuthDenied("code_rejected", OAUTH_CODE_REJECTED_MESSAGE)
+                raise OAuthStageFailed(
+                    "oauth_token_exchange_failed", status_code=response.status_code
+                )
             tokens = response.json()
             id_token = tokens.get("id_token")
 
             if id_token:
                 fault_reason = "identity_verification_failed"
                 access_token = tokens.get("access_token")
-                decoded = verify_google_id_token(
-                    id_token, AUTH0_CLIENT_ID, access_token
-                )
+                try:
+                    decoded = verify_google_id_token(
+                        id_token, AUTH0_CLIENT_ID, access_token
+                    )
+                except UnverifiedEmailError:
+                    # Still refused; only the log level and reason differ.
+                    raise OAuthDenied("email_unverified") from None
+                except jwt.InvalidTokenError as exc:
+                    # The token came straight from Google's token endpoint, so
+                    # a refusal here is a key, clock or configuration fault.
+                    raise OAuthStageFailed(
+                        "oauth_identity_rejected", error_class=type(exc).__name__
+                    ) from None
                 logger.info("oauth_identity_decoded", provider="auth0")
 
                 user_email = decoded.get("email")
@@ -932,9 +1076,13 @@ class Auth0CallbackView(APIView):
                         provider="google",
                         status_code=user_info_response.status_code,
                     )
-                    if user_info_response.status_code != 200:
-                        return _google_callback_failure(fault_reason)
-                    name = user_info_response.json().get("name")
+                    if user_info_response.status_code == 200:
+                        name = user_info_response.json().get("name")
+                    else:
+                        raise OAuthStageFailed(
+                            "oauth_profile_exchange_failed",
+                            status_code=user_info_response.status_code,
+                        )
 
                 fault_reason = "account_resolution_failed"
                 user_model, next_url, new_org = resolve_sso_user(
@@ -973,22 +1121,33 @@ class Auth0CallbackView(APIView):
                 response["new_org"] = new_org
                 return response
 
-            return _google_callback_failure("id_token_missing")
-        except OAuthStateRefused as exc:
-            # The state store logs the specific refusal. A consumed or expired
-            # entry may already be gone, so the retry message covers both.
-            if exc.reason in {"state_expired", "state_used", "state_unknown"}:
-                return _oauth_sign_in_redirect(
-                    b"This sign-in is no longer available. "
-                    b"Restart from your original sign-in or Marketplace setup page."
-                )
-            return _google_callback_failure("state_refused")
+            # A 200 from the token endpoint without an ID token used to end
+            # here with no log line at all.
+            logger.error("oauth_id_token_missing", provider="auth0")
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
         except WorkEmailRequired:
             return _work_email_required_redirect("auth0")
-        except Exception:  # noqa: BLE001
-            # Provider and account exceptions can contain private data. Return a
-            # fixed redirect and log only the stage where the callback stopped.
-            return _google_callback_failure(fault_reason)
+        except OAuthDenied as exc:
+            return _oauth_denied_redirect("auth0", exc)
+        except OAuthStageFailed as exc:
+            logger.error(exc.event, provider="auth0", **exc.fields)
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
+        except Exception as exc:  # noqa: BLE001 - fixed redirect, no exception text
+            # Provider and account exceptions can carry private data, so only
+            # the step and the exception class are logged.
+            logger.error(
+                "oauth_callback_failed",
+                provider="auth0",
+                reason=fault_reason,
+                error_class=type(exc).__name__,
+            )
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
 
 
 class GithubCallbackView(APIView):
@@ -1119,6 +1278,9 @@ class GithubCallbackView(APIView):
 
         except WorkEmailRequired:
             return _work_email_required_redirect("github")
+        except OAuthDenied as exc:
+            # Raised by resolve_sso_user, which GitHub shares with Google.
+            return _oauth_denied_redirect("github", exc)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
