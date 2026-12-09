@@ -623,6 +623,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
+    keys = ["AGENT_FIX_E2B_TEMPLATE_REFERENCE"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "E2B template reference for the Epoch improvement engine sandbox (built on the hosted ALK template). Required to launch full Epoch runs; while empty, full Epoch launches fail with `fix_sandbox_unavailable`."
+
+    [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
     default = "`daytona` in the compose files (`hosted` in code; both mean the platform-managed path)"
     setups = ["S", "D", "H"]
