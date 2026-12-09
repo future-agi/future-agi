@@ -24,6 +24,7 @@ from simulate.services.evidence_import import (
     discard_evidence_import,
     merge_cases,
     reject_cases,
+    unreject_cases,
 )
 from tracer.models.project import Project
 from tracer.selectors.observe_evidence import Label, Turn
@@ -707,6 +708,85 @@ class TestReview:
         assert rejected.status == "rejected"
         assert (promoted.status, promoted.duplicate_of_id) == ("pending", None)
         assert (still.status, still.duplicate_of_id) == ("duplicate", promoted.id)
+
+    @pytest.mark.parametrize("selection", ["single", "batch", "stale_batch"])
+    def test_undo_with_a_promoted_copy_changes_no_case(
+        self, client, environment, user, selection
+    ):
+        first = create_transcript_import(
+            environment=environment,
+            transcripts=[
+                TranscriptInput("other", "text", "User: Refund me\nAgent: Done."),
+                TranscriptInput("original", "text", _CHAT),
+            ],
+            production=True,
+            user=user,
+        )
+        second = _transcript_import(environment, user, "copy")
+        other, original = first.cases.order_by("position")
+        copy = second.cases.get()
+        assert copy.duplicate_of_id == original.id
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+        ids = [str(original.id), str(other.id)]
+        environment.refresh_from_db()
+        payload = environment.payload
+
+        reject_cases(first, ids, reason="Not a real failure")
+
+        environment.refresh_from_db()
+        assert environment.payload == payload
+        copy.refresh_from_db()
+        assert (copy.status, copy.duplicate_of_id) == ("pending", None)
+        assert set(first.cases.values_list("status", flat=True)) == {"rejected"}
+        if selection == "stale_batch":
+            # Only the original whose copy was promoted is ineligible.
+            unreject_cases(first, [str(other.id)])
+            other.refresh_from_db()
+            assert other.status == "blocked"
+        rows = EvidenceImportCase.objects.filter(
+            id__in=[original.id, copy.id, other.id]
+        )
+        before = list(rows.order_by("id").values())
+
+        response = client.post(
+            f"{ENVIRONMENTS}/{environment.id}/evidence-imports/{first.id}/unreject/",
+            {"case_ids": [str(original.id)] if selection == "single" else ids},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT, response.data
+        assert response.data["error"] == "case_copy_promoted"
+        assert response.data["message"] == (
+            "A copy of this case is now the one to draft, "
+            "so this rejection can't be undone."
+        )
+        assert list(rows.order_by("id").values()) == before
+
+    @pytest.mark.parametrize(
+        ("initial_status", "reason_code"),
+        [("drafted", ""), ("blocked", EvidenceImportCase.ReasonCode.NO_STARTING_STATE)],
+    )
+    def test_undo_without_a_copy_restores_the_case(
+        self, environment, user, initial_status, reason_code
+    ):
+        first = _transcript_import(environment, user, "original")
+        case = first.cases.get()
+        first.cases.update(
+            status=initial_status,
+            reason_code=reason_code,
+            scenario_key="parcel" if initial_status == "drafted" else "",
+            proposal_object_key="draft/parcel" if initial_status == "drafted" else "",
+        )
+        ids = [str(case.id)]
+        reject_cases(first, ids, reason="Not a real failure")
+        case.refresh_from_db()
+        assert case.status == "rejected"
+
+        unreject_cases(first, ids)
+
+        case.refresh_from_db()
+        assert case.status == initial_status
+        assert (case.reason, case.reason_code) == ("", reason_code)
 
     def test_a_repeat_of_a_merged_case_counts_as_a_source_of_the_kept_one(
         self, environment, user
