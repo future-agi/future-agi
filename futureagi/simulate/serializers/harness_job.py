@@ -1332,15 +1332,33 @@ class HarnessRunCreateResponseSerializer(serializers.Serializer):
     )
 
 
+class _PreflightCredentialValuesField(serializers.DictField):
+    child = serializers.CharField(
+        allow_blank=True,
+        max_length=CREDENTIAL_VALUE_MAX_CHARS,
+        trim_whitespace=False,
+    )
+
+    def run_child_validation(self, data: Mapping[str, Any]) -> dict[str, str]:
+        # The destination check needs the LiveKit URL exactly as submitted.
+        values = {
+            name: (
+                value.strip()
+                if isinstance(value, str) and name.upper() != "LIVEKIT_URL"
+                else value
+            )
+            for name, value in data.items()
+        }
+        validated: dict[str, str] = super().run_child_validation(values)
+        return validated
+
+
 class HarnessPreflightSerializer(HarnessJobCreateSerializer):
     reject_missing_credentials = False
     checks_phone_routing = True
     # Raw target-provider values the form holds before Run stores them. Preflight exercises
     # them against the provider and discards them; they are never persisted or echoed.
-    credential_values = serializers.DictField(
-        child=serializers.CharField(
-            allow_blank=True, max_length=CREDENTIAL_VALUE_MAX_CHARS
-        ),
+    credential_values = _PreflightCredentialValuesField(
         required=False,
         write_only=True,
         help_text="Target-provider values to verify live; used for this check only.",
