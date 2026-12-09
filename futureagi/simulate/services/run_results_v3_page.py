@@ -86,6 +86,9 @@ CALL_VALUE_FIELDS = (
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
 ROWS_SHAPE = "calls:v8"
+GRADING_RULES_VERSION = "v4"
+RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
+GRADED_PASS_SHAPE = f"graded-pass:{GRADING_RULES_VERSION}"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -451,7 +454,7 @@ def run_outcome_summaries(
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                shape="run-summary:v4",
+                shape=RUN_SUMMARY_SHAPE,
             )
             for execution in completed
         }
@@ -533,7 +536,7 @@ def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
             }
             for run_id, one in scan_run_verdicts(missed).items()
         },
-        shape="graded-pass:v1",
+        shape=GRADED_PASS_SHAPE,
     )
 
 
