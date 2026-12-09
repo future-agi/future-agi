@@ -1,0 +1,123 @@
+import { describe, it, expect } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MULTI_AGENT_STORED_AGENT } from "src/api/agents/_fixtures/agentDetail";
+import AgentFlowSection from "../AgentFlowSection";
+
+const BEHAVIOUR = MULTI_AGENT_STORED_AGENT.agent.behaviour;
+
+const nodeButton = (name) =>
+  screen.getByRole("button", { name: new RegExp(`^${name}[.,]`) });
+
+const details = () => within(screen.getByTestId("agent-flow-details"));
+
+const detailValue = (label) => {
+  const term = details().getByText(label, { selector: "dt" });
+  return term.nextElementSibling;
+};
+
+describe("AgentFlowSection", () => {
+  it("draws one node per agent and shows the first one's details", () => {
+    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    expect(screen.getByText("Agents · 4")).toBeInTheDocument();
+    expect(screen.getAllByTestId("agent-flow-node")).toHaveLength(4);
+    expect(nodeButton("Main")).toHaveAttribute("aria-pressed", "true");
+    expect(nodeButton("Researcher")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      within(nodeButton("Main")).getByText("Starts here"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Starts here")).toHaveLength(1);
+    expect(nodeButton("Main")).toHaveAccessibleName(
+      "Main, starts here. Hands off to Researcher, Data analyst, Seat booking agent",
+    );
+
+    expect(detailValue("Name")).toHaveTextContent("Main");
+    expect(detailValue("Role")).toHaveTextContent(
+      "Coordinator · starts the conversation",
+    );
+    expect(detailValue("Prompt")).toHaveTextContent(
+      "You coordinate a research team. Route each question.",
+    );
+    expect(detailValue("Tools")).toHaveTextContent("None");
+    expect(
+      within(detailValue("Hands off to"))
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Researcher", "Data analyst", "Seat booking agent"]);
+  });
+
+  it("shows another agent when its node is clicked", () => {
+    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    fireEvent.click(nodeButton("Data analyst"));
+    expect(nodeButton("Data analyst")).toHaveAttribute("aria-pressed", "true");
+    expect(nodeButton("Main")).toHaveAttribute("aria-pressed", "false");
+    expect(detailValue("Name")).toHaveTextContent("Data analyst");
+    expect(detailValue("Role")).toHaveTextContent("Agent");
+    expect(detailValue("Tools")).toHaveTextContent("run_sqlmake_chart");
+    expect(
+      within(detailValue("Hands off to"))
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Researcher"]);
+  });
+
+  it("follows a Hands off to link, including a hand-back to the coordinator", () => {
+    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    fireEvent.click(
+      within(detailValue("Hands off to")).getByRole("button", {
+        name: "Researcher",
+      }),
+    );
+    expect(detailValue("Name")).toHaveTextContent("Researcher");
+    expect(nodeButton("Researcher")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(
+      within(detailValue("Hands off to")).getByRole("button", {
+        name: "Main",
+      }),
+    );
+    expect(detailValue("Name")).toHaveTextContent("Main");
+  });
+
+  it("says when an agent has no prompt and hands off to no one", () => {
+    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    fireEvent.click(nodeButton("Seat booking agent"));
+    expect(detailValue("Prompt")).toHaveTextContent(
+      "No prompt found in the code",
+    );
+    expect(detailValue("Hands off to")).toHaveTextContent("None");
+    expect(nodeButton("Seat booking agent")).toHaveAccessibleName(
+      "Seat booking agent. No hand-offs",
+    );
+  });
+
+  it("notes missing hand-offs only when the reading says so", () => {
+    const { unmount } = render(
+      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />,
+    );
+    expect(screen.queryByTestId("agent-flow-note")).toBeNull();
+    unmount();
+    render(
+      <AgentFlowSection
+        behaviour={BEHAVIOUR.map((u) => ({ ...u, transitions: [] }))}
+        gaps={["flow_not_described"]}
+      />,
+    );
+    expect(screen.getByTestId("agent-flow-note")).toHaveTextContent(
+      "Hand-offs between these agents weren't found in the code.",
+    );
+    expect(screen.getAllByTestId("agent-flow-node")).toHaveLength(4);
+  });
+
+  it("calls a linked chain of prompts steps", () => {
+    render(
+      <AgentFlowSection
+        behaviour={[
+          { id: "main", instructions: "One.", transitions: ["prompt_2"] },
+          { id: "prompt_2", instructions: "Two.", transitions: [] },
+        ]}
+      />,
+    );
+    expect(detailValue("Role")).toHaveTextContent("Step 1");
+    fireEvent.click(nodeButton("Prompt 2"));
+    expect(detailValue("Role")).toHaveTextContent("Step 2");
+  });
+});
