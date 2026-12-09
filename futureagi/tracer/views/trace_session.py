@@ -412,6 +412,24 @@ def _bounded_session_list_postgres_reads(deadline):
         yield
 
 
+def _serve_session_rows_without_attachments(response) -> None:
+    """A session list page, and the export built from it, with no attachment
+    reference in any column of any row (``without_attachment_attributes``).
+    Changes the page's rows in place."""
+    from simulate.utils.recording_visibility import without_attachment_attributes
+
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    table = result.get("table") if isinstance(result, dict) else None
+    if not isinstance(table, list):
+        return
+    for row in table:
+        if isinstance(row, dict):
+            served = without_attachment_attributes(row)
+            row.clear()
+            row.update(served)
+
+
 def _bounded_session_list_request(view_method):
     """Own one wall across session scope, overlay, ClickHouse, and formatting."""
 
@@ -427,6 +445,7 @@ def _bounded_session_list_request(view_method):
                     _session_list_read_deadline=deadline,
                     **kwargs,
                 )
+                _serve_session_rows_without_attachments(response)
                 return response
         except (ReadDeadlineExceeded, DatabaseError) as exc:
             session_logger.warning(
@@ -1440,13 +1459,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     if marker is not None:
                         eval_map[key] = {"type": "status", **marker}
 
+        # The session's traces are served as a list is: with no attachment
+        # reference in their content.
+        from simulate.utils.recording_visibility import without_attachment_references
+
         response = []
         for trace_row in traces_data:
             trace_id_str = trace_row["trace_id"]
             result = {
                 "trace_id": trace_id_str,
-                "input": trace_row.get("input"),
-                "output": trace_row.get("output"),
+                "input": without_attachment_references(trace_row.get("input")),
+                "output": without_attachment_references(trace_row.get("output")),
                 "system_metrics": {
                     "total_latency_ms": trace_row.get("root_latency_ms", 0),
                     "user_id": user_id_label,

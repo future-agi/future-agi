@@ -52,9 +52,13 @@ from simulate.utils.recording_visibility import (
     recording_url_key,
     recording_urls_in,
     resolve_provider_call_ids,
+    text_without_recordings,
     withhold_every_url,
     withhold_span_payload,
+    without_attachment_attributes,
+    without_attachment_references,
     without_recordings,
+    without_urls,
 )
 
 pytestmark = pytest.mark.django_db
@@ -998,3 +1002,116 @@ def test_a_payload_served_with_no_url_serves_no_attachment_reference(form):
     assert json.loads(data["metadata"]) == {"turn": 1}
     assert "audio.example.test" not in data["note"]
     assert data["note"].startswith("Played ")
+
+
+# A truncated references attribute held as text: it cannot be read as JSON.
+UNREADABLE_REFS = '{"fi.attachment.refs": "[{\\"attachment_id\\": \\"' + ATTACHMENT_ID
+
+
+def test_unreadable_text_that_holds_an_attachment_key_is_served_empty():
+    data = {"raw_log": UNREADABLE_REFS, "call.status": "ended"}
+
+    withhold_span_payload(data)
+
+    assert data == {"raw_log": "", "call.status": "ended"}
+    for walk in (without_recordings, without_urls, without_attachment_references):
+        assert walk({"raw_log": UNREADABLE_REFS}) == {"raw_log": ""}
+    # Text that is not JSON and only names the namespace is kept as it is.
+    prose = "The fi.attachment.refs attribute lists the references."
+    assert without_urls(prose) == prose
+    assert without_attachment_references(prose) == prose
+
+
+@pytest.mark.parametrize("urls", [None, frozenset()])
+def test_an_export_cell_serves_no_attachment_reference_with_no_recording_url(urls):
+    cell = f"Played {CONTENT_REF} back."
+    as_json = json.dumps({"uri": CONTENT_REF, "note": "hi"})
+
+    assert text_without_recordings(cell, urls) == "Played  back."
+    assert json.loads(text_without_recordings(as_json, urls)) == {"note": "hi"}
+    # As it is served where the call has a recording URL.
+    with_url = {recording_url_key(RECORDING_URL)}
+    assert text_without_recordings(cell, with_url) == "Played  back."
+    assert json.loads(text_without_recordings(as_json, with_url)) == {"note": "hi"}
+    # Text with no reference is served as it is, URLs included.
+    plain = f"See {RECORDING_URL} now"
+    assert text_without_recordings(plain, urls) == plain
+
+
+@pytest.mark.parametrize("form", list(REFERENCE_FORMS))
+def test_a_withheld_recording_entry_serves_no_attachment_reference(form):
+    data = {
+        "recording": {
+            "mono": {
+                "combined_url": RECORDING_URL,
+                "attachment": REFERENCE_FORMS[form],
+                "fi.attachment.refs": ATTACHMENT_REFS,
+                "duration": 3,
+            }
+        }
+    }
+
+    withhold_span_payload(data)
+
+    _assert_no_attachment_reference(data)
+    assert data["recording"] == {"mono": {"combined_url": None, "duration": 3}}
+
+
+# --- Lists, exports and raw reads, on every trace -------------------------------
+
+
+@pytest.mark.parametrize("form", list(REFERENCE_FORMS))
+def test_a_list_row_serves_no_attachment_reference_and_keeps_its_recordings(form):
+    reference = REFERENCE_FORMS[form]
+    row = {
+        **_attachment_attributes(reference),
+        "recording_url": RECORDING_URL,
+        "input": json.dumps(
+            [{"role": "user", "content": [reference, {"type": "text", "text": "hi"}]}]
+        ),
+        "output": f"Played {CONTENT_REF} back.",
+        "metadata": {"fi.attachment.schema_version": 1, "audio": RECORDING_URL},
+        "note": f"See {RECORDING_URL} now",
+    }
+
+    served = without_attachment_attributes(row)
+
+    _assert_no_attachment_reference(served)
+    assert CONTENT_KEY not in served
+    assert served["call.status"] == "ended"
+    assert served["recording_url"] == RECORDING_URL
+    assert json.loads(served["input"]) == [
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+    ]
+    assert served["output"] == "Played  back."
+    assert served["metadata"] == {"audio": RECORDING_URL}
+    assert served["note"] == f"See {RECORDING_URL} now"
+
+
+@pytest.mark.parametrize("form", list(REFERENCE_FORMS))
+def test_content_that_is_a_reference_is_served_as_none(form):
+    assert without_attachment_references(REFERENCE_FORMS[form]) is None
+
+
+def test_content_with_no_attachment_reference_is_served_as_it_is():
+    spaced = '{ "b" : 1 , "a" : "' + RECORDING_URL + '" }'
+    value = {"a": [1, {"b": RECORDING_URL}], "c": spaced}
+
+    assert without_attachment_references(spaced) is spaced
+    assert without_attachment_references(value) is value
+    assert without_attachment_attributes({"a": spaced}) == {"a": spaced}
+
+
+@pytest.mark.parametrize("form", list(REFERENCE_FORMS))
+def test_references_are_left_out_as_a_withheld_payload_leaves_them_out(form):
+    # With no recording in it, the content a list serves is the content a
+    # withheld payload serves.
+    reference = REFERENCE_FORMS[form]
+    value = {
+        "input": json.dumps([{"content": [reference, "hi"]}]),
+        "meta": {"fi.attachment.refs": ATTACHMENT_REFS, "turn": 1},
+        "parts": [reference, "x"],
+        "text": f"Played {CONTENT_REF} back.",
+    }
+
+    assert without_attachment_references(value) == without_recordings(value)

@@ -394,6 +394,10 @@ def list_occurrences(
         # Never silently report an exhausted collection when the bounded scan
         # stopped. Nor encode a denied child's identity in a continuation token.
         if last is None:
+            # Occurrences the recording gate withholds are not there for the
+            # caller, however many there are: answered as an empty trace.
+            if all(row.attachment_id in withheld for row in candidates[:500]):
+                return {"items": [], "next_cursor": None}
             raise AttachmentError("metadata_unavailable", 503)
         return {"items": items, "next_cursor": encode_cursor(binding, last)}
     return {"items": items, "next_cursor": None}

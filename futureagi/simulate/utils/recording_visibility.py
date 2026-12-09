@@ -56,6 +56,11 @@ text, an object whose ``uri`` holds it, or such an object held as JSON text),
 and a reference inside other text is cut out of it. A JSON object or list
 held as text that holds either is read too.
 
+Lists, exports and raw reads serve no attachment reference on any trace,
+withheld or not (``without_attachment_attributes`` for span attributes,
+``without_attachment_references`` for span content); only the detail reads
+serve them, once the recording gate has passed the whole trace.
+
 Every walk over a payload uses an explicit stack, so no nesting depth raises
 ``RecursionError``; text that looks like a JSON object or list holding a URL
 but cannot be read has every URL in it blanked on a withheld row.
@@ -876,6 +881,16 @@ def _without_attachment_references(text: str) -> str:
     return "" if _holds_marker(cut, ATTACHMENT_SCHEME) else cut
 
 
+def _without_attachment_text(text: str) -> str:
+    """Text that looks like a JSON object or list but cannot be read, or
+    written back, with every attachment reference in it cut out
+    (``_without_attachment_references``); served empty where it still holds
+    a key of the attachment namespace, whose entries cannot be told apart
+    in it."""
+    served = _without_attachment_references(text)
+    return "" if _holds_marker(served, ATTACHMENT_KEY_PREFIX) else served
+
+
 _JSON_TEXT_ROUNDS = 4
 
 
@@ -991,14 +1006,16 @@ def _scrub_text(text: str, urls: frozenset, depth: int) -> tuple[str, bool]:
     ``_MAX_TEXT_DEPTH`` texts, or that cannot be written back has every URL
     in it blanked instead, so it serves no recording. Every attachment
     reference left in the text is cut out of it
-    (``_without_attachment_references``).
+    (``_without_attachment_references``), and such text that still holds a
+    key of the attachment namespace is served empty
+    (``_without_attachment_text``).
     """
     parsed = _parsed_json_text(text, attachments=True)
     if parsed is None:
         served = _without_attachment_references(text)
         return served, served != text
     if parsed is _UNPARSABLE or depth >= _MAX_TEXT_DEPTH:
-        blanked = _without_attachment_references(_blank_url_text(text))
+        blanked = _without_attachment_text(_blank_url_text(text))
         return blanked, blanked != text
     scrubbed, changed = _scrub(parsed, urls, depth + 1)
     if not changed:
@@ -1007,7 +1024,7 @@ def _scrub_text(text: str, urls: frozenset, depth: int) -> tuple[str, bool]:
     try:
         return json.dumps(scrubbed), True
     except (RecursionError, TypeError, ValueError):
-        return _without_attachment_references(_blank_url_text(text)), True
+        return _without_attachment_text(_blank_url_text(text)), True
 
 
 def _scrub(value: Any, urls: frozenset, depth: int = 0) -> tuple[Any, bool]:
@@ -1139,10 +1156,14 @@ def text_without_recordings(text: Any, urls: Iterable[str] | None) -> Any:
     recording quoted in a sentence inside JSON is left out too; last, the
     whole text is cut so too, a recording held as a JSON key included.
     Where ``urls`` holds ``EVERY_URL_KEY``, every URL left is then cut out
-    too (``without_urls``). Anything not a string is returned as it is.
+    too (``without_urls``). With no ``urls`` at all, the text still serves
+    no attachment reference (``without_attachment_references``), as it does
+    with them. Anything not a string is returned as it is.
     """
-    if not isinstance(text, str) or not urls:
+    if not isinstance(text, str):
         return text
+    if not urls:
+        return _text_without_attachments(text, 0)
     if not isinstance(urls, frozenset):
         urls = frozenset(urls)
     if _is_recording_value(text, urls):
@@ -1265,7 +1286,8 @@ def withhold_span_payload(
     every other value is passed through, then leaves out every URL left
     (``without_urls``). No attachment reference is served either: a
     top-level entry under a key of the attachment namespace is left out, a
-    top-level attachment reference reads ``None``, and ``without_recordings``
+    top-level attachment reference reads ``None``, ``recording`` serves
+    none (``without_attachment_references``), and ``without_recordings``
     leaves out those at any depth. Changes ``data`` in place and returns it.
     """
     if urls is None:
@@ -1276,7 +1298,7 @@ def withhold_span_payload(
         if names_attachment(key):
             del data[key]
         elif key == "recording" and isinstance(value, dict):
-            data[key] = _blank_urls(value)
+            data[key] = _blank_urls(without_attachment_references(value))
         elif key == "recording_available":
             data[key] = False
         elif names_recording(key) and _holds_url(value):
@@ -1301,11 +1323,11 @@ def _text_without_urls(text: str, depth: int) -> str:
         served = _blank_url_text(text) if _is_url_text(text) else text
         return _without_attachment_references(served)
     if parsed is _UNPARSABLE or depth >= _MAX_TEXT_DEPTH:
-        return _without_attachment_references(_blank_url_text(text))
+        return _without_attachment_text(_blank_url_text(text))
     try:
         return json.dumps(_without_urls(parsed, depth + 1))
     except (RecursionError, TypeError, ValueError):
-        return _without_attachment_references(_blank_url_text(text))
+        return _without_attachment_text(_blank_url_text(text))
 
 
 def _without_urls(value: Any, depth: int = 0) -> Any:
@@ -1365,3 +1387,117 @@ def withhold_every_url(data: dict) -> dict:
         else:
             data[key] = without_urls(value)
     return data
+
+
+# --- Attachment references, on every list, export and raw read ---------------
+
+
+def _text_without_attachments(text: str, depth: int) -> str:
+    """``text`` with every attachment reference in it left out, and nothing
+    else changed.
+
+    Text that holds neither marker is returned as it is. A JSON object or
+    list held as text is read, walked (``_strip_attachments``) and written
+    back where anything was left out; such text that cannot be read, lies
+    deeper than ``_MAX_TEXT_DEPTH`` texts or cannot be written back is
+    served as ``_without_attachment_text`` serves it. Any other text has
+    each reference cut out of it (``_without_attachment_references``).
+    """
+    if not _holds_attachment_marker(text):
+        return text
+    stripped = _unwrapped_json_text(text.strip())
+    if stripped is None:
+        return _without_attachment_references(text)
+    if depth >= _MAX_TEXT_DEPTH:
+        return _without_attachment_text(text)
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, RecursionError):
+        return _without_attachment_text(text)
+    if not isinstance(parsed, (dict, list)):
+        return _without_attachment_references(text)
+    served, changed = _strip_attachments(parsed, depth + 1)
+    if not changed:
+        return _without_attachment_references(text)
+    try:
+        return json.dumps(served)
+    except (RecursionError, TypeError, ValueError):
+        return _without_attachment_text(text)
+
+
+def _strip_attachments(value: Any, depth: int = 0) -> tuple[Any, bool]:
+    """``value`` with every attachment reference left out, as ``_scrub``
+    leaves one out, and whether anything was. Nothing else is changed:
+    no URL, recording or not, is touched.
+
+    Walked with an explicit stack, so no nesting depth raises
+    ``RecursionError``. Key and list order are kept; a tuple reads as a
+    list. A value with nothing left out is returned as it is.
+    """
+    if isinstance(value, str):
+        served = _text_without_attachments(value, depth)
+        return served, served != value
+    if not isinstance(value, (dict, list, tuple)):
+        return value, False
+    changed = False
+    root = _empty_like(value)
+    stack = [(value, root)]
+    while stack:
+        source, target = stack.pop()
+        is_dict = isinstance(source, dict)
+        items = source.items() if is_dict else enumerate(source)
+        for key, child in items:
+            if (is_dict and names_attachment(key)) or is_attachment_reference(child):
+                changed = True
+                continue
+            if isinstance(child, (dict, list, tuple)):
+                copy = _empty_like(child)
+                stack.append((child, copy))
+            elif isinstance(child, str):
+                copy = _text_without_attachments(child, depth)
+                changed = changed or copy != child
+            else:
+                copy = child
+            _put(target, key, copy)
+    return (root if changed else value), changed
+
+
+def without_attachment_references(value: Any) -> Any:
+    """``value``, span content as a list, an export or a raw read serves
+    it, with no attachment reference in it.
+
+    An entry under a key of the attachment namespace and an attachment
+    reference (``is_attachment_reference``) are left out at any depth, a
+    reference inside other text is cut out of it, and a JSON object or list
+    held as text is read too; ``value`` itself read as a reference is served
+    as ``None``. This is the treatment a withheld payload gets
+    (``without_recordings``), with nothing else changed: recordings and
+    other URLs are kept. Only the detail reads, once the recording gate has
+    passed the whole trace, serve references, which the attachment
+    projection beside them resolves.
+    """
+    if is_attachment_reference(value):
+        return None
+    return _strip_attachments(value)[0]
+
+
+def without_attachment_attributes(attributes: Any) -> Any:
+    """``attributes``, a span's attributes as a list, an export or a raw read
+    serves them, with no entry under a key of the attachment namespace
+    (``names_attachment``) and no attachment reference in any value
+    (``without_attachment_references``; an entry whose value is one is
+    left out).
+
+    The one filter every generic attribute output runs: attachments reach a
+    client only through the authorized attachment projection of the detail
+    reads and the attachment routes. Anything not a dict is returned as it
+    is; a dict is returned as a new dict.
+    """
+    if not isinstance(attributes, dict):
+        return attributes
+    served = {}
+    for key, value in attributes.items():
+        if names_attachment(key) or is_attachment_reference(value):
+            continue
+        served[key] = _strip_attachments(value)[0]
+    return served

@@ -1102,6 +1102,7 @@ def _voice_call_export_projection(
     eval_names: Iterable[str] = (),
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Project a finite voice list page onto the historical CSV schema."""
+    from simulate.utils.recording_visibility import names_attachment
 
     source_rows = list(rows or ())
     configured_eval_columns = {str(eval_name) for eval_name in eval_names if eval_name}
@@ -1121,7 +1122,7 @@ def _voice_call_export_projection(
     custom_columns = [
         key
         for key in dict.fromkeys(str(key) for key in attribute_keys if key)
-        if key not in reserved_columns
+        if key not in reserved_columns and not names_attachment(key)
     ]
     fieldnames = [*VOICE_CALL_EXPORT_FIELDNAMES]
     for eval_name in eval_columns:
@@ -2047,6 +2048,25 @@ def _build_annotation_map_from_scores_pg(
                 anno.pop("_down", None)
 
     return annotation_map
+
+
+# The content of a serialized trace row that may hold attachment references.
+_TRACE_ROW_CONTENT_FIELDS = ("input", "output", "metadata")
+
+
+def _serve_trace_rows_without_attachments(rows) -> None:
+    """Serialized trace rows, as a list or an update serves them, with no
+    attachment reference in their content (``without_attachment_references``).
+    The trace detail alone serves them, once the recording gate has passed
+    the whole trace. Changes the rows in place."""
+    from simulate.utils.recording_visibility import without_attachment_references
+
+    for row in rows or ():
+        if not isinstance(row, dict):
+            continue
+        for field in _TRACE_ROW_CONTENT_FIELDS:
+            if field in row:
+                row[field] = without_attachment_references(row[field])
 
 
 class TraceView(BaseModelViewSetMixin, ModelViewSet):
@@ -4882,10 +4902,12 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             result = page_response.data.get("result", {})
             table = result.get("table") or []
             fieldnames = list(dict.fromkeys(key for row in table for key in row))
+            from simulate.utils.recording_visibility import names_attachment
+
             fieldnames.extend(
                 key
                 for key in validated_data.get("attribute_keys", ())
-                if key not in fieldnames
+                if key not in fieldnames and not names_attachment(key)
             )
             return bounded_page_csv_response(
                 rows=table,
@@ -4958,13 +4980,18 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
             == "SPAN_ATTRIBUTE"
         ]
+        # A key of the attachment namespace is never served as a column.
+        from simulate.utils.recording_visibility import names_attachment
+
         requested_attribute_keys = tuple(
-            dict.fromkeys(
+            key
+            for key in dict.fromkeys(
                 [
                     *(validated_data.get("attribute_keys", []) or []),
                     *filtered_attribute_keys,
                 ]
             )
+            if not names_attachment(key)
         )
         if (
             len(requested_attribute_keys) > 100
@@ -6092,6 +6119,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         # Traces whose root span is linked to a simulation call whose run keeps
         # no recordings are served without them; asked once for the page.
+        from simulate.utils.recording_visibility import (
+            without_attachment_attributes,
+            without_attachment_references,
+        )
         from tracer.services.simulation_recordings import (
             PageRecordingGate,
             request_organization,
@@ -6118,8 +6149,12 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "project_id": (
                     str(row.get("project_id")) if row.get("project_id") else None
                 ),
-                "input": bound_observe_list_value(row.get("input", "")),
-                "output": bound_observe_list_value(row.get("output", "")),
+                "input": bound_observe_list_value(
+                    without_attachment_references(row.get("input", ""))
+                ),
+                "output": bound_observe_list_value(
+                    without_attachment_references(row.get("output", ""))
+                ),
                 "created_at": (
                     _format_trace_list_created_at(row.get("start_time"))
                     if row.get("start_time")
@@ -6203,7 +6238,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # After every addition: metadata and the requested columns of the
             # trace's other spans are served without the recordings too.
             recording_gate.payload(entry, span_attributes)
-            table_data.append(entry)
+            # A list row serves no attachment reference, in any column.
+            table_data.append(without_attachment_attributes(entry))
 
         try:
             read_deadline.remaining_ms()
@@ -7246,6 +7282,16 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             ):
                 withheld_entries.add(id(entry))
 
+        # A list row, and the export built from it, serves no attachment
+        # reference in any column; the authorized attachment status is added
+        # below. Each row is changed in place, as it is tracked by identity.
+        from simulate.utils.recording_visibility import without_attachment_attributes
+
+        for entry in results:
+            served = without_attachment_attributes(entry)
+            entry.clear()
+            entry.update(served)
+
         if not include_export_fields:
             # Evaluation/export reuse is not attachment authorization.
             from tracer.services.attachments.view_enrichment import enrich_voice_page
@@ -7791,6 +7837,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         # Traces whose root span is linked to a simulation call whose run keeps
         # no recordings are served without them; asked once for the page.
+        from simulate.utils.recording_visibility import (
+            without_attachment_attributes,
+            without_attachment_references,
+        )
         from tracer.services.simulation_recordings import (
             PageRecordingGate,
             request_organization,
@@ -7812,8 +7862,12 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             entry = {
                 "node_type": row.get("observation_type", ""),
                 "trace_id": trace_id,
-                "input": bound_observe_list_value(row.get("input", "")),
-                "output": bound_observe_list_value(row.get("output", "")),
+                "input": bound_observe_list_value(
+                    without_attachment_references(row.get("input", ""))
+                ),
+                "output": bound_observe_list_value(
+                    without_attachment_references(row.get("output", ""))
+                ),
                 "trace_name": row.get("trace_name") or row.get("span_name") or "",
                 "start_time": row.get("start_time"),
                 "status": row.get("status"),
@@ -7861,7 +7915,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
             recording_gate.payload(entry, span_attributes)
 
-            table_data.append(entry)
+            # A list row serves no attachment reference, in any column.
+            table_data.append(without_attachment_attributes(entry))
 
         metadata = {"total_rows": total_count}
         if bounded_page is not None:
@@ -7993,6 +8048,15 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 "Trace data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
+        _serve_trace_rows_without_attachments(rows)
+        return response
+
+    def update(self, request, *args, **kwargs):
+        # The updated row is echoed as a list row is served: with no
+        # attachment reference in its content.
+        response = super().update(request, *args, **kwargs)
+        if isinstance(response.data, dict):
+            _serve_trace_rows_without_attachments([response.data])
         return response
 
     def _withhold_trace_rows(self, request, rows):
