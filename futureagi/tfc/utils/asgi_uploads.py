@@ -2,19 +2,20 @@
 
 import json
 
+from django.core.handlers.asgi import get_script_prefix
+
 from tfc.utils.api_errors import build_error_envelope
 
 
 def http_path(scope):
+    """The path Django routes for ``scope``: its script prefix removed from
+    ``path`` exactly as Django's ASGI request removes it, so a guard and the
+    URL resolver always see the same route."""
     if scope["type"] != "http":
         return ""
     path = scope.get("path", "")
-    mount = (scope.get("root_path") or "").rstrip("/")
-    if mount and path == mount:
-        return "/"
-    if mount and path.startswith(mount + "/"):
-        return path[len(mount) :]
-    return path
+    prefix = get_script_prefix(scope)
+    return path.removeprefix(prefix) if prefix else path
 
 
 async def _send_too_large(send, message):

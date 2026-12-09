@@ -14,6 +14,7 @@ backend never touches the bytes).
 from __future__ import annotations
 
 from contextlib import ExitStack
+from typing import IO, cast
 
 import structlog
 from django.core.files.uploadhandler import TemporaryFileUploadHandler
@@ -121,7 +122,11 @@ class RecordingMultiPartParser(MultiPartParser):
             request.upload_handlers = [
                 RecordingUploadHandler(request, form_stream, cleanup)
             ]
-            result = super().parse(form_stream, media_type, parser_context)
+            # The parser only calls read() on its stream, which this wrapper
+            # provides; it is not a full file object.
+            result = super().parse(
+                cast(IO[bytes], form_stream), media_type, parser_context
+            )
             # Count the parsed fields exactly, including values read ahead with
             # the file and repeated fields with the same name.
             field_bytes = sum(

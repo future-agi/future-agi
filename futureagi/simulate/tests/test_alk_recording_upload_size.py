@@ -1,5 +1,6 @@
 """Recording requests stay within the body and file limits throughout upload."""
 
+import io
 import json
 import runpy
 import tempfile
@@ -10,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from django.core.exceptions import RequestAborted
 from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
-from django.core.handlers.asgi import ASGIHandler
+from django.core.handlers.asgi import ASGIHandler, ASGIRequest
 from rest_framework.exceptions import ParseError
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
@@ -117,8 +118,9 @@ async def test_declared_length_above_default_never_enters_django(monkeypatch, pa
     ("mount", "path"),
     [
         ("/mounted", "/mounted" + RECORDING),
-        ("/mounted/", "/mounted" + RECORDING),
-        ("/sim", RECORDING),
+        # Django removes "/mounted/" verbatim, so "//" still routes here.
+        ("/mounted/", "/mounted/" + RECORDING),
+        ("/mounted/", "/mounted/" + RECORDING + ".json/"),
     ],
 )
 async def test_mounted_recording_checks_declared_size_before_read(
@@ -127,9 +129,10 @@ async def test_mounted_recording_checks_declared_size_before_read(
     monkeypatch.setenv("ALK_MAX_RECORDING_UPLOAD_MB", "1")
     handler, receive, send = AsyncMock(), AsyncMock(), AsyncMock()
     length = str(MIB + 64 * 1024 + 1).encode()
-    await RecordingBodyLimit(handler)(
-        scope(path, length=length, prefix=mount), receive, send
-    )
+    request_scope = scope(path, length=length, prefix=mount)
+    # The guard covers exactly the route Django resolves for this spelling.
+    assert ASGIRequest(request_scope, io.BytesIO()).path_info.startswith(RECORDING)
+    await RecordingBodyLimit(handler)(request_scope, receive, send)
     handler.assert_not_awaited()
     receive.assert_not_awaited()
     assert_too_large(send)
@@ -174,8 +177,7 @@ async def test_exact_limit_arrives_intact_with_disk_writes_off_loop(
         side_effect=[chunk(prefix), chunk(b"b"), chunk(tail, last=True)]
     )
     send = AsyncMock()
-    path = "/mounted" + RECORDING if mount else RECORDING
-    await router(scope(path, prefix=mount), receive, send)
+    await router(scope(mount + RECORDING, prefix=mount), receive, send)
     assert handler.bodies == [prefix + b"b" + tail]
     send.assert_not_awaited()
     (spool,) = spools
