@@ -535,22 +535,6 @@ jobs:
           echo "::error::ClickHouse did not become ready on localhost:18123"
           exit 1
 
-      - name: Run Postgres without durability
-        # The test databases die with the runner, so nothing waits for disk.
-        # docker-compose.test.yml starts Backend CI's database the same way
-        # (fsync, synchronous_commit and full_page_writes off). The migrate
-        # from zero below is many small DDL commits and took 10+ minutes on
-        # the stock service. These three settings reload without a restart.
-        working-directory: .
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: >
-          docker exec "$POSTGRES_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1
-          -c "ALTER SYSTEM SET fsync = off"
-          -c "ALTER SYSTEM SET synchronous_commit = off"
-          -c "ALTER SYSTEM SET full_page_writes = off"
-          -c "SELECT pg_reload_conf()"
-
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -642,39 +626,22 @@ jobs:
           if (( n > 8 )); then n=8; fi
           echo "count=$n" >> "$GITHUB_OUTPUT"
 
-      - name: Migrate the test database once
-        # pytest-django would otherwise migrate a database from zero in every
-        # worker at the same time: the setup of each worker's first test took
-        # 12 min of a 13.7 min run (run 48296598248). Backend CI does the same
-        # (.ci/migrated_db.py); --ds keeps this job's schema.
-        env:
-          TESTING: "true"
-        run: uv run pytest .ci/migrated_db.py --ds=tfc.settings.openapi --create-db -q
-
-      - name: Copy the migrated database for each pytest worker
-        # pytest-django gives worker gwN the database test_tfc_test_gwN. A copy
-        # of the migrated one is kept (--reuse-db), not migrated again.
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          WORKERS: ${{ steps.workers.outputs.count }}
-        run: |
-          for ((i = 0; i < WORKERS; i++)); do
-            docker exec "$POSTGRES_CONTAINER" createdb -U postgres -T test_tfc_test "test_tfc_test_gw$i"
-          done
-
       - name: Run annotation/filter contract tests
-        # Each worker gets its own test database (the copy above), ClickHouse
-        # database and Redis db (futureagi/tfc/settings/xdist_isolation.py).
-        # worksteal lets an idle worker take queued tests. --max-worker-restart=0:
-        # a crashed worker would get a fresh id and share a live worker's Redis
-        # db. FI_CH25_SCHEMA_APPLY_STRICT makes a failed per-worker ClickHouse
+        # Each worker gets its own test database, ClickHouse database and
+        # Redis db (futureagi/tfc/settings/xdist_isolation.py). worksteal lets
+        # an idle worker take queued tests. --max-worker-restart=0: a crashed
+        # worker would get a fresh id and share a live worker's Redis db.
+        # FI_CH25_SCHEMA_APPLY_STRICT makes a failed per-worker ClickHouse
         # reset or schema apply fail the run instead of printing a warning.
+        # --nomigrations builds each test database from the models. Migrating
+        # from zero took 8.5 min on one core and was almost the whole step;
+        # Backend CI tests the migrations (.ci/migrated_db.py).
         env:
           TESTING: "true"
           FI_CH25_SCHEMA_APPLY_STRICT: "1"
           WORKERS: ${{ steps.workers.outputs.count }}
         run: >
-          uv run pytest -q --tb=line
+          uv run pytest -q --tb=line --nomigrations
           -n "$WORKERS" --max-worker-restart=0 --dist worksteal
           --durations=25 --durations-min=1.0
           --ds=tfc.settings.openapi
