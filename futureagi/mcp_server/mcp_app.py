@@ -357,6 +357,12 @@ def _enabled_tools_for_context(context: MCPRequestContext):
         context.user, context.organization, context.workspace
     )
     enabled = get_enabled_tools(connection)
+    if context.api_key is None:
+        enabled = {
+            name
+            for name in enabled
+            if (tool := registry.get(name)) is not None and not tool.requires_api_key
+        }
     if context.oauth_scopes is not None:
         enabled = {
             name
