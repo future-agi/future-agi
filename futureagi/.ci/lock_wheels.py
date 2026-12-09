@@ -7,14 +7,26 @@ wheel once (bounded retries), and every backend job installs that copy
 offline after `uv sync --no-install-package`.
 
 The only trust anchor is the hash uv.lock records for the wheel at the tested
-commit. Nothing here carries its own digest: a missing, ambiguous or
+commit. A URL wheel carries no digest of its own: a missing, ambiguous or
 malformed lock entry fails, as does any byte stream (cache restore, artifact,
 download) whose sha256 differs from the lock. Consumers never download.
 
-  lock_wheels.py key LOCK                    print the cache key (key=...)
-  lock_wheels.py fetch LOCK CACHE OUT        verify CACHE or download, copy to OUT
-  lock_wheels.py requirements LOCK DIR REQ   verify DIR (no network), write REQ
-  lock_wheels.py check LOCK PYTHON           installed versions equal the lock
+BUILT packages publish only an sdist for the runners' platform (hdbscan: about
+67 s to compile in every shard whose uv cache missed). With --build, the plan
+job builds each one once: it downloads the sdist, checks its sha256 against
+uv.lock, builds a wheel, and stages it with the URL wheels. uv.lock holds no
+wheel hash for these, so a wheel restored from the Actions cache is checked
+only for its name, version, tag and metadata. That is the trust uv itself
+gives a source-built wheel from its own cache. Consumers pin the staged bytes
+by their sha256, and `check` imports the package after the install.
+
+  lock_wheels.py key [--build] LOCK          print the cache key (key=...)
+  lock_wheels.py fetch [--build] LOCK CACHE OUT
+                                             verify CACHE or download (and build), copy to OUT
+  lock_wheels.py requirements [--skip-built] LOCK DIR REQ
+                                             verify DIR (no network), write REQ
+  lock_wheels.py check [--require-built] LOCK PYTHON
+                                             installed versions equal the lock
 """
 
 import argparse
@@ -22,22 +34,34 @@ import dataclasses
 import hashlib
 import http.client
 import pathlib
+import platform
 import posixpath
 import re
 import shutil
 import subprocess
 import sys
+import sysconfig
+import tempfile
 import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 # The direct-URL packages the backend jobs install. Each must stay a
 # `source = { url = ... }` entry with exactly one wheel in uv.lock.
 PACKAGES = ("en-core-web-sm",)
+# PyPI packages with no wheel for the runners, as {distribution: import name}.
+# Remove one when it ships a manylinux wheel (test_lock_wheels.py fails then).
+BUILT = {"hdbscan": "hdbscan"}
 # The host uv already downloads these from (its redirects included). No new hosts.
 HOST = "github.com"
+SDIST_HOST = "files.pythonhosted.org"
+REGISTRY = "https://pypi.org/simple"
+BUILD_TIMEOUT_SECONDS = 240
+# setup.sh lists the BUILT packages its sync skipped here, inside the venv.
+SKIPPED_MARKER = "skipped-built-packages"
 ATTEMPTS = 5
 BACKOFF_SECONDS = (5, 10, 20, 40)
 # Per socket operation, and for the whole fetch including pauses; the plan
@@ -88,7 +112,7 @@ def _wheel_names(filename, name, version):
     return _normalize(fields[0]) == name and fields[1] == version
 
 
-def locked(lock_text, name):
+def _entry(lock_text, name):
     try:
         lock = tomllib.loads(lock_text)
     except tomllib.TOMLDecodeError as exc:
@@ -99,7 +123,11 @@ def locked(lock_text, name):
     entries = [p for p in packages if isinstance(p, dict) and p.get("name") == name]
     if len(entries) != 1:
         raise LockError(f"uv.lock has {len(entries)} entries for {name}, not 1")
-    (entry,) = entries
+    return entries[0]
+
+
+def locked(lock_text, name):
+    entry = _entry(lock_text, name)
     source = entry.get("source")
     if not isinstance(source, dict) or set(source) != {"url"}:
         raise LockError(f"{name} is not a direct-URL source in uv.lock")
@@ -131,6 +159,73 @@ def locked_all(lock_path):
     return [locked(text, name) for name in PACKAGES]
 
 
+def _stem(name):
+    return _normalize(name).replace("-", "_")
+
+
+def built(lock_text, name):
+    """The PyPI sdist uv.lock pins for a BUILT package."""
+    entry = _entry(lock_text, name)
+    if entry.get("source") != {"registry": REGISTRY}:
+        raise LockError(f"{name} is not a {REGISTRY} package in uv.lock")
+    sdist = entry.get("sdist")
+    if not isinstance(sdist, dict):
+        raise LockError(f"{name} has no locked sdist")
+    digest = re.fullmatch(r"sha256:([0-9a-f]{64})", str(sdist.get("hash", "")))
+    if digest is None:
+        raise LockError(f"{name}'s locked sdist has no sha256 hash")
+    version = entry.get("version")
+    if not isinstance(version, str) or not version:
+        raise LockError(f"{name} has no locked version")
+    url = str(sdist.get("url", ""))
+    parts = urllib.parse.urlsplit(url)
+    remote = parts.scheme == "https" and parts.netloc == SDIST_HOST
+    if not remote or parts.query or parts.fragment:
+        raise LockError(f"{name}'s locked sdist is not an https://{SDIST_HOST}/ file")
+    filename = posixpath.basename(parts.path)
+    if filename != f"{_stem(name)}-{version}.tar.gz":
+        raise LockError(f"{name}'s locked sdist URL does not name its {version} sdist")
+    return Locked(name, version, url, digest.group(1), filename)
+
+
+def built_all(lock_path):
+    """The BUILT packages uv.lock still has (test_lock_wheels.py pins them)."""
+    text = lock_path.read_text(encoding="utf-8")
+    names = {p.get("name") for p in tomllib.loads(text).get("package", [])}
+    return [built(text, name) for name in BUILT if name in names]
+
+
+def skipped(python):
+    """Packages setup.sh recorded as skipped by its sync: the job must install them."""
+    marker = pathlib.Path(python).parent.parent / SKIPPED_MARKER
+    return set(marker.read_text().split()) if marker.is_file() else set()
+
+
+def wheel_tag():
+    """The tag of a wheel this interpreter builds, such as cp312-cp312-linux_x86_64."""
+    python = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    return f"{python}-{python}-{re.sub(r'[-.]', '_', sysconfig.get_platform())}"
+
+
+def wheel_name(item):
+    return f"{_stem(item.name)}-{item.version}-{wheel_tag()}.whl"
+
+
+def built_ok(path, item):
+    """A wheel of the locked name and version, tagged for this interpreter."""
+    if path.is_symlink() or not path.is_file() or path.name != wheel_name(item):
+        return False
+    try:
+        with zipfile.ZipFile(path) as wheel:
+            info = wheel.read(f"{_stem(item.name)}-{item.version}.dist-info/METADATA")
+        headers = info.decode().split("\n\n", 1)[0]
+    except (OSError, KeyError, zipfile.BadZipFile, UnicodeDecodeError):
+        return False
+    fields = dict(re.findall(r"^(Name|Version): *(.+?)\s*$", headers, re.MULTILINE))
+    name = _normalize(fields.get("Name", ""))
+    return name == item.name and fields.get("Version") == item.version
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -145,10 +240,20 @@ def verified(path, item):
     return sha256(path) == item.sha256
 
 
-def key(items):
+def key(items, built_items=()):
     lines = [f"{i.name} {i.version} {i.url} sha256:{i.sha256}\n" for i in items]
+    if not built_items:
+        digest = hashlib.sha256("".join(lines).encode()).hexdigest()
+        return f"backend-lock-wheels-v1-{digest}"
+    # Its own prefix: a URL-wheels-only cache under this key would never
+    # gain the built wheel (a hit is never saved again).
+    libc = "-".join(platform.libc_ver()) or "nolibc"
+    lines += [
+        f"built {i.name} {i.version} {i.url} sha256:{i.sha256} {wheel_tag()} {libc}\n"
+        for i in built_items
+    ]
     digest = hashlib.sha256("".join(lines).encode()).hexdigest()
-    return f"backend-lock-wheels-v1-{digest}"
+    return f"backend-lock-wheels-built-v1-{digest}"
 
 
 def _permanent(exc):
@@ -221,7 +326,58 @@ def fetch(items, cache, out, **transport):
         say(f"Verified {item.filename} against uv.lock sha256:{item.sha256}")
 
 
-def requirements(items, directory):
+def pip_wheel(sdist, out):
+    """Build `sdist` into `out` with this interpreter's pip (isolated PEP 517)."""
+    command = [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-cache-dir"]
+    command += ["--disable-pip-version-check", "--wheel-dir", str(out), str(sdist)]
+    subprocess.run(command, check=True, timeout=BUILD_TIMEOUT_SECONDS)
+
+
+def build(items, cache, out, *, builder=pip_wheel, **transport):
+    """Stage a wheel of each BUILT sdist in OUT: from CACHE, or built here."""
+    cache.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
+    for item in items:
+        cached = cache / wheel_name(item)
+        if cached.exists() or cached.is_symlink():
+            if built_ok(cached, item):
+                say(f"Built wheel cache hit: {cached.name}")
+            else:
+                say(
+                    f"::warning::{cached.name} cache copy is not {item.name} {item.version}"
+                )
+                cached.unlink()
+        if not cached.exists():
+            say(f"Built wheel cache miss: building {item.url}")
+            started = time.monotonic()
+            with tempfile.TemporaryDirectory(dir=cache) as work:
+                sdist = pathlib.Path(work) / item.filename
+                download(item, sdist, **transport)
+                if not verified(sdist, item):
+                    # Integrity, not availability: nothing is built or kept.
+                    got = sha256(sdist)
+                    raise WheelError(f"{item.filename} sha256 {got} is not uv.lock's")
+                wheels = pathlib.Path(work) / "wheels"
+                try:
+                    builder(sdist, wheels)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    raise WheelError(f"{item.filename} did not build: {exc}") from exc
+                made = wheels / cached.name
+                if not built_ok(made, item):
+                    found = sorted(p.name for p in wheels.glob("*"))
+                    raise WheelError(
+                        f"{item.filename} built {found}, not {cached.name}"
+                    )
+                made.replace(cached)
+            seconds = time.monotonic() - started
+            say(f"Built {cached.name} in {seconds:.0f}s from sha256:{item.sha256}")
+        shutil.copyfile(cached, out / cached.name)
+        if not built_ok(out / cached.name, item):
+            raise WheelError(f"{cached.name} changed while staging")
+        say(f"Staged {cached.name} for every backend job of this run")
+
+
+def requirements(items, directory, built_items=()):
     lines = []
     for item in items:
         path = directory / item.filename
@@ -231,7 +387,55 @@ def requirements(items, directory):
             raise WheelError(f"{path} does not match uv.lock sha256:{item.sha256}")
         uri = path.resolve().as_uri()
         lines.append(f"{item.name} @ {uri} --hash=sha256:{item.sha256}\n")
+    for item in built_items:
+        # A run staged none when its plan did not build (other workflows);
+        # `check` then decides whether the sync had to install it itself.
+        found = sorted(directory.glob(f"{_stem(item.name)}-*.whl"))
+        if not found:
+            continue
+        path = directory / wheel_name(item)
+        if found != [path] or not built_ok(path, item):
+            names = [p.name for p in found]
+            raise WheelError(f"{directory} holds {names}, not a verified {path.name}")
+        # uv.lock has no hash for a wheel built in this run: pin its bytes.
+        uri = path.resolve().as_uri()
+        lines.append(f"{item.name} @ {uri} --hash=sha256:{sha256(path)}\n")
     return "".join(lines)
+
+
+# Prints nothing when the package is absent; fails when it does not import.
+BUILT_PROBE = """import importlib, importlib.metadata as m, sys
+try:
+    found = m.version(sys.argv[1])
+except m.PackageNotFoundError:
+    sys.exit(0)
+importlib.import_module(sys.argv[2])
+print(found)
+"""
+
+
+def check_built(items, python, *, required):
+    # The marker also binds callers that pass no flag (the GCE shard workflow).
+    marked = skipped(python)
+    for item in items:
+        required_here = required or item.name in marked
+        command = [python, "-I", "-c", BUILT_PROBE, item.name, BUILT[item.name]]
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        lines = result.stdout.strip().splitlines()
+        found = lines[-1] if lines else ""
+        if result.returncode != 0:
+            detail = result.stderr.strip()[-2000:]
+            raise WheelError(f"{item.name} is installed but does not import: {detail}")
+        if not found and required_here:
+            raise WheelError(f"{item.name} is not installed; this job never builds it")
+        if not found:
+            say(f"{item.name} is not part of this job's sync")
+        elif found != item.version:
+            raise WheelError(
+                f"{item.name} installed {found}, uv.lock pins {item.version}"
+            )
+        else:
+            say(f"{item.name} {found} installed and imports")
 
 
 def check(items, python):
@@ -252,27 +456,37 @@ def check(items, python):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("key").add_argument("lock", type=pathlib.Path)
+    command = commands.add_parser("key")
+    command.add_argument("--build", action="store_true")
+    command.add_argument("lock", type=pathlib.Path)
     command = commands.add_parser("fetch")
+    command.add_argument("--build", action="store_true")
     for name in ("lock", "cache", "out"):
         command.add_argument(name, type=pathlib.Path)
     command = commands.add_parser("requirements")
+    command.add_argument("--skip-built", action="store_true")
     for name in ("lock", "directory", "output"):
         command.add_argument(name, type=pathlib.Path)
     command = commands.add_parser("check")
+    command.add_argument("--require-built", action="store_true")
     command.add_argument("lock", type=pathlib.Path)
     command.add_argument("python")
     args = parser.parse_args(argv)
     try:
         items = locked_all(args.lock)
         if args.command == "key":
-            say(f"key={key(items)}")
+            say(f"key={key(items, built_all(args.lock) if args.build else ())}")
         elif args.command == "fetch":
             fetch(items, args.cache, args.out)
+            if args.build:
+                build(built_all(args.lock), args.cache, args.out)
         elif args.command == "requirements":
-            args.output.write_text(requirements(items, args.directory))
+            built_items = () if args.skip_built else built_all(args.lock)
+            text = requirements(items, args.directory, built_items)
+            args.output.write_text(text)
         else:
             check(items, args.python)
+            check_built(built_all(args.lock), args.python, required=args.require_built)
     except (LockError, WheelError, OSError) as exc:
         say(f"::error::{exc}", sys.stderr)
         return 1

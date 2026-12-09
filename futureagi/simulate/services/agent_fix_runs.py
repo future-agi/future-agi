@@ -85,6 +85,7 @@ from simulate.services.harness_versioning.locked_versions import (
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    max_executions_per_run,
     request_cancellation,
 )
 from simulate.services.hosted_harness_conversation import CHAT_CHECKPOINT_MAX_SCENARIOS
@@ -382,7 +383,7 @@ def require_variation_room(largest: int, failing_cases: int) -> None:
             f" {CHAT_CHECKPOINT_MAX_SCENARIOS} scenarios",
             status_code=422,
         )
-    max_executions = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    max_executions = max_executions_per_run()
     if failing_cases + added > max_executions:
         raise HostedHarnessError(
             "run_too_large",

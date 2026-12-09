@@ -581,3 +581,30 @@ def test_an_imports_starting_epoch_blocks_others_without_naming_an_issue(
     assert blocked is not None and blocked.code == "issue_epoch_measuring"
     assert "issue" not in blocked.message
     assert blocked.details is None
+
+
+def test_an_import_epoch_reports_from_issue_false_over_http(
+    environment,
+    project,
+    user,
+    auth_client,
+    boundaries,
+    temporal,
+    entitled,
+    django_capture_on_commit_callbacks,
+):
+    """An epoch launched from a non-issue evidence import reuses AgentFixIssueJob
+    with source_issue=None and sample=[]; it must not serialize as from a deleted issue."""
+    made, case = _reviewed(environment, project)
+    with django_capture_on_commit_callbacks(execute=True):
+        job = jobs.run_import_epoch(
+            made, case_ids=[str(case.id)], launch=LAUNCH, user=user
+        )
+    job = _complete(job, [case.scenario_key], django_capture_on_commit_callbacks)
+
+    response = auth_client.get(f"/simulate/api/agent-fix-runs/{job.fix_run_id}/")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body["issue"] is None
+    assert body["from_issue"] is False
