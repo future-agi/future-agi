@@ -296,6 +296,7 @@ from tfc.ee_loader import (  # noqa: E402
     ee_feature_enabled,
     has_ee,
     is_cloud_env,
+    topics_explore_setting,
 )
 
 if ee_feature_enabled("ee.falcon_ai"):
@@ -817,6 +818,12 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
+# The Topics explore reads on a self-hosted install: their APIs answer 404
+# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
+# ignores this and reads the topicsExplore PostHog flag for the organization
+# instead.
+TOPICS_EXPLORE = topics_explore_setting()
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
@@ -1282,6 +1289,27 @@ DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
 DAYTONA_ORGANIZATION_ID = os.getenv("DAYTONA_ORGANIZATION_ID") or None
+# Bound compressed uploads and their inflated contents independently.
+HARNESS_BUNDLE_UPLOAD_MAX_BYTES = int(
+    os.getenv("HARNESS_BUNDLE_UPLOAD_MAX_BYTES", str(200 * 1024 * 1024))
+)
+HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES = min(
+    HARNESS_BUNDLE_UPLOAD_MAX_BYTES,
+    int(
+        os.getenv(
+            "HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES",
+            str(HARNESS_BUNDLE_UPLOAD_MAX_BYTES),
+        )
+    ),
+)
+# Bundle generator versions supported by the sandbox, not its ALK package version.
+# Comma-separated to allow overlapping compatibility during sandbox rollouts.
+HARNESS_BUNDLE_GENERATOR_VERSIONS = tuple(
+    version.strip()
+    for version in os.getenv("HARNESS_BUNDLE_GENERATOR_VERSIONS", "2").split(",")
+    if version.strip()
+)
+
 ALK_DAYTONA_SNAPSHOT = os.getenv("ALK_DAYTONA_SNAPSHOT", "")
 ALK_DAYTONA_SNAPSHOT_DIGEST = os.getenv("ALK_DAYTONA_SNAPSHOT_DIGEST", "")
 # Local certification escape hatch: Daytona builds an ephemeral sandbox directly from the
@@ -1516,6 +1544,12 @@ RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", Fa
 RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
     "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
 )
+# When False, /health still refuses missing or "unavailable" isolation while allowing
+# "fixed_user" on templates that report it; True requires "per_user" isolation.
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+RL_READY_WITHHELD = [
+    w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
+]
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
