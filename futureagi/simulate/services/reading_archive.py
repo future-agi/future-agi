@@ -444,7 +444,7 @@ def _scope(
         siblings_by_name.setdefault(sib[-1].replace("-", "_"), set()).add(sib)
 
     files_by_rel = {rel: info for info, rel in parsed if info.isfile()}
-    members, budget_spent = _workspace_members(
+    workspace_members, budget_spent = _workspace_members(
         reader, files_by_rel, sub_parts, _MAX_SCAN_TOTAL_BYTES
     )
     kept_siblings: set[tuple[str, ...]] = set()
@@ -463,11 +463,11 @@ def _scope(
         if target:
             keep(_sibling_key_for_path(target, sub_parts))
 
-    for member in members:
-        sib = _sibling_key_for_path(member, sub_parts)
-        if sib == member:
-            keep(sib)
-        elif sib in sibling_dirs:
+    for member in workspace_members:
+        member_sib = _sibling_key_for_path(member, sub_parts)
+        if member_sib == member:
+            keep(member_sib)
+        elif member_sib is not None and member_sib in sibling_dirs:
             kept_members.add(member)
             pending_scopes.append(member)
 
