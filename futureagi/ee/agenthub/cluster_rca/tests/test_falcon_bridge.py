@@ -1570,6 +1570,55 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         assert turn.worker_bills == [(0.25, details)]
 
     @pytest.mark.django_db(transaction=True)
+    def test_access_ending_inside_the_persist_keeps_the_frames_back(self):
+        """Every check before the persist passes, and the user's workspace
+        access ends as the persist starts, just before its locked read. That
+        read stores nothing, and the diagnosis frame kept back for the
+        workspace check reaches neither the socket nor the replay buffer.
+        """
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+        from ee.falcon_ai.tests.test_run_access import _end_access
+
+        cluster = self._worker._cluster()
+        before = (cluster.rca_at, cluster.rca_trace)
+        workspace = cluster.project.workspace
+        consumer = _member_socket(cluster)
+        real_persist = _fb.persist_run_result
+        persists: list[bool] = []
+
+        def access_ends_as_the_persist_starts(*args, **kwargs):
+            _end_access(
+                "workspace_access_removed",
+                consumer.user,
+                consumer.organization,
+                workspace,
+            )
+            stored = real_persist(*args, **kwargs)
+            persists.append(stored)
+            return stored
+
+        def last_turn(kwargs):
+            kwargs["on_event"](
+                "synthesis", {"synthesis": NEW_DIAGNOSIS, "confidence": "H"}
+            )
+            return _authored_result()
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                _fb, "persist_run_result", access_ends_as_the_persist_starts
+            )
+            turn = self._drive(cluster, consumer, last_turn)
+
+        # The persist ran once, and its locked read stored nothing.
+        assert persists == [False]
+        assert turn.delivered == [], "a diagnosis frame reached the socket"
+        assert turn.buffered == [], "a diagnosis frame reached the replay buffer"
+        cluster.refresh_from_db()
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert (cluster.rca_at, cluster.rca_trace) == before
+        assert turn.posted == []
+
+    @pytest.mark.django_db(transaction=True)
     @pytest.mark.parametrize("refusal", ["workspace", "sign_in"])
     def test_refusal_while_a_step_check_waits_skips_the_step(self, refusal):
         """A step's start frame has passed its own check and is being sent

@@ -616,17 +616,7 @@ async def run_cluster_rca(
                 # it to write — is a diagnosis and persists as it always has.
                 try:
                     close_old_connections()
-                    # Frames kept back for the workspace check go out only
-                    # while the run's access has not ended, read afresh here
-                    # (see _access_has_ended): access that ended after the
-                    # check above keeps them off the socket and out of the
-                    # replay buffer.
-                    if pending_events and not _access_has_ended(
-                        access_ended, access_refused
-                    ):
-                        for event in pending_events:
-                            loop.call_soon_threadsafe(events_q.put_nowait, event)
-                    persist_run_result(
+                    stored = persist_run_result(
                         cluster_uuid,
                         result,
                         error_count,
@@ -634,6 +624,19 @@ async def run_cluster_rca(
                         access_ended=access_ended,
                         access_refused=access_refused,
                     )
+                    # Frames kept back for the workspace check go out only
+                    # after the persist: when its locked access read stored
+                    # the result, or, when nothing was stored for another
+                    # reason (no synthesis, or the last-resort gate), when a
+                    # fresh read finds the access still in place (see
+                    # _access_has_ended). Access that ends at any point before
+                    # the locked read keeps them off the socket and out of the
+                    # replay buffer.
+                    if pending_events and (
+                        stored or not _access_has_ended(access_ended, access_refused)
+                    ):
+                        for event in pending_events:
+                            loop.call_soon_threadsafe(events_q.put_nowait, event)
                 except Exception:
                     logger.exception(
                         "cluster_rca_bridge_persist_failed", cluster_id=cluster_uuid
