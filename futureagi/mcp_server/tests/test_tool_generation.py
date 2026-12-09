@@ -19,7 +19,7 @@ CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
 def test_committed_catalog_generates_expected_tools():
     manifest = generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)
 
-    assert manifest["tool_count"] == 243
+    assert manifest["tool_count"] == 247
     tool_names = [tool["name"] for tool in manifest["tools"]]
     assert len(tool_names) == len(set(tool_names))
     assert {
@@ -144,6 +144,8 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
         # Reads a Vapi or Retell assistant and checks its credentials with the provider.
         "create_agent",
         "connect_agent",
+        "list_source_repositories",
+        "list_source_branches",
         "change_agent_version",
         "preflight_environment_build",
         # A new or retried agent version is checked in a sandbox.

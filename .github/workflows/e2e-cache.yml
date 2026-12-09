@@ -15,9 +15,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The ghcr package e2e-cache is PUBLIC (merge-queue legs read it anonymously)
-  # and a public package cannot be made private again, so no build input may
-  # hold a secret. This fails before any image is built or pushed.
+  # E2E builds read the ghcr package e2e-cache with their own read-only job
+  # token: same-repository pull requests and merge groups with no fork member.
+  # Fork candidates build without it. No build input may hold a secret. This
+  # fails before any image is built or pushed.
   guard:
     runs-on: ubuntu-latest
     timeout-minutes: 5

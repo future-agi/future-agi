@@ -48,6 +48,9 @@ services:
       # Lower concurrency for dev (saves memory)
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_DEV_MAX_ACTIVITIES:-20}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_DEV_MAX_WORKFLOWS:-20}
+    # Runs code evals on code-executor, which is on the executor network only
+    # (see docker-compose.yml).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
