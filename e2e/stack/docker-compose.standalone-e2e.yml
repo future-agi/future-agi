@@ -87,6 +87,24 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   postgres:
+    # Preserves docker-compose.yml's settings (with larger WAL/index buffers)
+    # and disables crash-safety fsyncs: E2E Postgres is throwaway per run.
+    command: >
+      postgres
+      -c max_connections=200
+      -c shared_buffers=128MB
+      -c effective_cache_size=256MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=128MB
+      -c wal_buffers=4MB
+      -c max_wal_size=2GB
+      -c min_wal_size=64MB
+      -c wal_level=logical
+      -c max_replication_slots=25
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
+      -c checkpoint_timeout=1h
     ports:
       - "127.0.0.1:${PG_PORT:-25432}:5432"
     restart: "no"
