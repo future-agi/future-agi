@@ -23,7 +23,13 @@ import {
   isValidScenarioCount,
 } from "../../panels/scenarioCountRules";
 import { BUILD_TONES } from "../../buildEnvironment/buildTones";
-import { PARALLELISM_COPY } from "../../parallelism.constants";
+import {
+  MAX_PARALLELISM,
+  PARALLELISM_COPY,
+  clampParallelism,
+  isParallelismOverLimit,
+} from "../../parallelism.constants";
+import ParallelismLimitError from "../../panels/ParallelismLimitError";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
@@ -105,6 +111,7 @@ export function Field({
   mono,
   multiline,
   minRows = 2,
+  disabled,
   value,
   onChange,
   placeholder,
@@ -130,6 +137,7 @@ export function Field({
       <TextField
         fullWidth
         size="small"
+        disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
@@ -169,6 +177,7 @@ Field.propTypes = {
   mono: PropTypes.bool,
   multiline: PropTypes.bool,
   minRows: PropTypes.number,
+  disabled: PropTypes.bool,
   value: PropTypes.string,
   onChange: PropTypes.func.isRequired,
   placeholder: PropTypes.string,
@@ -487,6 +496,7 @@ export function ParallelRow({ build }) {
   // what preflight admits once it has run.
   const notes = [
     enabled &&
+      !isParallelismOverLimit(parallelismInput) &&
       String(parallelismInput ?? "") !== String(parallelism) &&
       `Will use ${parallelism}.`,
     enabled &&
@@ -496,6 +506,11 @@ export function ParallelRow({ build }) {
   return (
     <NumberRow
       title={PARALLELISM_COPY.label}
+      error={
+        enabled && isParallelismOverLimit(parallelismInput) ? (
+          <ParallelismLimitError />
+        ) : null
+      }
       line={
         <>
           {enabled
@@ -806,10 +821,7 @@ export function useUiOnlyBuild(sampleChecks = []) {
     error: null,
     readyToSubmit: done,
     committing: false,
-    parallelism: Math.min(
-      4,
-      Math.max(1, Math.trunc(Number(parallelismInput) || 1)),
-    ),
+    parallelism: clampParallelism(parallelismInput),
     parallelismInput,
     parallelismEnabled: true,
     admittedParallelism: undefined,
@@ -878,6 +890,9 @@ export function FormCard({
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const countOk = isValidScenarioCount(scenarioCount);
+  const parallelOk = !(
+    build.parallelismEnabled && isParallelismOverLimit(build.parallelismInput)
+  );
   const footerHint = sampleConnect
     ? hint || null
     : !supported
@@ -885,13 +900,15 @@ export function FormCard({
       : hint ||
         (!countOk
           ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
-          : !build.readyToSubmit
-            ? build.valuesToFix?.length || build.agentValuesToFix?.length
-              ? "Update the values above to continue"
-              : build.status === "done" || build.status === "error"
-                ? "Fix what preflight found, then run it again"
-                : "Run preflight first"
-            : null);
+          : !parallelOk
+            ? `Parallel worlds: 1 to ${MAX_PARALLELISM}`
+            : !build.readyToSubmit
+              ? build.valuesToFix?.length || build.agentValuesToFix?.length
+                ? "Update the values above to continue"
+                : build.status === "done" || build.status === "error"
+                  ? "Fix what preflight found, then run it again"
+                  : "Run preflight first"
+              : null);
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
 
   return (
@@ -938,7 +955,7 @@ export function FormCard({
               )}
               <PreflightRow
                 build={build}
-                canRun={canRun && canEdit}
+                canRun={canRun && canEdit && parallelOk}
                 blockedReason={blockedReason}
                 onRun={onRun}
               />

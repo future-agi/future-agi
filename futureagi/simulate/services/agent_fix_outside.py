@@ -89,7 +89,7 @@ def submit_outside_attempt(
         )
     if blocked := launch_blocker(source_run, usage=False):
         raise blocked
-    if refused := attempts_used(len(used_attempts(source_run))):
+    if refused := attempts_used(len(used_attempts(source_run)), reader=reader):
         raise refused
     commit = base_commit(source_run)
     if commit and sent_base_commit != commit:
@@ -132,7 +132,7 @@ def submit_outside_attempt(
         attempts = list(outside_attempts(source_run))
         counted = used_attempts(source_run)
         used = len(counted)
-        if refused := attempts_used(used):
+        if refused := attempts_used(used, reader=reader):
             raise refused
         _refuse_checked_already(counted, files)
         previous = attempts[-1] if attempts else None
@@ -162,6 +162,7 @@ def submit_outside_attempt(
             suite_version_id=previous.suite_version_id if previous else None,
             attempt_of=previous,
             fix_run_id=fix_run_id,
+            seen_models=request.allowed_models,
         )
     logger.info(
         "agent_fix_outside_attempt_submitted",
