@@ -23,11 +23,6 @@ def test_migrate_and_seed_postgres_runs_steps_in_entrypoint_order(monkeypatch):
         seen.append((command, options))
 
     monkeypatch.setattr(bootstrap_postgres, "call", fake_call)
-    monkeypatch.setattr(
-        bootstrap_postgres,
-        "ready_environments",
-        lambda log: seen.append(("ready_environments", {})),
-    )
 
     bootstrap_postgres.migrate_and_seed_postgres(lambda _msg: None)
 
@@ -36,38 +31,44 @@ def test_migrate_and_seed_postgres_runs_steps_in_entrypoint_order(monkeypatch):
         ("migrate", {"interactive": False, "verbosity": 1}),
         ("seed_system_evals", {}),
         ("seed_system_personas", {}),
-        ("ready_environments", {}),
+        ("seed_ready_environments", {"lock": True}),
     ]
 
 
-def test_migrate_and_seed_postgres_treats_createcachetable_runtime_error_as_non_fatal(
+def test_migrate_and_seed_postgres_treats_createcachetable_and_ready_envs_as_non_fatal(
     monkeypatch,
 ):
-    seen: list[str] = []
+    seen: list[tuple[str, dict]] = []
     logs: list[str] = []
 
     def fake_call(command, log, **options):
-        seen.append(command)
-        if command == "createcachetable":
-            raise RuntimeError("already exists")
+        seen.append((command, options))
+        if command in {"createcachetable", "seed_ready_environments"}:
+            raise RuntimeError(f"{command} warning")
 
     monkeypatch.setattr(bootstrap_postgres, "call", fake_call)
-    monkeypatch.setattr(
-        bootstrap_postgres,
-        "ready_environments",
-        lambda log: seen.append("ready_environments"),
-    )
 
     bootstrap_postgres.migrate_and_seed_postgres(logs.append)
 
     assert seen == [
-        "createcachetable",
-        "migrate",
-        "seed_system_evals",
-        "seed_system_personas",
-        "ready_environments",
+        ("createcachetable", {"database": "default"}),
+        ("migrate", {"interactive": False, "verbosity": 1}),
+        ("seed_system_evals", {}),
+        ("seed_system_personas", {}),
+        ("seed_ready_environments", {"lock": True}),
     ]
     assert any("createcachetable failed (continuing)" in line for line in logs)
+    assert any("ready environments skipped" in line for line in logs)
+
+
+def test_seed_ready_environments_reraises_authorization_refusal(monkeypatch):
+    def fake_call(command, log, **options):
+        raise BootstrapError("not authorized")
+
+    monkeypatch.setattr(bootstrap_postgres, "call", fake_call)
+
+    with pytest.raises(BootstrapError, match="not authorized"):
+        bootstrap_postgres.seed_ready_environments(lambda _msg: None)
 
 
 def test_migrate_and_seed_postgres_reraises_authorization_refusal(monkeypatch):

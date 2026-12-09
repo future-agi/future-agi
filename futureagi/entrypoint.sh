@@ -351,6 +351,9 @@ if [ "$FAST_STARTUP" != "true" ]; then
     esac
 
     if [ "$NO_STARTUP_DB_MUTATIONS" = "true" ]; then
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            wait_for_db
+        fi
         echo "NO_STARTUP_DB_MUTATIONS=true: skipping cache-table, migration, and seed writes"
         if [ "$SERVICE_TYPE" = "backend" ]; then
             collect_static

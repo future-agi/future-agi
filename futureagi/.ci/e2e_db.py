@@ -92,7 +92,9 @@ STACKS = {
 # flags (command, ports, healthcheck) do not change what `manage.py migrate`
 # writes, while image/environment/mounts on the migrate and Postgres services
 # always bust the key.
-POSTGRES_COMPOSE_KEYS = frozenset({"image", "build", "env_file", "environment", "<<"})
+POSTGRES_COMPOSE_KEYS = frozenset(
+    {"image", "build", "entrypoint", "env_file", "environment", "volumes", "<<"}
+)
 MIGRATE_COMPOSE_KEYS = frozenset(
     {
         "image",

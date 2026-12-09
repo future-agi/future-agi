@@ -315,14 +315,19 @@ def settings_slice(
     while grew:
         grew = False
         for writes, reads in runs.values():
-            for name in reads & runs.keys():
+            for name in list(reads & runs.keys()):
                 if not runs[name][0] <= writes:
                     writes |= runs[name][0]
+                    grew = True
+                if not runs[name][1] <= reads:
+                    reads |= runs[name][1]
                     grew = True
     facts = []
     for statement in body:
         nodes = _in_scope(statement)
         writes, top_reads = _writes(nodes), _reads(nodes)
+        for name in list(top_reads & runs.keys()):
+            top_reads |= runs[name][1]
         body_reads = set()
         for node in nodes:
             if isinstance(node, SCOPES):

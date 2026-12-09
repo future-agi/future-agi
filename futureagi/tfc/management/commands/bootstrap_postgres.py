@@ -21,7 +21,6 @@ from tfc.management.commands.bootstrap_install import (
     authorization_hint,
     call,
     mutations_authorized,
-    ready_environments,
     wait_tcp,
     with_retries,
 )
@@ -83,6 +82,16 @@ def wait_for_postgres(
             sleep(2)
 
 
+def seed_ready_environments(log: Callable[[str], None]) -> None:
+    """Register and verify-lock pinned ready environments (advisory, as in entrypoint.sh)."""
+    try:
+        call("seed_ready_environments", log, lock=True)
+    except BootstrapError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - advisory step, matches entrypoint.sh
+        log(f"ready environments skipped ({type(exc).__name__}: {exc})")
+
+
 def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
     """Run cache table, migrations, and built-in seeds in entrypoint.sh order."""
     try:
@@ -94,7 +103,7 @@ def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
     call("migrate", log, interactive=False, verbosity=1)
     call("seed_system_evals", log)
     call("seed_system_personas", log)
-    ready_environments(log)
+    seed_ready_environments(log)
 
 
 def validate_deploy(log: Callable[[str], None]) -> None:

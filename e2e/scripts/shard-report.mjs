@@ -541,10 +541,12 @@ function runProcessAsync(
     const stderrChunks = [];
     let timedOut = false;
     let settled = false;
+    let killTimer = null;
     const done = (result) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       resolve(result);
     };
     const timer =
@@ -552,6 +554,8 @@ function runProcessAsync(
         ? setTimeout(() => {
             timedOut = true;
             child.kill("SIGTERM");
+            killTimer = setTimeout(() => child.kill("SIGKILL"), 5000);
+            killTimer.unref?.();
           }, timeoutMs)
         : null;
     if (collectStdout && child.stdout)

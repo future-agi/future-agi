@@ -330,6 +330,39 @@ def test_entrypoint_exposes_one_shot_bootstrap_service():
         "CALL:python manage.py bootstrap_postgres --wait-timeout 60 --validate-deploy"
     ]
 
+    # When NO_STARTUP_DB_MUTATIONS=true and FAST_STARTUP=false, bootstrap
+    # still waits for the database without running any mutation command.
+    completed_guarded = subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\n"
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=true\n"
+            "SERVICE_TYPE=bootstrap\n"
+            "ENV_TYPE=local\n"
+            "DB_WAIT_TIMEOUT=30\n"
+            "REGISTER_TEMPORAL_SCHEDULES=true\n"
+            'wait_for_db() { echo "CALL:wait_for_db"; }\n'
+            'collect_static() { echo "CALL:collect_static"; }\n'
+            'validate_django() { echo "CALL:validate_django"; }\n'
+            'create_cache_table() { echo "CALL:create_cache_table"; }\n'
+            'run_migrations() { echo "CALL:run_migrations"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed_guarded.returncode == 0, completed_guarded.stderr
+    calls_guarded = [
+        line
+        for line in completed_guarded.stdout.splitlines()
+        if line.startswith("CALL:")
+    ]
+    assert calls_guarded == ["CALL:wait_for_db"]
+
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():
     source = ENTRYPOINT.read_text()

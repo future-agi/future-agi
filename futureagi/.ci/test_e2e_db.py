@@ -560,6 +560,20 @@ class KeyTest(RepoWorkspace):
                 same_dist.replace("POSTGRES_DB: futureagi", "POSTGRES_DB: other"),
             ),
             (
+                "postgres volumes",
+                same_dist.replace(
+                    'ports: ["5432:5432"]',
+                    'ports: ["5432:5432"]\n    volumes:\n      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro',
+                ),
+            ),
+            (
+                "postgres entrypoint",
+                same_dist.replace(
+                    'ports: ["5432:5432"]',
+                    'ports: ["5432:5432"]\n    entrypoint: ["/custom-entrypoint.sh"]',
+                ),
+            ),
+            (
                 "referenced anchor",
                 same_dist.replace("tfc.settings.settings", "tfc.settings.alt"),
             ),
@@ -837,6 +851,10 @@ class AncestorTest(RepoWorkspace):
             "a def that changes the apps when called": (
                 "CACHE_TIMEOUT = 30",
                 "def _more():\n    INSTALLED_APPS.append('x')\n\n\n_more()",
+            ),
+            "a helper returning an alias of the apps mutated at top level": (
+                "CACHE_TIMEOUT = 30",
+                "def _get_apps():\n    return INSTALLED_APPS\n\n\ndef _wrap():\n    return _get_apps()\n\n\n_alias = _wrap()\n_alias.append('b')",
             ),
             "a write that can bind any name": (
                 "CACHE_TIMEOUT = 30",
