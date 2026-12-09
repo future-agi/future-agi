@@ -23,7 +23,6 @@ const BY_REF = [
   "e2e-ci.yml",
   "images-ci.yml",
   "model-serving-ci.yml",
-  "update-ci.yml",
 ];
 // Already cancel on their ref-keyed group.
 const CANCEL_ALWAYS = ["python-lint.yml", "python-types.yml"];

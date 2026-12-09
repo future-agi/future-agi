@@ -109,6 +109,7 @@ from tracer.views.trace_severity import (
 from tracer.views.trace_skills import TraceSkillsView
 from tracer.views.why import (
     WhyChangePointsView,
+    WhyCompareView,
     WhyEventsView,
     WhySeriesView,
 )
@@ -516,5 +517,6 @@ urlpatterns = [
         WhyChangePointsView.as_view(),
         name="why-change-points",
     ),
+    path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
     *router.urls,
 ]
