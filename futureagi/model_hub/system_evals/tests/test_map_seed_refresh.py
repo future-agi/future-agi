@@ -1,4 +1,4 @@
-"""Upgrade the persisted MAP template without changing the rest of the catalog."""
+"""Upgrade persisted retrieval templates without changing the rest of the catalog."""
 
 import builtins
 from copy import deepcopy
@@ -18,6 +18,9 @@ PREVIOUS_VERSION = 32
 PREVIOUS_MAP = (
     Path(__file__).parent / "fixtures/map_version_32/mean_average_precision.yaml"
 )
+# Last version before MAP took k and context precision took noise_score.
+PREVIOUS_RETRIEVAL_VERSION = 41
+RETRIEVAL_PARAM_IDS = {187, 192}
 
 
 def _rows():
@@ -96,6 +99,67 @@ def test_map_upgrade_preserves_catalog_and_repeat_seed_is_idempotent(
         assert _rows() == after
         assert seeder.seed_evals(force=True) == (0, 0, len(definitions))
         assert _rows() == after
+    finally:
+        if previous_cache is None:
+            cache.delete("system_evals_version")
+        else:
+            cache.set("system_evals_version", previous_cache, timeout=None)
+
+
+def test_catalog_version_advances_past_previous_retrieval_install():
+    assert seeder.SYSTEM_EVALS_VERSION > PREVIOUS_RETRIEVAL_VERSION
+
+
+def _strip_optional_params(definition):
+    # Derived from the current YAML, not an exact copy of the previous template:
+    # only the optional-parameter keys are removed from the stored config.
+    config = definition["config"]
+    config.pop("function_params_schema")
+    config.pop("optional_keys", None)
+    for key in ("k", "noise_score", "response", "reference_answer"):
+        config["config_params_desc"].pop(key, None)
+
+
+def _other_rows(rows):
+    return {key: row for key, row in rows.items() if key not in RETRIEVAL_PARAM_IDS}
+
+
+@pytest.mark.django_db
+def test_retrieval_params_reach_an_installed_catalog(monkeypatch):
+    previous_cache = cache.get("system_evals_version")
+    definitions = seeder.load_yaml_evals()
+    old_definitions = deepcopy(definitions)
+    for definition in old_definitions:
+        if definition["eval_id"] in RETRIEVAL_PARAM_IDS:
+            _strip_optional_params(definition)
+    try:
+        with monkeypatch.context() as old_install:
+            old_install.setattr(
+                seeder, "SYSTEM_EVALS_VERSION", PREVIOUS_RETRIEVAL_VERSION
+            )
+            old_install.setattr(seeder, "load_yaml_evals", lambda: old_definitions)
+            seeder.seed_evals(force=True)
+        assert cache.get("system_evals_version") == PREVIOUS_RETRIEVAL_VERSION
+        before = _rows()
+        for eval_id in RETRIEVAL_PARAM_IDS:
+            assert "function_params_schema" not in before[eval_id]["config"]
+
+        # Without a version bump the seeder stops here and returns (0, 0, 0).
+        changed = len(RETRIEVAL_PARAM_IDS)
+        assert seeder.seed_evals() == (0, changed, len(definitions) - changed)
+        after = _rows()
+        assert set(after) == set(before)
+        assert _other_rows(after) == _other_rows(before)
+        current = {item["eval_id"]: item["config"] for item in definitions}
+        for eval_id in RETRIEVAL_PARAM_IDS:
+            assert after[eval_id]["id"] == before[eval_id]["id"]
+            assert after[eval_id]["config"] == current[eval_id]
+        map_schema = after[187]["config"]["function_params_schema"]
+        assert map_schema["k"]["default"] is None
+        ctx_config = after[192]["config"]
+        assert ctx_config["function_params_schema"]["noise_score"]["default"] is None
+        assert ctx_config["optional_keys"] == ["response", "reference_answer"]
+        assert cache.get("system_evals_version") == seeder.SYSTEM_EVALS_VERSION
     finally:
         if previous_cache is None:
             cache.delete("system_evals_version")

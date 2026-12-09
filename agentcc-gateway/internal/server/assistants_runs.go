@@ -180,6 +180,20 @@ func (h *Handlers) observeRun(ctx context.Context, rc *models.RequestContext, da
 		delete(rc.Metadata, key)
 	}
 	for key, value := range charge.Metadata {
+		switch key {
+		case models.MetadataVideoID, models.MetadataVideoSettlement, models.MetadataVideoCostUSD,
+			models.MetadataVideoGlobalScopes, models.MetadataVideoWire:
+			// A run is not a video request, so it carries none of the video
+			// lifecycle's keys: its spend is recorded as usual, whatever the
+			// stored charge holds.
+			continue
+		case "model_alias", "rbac_team":
+			// Neither belongs to a run: aliases are resolved only on the chat
+			// and Anthropic paths, and the team comes from key_team, which the
+			// budget prefers. A stored value cannot discount the run or move
+			// its spend to another team.
+			continue
+		}
 		rc.Metadata[key] = value
 	}
 	rc.UserID = charge.UserID
