@@ -775,6 +775,8 @@ class UserListAPIView(APIView):
 
             # Resolve workspace context: prefer explicit query param, else request-global, else org default
             workspace_id = query.get("workspace_id")
+            if bound_key_names_other_workspace(request, workspace_id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             current_workspace = None
             if workspace_id:
                 try:

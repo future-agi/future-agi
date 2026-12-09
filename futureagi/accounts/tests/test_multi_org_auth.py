@@ -39,6 +39,7 @@ from tfc.middleware.workspace_context import (
     get_current_workspace,
     set_workspace_context,
 )
+from tfc.permissions.rbac import BOUND_KEY_OTHER_WORKSPACE
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -349,6 +350,42 @@ def _seat(membership, workspace):
         level=Level.WORKSPACE_MEMBER,
         organization_membership=membership,
     )
+
+
+def test_bound_key_lists_no_members_of_another_workspace(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """A bound key that asks for another workspace's member list is refused
+    and is shown none of its members; its own workspace's list still answers."""
+    other_member = User.objects.create_user(
+        email="other-workspace-member@futureagi.com",
+        password="testpassword123",
+        name="Other Workspace Member",
+        organization=org_primary,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=other_member,
+        organization=org_primary,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    _seat(membership, ws_primary_staging)
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+
+    refused = client.get(f"/accounts/user/list/?workspace_id={ws_primary_staging.pk}")
+
+    assert refused.status_code == 403, refused.data
+    assert BOUND_KEY_OTHER_WORKSPACE in str(refused.data)
+    assert other_member.email not in refused.content.decode()
+
+    clear_workspace_context()
+    own = client.get(f"/accounts/user/list/?workspace_id={ws_primary.pk}")
+
+    assert own.status_code == 200, own.data
 
 
 def test_system_key_selects_only_a_workspace_its_user_can_use(
