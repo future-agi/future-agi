@@ -10,6 +10,8 @@ drop one trace, so the gate itself always runs. On every surface:
 - a trace whose own statement overruns a per-query cap, a trace over the
   evidence bound and a trace the page budget sets aside are served in strict
   mode, with no URL at all, while the rest of the page is served as stored;
+  on the session list, a page whose size probe overruns a per-query cap is
+  served with every session of it in strict mode;
 - a trace the read returns no row of is unavailable where its rows come from
   the trace store, and strict where its row comes from Postgres;
 - a link that names no call of the organization, and any link where the
@@ -1304,10 +1306,9 @@ def test_evidence_cap_overrun_withholds_only_that_trace_on_the_value_pickers(
     faults = install_faults(monkeypatch, statement)
     # Keep twin: both values are served.
     both = sorted([big_url, other_url])
-    assert served_values(auth_client, seeded, organization) == {
-        surface: both
-        for surface in ("selector", "dashboard", "attribute-values", "smart-filter")
-    }
+    assert served_values(auth_client, seeded, organization) == dict.fromkeys(
+        ("selector", "dashboard", "attribute-values", "smart-filter"), both
+    )
 
     faults.overrun = {seeded.trace_ids["big"]}
 
@@ -1590,9 +1591,9 @@ def test_unknown_organization_with_evidence_withholds_large_trace_on_the_span_re
 
 
 class SessionFaults(session_tests._Answers):
-    """The session read's stand-in for the trace store, whose probe raises a
-    per-query read cap error for any statement over a session of ``overrun``,
-    the page probe included."""
+    """The session read's stand-in for the trace store, whose page probe
+    raises a per-query read cap error where the page holds a session of
+    ``overrun``."""
 
     def __init__(self, project: str, *, overrun=(), **kwargs: Any) -> None:
         super().__init__(project, **kwargs)
@@ -1679,12 +1680,13 @@ def test_evidence_failure_never_serves_urls_on_the_session_list(
     assert [session_tests._kind(sql) for sql, _p, _s in answers.sent][-1] == statement
 
 
-def test_evidence_cap_overrun_withholds_only_that_session_on_the_session_list(
+def test_evidence_cap_overrun_withholds_every_session_of_the_page_on_the_session_list(
     monkeypatch,
 ):
     project = str(uuid.uuid4())
     sessions = session_tests._sessions(3)
-    first, target, last = sessions
+    # One session of the page is too large for the page probe's read cap.
+    target = sessions[1]
     # Keep twin: with no overrun every session is served as stored.
     served = served_sessions(
         sessions, project, session_tests._Answers(project), monkeypatch
@@ -1694,16 +1696,15 @@ def test_evidence_cap_overrun_withholds_only_that_session_on_the_session_list(
     answers = SessionFaults(project, overrun={target})
     served = served_sessions(sessions, project, answers, monkeypatch)
 
-    # No 503: the session whose own probe overran is strict, the rest are
-    # served as stored.
-    assert_session_strict(served[target], target)
-    assert session_urls(served) == {first: 3, target: 0, last: 3}
-    probes = [
-        params["ev_scope_sessions"]
-        for sql, params, _s in answers.sent
-        if session_tests._kind(sql) == "probe"
-    ]
-    assert probes == [sessions, [first], [target], [last]]
+    # No 503: the page probe overran, so no session of the page is counted
+    # and every one is served in strict mode, its row still served.
+    for session in sessions:
+        assert_session_strict(served[session], session)
+    assert session_urls(served) == dict.fromkeys(sessions, 0)
+    # The page probe is the only statement: no session is probed alone.
+    kinds = [session_tests._kind(sql) for sql, _p, _s in answers.sent]
+    assert kinds == ["probe"]
+    assert answers.sent[0][1]["ev_scope_sessions"] == sessions
 
 
 def test_session_over_the_evidence_bound_is_withheld_on_the_session_list(monkeypatch):

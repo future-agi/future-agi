@@ -255,7 +255,7 @@ class TraceSpansUnavailable(RuntimeError):
 
 # The wall of the evidence read of one span's trace where its caller gives no
 # deadline of its own (``read_trace_spans``).
-TRACE_SPAN_EVIDENCE_WALL_MS = 10_000
+TRACE_SPAN_EVIDENCE_WALL_MS = 20_000
 
 
 @dataclass(frozen=True)

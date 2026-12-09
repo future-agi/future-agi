@@ -884,8 +884,8 @@ def strict_mode_payload(payload: dict) -> dict:
 
 # --- The evidence read -----------------------------------------------------------
 
-# Bounds of the evidence read. Each is set from the measured cost run, and is
-# read when a read runs, so a test can set it low.
+# Bounds of the evidence read, set from a run that measured the read at these
+# bounds. Each is read when a read runs, so a test can set it low.
 #
 # The most distinct span tuples a trace's evidence may hold; more withholds
 # the trace.
@@ -895,14 +895,12 @@ EVIDENCE_CAP: int = 256
 EVIDENCE_MAX_ROWS: int = 100_100
 # The most rows the evidence statements of one read take together; the
 # largest traces are set aside in strict mode until the rest fits.
-EVIDENCE_PAGE_ROWS: int = EVIDENCE_MAX_ROWS
+EVIDENCE_PAGE_ROWS: int = 100_100
 # The most rows one evidence statement takes; at least EVIDENCE_MAX_ROWS, so a
 # trace within the bound always fits one statement.
-EVIDENCE_BATCH_ROWS: int = EVIDENCE_MAX_ROWS
-# The session list's probe read caps (``max_rows_to_read``): of the page
-# probe, and of a one-session probe.
-EVIDENCE_PROBE_READ_ROWS: int = EVIDENCE_PAGE_ROWS
-EVIDENCE_SESSION_PROBE_READ_ROWS: int = EVIDENCE_PAGE_ROWS
+EVIDENCE_BATCH_ROWS: int = 100_100
+# The session list's page probe read cap (``max_rows_to_read``).
+EVIDENCE_PROBE_READ_ROWS: int = 25_000_000
 # The per-query caps of every probe and evidence statement.
 EVIDENCE_MAX_BYTES_TO_READ: int = 4 * 1024**3
 EVIDENCE_MAX_MEMORY_USAGE: int = 2 * 1024**3
@@ -919,9 +917,13 @@ STRICT_OVERFLOW = "overflow"
 STRICT_NO_ROWS = "no_rows"
 
 # How ClickHouse names a statement's own memory limit in a
-# MEMORY_LIMIT_EXCEEDED error; the server's total and a user's limit share
-# the code but are named "(total)" and "(for user)".
-_PER_QUERY_MEMORY_LIMIT = "Memory limit (for query) exceeded"
+# MEMORY_LIMIT_EXCEEDED error: "Query memory limit exceeded" on the servers this
+# runs on (measured), "Memory limit (for query) exceeded" on older ones. The
+# server's total and a user's limit share the code but are named otherwise.
+_PER_QUERY_MEMORY_LIMITS = (
+    "Query memory limit exceeded",
+    "Memory limit (for query) exceeded",
+)
 
 # A trace by its ``(project_id, trace_id)``, as ``trace_evidence_key`` reads it.
 TraceKey = tuple[str, str]
@@ -1001,7 +1003,8 @@ def is_cap_overrun(exc: BaseException) -> bool:
 
     Only ``TOO_MANY_BYTES``, ``TOO_MANY_ROWS`` and ``TOO_MANY_ROWS_OR_BYTES``,
     and ``MEMORY_LIMIT_EXCEEDED`` where its text names the per-query limit
-    (``Memory limit (for query) exceeded``). The server's total or a user's
+    (``Query memory limit exceeded``, or ``Memory limit (for query) exceeded``
+    on older servers). The server's total or a user's
     memory limit, a deadline and every other error are not: they take the
     surface's unavailable path.
     """
@@ -1020,7 +1023,8 @@ def is_cap_overrun(exc: BaseException) -> bool:
         return True
     if code != int(ErrorCodes.MEMORY_LIMIT_EXCEEDED):
         return False
-    return _PER_QUERY_MEMORY_LIMIT in str(exc)
+    text = str(exc)
+    return any(wording in text for wording in _PER_QUERY_MEMORY_LIMITS)
 
 
 def evidence_statement_settings(result_rows: int) -> dict[str, Any]:
@@ -1046,7 +1050,7 @@ def probe_statement_settings(
     result_rows: int, *, max_rows_to_read: int | None = None
 ) -> dict[str, Any]:
     """``evidence_statement_settings`` of a probe, with its read cap where
-    it has one (the session list's probes)."""
+    it has one (the session list's page probe)."""
     settings = evidence_statement_settings(result_rows)
     if max_rows_to_read is not None:
         settings["max_rows_to_read"] = int(max_rows_to_read)

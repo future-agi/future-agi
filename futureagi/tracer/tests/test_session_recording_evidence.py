@@ -9,7 +9,9 @@ physical row. The page's selection and hydration are answered by stand-ins;
 each session's root attributes and both of its messages hold a recording URL.
 A session with any withheld trace is served in strict mode, with no URL at
 all, its messages included; every other session of the page is served as
-stored. A read that reaches no verdict leaves the page unavailable.
+stored. A page whose size probe overruns a per-query cap is served with every
+session of it in strict mode. A read that reaches no verdict leaves the page
+unavailable.
 
 An organization the request does not name withholds every trace that names
 a call, so most cases here need no Postgres: a trace with a link is withheld,
@@ -866,7 +868,7 @@ def test_session_page_with_more_trace_keys_than_one_statement_can_hold_is_gated(
     assert RECORDING_URL not in served[crowded]
     assert served[other].count(RECORDING_URL) == 3
     # The page probe counted the whole page, and one cell statement read it:
-    # no session was probed alone, and no cell was read by key.
+    # no cell was read by key.
     kinds = [_kind(sql) for sql, _params, _settings in store.sent]
     assert kinds == ["probe", "cells"]
     # Keys are derived in each statement, never inlined.
@@ -876,63 +878,48 @@ def test_session_page_with_more_trace_keys_than_one_statement_can_hold_is_gated(
     )
 
 
-# --- 5.14b: a session too large for its own probe ---------------------------------
+# --- 5.14b: a page too large for its probe ----------------------------------------
 
 
 def test_session_whose_probe_overruns_its_read_cap_is_strict(store, monkeypatch):
-    # The page probe overruns its read cap on the server; one session's own
-    # probe overruns again.
+    # The page probe overruns its read cap on the server: no session of the
+    # page is counted, so every session of it is served in strict mode.
     monkeypatch.setattr(simulation_recordings, "EVIDENCE_PROBE_READ_ROWS", 1)
-    monkeypatch.setattr(simulation_recordings, "EVIDENCE_SESSION_PROBE_READ_ROWS", 1000)
     project = str(uuid.uuid4())
     sessions = _sessions(3)
-    first, overrun, last = sessions
     for session in sessions:
         store.trace(project, session, spans=2)
     store.sent.clear()
-
-    def execute(sql, params, settings, timeout_ms):
-        if _kind(sql) == "probe" and params["ev_scope_sessions"] == [overrun]:
-            store.sent.append((sql, params, settings))
-            raise ServerException(
-                "Limit for rows (controlled by 'max_rows_to_read' setting) exceeded",
-                code=ErrorCodes.TOO_MANY_ROWS,
-            )
-        return store.execute(sql, params, settings, timeout_ms)
 
     served = _served(
         _serve(
             sessions,
             project=project,
             request=_request(),
-            execute=execute,
+            execute=store.execute,
             monkeypatch=monkeypatch,
         )
     )
 
-    assert RECORDING_URL not in served[overrun]
-    assert served[first].count(RECORDING_URL) == 3
-    assert served[last].count(RECORDING_URL) == 3
-    probes = [
-        (params["ev_scope_sessions"], settings["max_rows_to_read"])
-        for sql, params, settings in store.sent
-        if _kind(sql) == "probe"
-    ]
-    assert probes == [
-        (sessions, 1),
-        ([first], 1000),
-        ([overrun], 1000),
-        ([last], 1000),
-    ]
+    # The page is served, every session's row included, with no URL in any.
+    assert set(served) == set(sessions)
+    for session in sessions:
+        assert "://" not in served[session]
+    # The page probe, at its read cap, is the only statement: no session is
+    # probed alone, and nothing is read after it.
+    assert [_kind(sql) for sql, _params, _settings in store.sent] == ["probe"]
+    ((_sql, params, settings),) = store.sent
+    assert params["ev_scope_sessions"] == sessions
+    assert settings["max_rows_to_read"] == 1
 
 
-def test_session_page_whose_probe_overruns_serves_sessions_that_fit_as_stored(
+def test_session_page_whose_probe_fits_its_read_cap_serves_sessions_as_stored(
     store, monkeypatch
 ):
-    monkeypatch.setattr(simulation_recordings, "EVIDENCE_PROBE_READ_ROWS", 1)
-    monkeypatch.setattr(simulation_recordings, "EVIDENCE_SESSION_PROBE_READ_ROWS", 1000)
+    # Keep twin of the test above: the same page, its probe within its read
+    # cap, is counted and read, and every session is served as stored.
     project = str(uuid.uuid4())
-    sessions = _sessions(2)
+    sessions = _sessions(3)
     for session in sessions:
         store.trace(project, session, spans=2)
     store.sent.clear()
@@ -949,12 +936,14 @@ def test_session_page_whose_probe_overruns_serves_sessions_that_fit_as_stored(
 
     for session in sessions:
         assert served[session].count(RECORDING_URL) == 3
+    kinds = [_kind(sql) for sql, _params, _settings in store.sent]
+    assert kinds == ["probe", "cells"]
     probes = [
-        params["ev_scope_sessions"]
-        for sql, params, _settings in store.sent
+        (params["ev_scope_sessions"], settings["max_rows_to_read"])
+        for sql, params, settings in store.sent
         if _kind(sql) == "probe"
     ]
-    assert probes == [sessions, sessions[:1], sessions[1:]]
+    assert probes == [(sessions, simulation_recordings.EVIDENCE_PROBE_READ_ROWS)]
 
 
 # --- 5.16: Postgres lookups on the request thread ---------------------------------

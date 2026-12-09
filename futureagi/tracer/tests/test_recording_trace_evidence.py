@@ -210,6 +210,11 @@ _QUERY_MEMORY = (
     "DB::Exception: Memory limit (for query) exceeded: would use 2.00 GiB "
     "(attempt to allocate chunk of 4194304 bytes), maximum: 2.00 GiB."
 )
+# The wording the servers this runs on use for a statement's own memory limit.
+_QUERY_MEMORY_CURRENT = (
+    "DB::Exception: Query memory limit exceeded: would use 2.00 GiB "
+    "(attempt to allocate chunk of 4194304 bytes), maximum: 2.00 GiB."
+)
 _TOTAL_MEMORY = (
     "DB::Exception: Memory limit (total) exceeded: would use 30.00 GiB "
     "(attempt to allocate chunk of 4194304 bytes), maximum: 28.80 GiB."
@@ -224,6 +229,12 @@ _USER_MEMORY = (
     "error,overrun",
     [
         (ServerException(_QUERY_MEMORY, code=ErrorCodes.MEMORY_LIMIT_EXCEEDED), True),
+        (
+            ServerException(
+                _QUERY_MEMORY_CURRENT, code=ErrorCodes.MEMORY_LIMIT_EXCEEDED
+            ),
+            True,
+        ),
         (ServerException(_TOTAL_MEMORY, code=ErrorCodes.MEMORY_LIMIT_EXCEEDED), False),
         (ServerException(_USER_MEMORY, code=ErrorCodes.MEMORY_LIMIT_EXCEEDED), False),
         (ServerException("Limit for bytes", code=ErrorCodes.TOO_MANY_BYTES), True),
@@ -259,6 +270,7 @@ _USER_MEMORY = (
     ],
     ids=[
         "query-memory",
+        "query-memory-current",
         "total-memory",
         "user-memory",
         "bytes",

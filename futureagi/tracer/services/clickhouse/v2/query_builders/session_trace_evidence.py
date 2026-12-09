@@ -22,9 +22,8 @@ bound, no row limit and no version collapse.
    being ``cityHash64(project_id, trace_id) % EVIDENCE_SESSION_BUCKETS``:
    the cell's rows, its largest trace's rows and its traces. It reads under
    ``EVIDENCE_PROBE_READ_ROWS``. Where it overruns a per-query cap
-   (``is_cap_overrun``), each session is probed alone, in page order, under
-   ``EVIDENCE_SESSION_PROBE_READ_ROWS``, and a session whose own probe still
-   overruns one is served in strict mode.
+   (``is_cap_overrun``), no session of the page is counted: every session of
+   the page is served in strict mode, and no other statement is sent.
 2. A session whose largest trace is over ``EVIDENCE_MAX_ROWS`` is served in
    strict mode. Then, while the other sessions' rows together exceed
    ``EVIDENCE_PAGE_ROWS``, the largest is set aside in strict mode (ties by
@@ -42,9 +41,9 @@ bound, no row limit and no version collapse.
    whose keys cannot be listed within the listing's own caps serves its
    session in strict mode.
 
-A page session the probe finds nothing of, or a cell that returns fewer
-traces than the probe counted in it, has no verdict: the read raises, and
-the page is unavailable.
+A page session a probe within its caps finds nothing of, or a cell that
+returns fewer traces than the probe counted in it, has no verdict: the read
+raises, and the page is unavailable.
 """
 
 from __future__ import annotations
@@ -338,7 +337,7 @@ class SessionTraceEvidenceQuery:
                     {EVIDENCE_SESSION_BUCKETS}
                 ) AS ev_bucket
             FROM (SELECT arrayJoin(ev_named_rows) AS ev_row)
-        )"""
+        )"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params
 
     def _key_rows_sql(self) -> str:
@@ -351,12 +350,12 @@ class SessionTraceEvidenceQuery:
             WHERE (project_id, trace_id) IN (
                 SELECT project_id, trace_id FROM ev_cell_keys
             )
-            GROUP BY project_id, trace_id"""
+            GROUP BY project_id, trace_id"""  # noqa: S608 - fragments built in code; values are bound
 
     def probe(self, sessions: Sequence[str]) -> tuple[str, dict[str, Any]]:
-        """The size probe of ``sessions`` (the page, or one session): one row
-        per ``(session, bucket)`` cell, with ``ev_cell_rows`` (every physical
-        row of its traces), ``ev_cell_max_rows`` (its largest trace's) and
+        """The size probe of ``sessions`` (the page's): one row per
+        ``(session, bucket)`` cell, with ``ev_cell_rows`` (every physical row
+        of its traces), ``ev_cell_max_rows`` (its largest trace's) and
         ``ev_cell_traces``."""
         prefix, params = self._keys_prefix(sessions)
         project_filter = _fragment(self._builder, "project_filter_sql")()
@@ -380,7 +379,7 @@ class SessionTraceEvidenceQuery:
         ) AS ev_counts
             ON ev_keys.project_id = ev_counts.project_id
             AND ev_keys.trace_id = ev_counts.trace_id
-        GROUP BY ev_session, ev_bucket"""
+        GROUP BY ev_session, ev_bucket"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params
 
     def _cells_prefix(self, cells: Sequence[SessionCell]) -> tuple[str, dict[str, Any]]:
@@ -409,7 +408,7 @@ class SessionTraceEvidenceQuery:
                     AND (ev_session, ev_bucket) NOT IN %(ev_rest_counted)s
                 )
             GROUP BY project_id, trace_id
-        )"""
+        )"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params
 
     def cells(self, cells: Sequence[SessionCell]) -> tuple[str, dict[str, Any]]:
@@ -440,7 +439,7 @@ class SessionTraceEvidenceQuery:
         ) AS ev_read
         INNER JOIN ev_cell_keys AS ev_named
             ON ev_read.project_id = ev_named.project_id
-            AND ev_read.trace_id = ev_named.trace_id"""
+            AND ev_read.trace_id = ev_named.trace_id"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params
 
     def cell_keys(self, cells: Sequence[SessionCell]) -> tuple[str, dict[str, Any]]:
@@ -466,7 +465,7 @@ class SessionTraceEvidenceQuery:
         ) AS ev_counts
         INNER JOIN ev_cell_keys AS ev_named
             ON ev_counts.project_id = ev_named.project_id
-            AND ev_counts.trace_id = ev_named.trace_id"""
+            AND ev_counts.trace_id = ev_named.trace_id"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params
 
     # --- The read ------------------------------------------------------------
@@ -519,8 +518,9 @@ class SessionTraceEvidenceQuery:
     def _probe_page(
         self, *, execute: EvidenceExecute, deadline: ReadDeadline
     ) -> tuple[dict[str, dict[int, SessionCell]], set[str]]:
-        """The page's cells, by session then bucket, and the sessions whose
-        own one-session probe overran a per-query cap."""
+        """The page's cells, by session then bucket, and the sessions the
+        probe serves in strict mode: every session of the page where the
+        page probe overran a per-query cap, else none."""
         sessions = self._sessions
         sql, params = self.probe(sessions)
         settings = probe_statement_settings(
@@ -530,33 +530,11 @@ class SessionTraceEvidenceQuery:
         rows = _run(
             sql, params, settings, execute=execute, deadline=deadline, kind="probe"
         )
-        if rows is not None:
-            return _cells_of(rows, set(sessions)), set()
-        session_read_rows = simulation_recordings.EVIDENCE_SESSION_PROBE_READ_ROWS
-        cells: dict[str, dict[int, SessionCell]] = {}
-        overrun: set[str] = set()
-        for session in sessions:
-            sql, params = self.probe([session])
-            settings = probe_statement_settings(
-                EVIDENCE_SESSION_BUCKETS, max_rows_to_read=session_read_rows
-            )
-            rows = _run(
-                sql,
-                params,
-                settings,
-                execute=execute,
-                deadline=deadline,
-                kind="session_probe",
-            )
-            if rows is None:
-                overrun.add(session)
-                continue
-            found = _cells_of(rows, {session})
-            if session not in found:
-                logger.warning("session_evidence_row_missing", sessions=1)
-                raise TraceEvidenceUnavailable("session evidence row missing")
-            cells.update(found)
-        return cells, overrun
+        if rows is None:
+            # The page cannot be counted within the probe's caps: no session
+            # of it has a verdict within the bounds, so none is read.
+            return {}, set(sessions)
+        return _cells_of(rows, set(sessions)), set()
 
     def _read_cells(
         self,
