@@ -70,13 +70,27 @@ def agent_version_secret_ref(name: str) -> dict[str, str]:
     }
 
 
+ALLOWED_MINT_SECRET_PURPOSES = frozenset(
+    {"target_provider", "browser_provider", "target_site_login"}
+)
+
+
 def mint_secret_refs(
-    organization, secret_values, created: list | None = None
+    organization,
+    secret_values,
+    created: list | None = None,
+    *,
+    purpose: str = "target_provider",
 ) -> dict[str, dict[str, str]]:
     """Store each value as an organization secret and return its opaque ref.
 
     ``created`` receives each stored key as soon as its row exists, so a caller can
     remove what was stored even if a later value fails."""
+    if purpose not in ALLOWED_MINT_SECRET_PURPOSES:
+        raise ValueError(
+            f"unsupported secret purpose {purpose!r}; expected one of "
+            f"{', '.join(sorted(ALLOWED_MINT_SECRET_PURPOSES))}"
+        )
     refs = {}
     for alias, secret_value in secret_values.items():
         key = f"harness-{alias.lower()}-{uuid.uuid4().hex}"
@@ -92,7 +106,7 @@ def mint_secret_refs(
             "manager": "platform-vault",
             "key": key,
             "version": "1",
-            "purpose": "target_provider",
+            "purpose": purpose,
         }
     return refs
 

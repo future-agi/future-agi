@@ -108,7 +108,13 @@ class SecretReferenceSerializer(serializers.Serializer):
     key = serializers.CharField(max_length=255)
     version = serializers.CharField(max_length=255, required=False, allow_null=True)
     purpose = serializers.ChoiceField(
-        choices=("target_provider", "simulator_provider", "source_checkout")
+        choices=(
+            "target_provider",
+            "simulator_provider",
+            "source_checkout",
+            "browser_provider",
+            "target_site_login",
+        )
     )
 
 
@@ -364,9 +370,14 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "agent secret_refs only accept manager platform-vault"
                 )
-            if reference["purpose"] != "target_provider":
+            if reference["purpose"] not in (
+                "target_provider",
+                "browser_provider",
+                "target_site_login",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept purpose target_provider"
+                    "agent secret_refs only accept purpose target_provider, "
+                    "browser_provider, or target_site_login"
                 )
         return value
 

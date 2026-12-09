@@ -84,6 +84,8 @@ from simulate.services.hosted_harness_gateway import (
     _validate_resolved_egress_domains,
     _webrtc_egress_cidrs,
     _with_browser_allowed_sites,
+    _with_egress_allowed_hosts,
+    attach_platform_browser_provider_secret_refs,
     attach_platform_simulator_secret_refs,
     detect_source_api_key_reads,
     detect_source_api_keys,
@@ -94,6 +96,7 @@ from simulate.services.hosted_harness_gateway import (
     pack_authoring_archive,
     prepare_dispatch_payload,
     resolve_authored_connector,
+    resolve_platform_browser_provider_secrets,
     resolve_platform_simulator_secrets,
     store_source_archive,
     stored_upload_name,
@@ -10415,3 +10418,332 @@ def test_credential_file_contents_are_redacted_from_agent_logs(
     assert "[REDACTED]" in capture.entrypoint_log
     assert snapshots
     assert token not in gzip.decompress(snapshots[0]).decode()
+
+
+def test_default_hosted_browser_provider_secret_env_setting(settings):
+    assert settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV == {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+        "steel": "ALK_STEEL_API_KEY",
+        "anchor": "ALK_ANCHOR_API_KEY",
+    }
+
+
+def test_attach_platform_browser_provider_secret_refs_uses_configured_env(
+    settings, monkeypatch
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+        "steel": "ALK_STEEL_API_KEY",
+        "anchor": "ALK_ANCHOR_API_KEY",
+    }
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "bb-platform-secret-never-echo")
+    payload = _payload()
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    original = json.loads(json.dumps(payload))
+
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+
+    assert payload == original
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == {
+        "manager": "platform-config",
+        "key": "BROWSERBASE_API_KEY",
+        "purpose": "browser_provider",
+    }
+    assert "bb-platform-secret-never-echo" not in json.dumps(dispatched)
+
+
+@pytest.mark.parametrize("env_value", [None, "platform-key-should-not-override"])
+def test_attach_platform_browser_provider_secret_refs_preserves_user_supplied_secret(
+    settings, monkeypatch, env_value
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    if env_value is None:
+        monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", env_value)
+    user_ref = {
+        "manager": "platform-vault",
+        "key": "harness-browserbase-user-1",
+        "version": "1",
+        "purpose": "browser_provider",
+    }
+    payload = _payload()
+    payload["agent"]["secret_refs"] = {"BROWSERBASE_API_KEY": dict(user_ref)}
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == user_ref
+
+
+def test_attach_platform_browser_provider_secret_refs_fails_loud_when_missing(
+    settings, monkeypatch
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+
+    missing_payload = _payload()
+    missing_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as missing_exc:
+        attach_platform_browser_provider_secret_refs(missing_payload)
+    assert missing_exc.value.code == "browser_provider_credentials_unavailable"
+    assert missing_exc.value.status_code == 503
+
+    with pytest.raises(HostedHarnessError) as dispatch_exc:
+        prepare_dispatch_payload(missing_payload, {})
+    assert dispatch_exc.value.code == "browser_provider_credentials_unavailable"
+
+    unmapped_payload = _payload()
+    unmapped_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "remote_cdp",
+            "credential_alias": "REMOTE_CDP_TOKEN",
+            "endpoint": "wss://cdp.example.com/session",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as unmapped_exc:
+        attach_platform_browser_provider_secret_refs(unmapped_payload)
+    assert unmapped_exc.value.code == "browser_provider_credentials_unavailable"
+    assert unmapped_exc.value.status_code == 422
+
+    wrong_purpose_payload = _payload()
+    wrong_purpose_payload["agent"]["secret_refs"] = {
+        "BROWSERBASE_API_KEY": {
+            "manager": "platform-vault",
+            "key": "harness-wrong-purpose",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+    }
+    wrong_purpose_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as wrong_purpose_exc:
+        attach_platform_browser_provider_secret_refs(wrong_purpose_payload)
+    assert wrong_purpose_exc.value.code == "browser_provider_credential_invalid"
+    assert wrong_purpose_exc.value.status_code == 422
+
+
+def test_attach_platform_browser_provider_secret_refs_noop_for_non_remote_jobs(
+    monkeypatch,
+):
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    monkeypatch.delenv("ALK_STEEL_API_KEY", raising=False)
+    monkeypatch.delenv("ALK_ANCHOR_API_KEY", raising=False)
+    payload = _payload()
+    original = json.loads(json.dumps(payload))
+
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+    assert dispatched == original
+    prepared = prepare_dispatch_payload(payload, {})
+    assert prepared["agent"]["secret_refs"] == {}
+
+
+def test_with_egress_allowed_hosts_excludes_remote_browser_provider_hosts_only():
+    remote_payload = _payload()
+    remote_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    remote_doc = _with_egress_allowed_hosts(
+        remote_payload,
+        {
+            "agent.example.com",
+            "api.browserbase.com",
+            "connect.browserbase.com",
+            "*.browserbase.com",
+        },
+    )
+    assert remote_doc["metadata"]["egress_allowed_hosts"] == ["agent.example.com"]
+
+    non_remote_doc = _with_egress_allowed_hosts(
+        _payload(),
+        {"agent.example.com", "api.browserbase.com"},
+    )
+    assert non_remote_doc["metadata"]["egress_allowed_hosts"] == [
+        "agent.example.com",
+        "api.browserbase.com",
+    ]
+
+
+@pytest.mark.django_db
+def test_remote_browser_launch_splits_provider_hosts_from_agent_egress(
+    organization, settings, monkeypatch
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-remote-browser-k3"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "bb-platform-launch-secret")
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    uploaded_secrets = json.loads(
+        client.sandbox.fs.uploads["/run/futureagi/secrets.json"]
+    )
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    # K3: provider API and WSS hosts are allowed at the sandbox network boundary
+    # for the harness process, and absent from the agent proxy's egress_allowed_hosts.
+    assert {"api.browserbase.com", "connect.browserbase.com"} <= sandbox_domains
+    assert "api.browserbase.com" not in agent_egress
+    assert "connect.browserbase.com" not in agent_egress
+    assert "agent.example.com" in agent_egress
+
+    # Platform browser provider credential rides secrets.json with a value-free ref in job.json.
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == {
+        "manager": "platform-config",
+        "key": "BROWSERBASE_API_KEY",
+        "purpose": "browser_provider",
+    }
+    assert "bb-platform-launch-secret" not in json.dumps(dispatched)
+    assert uploaded_secrets["BROWSERBASE_API_KEY"] == "bb-platform-launch-secret"
+    job.refresh_from_db()
+    assert "BROWSERBASE_API_KEY" not in (job.payload["agent"].get("secret_refs") or {})
+
+
+@pytest.mark.django_db
+def test_remote_browser_launch_resolves_byo_vault_browser_provider_secret(
+    organization, settings, monkeypatch
+):
+    from simulate.models import HostedHarnessSecret
+
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="harness-browserbase-byo-1",
+        version="1",
+        encrypted_value="bb-byo-vault-secret",
+    )
+    user_ref = {
+        "manager": "platform-vault",
+        "key": "harness-browserbase-byo-1",
+        "version": "1",
+        "purpose": "browser_provider",
+    }
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"]["secret_refs"] = {"BROWSERBASE_API_KEY": dict(user_ref)}
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-remote-browser-byo"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    uploaded_secrets = json.loads(
+        client.sandbox.fs.uploads["/run/futureagi/secrets.json"]
+    )
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    assert {"api.browserbase.com", "connect.browserbase.com"} <= sandbox_domains
+    assert "api.browserbase.com" not in agent_egress
+    assert "connect.browserbase.com" not in agent_egress
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == user_ref
+    assert uploaded_secrets["BROWSERBASE_API_KEY"] == "bb-byo-vault-secret"
+    assert "bb-byo-vault-secret" not in json.dumps(dispatched)

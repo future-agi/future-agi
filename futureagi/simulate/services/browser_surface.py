@@ -15,6 +15,24 @@ from collections.abc import Mapping
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
+from simulate.constants.remote_browser import (
+    HARD_SESSION_CEILING_S,
+    BrowserEgressPolicy,
+    RemoteBrowserProvider,
+    validate_remote_browser_endpoint,
+)
+
+
+class RemoteBrowserSummaryOutput(TypedDict):
+    provider: str | None
+    egress_policy: str
+    solve_captcha: bool
+    record_session: bool
+    block_heavy_media: bool
+    stealth: str
+    verified: bool
+    session_timeout_s: int
+
 
 class CuaCertificationCheckOutput(TypedDict):
     name: str
@@ -58,6 +76,26 @@ _EXACT_HOST_RE = re.compile(
     r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$"
 )
 _WORKS_BY_CHOICES = frozenset({"page", "screen"})
+_REMOTE_BROWSER_ALLOWED_KEYS = frozenset(
+    {
+        "provider",
+        "credential_alias",
+        "project_id",
+        "endpoint",
+        "session_timeout_s",
+        "stealth",
+        "verified",
+        "proxy",
+        "solve_captcha",
+        "record_session",
+        "block_heavy_media",
+    }
+)
+_REMOTE_PROXY_ALLOWED_KEYS = frozenset({"mode", "country", "url_alias"})
+_REMOTE_PROXY_MODES = frozenset({"none", "provider_residential", "byo"})
+_REMOTE_STEALTH_CHOICES = frozenset({"off", "basic", "advanced"})
+_ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ISO_COUNTRY_RE = re.compile(r"^[A-Za-z]{2}$")
 
 DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 MIN_VIEWPORT_W, MAX_VIEWPORT_W = 320, 3840
@@ -66,6 +104,8 @@ MAX_ACTION_LIMIT = 500
 MAX_PARALLEL_BROWSERS = 100
 MAX_SIMULATED_PAGES = 500
 MAX_RESET_SECONDS = 300.0
+MAX_WRITE_PATTERNS = 64
+MAX_WRITE_PATTERN_LENGTH = 512
 
 
 class SurfaceValidationError(ValueError):
@@ -281,6 +321,169 @@ def _safe_float(
     return parsed
 
 
+def _validate_remote_browser(raw: Any, errors: dict[str, str]) -> None:
+    if not isinstance(raw, Mapping):
+        errors["remote_browser"] = "must be an object"
+        return
+    unknown = sorted(str(k) for k in raw if k not in _REMOTE_BROWSER_ALLOWED_KEYS)
+    if unknown:
+        errors["remote_browser"] = f"contains unknown keys: {', '.join(unknown)}"
+        return
+    raw_provider = raw.get("provider")
+    if not isinstance(raw_provider, str) or not raw_provider.strip():
+        errors["remote_browser"] = "provider must be a non-empty string"
+        return
+    provider = raw_provider.strip().lower()
+    if provider not in RemoteBrowserProvider.values:
+        errors["remote_browser"] = (
+            f"unknown provider {provider!r}; expected one of "
+            f"{', '.join(RemoteBrowserProvider.values)}"
+        )
+        return
+    raw_alias = raw.get("credential_alias")
+    if raw_alias is not None:
+        if not isinstance(raw_alias, str):
+            errors["remote_browser"] = "credential_alias must be a string"
+            return
+        alias = raw_alias.strip()
+        if not alias:
+            if provider != RemoteBrowserProvider.REMOTE_CDP:
+                errors["remote_browser"] = "credential_alias must be a non-empty string"
+                return
+        elif len(alias) > 128 or _ALIAS_RE.fullmatch(alias) is None:
+            errors["remote_browser"] = (
+                "credential_alias must be a valid environment-variable identifier"
+            )
+            return
+    raw_project = raw.get("project_id")
+    if raw_project is not None:
+        if not isinstance(raw_project, str) or not raw_project.strip():
+            errors["remote_browser"] = "project_id must be a non-empty string or null"
+            return
+    raw_endpoint = raw.get("endpoint")
+    if raw_endpoint is None:
+        if provider == RemoteBrowserProvider.REMOTE_CDP:
+            errors["remote_browser"] = "endpoint is required for remote_cdp"
+            return
+    else:
+        _, endpoint_err = validate_remote_browser_endpoint(raw_endpoint)
+        if endpoint_err is not None:
+            errors["remote_browser"] = endpoint_err
+            return
+    raw_timeout = raw.get("session_timeout_s")
+    if raw_timeout is not None:
+        if (
+            isinstance(raw_timeout, bool)
+            or not isinstance(raw_timeout, int)
+            or not (1 <= raw_timeout <= HARD_SESSION_CEILING_S)
+        ):
+            errors["remote_browser"] = (
+                f"session_timeout_s must be an integer between 1 and {HARD_SESSION_CEILING_S}"
+            )
+            return
+    raw_stealth = raw.get("stealth")
+    if raw_stealth is not None:
+        if (
+            not isinstance(raw_stealth, str)
+            or raw_stealth not in _REMOTE_STEALTH_CHOICES
+        ):
+            errors["remote_browser"] = (
+                "stealth must be one of 'off', 'basic', 'advanced'"
+            )
+            return
+    for flag_key in (
+        "verified",
+        "solve_captcha",
+        "record_session",
+        "block_heavy_media",
+    ):
+        if flag_key in raw and raw[flag_key] is not None:
+            if not isinstance(raw[flag_key], bool):
+                errors["remote_browser"] = f"{flag_key} must be a boolean"
+                return
+    raw_proxy = raw.get("proxy")
+    if raw_proxy is not None:
+        if not isinstance(raw_proxy, Mapping):
+            errors["remote_browser"] = "proxy must be an object"
+            return
+        unknown_proxy = sorted(
+            str(k) for k in raw_proxy if k not in _REMOTE_PROXY_ALLOWED_KEYS
+        )
+        if unknown_proxy:
+            errors["remote_browser"] = (
+                f"proxy contains unknown keys: {', '.join(unknown_proxy)}"
+            )
+            return
+        raw_mode = raw_proxy.get("mode")
+        if raw_mode is None:
+            proxy_mode = "none"
+        elif isinstance(raw_mode, str) and raw_mode in _REMOTE_PROXY_MODES:
+            proxy_mode = raw_mode
+        else:
+            errors["remote_browser"] = (
+                "proxy.mode must be one of 'none', 'provider_residential', 'byo'"
+            )
+            return
+        raw_country = raw_proxy.get("country")
+        if raw_country is not None:
+            if (
+                not isinstance(raw_country, str)
+                or _ISO_COUNTRY_RE.fullmatch(raw_country.strip()) is None
+            ):
+                errors["remote_browser"] = (
+                    "proxy.country must be a 2-letter ISO country code or null"
+                )
+                return
+        raw_url_alias = raw_proxy.get("url_alias")
+        if proxy_mode == "byo":
+            if (
+                not isinstance(raw_url_alias, str)
+                or not raw_url_alias.strip()
+                or len(raw_url_alias.strip()) > 128
+                or _ALIAS_RE.fullmatch(raw_url_alias.strip()) is None
+            ):
+                errors["remote_browser"] = (
+                    "proxy.url_alias must be a valid non-empty secret alias when "
+                    "proxy.mode is 'byo'"
+                )
+                return
+        elif raw_url_alias is not None:
+            errors["remote_browser"] = (
+                "proxy.url_alias is only allowed when proxy.mode is 'byo'"
+            )
+            return
+
+
+def _validate_allowed_write_patterns(raw: Any, errors: dict[str, str]) -> None:
+    if not isinstance(raw, list):
+        errors["browser_allowed_write_patterns"] = (
+            "must be a list of non-empty URL pattern strings"
+        )
+        return
+    if len(raw) > MAX_WRITE_PATTERNS:
+        errors["browser_allowed_write_patterns"] = (
+            f"must contain at most {MAX_WRITE_PATTERNS} patterns"
+        )
+        return
+    for idx, item in enumerate(raw):
+        if not isinstance(item, str):
+            errors["browser_allowed_write_patterns"] = (
+                f"item {idx} must be a non-empty string"
+            )
+            return
+        cleaned = item.strip()
+        if (
+            not cleaned
+            or len(cleaned) > MAX_WRITE_PATTERN_LENGTH
+            or any(ch.isspace() or ord(ch) < 0x20 for ch in cleaned)
+        ):
+            errors["browser_allowed_write_patterns"] = (
+                f"item {idx} must be a non-empty URL pattern up to "
+                f"{MAX_WRITE_PATTERN_LENGTH} characters without whitespace"
+            )
+            return
+
+
 def validate_surface_metadata(
     metadata: Mapping[str, Any] | None,
     *,
@@ -460,6 +663,71 @@ def validate_surface_metadata(
                 "managed by harness certification; cannot be self-asserted"
             )
 
+    has_remote_browser = (
+        "remote_browser" in metadata and metadata["remote_browser"] is not None
+    )
+    if has_remote_browser:
+        _validate_remote_browser(metadata["remote_browser"], errors)
+
+    egress_policy = BrowserEgressPolicy.STRICT.value
+    if (
+        "browser_egress_policy" in metadata
+        and metadata["browser_egress_policy"] is not None
+    ):
+        raw_policy = metadata["browser_egress_policy"]
+        if not isinstance(raw_policy, str) or raw_policy not in BrowserEgressPolicy.values:
+            errors["browser_egress_policy"] = (
+                f"must be one of {', '.join(BrowserEgressPolicy.values)}"
+            )
+        else:
+            egress_policy = raw_policy
+
+    if (
+        "browser_allowed_write_patterns" in metadata
+        and metadata["browser_allowed_write_patterns"] is not None
+    ):
+        _validate_allowed_write_patterns(
+            metadata["browser_allowed_write_patterns"], errors
+        )
+
+    if has_remote_browser:
+        desktop_true, desktop_false = _desktop_flag_state(
+            metadata.get("desktop_environment")
+        )
+        works_by_screen = (
+            str(metadata.get("surface_works_by") or "").strip().lower() == "screen"
+        )
+        desktop_enabled = desktop_true or (works_by_screen and not desktop_false)
+        conflicts: list[str] = []
+        if metadata.get("simulated_sites"):
+            conflicts.append("simulated_sites")
+        if metadata.get("browser_local_world") is True:
+            conflicts.append("browser_local_world")
+        if desktop_enabled:
+            conflicts.append("desktop_environment")
+        if metadata.get("browser_host_overrides"):
+            conflicts.append("browser_host_overrides")
+        if conflicts and "remote_browser" not in errors:
+            errors["remote_browser"] = (
+                f"cannot be combined with {', '.join(conflicts)}"
+            )
+    elif (
+        egress_policy != BrowserEgressPolicy.STRICT.value
+        and "browser_egress_policy" not in errors
+    ):
+        errors["browser_egress_policy"] = (
+            "browser_egress_policy other than 'strict' requires remote_browser"
+        )
+
+    if (
+        egress_policy == BrowserEgressPolicy.OPEN_READ_ONLY.value
+        and metadata.get("browser_read_only_writes") is not True
+        and "browser_egress_policy" not in errors
+    ):
+        errors["browser_egress_policy"] = (
+            "browser_egress_policy='open_read_only' requires browser_read_only_writes=true"
+        )
+
     if errors:
         raise SurfaceValidationError(errors)
 
@@ -580,6 +848,10 @@ def detect_surface_kind(
         or meta.get("browser_host_overrides")
         or meta.get("browser_first_page")
         or meta.get("simulated_sites")
+        or (
+            isinstance(meta.get("remote_browser"), Mapping)
+            and bool(meta["remote_browser"])
+        )
     )
     if browser_enabled:
         return "browser"
@@ -615,6 +887,9 @@ def has_live_sites(
             if isinstance(metadata_or_payload, Mapping)
             else {}
         )
+
+    if isinstance(meta.get("remote_browser"), Mapping) and meta["remote_browser"]:
+        return True
 
     simulated_hosts: set[str] = set()
     raw_explicit_sim = meta.get("simulated_sites")
@@ -715,6 +990,60 @@ def is_cua_certification_passed(raw: Mapping[str, Any] | None) -> bool:
     if normalized is not None:
         return normalized["certified"]
     return raw.get("certified") is True and not isinstance(raw.get("checks"), list)
+
+
+def _remote_browser_summary(
+    meta: Mapping[str, Any],
+) -> RemoteBrowserSummaryOutput | None:
+    """Project safe, secret-free remote browser settings for UI/API summaries.
+
+    Never echoes ``credential_alias``, ``proxy`` / ``url_alias``, ``endpoint``, or
+    provider-specific tokens.
+    """
+    raw_rb = meta.get("remote_browser")
+    if not isinstance(raw_rb, Mapping) or not raw_rb:
+        return None
+    raw_provider = raw_rb.get("provider")
+    provider = (
+        raw_provider.strip().lower()
+        if isinstance(raw_provider, str) and raw_provider.strip()
+        else None
+    )
+    raw_policy = meta.get("browser_egress_policy")
+    egress_policy = (
+        raw_policy
+        if isinstance(raw_policy, str) and raw_policy in BrowserEgressPolicy.values
+        else BrowserEgressPolicy.STRICT.value
+    )
+    raw_stealth = raw_rb.get("stealth")
+    stealth = (
+        raw_stealth
+        if isinstance(raw_stealth, str) and raw_stealth in _REMOTE_STEALTH_CHOICES
+        else "basic"
+    )
+    return {
+        "provider": provider,
+        "egress_policy": egress_policy,
+        "solve_captcha": raw_rb.get("solve_captcha") is True,
+        "record_session": (
+            raw_rb["record_session"]
+            if isinstance(raw_rb.get("record_session"), bool)
+            else True
+        ),
+        "block_heavy_media": (
+            raw_rb["block_heavy_media"]
+            if isinstance(raw_rb.get("block_heavy_media"), bool)
+            else True
+        ),
+        "stealth": stealth,
+        "verified": raw_rb.get("verified") is True,
+        "session_timeout_s": _safe_int(
+            raw_rb.get("session_timeout_s"),
+            600,
+            min_value=1,
+            max_value=HARD_SESSION_CEILING_S,
+        ),
+    }
 
 
 def surface_summary_from_metadata(
@@ -894,6 +1223,8 @@ def surface_summary_from_metadata(
     elif cua_certification is not None and not cua_certification["certified"]:
         rl_blocked_reason = "cua_certification_failed"
 
+    remote_browser_summary = _remote_browser_summary(meta)
+
     return {
         "kind": kind,
         "works_by": works_by,
@@ -905,6 +1236,7 @@ def surface_summary_from_metadata(
         "simulated_sites": simulated_sites,
         "live_sites": live_sites,
         "rl_blocked_reason": rl_blocked_reason,
+        "remote_browser": remote_browser_summary,
         "action_limit": _safe_int(
             meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
         ),

@@ -46,6 +46,7 @@ from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
 )
+from simulate.constants.remote_browser import remote_browser_egress_domains
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -2604,6 +2605,11 @@ class HostedSourceAcquirer:
         )
 
 
+_ALLOWED_VAULT_SECRET_PURPOSES = frozenset(
+    {"target_provider", "browser_provider", "target_site_login"}
+)
+
+
 def _check_secret_reference(alias: str, reference: Mapping[str, Any]) -> None:
     if reference["manager"] != "platform-vault":
         raise HostedHarnessError(
@@ -2611,10 +2617,10 @@ def _check_secret_reference(alias: str, reference: Mapping[str, Any]) -> None:
             f"unsupported secret manager for {alias}",
             status_code=422,
         )
-    if reference["purpose"] != "target_provider":
+    if reference["purpose"] not in _ALLOWED_VAULT_SECRET_PURPOSES:
         raise HostedHarnessError(
             "secret_purpose_invalid",
-            f"secret {alias} is not a target_provider secret",
+            f"secret {alias} has unsupported vault purpose {reference['purpose']!r}",
             status_code=422,
         )
 
@@ -2787,6 +2793,113 @@ def attach_platform_simulator_secret_refs(
             "manager": "platform-config",
             "key": alias,
             "purpose": "simulator_provider",
+        }
+    agent["secret_refs"] = refs
+    dispatched["agent"] = agent
+    return dispatched
+
+
+def _effective_metadata(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return surface-merged metadata without mutating ``payload``."""
+    if (
+        isinstance(payload.get("surface_overrides"), Mapping)
+        and payload["surface_overrides"]
+    ):
+        from simulate.services.browser_surface import effective_surface_metadata
+
+        return effective_surface_metadata(payload)
+    metadata = payload.get("metadata")
+    return metadata if isinstance(metadata, Mapping) else {}
+
+
+def resolve_platform_browser_provider_secrets(
+    payload: Mapping[str, Any],
+) -> dict[str, str]:
+    """Resolve Future AGI-managed cloud browser provider credentials from process config.
+
+    Returns ``{}`` for non-remote jobs or when the job already supplies a user
+    ``browser_provider`` secret ref for ``remote_browser["credential_alias"]``.
+    Fails loud when a remote browser job has neither a user-supplied nor a
+    platform-configured provider credential.
+    """
+    metadata = _effective_metadata(payload)
+    remote_browser = metadata.get("remote_browser")
+    if remote_browser is None:
+        return {}
+    if not isinstance(remote_browser, Mapping):
+        raise HostedHarnessError(
+            "browser_provider_config_invalid",
+            "metadata.remote_browser must be an object",
+            status_code=422,
+        )
+    provider = str(remote_browser.get("provider") or "").strip().lower()
+    alias = str(remote_browser.get("credential_alias") or "").strip()
+    if not provider or not alias:
+        raise HostedHarnessError(
+            "browser_provider_credentials_unavailable",
+            "metadata.remote_browser requires provider and credential_alias",
+            status_code=422,
+        )
+    secret_refs = (payload.get("agent") or {}).get("secret_refs") or {}
+    if isinstance(secret_refs, Mapping) and alias in secret_refs:
+        existing_ref = secret_refs[alias]
+        if (
+            isinstance(existing_ref, Mapping)
+            and existing_ref.get("purpose") == "browser_provider"
+        ):
+            return {}
+        raise HostedHarnessError(
+            "browser_provider_credential_invalid",
+            f"secret {alias} must have purpose 'browser_provider'",
+            status_code=422,
+        )
+    configured = getattr(settings, "ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV", {}) or {}
+    env_name = configured.get(provider)
+    secret_value = str(os.getenv(str(env_name), "") or "") if env_name else ""
+    if not secret_value:
+        raise HostedHarnessError(
+            "browser_provider_credentials_unavailable",
+            (
+                "no browser_provider credential supplied or configured for provider "
+                f"{provider!r}"
+            ),
+            status_code=503 if env_name else 422,
+        )
+    return {alias: secret_value}
+
+
+def attach_platform_browser_provider_secret_refs(
+    payload: dict[str, Any],
+    browser_provider_secrets: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Add value-free, internal browser_provider refs only to the ephemeral job document.
+
+    When ``browser_provider_secrets`` is omitted, resolves platform-configured credentials
+    from ``settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV`` for ``metadata.remote_browser``
+    unless the job already supplies a ``browser_provider`` secret ref for
+    ``credential_alias``. Fails loud when neither user nor platform supplies the credential.
+    """
+    resolved = (
+        resolve_platform_browser_provider_secrets(payload)
+        if browser_provider_secrets is None
+        else browser_provider_secrets
+    )
+    if not resolved:
+        return dict(payload)
+    dispatched = dict(payload)
+    agent = dict(dispatched.get("agent") or {})
+    refs = dict(agent.get("secret_refs") or {})
+    for alias in resolved:
+        existing = refs.get(alias)
+        if (
+            isinstance(existing, Mapping)
+            and existing.get("purpose") == "browser_provider"
+        ):
+            continue
+        refs[alias] = {
+            "manager": "platform-config",
+            "key": alias,
+            "purpose": "browser_provider",
         }
     agent["secret_refs"] = refs
     dispatched["agent"] = agent
@@ -3142,14 +3255,52 @@ def _with_simulation_mark(
     return document
 
 
+def _remote_browser_provider_hosts(
+    metadata: Mapping[str, Any] | None,
+) -> frozenset[str]:
+    """Return normalized cloud browser provider API/WSS hostnames for sandbox egress."""
+    if not isinstance(metadata, Mapping) or not metadata.get("remote_browser"):
+        return frozenset()
+    return frozenset(_normalize_egress_domains(remote_browser_egress_domains(metadata)))
+
+
+def _agent_egress_domains(
+    allowed_domains: Iterable[str],
+    provider_hosts: Iterable[str],
+) -> set[str]:
+    """Return agent-visible egress hosts with cloud browser provider hosts excluded (K3)."""
+    excluded = _normalize_egress_domains(provider_hosts)
+    if not excluded:
+        return set(allowed_domains)
+    agent_domains: set[str] = set()
+    for domain in allowed_domains:
+        if domain in excluded:
+            continue
+        if domain.startswith("*.") and len(domain) > 2:
+            suffix = f".{domain[2:]}"
+            if any(host.endswith(suffix) for host in excluded):
+                continue
+        agent_domains.add(domain)
+    return agent_domains
+
+
 def _with_egress_allowed_hosts(
     payload: Mapping[str, Any], allowed_domains: Iterable[str]
 ) -> dict[str, Any]:
     """A copy of the document naming the hosts the sandbox allows, so the harness points the agent at a proxy that
-    refuses and logs every other host."""
+    refuses and logs every other host.
+
+    Cloud browser provider API/WSS hosts are never exposed in the agent proxy's allowlist (K3).
+    """
     document = dict(payload)
     metadata = dict(document.get("metadata") or {})
-    metadata["egress_allowed_hosts"] = sorted(allowed_domains)
+    provider_hosts = _remote_browser_provider_hosts(metadata)
+    agent_domains = (
+        _agent_egress_domains(allowed_domains, provider_hosts)
+        if provider_hosts
+        else allowed_domains
+    )
+    metadata["egress_allowed_hosts"] = sorted(agent_domains)
     document["metadata"] = metadata
     return document
 
@@ -3772,6 +3923,10 @@ def _resolved_egress_domains(
     # The browser's sites (always resolved via browser_sites_at_pin), so a page on one of them
     # loads through the sandbox's own list too.
     values.extend(browser_sites)
+    # Cloud browser provider API and WSS hosts must be in the sandbox's egress so the
+    # harness process can open and drive remote browser sessions. They are excluded when
+    # populating the agent proxy's egress_allowed_hosts (K3).
+    values.extend(_remote_browser_provider_hosts(_effective_metadata(payload)))
     if callback_host:
         values.append(callback_host)
     return _normalize_egress_domains(values)
@@ -4552,6 +4707,11 @@ class HostedHarnessGateway:
         policy = policy_launch(job)
         if policy is not None:
             secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
+        # Cloud browser provider key (Future AGI-managed account): rides secrets.json with
+        # purpose=browser_provider so only the harness process can read it.
+        browser_provider_secrets = resolve_platform_browser_provider_secrets(payload)
+        if browser_provider_secrets:
+            secrets_map = {**secrets_map, **browser_provider_secrets}
         # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
         # before any sandbox exists: no launch reads a connector from key names.
         connector_error = _explicit_connector_refusal(payload, secrets_map)
@@ -4690,7 +4850,11 @@ class HostedHarnessGateway:
             allowed_domains = set(export_plan.egress_domains)
         dispatch_payload = scope_dispatch_to_rerun(
             prepare_dispatch_payload(
-                payload, secrets_map, simulator_secrets=simulator_env, job=job
+                payload,
+                secrets_map,
+                simulator_secrets=simulator_env,
+                browser_provider_secrets=browser_provider_secrets,
+                job=job,
             )
         )
         if export_plan.secrets:
@@ -4802,8 +4966,12 @@ class HostedHarnessGateway:
                     max_domains=self.client.max_egress_domains,
                 )
             if not unrestricted:
+                provider_hosts = _remote_browser_provider_hosts(
+                    dispatch_payload.get("metadata")
+                )
                 dispatch_payload = _with_egress_allowed_hosts(
-                    dispatch_payload, allowed_domains
+                    dispatch_payload,
+                    _agent_egress_domains(allowed_domains, provider_hosts),
                 )
             launch_spec = SandboxLaunchSpec(
                 cpu_units=capacity.cpu_units,
@@ -6016,13 +6184,16 @@ class HostedHarnessGateway:
                 return None
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
+            provider_hosts = _remote_browser_provider_hosts(
+                _effective_metadata(job.payload)
+            )
             shared = _with_used_scenario_keys(
                 _with_browser_allowed_sites(
                     _with_egress_allowed_hosts(
                         _with_simulation_mark(
                             guest_job_document(job.payload), simulation_mark
                         ),
-                        allowed_domains,
+                        _agent_egress_domains(allowed_domains, provider_hosts),
                     ),
                     browser_sites,
                 ),
@@ -6153,10 +6324,22 @@ class HostedHarnessGateway:
                 if policy is not None:
                     target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
                 simulator_secrets = resolve_platform_simulator_secrets()
+                browser_provider_secrets = {
+                    provider: value
+                    for provider, env_name in (
+                        getattr(settings, "ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV", {})
+                        or {}
+                    ).items()
+                    if (value := str(os.getenv(str(env_name), "") or ""))
+                }
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
                     redaction_values(
-                        {**target_secrets, **simulator_secrets},
+                        {
+                            **target_secrets,
+                            **simulator_secrets,
+                            **browser_provider_secrets,
+                        },
                         extra=_ingest_key_values(attempt.job.organization_id),
                     ),
                 )
@@ -9057,6 +9240,7 @@ def prepare_dispatch_payload(
     secrets_map: dict[str, str],
     *,
     simulator_secrets: dict[str, str] | None = None,
+    browser_provider_secrets: Mapping[str, str] | None = None,
     job: Any = None,
 ) -> dict[str, Any]:
     """Add non-secret connector configuration derived from run-scoped secrets.
@@ -9071,6 +9255,10 @@ def prepare_dispatch_payload(
     dispatched = _with_browser_allowed_sites(
         guest_job_document(payload),
         browser_sites_at_pin(payload),
+    )
+    dispatched = attach_platform_browser_provider_secret_refs(
+        dispatched,
+        browser_provider_secrets=browser_provider_secrets,
     )
     agent = dict(dispatched.get("agent") or {})
     # The secret values remain exclusively in the one-shot secrets file, but ALK's
