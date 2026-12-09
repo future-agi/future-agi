@@ -22,6 +22,7 @@ from simulate.services.agent_contracts import (
 )
 from simulate.services.agent_reading_sandbox import ReadOutcome, read_version
 from simulate.services.agent_setup import AgentStoreError, store_agent, stored_agent
+from simulate.services.connected_agent_config import CONNECTION_ERRORS
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     _side_row,
@@ -318,16 +319,16 @@ def read(version_id: Any, *, check_id: str | None = None) -> StepOutcome:
         return StepOutcome("done")
     if outcome.status == "skipped":
         return StepOutcome("skipped", code=outcome.code)
-    _note(
-        version_id,
-        reading={
-            "status": "failed",
-            "code": outcome.code,
-            "message": outcome.message,
-            "retryable": outcome.retryable,
-            "spend": outcome.spend,
-        },
-    )
+    reading_note: dict[str, Any] = {
+        "status": "failed",
+        "code": outcome.code,
+        "message": outcome.message,
+        "retryable": outcome.retryable,
+        "spend": outcome.spend,
+    }
+    if outcome.details:
+        reading_note["details"] = dict(outcome.details)
+    _note(version_id, reading=reading_note)
     return StepOutcome(
         "failed",
         code=outcome.code,
@@ -452,6 +453,7 @@ _SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
 
 _NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
     {
+        *CONNECTION_ERRORS,
         "github_repository_invalid",
         "github_ref_invalid",
         "github_ref_not_found",
@@ -471,6 +473,7 @@ _NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
 _REPORT_ERROR_MESSAGES: dict[str, str] = {
     "preflight_error": "The agent check couldn't complete. Retry the check.",
     **_SOURCE_REPORT_ERROR_MESSAGES,
+    **CONNECTION_ERRORS,
 }
 
 
@@ -563,6 +566,58 @@ def preflight_failure_message(
     return f"{label} check failed." if label else "Agent check failed."
 
 
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
+    """The ``(calls, call_limit)`` of the stage that ran out of calls, else of the
+    stage that made the most: each stage's limit is its own session's budget, so
+    calls are never added up across stages."""
+    stages = spend.get("stages") if isinstance(spend, Mapping) else None
+    if not isinstance(stages, list):
+        return None
+    counted = [
+        (_positive_int(stage.get("calls")), _positive_int(stage.get("call_limit")))
+        for stage in stages
+        if isinstance(stage, Mapping)
+    ]
+    counted = [one for one in counted if one[0] is not None]
+    if not counted:
+        return None
+    exhausted = [
+        one for one in counted if one[1] is not None and (one[0] or 0) >= one[1]
+    ]
+    return max(exhausted or counted, key=lambda one: one[0] or 0)
+
+
+def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
+    """Safe positive integer ``calls`` / ``limit`` from a reading record's
+    failure ``details`` or ``spend`` summary."""
+    if not isinstance(reading, Mapping):
+        return {}
+    details = reading.get("details")
+    calls = (
+        _positive_int(details.get("calls")) if isinstance(details, Mapping) else None
+    )
+    limit = (
+        _positive_int(details.get("limit")) if isinstance(details, Mapping) else None
+    )
+    if calls is None or limit is None:
+        stage = _call_limit_stage(reading.get("spend"))
+        if stage is not None:
+            calls = calls if calls is not None else stage[0]
+            limit = limit if limit is not None else stage[1]
+    counts: dict[str, int] = {}
+    if calls is not None:
+        counts["calls"] = calls
+    if limit is not None:
+        counts["limit"] = limit
+    return counts
+
+
 def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] | None:
     """Why a version's check failed, for the page: its reading's failure when it
     has one, else the check's own error code and human-readable failure message."""
@@ -586,6 +641,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "code": str(reading["code"]),
             "message": str(reading.get("message") or ""),
             "retryable": bool(reading.get("retryable")),
+            **reading_call_counts(reading),
         }
     if report.get("error"):
         error_code = str(report["error"])

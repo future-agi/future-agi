@@ -26,6 +26,18 @@ from tracer.tests.test_trace_root_physical_replay import mock_content_rows
 from tracer.views import trace
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The trace list asks whether the request's organization has a simulation
+    call, which decides whether its traces are read for the recording gate.
+    The organization here has no database behind it, so the lookup answers as
+    for one with no call (and, as the lookup does, for an unknown one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def _page_zero(analytics, *, bounded_page=None):
     response, *_ = _call_observe_trace_list_with_bounded_page(
         bounded_page=bounded_page or _complete_empty_page(),

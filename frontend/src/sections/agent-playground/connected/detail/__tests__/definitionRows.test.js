@@ -79,6 +79,19 @@ describe("identityRows", () => {
 });
 
 describe("sourceRows", () => {
+  it("shows an old phone agent saved as others as living in Phone", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf(
+          { source: "phone" },
+          { config: { provider: "others", contact_number: "+14155550100" } },
+        ),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("Phone");
+  });
+
   it("reads where a hosted agent lives and what we read it with", () => {
     const rows = byLabel(
       sourceRows(factsOf(agent, version), { isCode: false }),
@@ -166,6 +179,27 @@ describe("sourceRows", () => {
     expect(rows["LiveKit URL"].value).toBe("wss://lk.example.com");
     expect(rows["LiveKit agent"].value).toBe("front-desk");
     expect(rows["LiveKit API key"].value).toBe("APIa...7f");
+  });
+
+  it("adds the LiveKit fields for a LiveKit bridge agent", () => {
+    const rows = byLabel(
+      sourceRows(
+        factsOf(
+          {},
+          {
+            config: {
+              provider: "livekit_bridge",
+              livekit_url: "wss://lk.example.com",
+              livekit_agent_name: "front-desk",
+            },
+          },
+        ),
+        { isCode: false },
+      ),
+    );
+    expect(rows["Lives in"].value).toBe("LiveKit");
+    expect(rows["LiveKit URL"].value).toBe("wss://lk.example.com");
+    expect(rows["LiveKit agent"].value).toBe("front-desk");
   });
 });
 
@@ -337,21 +371,23 @@ describe("storedAgentRows", () => {
     expect(rows.Gaps.items).toEqual(["Flow not described"]);
   });
 
-  it("says Prompts when the stored Agent has several behaviours", () => {
+  it("hands several behaviours to the agents section, not one joined prompt", () => {
+    const behaviour = [
+      { id: "main", instructions: "Greet the caller." },
+      { id: "refund", instructions: "Handle the refund." },
+    ];
     const rows = byLabel(
       storedAgentRows({
         ...details,
-        agent: {
-          ...details.agent,
-          behaviour: [
-            { id: "main", instructions: "Greet the caller." },
-            { id: "refund", instructions: "Handle the refund." },
-          ],
-        },
+        agent: { ...details.agent, behaviour },
       }),
     );
     expect(rows.Prompt).toBeUndefined();
-    expect(rows.Prompts.value).toBe("Greet the caller.\n\nHandle the refund.");
+    expect(rows.Prompts).toBeUndefined();
+    expect(rows["Agents · 2"].flow).toEqual({
+      behaviour,
+      gaps: ["flow_not_described"],
+    });
   });
 
   it("has no provider block for a code agent", () => {
@@ -525,10 +561,10 @@ describe("storedAgentRows", () => {
 
   it("says when no framework is used or none was detected", () => {
     expect(withFramework({ name: "none", version: null }).value).toBe(
-      "No framework",
+      "No agent framework",
     );
     expect(withFramework({ name: "unknown", version: null }).value).toBe(
-      "Framework not detected",
+      "Couldn't tell the framework",
     );
   });
 
