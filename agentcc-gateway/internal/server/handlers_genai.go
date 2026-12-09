@@ -131,13 +131,10 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		model = providers.ResolveModelName(upstreamModel)
 	}
 
-	// Collect Google-specific headers to forward (only used on native path).
-	googleHeaders := make(map[string]string)
-	for key := range r.Header {
-		if len(key) > 6 && key[:7] == "X-Goog-" || len(key) > 6 && key[:7] == "x-goog-" {
-			googleHeaders[key] = r.Header.Get(key)
-		}
-	}
+	// Caller headers passed upstream on the native path. Only the allowlisted
+	// ones go: the caller's x-goog-api-key authenticated it to this gateway,
+	// and Google gets the provider's credential instead.
+	googleHeaders := genaifmt.ForwardedHeaders(r.Header)
 
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
@@ -180,7 +177,12 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Fast path: provider natively speaks GenAI.
 	if gp, ok := provider.(providers.GenAINativeProvider); ok {
-		rc.GuardrailRequest = guardrailRequest("google", body)
+		rc.GuardrailRequest, err = geminitrans.NativeInspectionRequest(body)
+		if err != nil {
+			// Never dispatch the original body with a partial inspection view.
+			genaifmt.WriteError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Cannot inspect GenAI request")
+			return
+		}
 		switch action {
 		case "generateContent":
 			h.handleGenAINonStream(ctx, w, rc, gp, model, body, googleHeaders)
@@ -761,7 +763,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				release()
 				writeGenAIStreamError(w, flusher, rc, models.ErrUpstreamProvider(0, "translating the stream: "+err.Error()))
 				finalize(false)
