@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo } from "react";
+import PropTypes from "prop-types";
 import {
   Link as RouterLink,
   useNavigate,
@@ -10,10 +11,12 @@ import {
   Breadcrumbs,
   Button,
   Link,
+  Skeleton,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
+import { useGetProjectDetails } from "src/api/project/project-detail";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
@@ -24,6 +27,10 @@ import CategoryExplorer from "src/sections/projects/Insights/CategoryExplorer";
 import ExamplePanel from "src/sections/projects/Insights/ExamplePanel";
 import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
 import { useCancellable } from "src/sections/projects/Insights/insightsHooks";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
 import { askSeed } from "src/sections/projects/Insights/insightsScope";
 import {
   ReportProvider,
@@ -38,12 +45,15 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
 import { NoSampleLabel, SampleLabel } from "./TopicsOverview";
 import { useTopicsOverview } from "./topicsApi";
-import { sampleOf, topicLens } from "./topicsFromInsights";
+import { sampleOf, sampleText, topicLens } from "./topicsFromInsights";
 
 // /dashboard/insights/:observeId/topics/:lens/:topicId[?example=<unit>]: one
 // topic of a lens's report, read through the report's category view. Its two
-// hand-offs stay in the hub. ?state=empty previews the empty state; the hub
-// frame (InsightsHubPage) previews loading and error before this page mounts.
+// hand-offs stay in the hub. ?state=loading|error|empty previews those states
+// (the hub frame leaves a topic page's previews to it). Every state keeps the
+// breadcrumb and sample label: while the run's own read loads or fails, the
+// label shows the run the report list names; with no list, a skeleton while
+// loading and "sample unavailable" on error, never "no sample yet".
 
 /** Ask a yes/no question of every session in the report's scope. */
 const checkEverySeed = (run, topic) => ({
@@ -71,10 +81,79 @@ const newReportSeed = (topic, rows) => ({
   source: `Topics: ${topic.name}`,
 });
 
-const emptyTitle = (lens, run) => {
+const emptyTitle = (lens, run, projectName) => {
   if (!lens) return "No such lens";
   if (!run) return "No finished report for this lens";
-  return "Topic not in the latest report";
+  return `This topic is not in ${projectName}`;
+};
+
+/** "30 sessions · 28% of the sample · From report · sample of 108 · …" */
+const titleTip = (topic, sample) => {
+  const count = topic.stats?.count ?? 0;
+  return [
+    `${formatCount(count)} ${count === 1 ? "session" : "sessions"}`,
+    sample.n ? `${formatPercent(count / sample.n)} of the sample` : null,
+    sampleText(sample),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+};
+
+/** The sample label when the report list could not be read. */
+const UnknownSampleLabel = () => (
+  <Typography
+    variant="s1"
+    color="text.secondary"
+    sx={{ whiteSpace: "nowrap" }}
+  >
+    From report · sample unavailable
+  </Typography>
+);
+
+/** Topics / <lens> / <current> on the left; the sample label and actions. */
+function TopicHeader({ lensPath, lensName, current, children }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      columnGap={2}
+      rowGap={1}
+      sx={{ px: 2, pt: 1 }}
+    >
+      <Breadcrumbs
+        sx={{
+          flex: "1 1 240px",
+          minWidth: 0,
+          typography: "s1",
+          // One line: the last crumb is cut with an ellipsis, not wrapped.
+          "& .MuiBreadcrumbs-ol": { flexWrap: "nowrap" },
+          "& .MuiBreadcrumbs-li": { minWidth: 0 },
+          "& .MuiBreadcrumbs-li:not(:last-of-type)": { flexShrink: 0 },
+        }}
+      >
+        <Link component={RouterLink} to={lensPath} color="text.secondary">
+          Topics
+        </Link>
+        {lensName && (
+          <Link component={RouterLink} to={lensPath} color="text.secondary">
+            {lensName}
+          </Link>
+        )}
+        {current}
+      </Breadcrumbs>
+      <Stack direction="row" alignItems="center" spacing={1.5}>
+        {children}
+      </Stack>
+    </Stack>
+  );
+}
+
+TopicHeader.propTypes = {
+  lensPath: PropTypes.string.isRequired,
+  lensName: PropTypes.string,
+  current: PropTypes.node,
+  children: PropTypes.node,
 };
 
 export default function TopicPage() {
@@ -92,9 +171,14 @@ export default function TopicPage() {
   // Instant eval is Enterprise: without it, Check every session is marked
   // and lands on its upgrade page.
   const askDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
-  const lensPath = `${hubPath(observeId, HUB_TABS.TOPICS)}?${new URLSearchParams(
-    { lens: lensId },
-  )}`;
+  // The hub frame has already loaded the project, so this reads its cache
+  // and leaves revalidation to the frame.
+  const { data: project } = useGetProjectDetails(observeId, false);
+  // An unknown lens leads back to the Topics tab, which picks a lens.
+  const topicsPath = hubPath(observeId, HUB_TABS.TOPICS);
+  const lensPath = lens
+    ? `${topicsPath}?${new URLSearchParams({ lens: lensId })}`
+    : topicsPath;
 
   // However the page opens: an overview row, the topic tree, a link.
   useEffect(() => {
@@ -133,33 +217,72 @@ export default function TopicPage() {
     [model, observeId, run?.id, openCategory, openExample],
   );
 
-  if (!preview && query.isLoading) {
-    return <LoadingScreen sx={{ minHeight: "60vh" }} />;
+  // The finished run the report list names, while the run's own read loads
+  // or fails.
+  const listed = !preview && query.listOk ? query.source?.run : null;
+  const listedLabel =
+    listed && (listed.sample_size ?? listed.analysed_count) != null ? (
+      <SampleLabel projectId={observeId} sample={sampleOf(config, listed)} />
+    ) : null;
+
+  if (preview === "loading" || (!preview && query.isLoading)) {
+    return (
+      <>
+        <TopicHeader lensPath={lensPath} lensName={lens?.name}>
+          {listedLabel ?? <Skeleton variant="text" width={220} />}
+        </TopicHeader>
+        <LoadingScreen sx={{ minHeight: "60vh" }} />
+      </>
+    );
   }
-  if (!preview && query.isError) {
-    return <ErrorState title="Could not load topic" onRetry={query.refetch} />;
+  if (preview === "error" || (!preview && query.isError)) {
+    return (
+      <>
+        <TopicHeader lensPath={lensPath} lensName={lens?.name}>
+          {listedLabel ?? <UnknownSampleLabel />}
+        </TopicHeader>
+        <ErrorState title="Could not load topic" onRetry={query.refetch} />
+      </>
+    );
   }
   const topic = model.categoriesById.get(topicId);
   if (!run || !topic) {
     return (
-      <EmptyState
-        icon="solar:widget-4-linear"
-        title={emptyTitle(lens, run)}
-        description={
-          run ? (
+      <>
+        <TopicHeader
+          lensPath={lensPath}
+          current={
+            <Typography
+              variant="s1"
+              color="text.primary"
+              noWrap
+              aria-current="page"
+            >
+              Not found
+            </Typography>
+          }
+        >
+          {run ? (
             <SampleLabel projectId={observeId} sample={sampleOf(config, run)} />
           ) : (
-            <NoSampleLabel
-              latestRun={preview ? null : config?.latest_run}
-            />
-          )
-        }
-        action={
-          <Button component={RouterLink} to={lensPath} size="small">
-            Back to topics
-          </Button>
-        }
-      />
+            <NoSampleLabel latestRun={preview ? null : config?.latest_run} />
+          )}
+        </TopicHeader>
+        <EmptyState
+          icon="solar:widget-4-linear"
+          title={emptyTitle(lens, run, project?.name || "this project")}
+          description={
+            lens && run
+              ? "It may belong to another project, or it was removed."
+              : undefined
+          }
+          action={
+            <Button component={RouterLink} to={lensPath} size="small">
+              Back to Topics
+            </Button>
+          }
+        />
+      </>
     );
   }
 
@@ -192,65 +315,56 @@ export default function TopicPage() {
       );
     });
 
+  const sample = sampleOf(config, run);
+
   return (
     <ReportProvider value={context}>
-      <Stack
-        direction="row"
-        alignItems="center"
-        flexWrap="wrap"
-        columnGap={2}
-        rowGap={1}
-        sx={{ px: 2, pt: 1 }}
+      <TopicHeader
+        lensPath={lensPath}
+        lensName={lens.name}
+        current={
+          <Tooltip arrow describeChild title={titleTip(topic, sample)}>
+            <Typography
+              variant="s1"
+              color="text.primary"
+              noWrap
+              tabIndex={0}
+              aria-current="page"
+            >
+              {topic.name}
+            </Typography>
+          </Tooltip>
+        }
       >
-        <Breadcrumbs
-          sx={{
-            flex: "1 1 240px",
-            minWidth: 0,
-            typography: "s1",
-            // One line: the topic name is cut with an ellipsis, not wrapped.
-            "& .MuiBreadcrumbs-ol": { flexWrap: "nowrap" },
-            "& .MuiBreadcrumbs-li": { minWidth: 0 },
-            "& .MuiBreadcrumbs-li:first-of-type": { flexShrink: 0 },
-          }}
+        <SampleLabel projectId={observeId} sample={sample} />
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={busy || !topic.stats?.count}
+          onClick={newReport}
         >
-          <Link component={RouterLink} to={lensPath} color="text.secondary">
-            {lens.name}
-          </Link>
-          <Typography variant="s1" color="text.primary" noWrap>
-            {topic.name}
-          </Typography>
-        </Breadcrumbs>
-        <Stack direction="row" alignItems="center" spacing={1.5}>
-          <SampleLabel projectId={observeId} sample={sampleOf(config, run)} />
+          New report
+        </Button>
+        <Tooltip
+          arrow
+          describeChild
+          title={
+            askDenied
+              ? "Instant eval is an Enterprise feature."
+              : "Asks a yes/no question of every session in the report's scope."
+          }
+        >
           <Button
             size="small"
-            variant="outlined"
-            disabled={busy || !topic.stats?.count}
-            onClick={newReport}
+            variant="contained"
+            color="primary"
+            endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
+            onClick={checkEverySession}
           >
-            New report
+            Check every session
           </Button>
-          <Tooltip
-            arrow
-            describeChild
-            title={
-              askDenied
-                ? "Instant eval is an Enterprise feature."
-                : "Asks a yes/no question of every session in the report's scope."
-            }
-          >
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              endIcon={askDenied ? <EnterpriseMark compact /> : undefined}
-              onClick={checkEverySession}
-            >
-              Check every session
-            </Button>
-          </Tooltip>
-        </Stack>
-      </Stack>
+        </Tooltip>
+      </TopicHeader>
       {collecting.state.status === "error" && (
         <Alert
           severity="error"
