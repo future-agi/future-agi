@@ -304,16 +304,22 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                         user__is_active=True,
                     ).values_list("user_id", flat=True)
                 }
-            else:
+            elif organization:
+                # Without a workspace, an active membership of the organization
+                # is required; ``User.organization`` alone does not count.
+                org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+                    organization=organization,
+                    is_active=True,
+                ).values("user_id")
                 users = User.objects.filter(
                     id__in=annotator_ids,
                     is_active=True,
-                )
-                if organization:
-                    users = users.filter(organization=organization)
+                ).filter(id__in=org_member_ids)
                 visible = {
                     str(user_id) for user_id in users.values_list("id", flat=True)
                 }
+            else:
+                visible = set()
 
             if requested - visible:
                 raise serializers.ValidationError(
@@ -840,6 +846,12 @@ class QueueLabelRequestSerializer(StrictInputSerializer):
     required = serializers.BooleanField(required=False, default=False)
 
 
+class QueueRemoveMemberRequestSerializer(StrictInputSerializer):
+    # The membership row id (``annotators[].id`` on the queue payload), not
+    # the user id.
+    member_id = serializers.UUIDField()
+
+
 class QueueExportColumnMappingSerializer(StrictInputSerializer):
     field = serializers.CharField(required=False, allow_blank=True)
     id = serializers.CharField(required=False, allow_blank=True)
@@ -1284,6 +1296,16 @@ class QueueRemoveLabelResultSerializer(serializers.Serializer):
 class QueueRemoveLabelResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = QueueRemoveLabelResultSerializer()
+
+
+class QueueRemoveMemberResultSerializer(serializers.Serializer):
+    removed = serializers.BooleanField()
+    member_id = serializers.UUIDField()
+
+
+class QueueRemoveMemberResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueRemoveMemberResultSerializer()
 
 
 class QueueAddItemsResultSerializer(serializers.Serializer):

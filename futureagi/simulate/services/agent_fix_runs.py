@@ -84,6 +84,7 @@ from simulate.services.harness_versioning.locked_versions import (
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    max_executions_per_run,
     request_cancellation,
 )
 from simulate.services.hosted_harness_conversation import CHAT_CHECKPOINT_MAX_SCENARIOS
@@ -155,6 +156,7 @@ def launch_fix_run(
     cost_limit_usd: float | None = None,
     diagnosis_override: str | None = None,
     notify_user_ids: Sequence[str] = (),
+    rca_synthesis: str | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -328,6 +330,7 @@ def launch_fix_run(
         # tracing may still have had none of its calls measured.
         measured_automatically=bool(usage) and measured_automatically(source_run),
         diagnosis_override=(diagnosis_override or "").strip() or None,
+        rca_synthesis=(rca_synthesis or "").strip() or None,
     )
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
@@ -372,7 +375,7 @@ def require_variation_room(largest: int, failing_cases: int) -> None:
             f" {CHAT_CHECKPOINT_MAX_SCENARIOS} scenarios",
             status_code=422,
         )
-    max_executions = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    max_executions = max_executions_per_run()
     if failing_cases + added > max_executions:
         raise HostedHarnessError(
             "run_too_large",

@@ -8,6 +8,10 @@ from django.conf import settings
 from drf_yasg import openapi
 from rest_framework import serializers
 
+from simulate.credential_validation import (
+    check_credential_values,
+    check_variable_values,
+)
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
     MAX_SCENARIOS_PER_JOB,
@@ -20,6 +24,11 @@ from simulate.serializers.harness_source_selection import (
 )
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
+)
+from simulate.services.connected_agent_config import (
+    TARGET_SYSTEM_PROMPT_MAX_CHARS,
+    ConnectionFieldError,
+    validate_connection,
 )
 from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.types import UnprovedNext
@@ -45,63 +54,6 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 _RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
 SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
 BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
-
-RUNNER_RESERVED_ENVIRONMENT = {
-    "DOCKER_HOST",
-    "FI_API_KEY",
-    "FI_BASE_URL",
-    "FI_SECRET_KEY",
-    "HARNESS_PLATFORM_API_KEY",
-    "HARNESS_PLATFORM_SECRET_KEY",
-    "HARNESS_PLATFORM_URL",
-    "HOME",
-    "PATH",
-    "PYTHONPATH",
-}
-
-
-def _check_variable_values(values: Mapping[str, Any]) -> list[str]:
-    """What is wrong with a map of variable values, by name; never a value."""
-    if len(values) > 100:
-        return ["at most 100 values may be stored at once"]
-    invalid = [
-        name
-        for name in values
-        if not name
-        or not name.replace("_", "").isalnum()
-        or name[0].isdigit()
-        or name in RUNNER_RESERVED_ENVIRONMENT
-    ]
-    if invalid:
-        return [
-            "invalid or runner-reserved environment names: "
-            f"{', '.join(sorted(invalid))}"
-        ]
-    secret_bytes = sum(
-        len(value.encode("utf-8"))
-        for value in values.values()
-        if isinstance(value, str)
-    )
-    if secret_bytes > 1_048_576:
-        return ["environment values may not exceed 1 MiB"]
-    return []
-
-
-def check_credential_values(values: Mapping[str, Any]) -> list[str]:
-    problems = _check_variable_values(values)
-    reserved = sorted(name for name in values if str(name).startswith("SIMULATOR_"))
-    if reserved:
-        problems.append(
-            "SIMULATOR_ names are reserved for platform-managed credentials: "
-            f"{', '.join(reserved)}"
-        )
-    not_text = sorted(
-        name for name, value in values.items() if not isinstance(value, str)
-    )
-    if not_text:
-        problems.append(f"values must be strings: {', '.join(not_text)}")
-    return problems
-
 
 # An agent's own chat reply deadline in the harness job's agent config, as `voice_call_timeout_seconds` is for voice.
 CHAT_CALL_TIMEOUT_KEY = "chat_call_timeout_seconds"
@@ -160,7 +112,9 @@ class SecretReferenceSerializer(serializers.Serializer):
 
 
 class HarnessSourceSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=("github", "archive", "remote", "provider"))
+    kind = serializers.ChoiceField(
+        choices=("github", "archive", "bundle", "remote", "provider")
+    )
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
     )
@@ -182,6 +136,7 @@ class HarnessSourceSerializer(serializers.Serializer):
         allow_blank=True,
     )
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
+    bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
     visibility = serializers.ChoiceField(
         choices=("public", "private"), default="public"
@@ -215,6 +170,14 @@ class HarnessSourceSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"installation_id": "required for private github sources"}
                 )
+        elif kind == "bundle":
+            missing = {
+                field: "required for bundle sources"
+                for field in ("bundle_artifact_id", "archive_artifact_id")
+                if not attrs.get(field)
+            }
+            if missing:
+                raise serializers.ValidationError(missing)
         elif kind == "archive" and not attrs.get("archive_artifact_id"):
             raise serializers.ValidationError(
                 {"archive_artifact_id": "required for archive sources"}
@@ -272,9 +235,6 @@ def phone_number_error(value: str) -> str | None:
                 )
             break
     return None
-
-
-TARGET_SYSTEM_PROMPT_MAX_CHARS = 65_536
 
 
 class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
@@ -472,51 +432,25 @@ class HarnessAgentSerializer(serializers.Serializer):
                 )
             if not has_id:
                 attrs["connector"] = connector = provider_connector = "phone"
-        if connector == "livekit" and mode is not None:
+        if connector == "phone" or (connector == "livekit" and mode is not None):
             if mode != "connect_only":
+                label = "LiveKit" if connector == "livekit" else "phone"
                 raise serializers.ValidationError(
-                    {"mode": "LiveKit targets support connect_only only"}
+                    {"mode": f"{label} targets support connect_only only"}
                 )
-            if not str(config.get("agent_name") or "").strip():
-                raise serializers.ValidationError(
-                    {"config": "agent_name is required for a connected LiveKit agent"}
-                )
-            prompt = str(config.get("target_system_prompt") or "").strip()
-            if not prompt or len(prompt) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
-                raise serializers.ValidationError(
-                    {
-                        "config": "target_system_prompt is required (maximum 65536 characters)"
-                    }
-                )
+            try:
+                validate_connection(connector, config)
+            except ConnectionFieldError as exc:
+                raise serializers.ValidationError({"config": str(exc)}) from exc
+            if connector == "phone":
+                # Dialing policy also checks country-specific national lengths.
+                if error := phone_number_error(config.get("phone_number")):
+                    raise serializers.ValidationError({"config": error})
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
                 {"mode": "provider mode is supported only for Vapi, Retell, and phone"}
             )
-        if connector == "phone":
-            if mode != "connect_only":
-                raise serializers.ValidationError(
-                    {"mode": "phone targets support connect_only only"}
-                )
-            forbidden = {
-                str(name)
-                for name in config
-                if str(name).lower().startswith(("sip_", "livekit_"))
-            }
-            if forbidden:
-                raise serializers.ValidationError(
-                    {"config": "phone dialer and LiveKit settings are platform-owned"}
-                )
-            if error := phone_number_error(config.get("phone_number")):
-                raise serializers.ValidationError({"config": error})
-            prompt = str(config.get("target_system_prompt") or "").strip()
-            if not prompt or len(prompt) > 65536:
-                raise serializers.ValidationError(
-                    {
-                        "config": "target_system_prompt is required (maximum 65536 characters)"
-                    }
-                )
-            return attrs
         if mode == "connect_only":
             target_key = "assistant_id" if provider_connector == "vapi" else "agent_id"
             if not str(config.get(target_key) or "").strip():
@@ -754,6 +688,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         reserved = {
+            "simulation_only",
+            "provided_bundle",
+            "admitted_agent_version_id",
             "agent_definition_owner",
             "agent_source_explicit_commit",
             "agent_source_repository_id",
@@ -852,7 +789,13 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["parallelism"] > runtime["cpu_units"]
         ):
             raise serializers.ValidationError(
-                {"runtime": "voice parallelism must not exceed cpu_units"}
+                {
+                    "runtime": (
+                        f"You can run up to {runtime['cpu_units']} parallel "
+                        "worlds on your current plan. Upgrade your plan to "
+                        "run more."
+                    )
+                }
             )
         if attrs["source"]["kind"] == "remote" and agent["secret_refs"]:
             raise serializers.ValidationError(
@@ -941,19 +884,16 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         if requested <= 1:
             return
         # Lazy import keeps the serializer module import-cycle-free.
-        from simulate.services.harness_capacity import configured_capacity
-        from simulate.services.hosted_harness import clamp_parallelism
+        from simulate.services.hosted_harness import (
+            admitted_slots,
+            launch_snapshot_digest,
+        )
 
         metadata = dict(attrs.get("metadata") or {})
         try:
-            capacity = configured_capacity(attrs)
+            admitted = admitted_slots(attrs, launch_snapshot_digest(attrs))
         except ValueError as exc:
             raise serializers.ValidationError({"runtime": str(exc)}) from exc
-        from simulate.services.hosted_sandbox import sandbox_runtime_policy
-
-        digest = capacity.snapshot_digest or sandbox_runtime_policy().digest
-        admitted, _ = clamp_parallelism(requested, digest)
-        admitted = min(admitted, capacity.parallelism)
         if admitted != requested:
             metadata["parallelism_clamped"] = {
                 "requested": requested,
@@ -1181,6 +1121,28 @@ class HarnessRunCreateSerializer(serializers.Serializer):
             "if one is configured; a value above the workspace maximum is refused."
         ),
     )
+    source_run_id = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "Re-run this run of the environment (its test execution or run id) with"
+            " the versions it was pinned to. With `only`, the server picks its"
+            " scenarios; scenario_ids, trials and agent_version_id still win."
+        ),
+    )
+    only = serializers.ChoiceField(
+        choices=("failed", "flaky"),
+        required=False,
+        help_text="The source run's scenarios to re-run, by their result over all trials.",
+    )
+
+    def validate(self, attrs):
+        if ("only" in attrs) != ("source_run_id" in attrs):
+            raise serializers.ValidationError(
+                "source_run_id and only are given together."
+            )
+        # Absent trials re-run the source run's count; the field default cannot tell.
+        attrs["trials_given"] = "trials" in self.initial_data
+        return attrs
 
 
 class HarnessRunPinnedVersionsSerializer(serializers.Serializer):
@@ -1327,15 +1289,33 @@ class HarnessRunCreateResponseSerializer(serializers.Serializer):
     )
 
 
+class _PreflightCredentialValuesField(serializers.DictField):
+    child = serializers.CharField(
+        allow_blank=True,
+        max_length=CREDENTIAL_VALUE_MAX_CHARS,
+        trim_whitespace=False,
+    )
+
+    def run_child_validation(self, data: Mapping[str, Any]) -> dict[str, str]:
+        # The destination check needs the LiveKit URL exactly as submitted.
+        values = {
+            name: (
+                value.strip()
+                if isinstance(value, str) and name.upper() != "LIVEKIT_URL"
+                else value
+            )
+            for name, value in data.items()
+        }
+        validated: dict[str, str] = super().run_child_validation(values)
+        return validated
+
+
 class HarnessPreflightSerializer(HarnessJobCreateSerializer):
     reject_missing_credentials = False
     checks_phone_routing = True
     # Raw target-provider values the form holds before Run stores them. Preflight exercises
     # them against the provider and discards them; they are never persisted or echoed.
-    credential_values = serializers.DictField(
-        child=serializers.CharField(
-            allow_blank=True, max_length=CREDENTIAL_VALUE_MAX_CHARS
-        ),
+    credential_values = _PreflightCredentialValuesField(
         required=False,
         write_only=True,
         help_text="Target-provider values to verify live; used for this check only.",
@@ -1424,7 +1404,7 @@ class HarnessSourceUploadResponseSerializer(serializers.Serializer):
 class HarnessSecretFileUploadResponseSerializer(serializers.Serializer):
     environment_name = serializers.RegexField(r"^[A-Za-z_][A-Za-z0-9_]*$")
     secret_ref = SecretReferenceSerializer()
-    size = serializers.IntegerField(min_value=1)
+    size = serializers.IntegerField(min_value=0)
 
 
 class HarnessSecretValuesSerializer(serializers.Serializer):
@@ -1456,7 +1436,7 @@ class HarnessSecretValuesSerializer(serializers.Serializer):
         return attrs
 
     def validate_environment_values(self, values):
-        problems = _check_variable_values(values)
+        problems = check_variable_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
         return values
@@ -1789,4 +1769,25 @@ class RunStopSerializer(serializers.Serializer):
     )
     cleanup_grace_minutes = serializers.IntegerField(
         help_text="How long a stop stays unverified before it reads cleanup_failed."
+    )
+
+
+class HarnessBundleUploadResponseSerializer(serializers.Serializer):
+    bundle_artifact_id = serializers.UUIDField()
+    digest = serializers.CharField()
+    source_digest = serializers.CharField()
+    generator_version = serializers.CharField()
+
+
+class HarnessBundleUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="Environment authoring archive.")
+
+
+class HarnessSecretFileUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(
+        allow_empty_file=True,
+        help_text="Credential file; transferred without entering job JSON.",
+    )
+    environment_name = serializers.CharField(
+        help_text="Environment variable that will point to the mounted file.",
     )

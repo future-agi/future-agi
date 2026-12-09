@@ -1216,7 +1216,11 @@ const QueryInput = forwardRef(function QueryInput(
         </Typography>
       )}
       <Chip
-        label={`${fieldMap[token.field]?.label || token.field} ${opDefFor(token.field, token.operator)?.label || token.operator} ${Array.isArray(token.value) ? token.value.join(" – ") : token.value}`}
+        label={`${fieldMap[token.field]?.label || token.field} ${opDefFor(token.field, token.operator)?.label || token.operator} ${[]
+          .concat(token.value)
+          // An enum's opaque values read as their labels, as in the picker.
+          .map((v) => fieldMap[token.field]?.choiceLabels?.[v] ?? v)
+          .join(" – ")}`}
         size="small"
         onClick={() => editToken(idx)}
         onDelete={() => handleDeleteToken(idx)}
@@ -1450,7 +1454,9 @@ const QueryInput = forwardRef(function QueryInput(
             </Box>
             {isField && (
               <Chip
-                label={sentenceCase(fieldDef?.category || fieldDef?.type || "text")}
+                label={sentenceCase(
+                  fieldDef?.category || fieldDef?.type || "text",
+                )}
                 size="small"
                 variant="outlined"
                 sx={{
