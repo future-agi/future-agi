@@ -511,10 +511,10 @@ async function liveTaskNames(projectId, items) {
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const canonicalUuid = (value) =>
-  typeof value === "string" && CANONICAL_UUID.test(value)
-    ? value.toLowerCase()
-    : null;
+// Two project ids name the same project: UUIDs, in any case.
+const sameProject = (a, b) =>
+  CANONICAL_UUID.test(String(a ?? "")) &&
+  String(a).toLowerCase() === String(b ?? "").toLowerCase();
 
 const isPlainObject = (value) =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -587,48 +587,54 @@ function filtersKey(filters = [], userId, keepBound = false) {
   );
 }
 
-const hasLiveTaskName = (task) =>
-  typeof task?.name === "string" && task.name.startsWith(LIVE_TASK_PREFIX);
+// A live task answering new rows, or about to.
 const LIVE_TASK_STATUSES = new Set(["pending", "running"]);
 
-async function liveTaskPage(projectId, page, size, signal) {
+// Whether a task carries the name Instant eval gives its live tasks. The task
+// list matches names by substring, so a copy under another name is listed too.
+const hasLiveName = (task) =>
+  String(task?.name || "").startsWith(LIVE_TASK_PREFIX);
+
+// Whether a stopped task can be started again for this view as it is: one of
+// Instant eval's live tasks, saved in this project, answering every matching
+// row. A copy under another name, a lower sampling rate or a sampling policy
+// answers other rows than the view, so it is left as it is. A rate saved as
+// null is read as the server reads it, as every row; a row without a rate
+// can't be told, so it doesn't qualify.
+function resumableTask(task, projectId) {
+  const rate = task?.sampling_rate;
+  const everyRow =
+    rate === 100 || (rate === null && Object.hasOwn(task, "sampling_rate"));
+  return (
+    hasLiveName(task) &&
+    sameProject(task.filters_applied?.project_id, projectId) &&
+    everyRow &&
+    task.sampling_policy == null
+  );
+}
+
+// One page of the project's tasks named like live tasks, newest first.
+// `hasMore`: the page is full and, by the server's count, not the last.
+async function readLiveTaskPage(projectId, page, pageSize, signal) {
   const response = await axios.get(endpoints.project.getEvalTaskList(), {
     params: {
       project_id: projectId,
       name: LIVE_TASK_PREFIX,
       page_number: page,
-      page_size: size,
+      page_size: pageSize,
     },
-    signal,
+    ...(signal ? { signal } : {}),
   });
-  const data = result(response);
-  if (response?.data?.status === false || !Array.isArray(data?.table))
-    throw new LiveTaskUnchecked();
+  const data = result(response) || {};
+  const rows = data.table || [];
   const total = data.metadata?.total_rows;
-  if (
-    Number.isInteger(total) &&
-    data.table.length < Math.min(size, total - page * size)
-  ) throw new LiveTaskUnchecked();
   return {
-    rows: data.table,
-    hasMore: Number.isInteger(total)
-      ? (page + 1) * size < total
-      : data.table.length === size,
+    rows,
+    hasMore:
+      rows.length >= pageSize &&
+      !(Number.isFinite(total) && (page + 1) * pageSize >= total),
   };
 }
-
-// Keep answering creates this scope with no sampling policy or row-id subset.
-const hasKeepScope = (task, projectId) => {
-  const scope = task.filters_applied;
-  return (
-    hasLiveTaskName(task) &&
-    task.sampling_policy == null &&
-    isPlainObject(scope) &&
-    canonicalUuid(scope.project_id) === projectId &&
-    Object.keys(scope).every((key) => key === "project_id" || key === "filters") &&
-    (!Object.hasOwn(scope, "filters") || Array.isArray(scope.filters))
-  );
-};
 
 // Saved keys a live task's selection doesn't read: it answers new rows as they
 // arrive, so the window the task editor saves with it narrows nothing.
@@ -671,7 +677,7 @@ export async function findContinuousTask({
   userId,
   bound = false,
   accept,
-  resumeStopped = false,
+  preferActive = false,
 }) {
   // A saved run's filters were bound by the server to whoever started it, and
   // are matched as they are; "My annotations" that doesn't say whose can't be
@@ -690,8 +696,6 @@ export async function findContinuousTask({
   } else {
     filters = liveViewFilters(scopeFilters, userId);
   }
-  const keepProject = resumeStopped ? canonicalUuid(projectId) : null;
-  if (resumeStopped && !keepProject) throw new LiveTaskUnchecked();
   const wanted = await liveTaskNames(projectId, items);
   const view = filtersKey(filters, userId ?? null, bound);
   const rowType = liveRowType(unit);
@@ -703,39 +707,29 @@ export async function findContinuousTask({
     (task.evals_applied || []).every((name) => wanted.has(name)) &&
     scopedByFiltersOnly(task.filters_applied) &&
     filtersKey(task.filters_applied?.filters) === view;
-  let paused;
-  let uncheckedRate = false;
+  // `preferActive`: a matching task already answering wins over a stopped one
+  // listed before it, on any page. A stopped one is only a candidate, and only
+  // one this view can start again as it is (resumableTask); it is handed back
+  // once the list has been read to its end, never sooner.
+  let candidate;
   for (let page = 0; page < LIVE_TASK_MAX_PAGES; page += 1) {
     // eslint-disable-next-line no-await-in-loop
-    const { rows, hasMore } = await liveTaskPage(
+    const { rows } = await readLiveTaskPage(
       projectId,
       page,
       LIVE_TASK_PAGE_SIZE,
     );
     for (const task of rows) {
       if (!matches(task) || (accept && !accept(task))) continue;
-      if (!resumeStopped) return task;
-      const active = LIVE_TASK_STATUSES.has(task.status);
+      if (!preferActive || LIVE_TASK_STATUSES.has(task.status)) return task;
       if (
-        (!active && task.status !== "paused") ||
-        !hasKeepScope(task, keepProject) ||
-        new Set(task.evals_applied).size !== wanted.size
-      ) continue;
-      // An explicit null is the continuous task's default of 100%.
-      const rate = task.sampling_rate === null ? 100 : task.sampling_rate;
-      if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
-        uncheckedRate = true;
-        continue;
-      }
-      if (rate !== 100) continue;
-      if (!task.id) throw new LiveTaskUnchecked();
-      if (active) return task;
-      paused ??= task;
+        candidate === undefined &&
+        (task.status !== "paused" || resumableTask(task, projectId))
+      )
+        candidate = task;
     }
-    if (!hasMore) {
-      if (uncheckedRate) throw new LiveTaskUnchecked();
-      return paused;
-    }
+    // Only a short page ends the list: a count can't rule out a duplicate.
+    if (rows.length < LIVE_TASK_PAGE_SIZE) return candidate;
   }
   throw new LiveTaskUnchecked();
 }
@@ -743,7 +737,11 @@ export async function findContinuousTask({
 // Live tasks the rail lists: those still answering new rows.
 export const LIVE_TASKS_KEY = "instant-eval-live-tasks";
 const LIVE_TASK_COUNT_KEY = "instant-eval-live-task-count";
+// The rail reads the task list this many at a time: each card it shows reads
+// its own answer count, so a page bounds the reads at once.
 const LIVE_RAIL_PAGE_SIZE = 10;
+// While a card answers, its status and count are read again this often, so a
+// task stopped or failed elsewhere, and answers landing, show within a minute.
 const LIVE_REFRESH_MS = 60_000;
 // The list is read again this often while a task is still starting.
 const LIVE_STARTING_MS = 5000;
@@ -751,7 +749,7 @@ const LIVE_STARTING_MS = 5000;
 /** Whether an eval task is one of Instant eval's live tasks, still answering. */
 export const isLiveTask = (task) =>
   task?.run_type === "continuous" &&
-  hasLiveTaskName(task) &&
+  hasLiveName(task) &&
   LIVE_TASK_STATUSES.has(task?.status);
 
 /** A live task as the rail shows it: its first question and its row type. */
@@ -774,13 +772,15 @@ export function liveQuestion(task) {
 /**
  * The project's live ("Keep answering") questions, newest first. One page of
  * the task list, filtered here: the list matches names by substring.
+ * `hasMore` says the list goes on past this page, which may hold no live
+ * question while a later one does.
  */
 export function useLiveQuestions(projectId, { enabled = true, page = 0 } = {}) {
   const query = useQuery({
     queryKey: [LIVE_TASKS_KEY, projectId, page],
     enabled: Boolean(projectId) && enabled,
     queryFn: async ({ signal }) => {
-      const { rows, hasMore } = await liveTaskPage(
+      const { rows, hasMore } = await readLiveTaskPage(
         projectId,
         page,
         LIVE_RAIL_PAGE_SIZE,
@@ -791,7 +791,8 @@ export function useLiveQuestions(projectId, { enabled = true, page = 0 } = {}) {
     staleTime: 30_000,
     refetchInterval: (current) => {
       const tasks = current.state.data?.tasks || [];
-      if (tasks.some((task) => task.status === "pending")) return LIVE_STARTING_MS;
+      if (tasks.some((task) => task.status === "pending"))
+        return LIVE_STARTING_MS;
       return tasks.length ? LIVE_REFRESH_MS : false;
     },
     meta: { errorHandled: true },
@@ -807,7 +808,7 @@ export function useLiveQuestions(projectId, { enabled = true, page = 0 } = {}) {
 
 /**
  * How many answers a live task has saved, or null until it is known. Read
- * once a minute while the card is visible: the count comes with its logs.
+ * again every minute while enabled: the count comes with the task's logs.
  */
 export function useLiveTaskCount(taskId, { enabled = true } = {}) {
   const query = useQuery({
@@ -822,7 +823,7 @@ export function useLiveTaskCount(taskId, { enabled = true } = {}) {
       return typeof count === "number" ? count : null;
     },
     staleTime: LIVE_REFRESH_MS,
-    refetchInterval: LIVE_REFRESH_MS,
+    refetchInterval: enabled ? LIVE_REFRESH_MS : false,
     meta: { errorHandled: true },
   });
   return query.data ?? null;

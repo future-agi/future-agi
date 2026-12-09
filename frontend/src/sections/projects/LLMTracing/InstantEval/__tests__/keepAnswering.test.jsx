@@ -22,10 +22,11 @@ const resumeUrl = (id) =>
   `/tracer/eval-task/unpause_eval_task/?eval_task_id=${id}`;
 
 const ok = (result) => ({ data: { status: true, result } });
-const PROJECT = "a0123456-b789-40ab-8cde-123456789abc";
+const PROJECT = "3f6c2b1a-8d4e-4c5f-9a7b-1e2d3c4b5a69";
 const QUESTION = "Did the user get help?";
 const EXISTING_ID = "11111111-1111-4111-8111-111111111111";
 const NEW_ID = "22222222-2222-4222-8222-222222222222";
+const OTHER_ID = "33333333-3333-4333-8333-333333333333";
 const CONFIG = {
   id: "c1",
   name: QUESTION,
@@ -115,12 +116,40 @@ const start = async ({
     );
   });
   // What the confirm said, before it gives way to the outcome.
-  const confirm = screen.queryByText(/^Jev will/)?.textContent;
-  const action = screen.queryByRole("button", { name: /^(Start|Resume)$/ });
-  expect(http.post).not.toHaveBeenCalled();
-  if (action) await act(async () => fireEvent.click(action));
+  const confirm =
+    screen.queryByText(/^(Jev will answer|Resume the stopped)/)?.textContent ??
+    null;
+  const go = screen.queryByRole("button", { name: /^(Start|Resume)$/ });
+  if (go) await act(async () => fireEvent.click(go));
   return confirm;
 };
+
+// The card alone, for a test that steps through it by hand.
+const mount = ({ navigate = vi.fn(), ...props } = {}) =>
+  render(
+    <AuthContext.Provider value={{ authenticated: false, user: null }}>
+      <KeepAnswering
+        projectId={PROJECT}
+        run={{ items: ITEMS, scopeFilters: [] }}
+        navigate={navigate}
+        billed
+        {...props}
+      />
+    </AuthContext.Provider>,
+  );
+const keepAnswering = () =>
+  act(async () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Keep answering new traces" }),
+    ),
+  );
+// Fills out a page of the task list with tasks over other questions.
+const others = (count) =>
+  Array.from({ length: count }, (_, n) => ({
+    ...LIVE_ROW,
+    id: `other-${n}`,
+    evals_applied: ["Why did they call?"],
+  }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -175,8 +204,8 @@ describe("Keep answering", () => {
     const onSaved = vi.fn();
     const navigate = vi.fn();
     const confirm = await start({ navigate, onSaved, resumeStopped: true });
-    expect(confirm).toMatch(/pending work.*traces that arrived while paused/);
-    expect(confirm).toMatch(/every answer is billed as one eval run/i);
+    expect(confirm).toMatch(/traces that arrived while it was stopped/);
+    expect(confirm).toMatch(/Every answer is billed as one eval run/);
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(http.post).toHaveBeenCalledWith(resumeUrl(EXISTING_ID), {});
     expect(onSaved).toHaveBeenCalledExactlyOnceWith(EXISTING_ID);
@@ -198,69 +227,158 @@ describe("Keep answering", () => {
     );
   });
 
-  it.each(["running", "pending"])("opens the later %s match instead of resuming", async (status) => {
-    const paused = { ...LIVE_ROW, status: "paused" };
-    serve({ tasks: [...Array(50).fill(paused), { ...LIVE_ROW, id: NEW_ID, status }] });
-    const navigate = vi.fn();
-    await start({ navigate, resumeStopped: true });
-    fireEvent.click(screen.getByRole("button", { name: "View task" }));
-    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${NEW_ID}`);
+  it("says what a resume answers before it resumes anything", async () => {
+    serve({ tasks: [{ ...LIVE_ROW, status: "paused" }] });
+    mount({ resumeStopped: true });
+    await keepAnswering();
+    const confirm = screen.getByText(/^Resume the stopped task/).textContent;
+    // What came while it was stopped is answered too, and billed.
+    expect(confirm).toMatch(
+      /Besides new traces, it answers the traces that arrived while it was stopped and any it hadn't answered yet\./,
+    );
+    expect(confirm).toMatch(/Every answer is billed as one eval run;/);
+    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(http.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(http.post).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("opens the default-rate active task (paused first: %s)", async (pausedFirst) => {
-    const paused = { ...LIVE_ROW, status: "paused" };
-    const active = { ...LIVE_ROW, id: NEW_ID, sampling_rate: null };
-    serve({ tasks: [...(pausedFirst ? Array(50).fill(paused) : []), active] });
-    const navigate = vi.fn();
-    await start({ projectId: PROJECT.toUpperCase(), navigate, resumeStopped: true });
-    fireEvent.click(screen.getByRole("button", { name: "View task" }));
-    expect(navigate).toHaveBeenCalledExactlyOnceWith(`/dashboard/tasks/${NEW_ID}`);
+  it.each(["running", "pending"])(
+    "leaves a stopped match stopped when a %s one is on a later page, and starts nothing",
+    async (status) => {
+      const navigate = vi.fn();
+      serve({
+        tasks: [
+          { ...LIVE_ROW, id: OTHER_ID, status: "paused" },
+          ...others(49),
+          // Saved without a rate (every row, to the server), its project id
+          // in capitals: the same task over the same view.
+          {
+            ...LIVE_ROW,
+            status,
+            sampling_rate: null,
+            filters_applied: { project_id: PROJECT.toUpperCase() },
+          },
+        ],
+      });
+      await start({ navigate, resumeStopped: true });
+      expect(http.post).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "A matching task is already saved.",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "View task" }));
+      expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${EXISTING_ID}`);
+      expect(
+        http.get.mock.calls.some(
+          ([url, { params } = {}]) =>
+            url === TASKS_URL && params.page_number === 1,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("takes a task already answering, saved without a rate, as the one to keep", async () => {
+    serve({ tasks: [{ ...LIVE_ROW, sampling_rate: null }] });
+    await start({ resumeStopped: true });
     expect(http.post).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A matching task is already saved.",
+    );
   });
 
-  it("rechecks the match when Resume is confirmed", async () => {
+  it("resumes nothing when a task starts answering before the resume is confirmed", async () => {
     const tasks = [{ ...LIVE_ROW, status: "paused" }];
     serve({ tasks });
     const navigate = vi.fn();
-    render(<KeepAnswering projectId={PROJECT} run={{ items: ITEMS }} navigate={navigate} resumeStopped />);
-    fireEvent.click(screen.getByRole("button", { name: "Keep answering new traces" }));
-    const resume = await screen.findByRole("button", { name: "Resume" });
-    tasks.push({ ...LIVE_ROW, id: NEW_ID, sampling_rate: null });
-    await act(async () => fireEvent.click(resume));
+    mount({ navigate, resumeStopped: true });
+    await keepAnswering();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+    // Meanwhile a matching task is started elsewhere.
+    tasks.push({ ...LIVE_ROW, id: OTHER_ID, status: "running" });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Resume" })),
+    );
     expect(http.post).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A matching task is already saved.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "View task" }));
-    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${NEW_ID}`);
+    expect(navigate).toHaveBeenCalledWith(`/dashboard/tasks/${OTHER_ID}`);
   });
 
-  it("leaves the task paused when more matches remain unchecked", async () => {
-    serve({ tasks: Array(1001).fill({ ...LIVE_ROW, status: "paused" }) });
+  it("resumes nothing when the list is too long to rule out a task already answering", async () => {
+    serve({ tasks: [{ ...LIVE_ROW, status: "paused" }, ...others(1000)] });
     await start({ resumeStopped: true });
-    expect(screen.getByRole("alert")).toHaveTextContent(/nothing was started/);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't check whether these questions are already answered live, so nothing was started.",
+    );
     expect(http.post).not.toHaveBeenCalled();
+  });
+
+  it("leaves a stopped task sampled at a lower rate alone, and saves one over every row", async () => {
+    serve({ tasks: [{ ...LIVE_ROW, status: "paused", sampling_rate: 50 }] });
+    const confirm = await start({ resumeStopped: true });
+    expect(confirm).toMatch(/^Jev will answer this question/);
+    expect(postsTo(resumeUrl(EXISTING_ID))).toHaveLength(0);
+    expect(http.post).toHaveBeenCalledWith(CREATE_URL, expect.objectContaining({ sampling_rate: 100 }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Task saved. Check its status on the task page.",
+    );
   });
 
   it.each([
-    { name: `Copy of ${LIVE_ROW.name}` },
-    { sampling_rate: 25 },
-    { sampling_policy: { default: { target_n: 2 } } },
-    { filters_applied: { project_id: NEW_ID } },
-    { filters_applied: { project_id: PROJECT, ids: ["r1"] } },
-  ])("starts a separate task when the stopped task has different settings %#", async (settings) => {
-    serve({ tasks: [{ ...LIVE_ROW, status: "paused", ...settings }] });
-    const confirm = await start({ resumeStopped: true });
-    expect(confirm).toMatch(/every new trace/);
-    expect(http.post).toHaveBeenCalledTimes(1);
-    expect(http.post).toHaveBeenCalledWith(CREATE_URL, expect.objectContaining({ sampling_rate: 100 }));
-  });
+    [
+      "a copy under another name",
+      { name: `Copy of Instant eval (live) · ${QUESTION}` },
+    ],
+    ["saved without a rate", { sampling_rate: undefined }],
+    [
+      "sampled by a policy",
+      {
+        sampling_policy: { version: 1, sampling_unit: "trace", mode: "live" },
+      },
+    ],
+    [
+      "kept to some traces",
+      { filters_applied: { project_id: PROJECT, trace_id: [NEW_ID] } },
+    ],
+    [
+      "saved in another project",
+      { filters_applied: { project_id: OTHER_ID } },
+    ],
+  ])(
+    "leaves a stopped task alone when it is %s, and saves one over this view",
+    async (_why, extra) => {
+      serve({ tasks: [{ ...LIVE_ROW, status: "paused", ...extra }] });
+      const confirm = await start({ resumeStopped: true });
+      expect(confirm).toMatch(/^Jev will answer this question/);
+      expect(postsTo(resumeUrl(EXISTING_ID))).toHaveLength(0);
+      expect(postsTo(CREATE_URL)).toEqual([
+        [CREATE_URL, expect.objectContaining({ sampling_rate: 100 })],
+      ]);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Task saved. Check its status on the task page.",
+      );
+    },
+  );
 
-  it.each([undefined, "100"])("leaves tasks unchanged for an unreadable sampling rate %#", async (rate) => {
-    const task = { ...LIVE_ROW, id: NEW_ID, sampling_rate: rate };
-    if (rate === undefined) delete task.sampling_rate;
-    serve({ tasks: [{ ...LIVE_ROW, status: "paused" }, task] });
+  it("resumes a stopped task saved without a rate, whatever its project id's case", async () => {
+    serve({
+      tasks: [
+        {
+          ...LIVE_ROW,
+          status: "paused",
+          sampling_rate: null,
+          filters_applied: { project_id: PROJECT.toUpperCase() },
+        },
+      ],
+    });
     await start({ resumeStopped: true });
-    expect(screen.getByRole("alert")).toHaveTextContent(/nothing was started/);
-    expect(http.post).not.toHaveBeenCalled();
+    expect(postsTo(resumeUrl(EXISTING_ID))).toHaveLength(1);
+    expect(postsTo(CREATE_URL)).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Task resumed. Check its status on the task page.",
+    );
   });
 
   it("says a resume failed, and creates none", async () => {

@@ -54,7 +54,11 @@ export const retryServerErrors = (failureCount, error) => {
  * another organization's): retrying won't bring it back.
  */
 export const isNotFound = (error) => statusOf(error) === 404;
-const isUnavailable = (error) => [401, 403, 404].includes(statusOf(error));
+/**
+ * The server says the run is gone, or no longer this person's to read (404,
+ * 403): its answer stands over anything read of the run before.
+ */
+export const isUnavailable = (error) => [403, 404].includes(statusOf(error));
 export const SQUARES_MAX = 1500;
 const TICK_MS = 1000;
 const LIVE = new Set(["pending", "running"]);
@@ -76,6 +80,22 @@ export const askRunKeys = {
   records: (projectId, taskId, tz) => ["ask-records", projectId, taskId, tz],
   rows: (projectId, taskId) => ["ask-rows", projectId, taskId],
 };
+
+/**
+ * What the cache holds of one run (its summary, squares and rows), whichever
+ * case its ids were written in: a filter for the query client.
+ */
+export function runQueryFilter(projectId, taskId) {
+  const kinds = new Set(Object.values(askRunKeys).map((key) => key()[0]));
+  const same = (value, id) =>
+    String(value ?? "").toLowerCase() === String(id ?? "").toLowerCase();
+  return {
+    predicate: ({ queryKey }) =>
+      kinds.has(queryKey[0]) &&
+      same(queryKey[1], projectId) &&
+      same(queryKey[2], taskId),
+  };
+}
 
 function toAnswer(entry = {}) {
   const answer =
@@ -304,11 +324,9 @@ export function useAskRun({
         etag.current = read.etag;
         return read.summary;
       } catch (error) {
-        if (!signal.aborted && isUnavailable(error)) {
-          etag.current = null;
-          if (queryClient.getQueryData(summaryKey) != null)
-            queryClient.setQueryData(summaryKey, null);
-        }
+        // Gone, or no longer this person's: if it is ever read again, it is
+        // read in full, never answered from what the page held before.
+        if (isUnavailable(error)) etag.current = null;
         throw error;
       } finally {
         pollMs.current = Date.now() - started;
@@ -319,7 +337,10 @@ export function useAskRun({
     retry: retryServerErrors,
     meta: { errorHandled: true },
   });
-  const unavailable = isUnavailable(summaryQuery.error);
+  // A failed read keeps what was read before, but a run the server says is
+  // gone, or not this person's, shows none of it: on the Ask page and in the
+  // hub alike, and on a page opened again on the same cache.
+  const unavailable = summaryQuery.isError && isUnavailable(summaryQuery.error);
   const summary = unavailable ? null : summaryQuery.data || null;
   const status = summary
     ? runStatus(summary)
@@ -384,20 +405,19 @@ export function useAskRun({
   const records = wantRecords ? recordsQuery.data || null : null;
 
   const questions = useMemo(
-    () => {
-      if (unavailable) return [];
-      if (summary) return summaryQuestions(summary, configsById);
-      return (pendingQuestions || []).map((item) => ({
-        configId: item.configId || "",
-        question: item.question,
-        answerType: item.answerType,
-        labels: item.labels || [],
-        ...(item.problemAnswer
-          ? { problemAnswer: item.problemAnswer }
-          : {}),
-      }));
-    },
-    [unavailable, summary, configsById, pendingQuestions],
+    () =>
+      summary
+        ? summaryQuestions(summary, configsById)
+        : (pendingQuestions || []).map((item) => ({
+            configId: item.configId || "",
+            question: item.question,
+            answerType: item.answerType,
+            labels: item.labels || [],
+            ...(item.problemAnswer
+              ? { problemAnswer: item.problemAnswer }
+              : {}),
+          })),
+    [summary, configsById, pendingQuestions],
   );
 
   const startedAt = launchedAt || summary?.started_at || null;
@@ -437,7 +457,6 @@ export function useAskRun({
 
   return {
     taskId: taskId || null,
-    unavailable,
     status,
     summary,
     records,

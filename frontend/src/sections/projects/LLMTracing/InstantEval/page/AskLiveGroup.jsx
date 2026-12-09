@@ -4,7 +4,6 @@ import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router-dom";
-import ErrorState from "src/components/error-state";
 import StatusBadge from "src/components/status-badge";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
@@ -23,7 +22,10 @@ import {
 // Stop. The card opens the task, where its answers and logs are.
 function LiveCard({ task, onStop, stopping, canStop }) {
   const navigate = useNavigate();
-  const count = useLiveTaskCount(task.taskId);
+  // Counted while it answers, and again every minute it stays shown.
+  const count = useLiveTaskCount(task.taskId, {
+    enabled: task.status === "running",
+  });
   const noun = unitMeta(task.unit).noun;
   const running = task.status === "running";
   // One question: rows answered. Several: answers, a row giving one each.
@@ -133,7 +135,11 @@ LiveCard.propTypes = {
  * every new row as it arrives. Hidden when there are none.
  */
 export default function AskLiveGroup({ projectId, query = "" }) {
-  const [page, setPage] = useState(0);
+  // The task list a page at a time, with Previous and Next: a live question
+  // behind a page of stopped ones is still reached, and each card shown
+  // reads its own count.
+  const [paged, setPaged] = useState({ projectId, page: 0 });
+  const page = paged.projectId === projectId ? paged.page : 0;
   const live = useLiveQuestions(projectId, { page });
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
@@ -143,7 +149,11 @@ export default function AskLiveGroup({ projectId, query = "" }) {
   const tasks = needle
     ? live.tasks.filter((task) => task.question.toLowerCase().includes(needle))
     : live.tasks;
-  if (!tasks.length && !live.hasMore && !page && !live.isError && !error) return null;
+  // Hidden only once the whole list was read with nothing live on it: a list
+  // that couldn't be read says so, and one that goes on offers Next.
+  if (!live.isError && !tasks.length && !live.hasMore && page === 0)
+    return null;
+  const turn = (next) => setPaged({ projectId, page: next });
   const stop = async (task) => {
     setStopping(task.taskId);
     setError(null);
@@ -155,7 +165,11 @@ export default function AskLiveGroup({ projectId, query = "" }) {
         getSafeActionErrorMessage(stopError, "Couldn't stop it. Try again."),
       );
     } finally {
-      await queryClient.invalidateQueries({ queryKey: [LIVE_TASKS_KEY, projectId] });
+      // Read again either way: a Stop that failed on the way back may have
+      // stopped it, and the task may have changed since it was listed.
+      await queryClient.invalidateQueries({
+        queryKey: [LIVE_TASKS_KEY, projectId],
+      });
       setStopping(null);
     }
   };
@@ -187,12 +201,27 @@ export default function AskLiveGroup({ projectId, query = "" }) {
           {error}
         </Typography>
       )}
-      {live.isError ? (
-        <ErrorState
-          title="Couldn't load live questions"
-          onRetry={() => live.refetch()}
-        />
-      ) : (
+      {/* A read that failed says so; cards read before it stay. */}
+      {live.isError && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ mb: tasks.length ? 0.75 : 0 }}
+        >
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flex: 1, minWidth: 0 }}
+          >
+            Live questions couldn&apos;t be loaded.
+          </Typography>
+          <Button size="small" color="inherit" onClick={() => live.refetch()}>
+            Retry
+          </Button>
+        </Stack>
+      )}
+      {tasks.length ? (
         <Stack spacing={1}>
           {tasks.map((task) => (
             <LiveCard
@@ -203,19 +232,33 @@ export default function AskLiveGroup({ projectId, query = "" }) {
               canStop={canRun}
             />
           ))}
-          {!tasks.length && !live.isLoading && (live.hasMore || page > 0) && (
-            <Typography variant="s3" color="text.secondary">
-              No live matches on this page.
-            </Typography>
-          )}
         </Stack>
+      ) : (
+        !live.isLoading &&
+        !live.isError && (
+          <Typography variant="caption" color="text.secondary" component="p">
+            {needle
+              ? "No live questions on this page match the search."
+              : "No live questions on this page."}
+          </Typography>
+        )
       )}
       {(page > 0 || live.hasMore) && (
-        <Stack direction="row" spacing={1}>
-          <Button size="small" disabled={!page} onClick={() => setPage(page - 1)}>
+        <Stack direction="row" justifyContent="space-between" sx={{ mt: 1 }}>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={page === 0}
+            onClick={() => turn(page - 1)}
+          >
             Previous
           </Button>
-          <Button size="small" disabled={!live.hasMore} onClick={() => setPage(page + 1)}>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={!live.hasMore}
+            onClick={() => turn(page + 1)}
+          >
             Next
           </Button>
         </Stack>

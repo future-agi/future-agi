@@ -41,10 +41,25 @@ export default function KeepAnswering({
   const { user } = useSafeAuthContext();
   const [state, setState] = useState({ step: "idle" });
   const paused = (status) => unit === "sessions" && status === PAUSED;
-  const subject = run.items.length > 1 ? `these ${run.items.length} questions` : "this question";
-  const start = async (review = false) => {
-    if (disabled) return;
-    setState({ ...state, step: review ? "checking" : "working" });
+  const subject =
+    run.items.length > 1
+      ? `these ${run.items.length} questions`
+      : "this question";
+  // Besides new rows, a stopped task resumed answers what came while it was
+  // stopped: its confirm says so, before the line on what answers cost.
+  const backlog =
+    unit === "sessions"
+      ? "sessions that had activity while it was stopped"
+      : `${noun.plural} that arrived while it was stopped`;
+  // Where a stopped task is resumed (the hub), the matching task is looked up
+  // before the confirm, so the confirm says what Start does: resume that task,
+  // and what it will answer, or save a new one. Start looks again and does
+  // only what the confirm said; anything else is confirmed afresh, unwritten.
+  const start = async () => {
+    const confirming = state.step === "confirm";
+    // The stopped task the confirm offered to resume, if it offered one.
+    const offered = confirming ? state.resume || null : null;
+    setState(confirming ? { ...state, step: "working" } : { step: "checking" });
     let createAttempted = false;
     let resumeAttempted = false;
     const creationUnconfirmed =
@@ -56,14 +71,19 @@ export default function KeepAnswering({
         scopeFilters: run.scopeFilters || [],
         unit,
         userId: user?.id,
-        resumeStopped,
+        // A task already answering wins over a stopped one, on any page.
+        preferActive: true,
       });
-      if (resumeStopped && (!existing || existing.status === "paused")) {
-        const resumeId = existing?.id;
-        if (review || resumeId !== state.resumeId) {
-          setState({ step: "confirm", resumeId });
-          return;
-        }
+      const stopped =
+        resumeStopped && existing?.status === PAUSED ? existing : null;
+      const reconfirm = confirming
+        ? stopped
+          ? stopped.id !== offered?.id
+          : !existing && Boolean(offered)
+        : !existing || Boolean(stopped);
+      if (reconfirm) {
+        setState({ step: "confirm", resume: stopped });
+        return;
       }
       if (existing) {
         // A stopped matching task is started again rather than left stopped.
@@ -198,16 +218,16 @@ export default function KeepAnswering({
               size="small"
               variant="contained"
               color="primary"
-              disabled={disabled || state.step === "working"}
-              onClick={() => start()}
+              disabled={state.step === "working"}
+              onClick={start}
             >
-              {state.resumeId ? "Resume" : "Start"}
+              {state.resume ? "Resume" : "Start"}
             </Button>
           </Stack>
         }
       >
-        {state.resumeId
-          ? `Jev will finish pending work and answer matching ${noun.plural} that arrived while paused, as well as new arrivals.`
+        {state.resume
+          ? `Resume the stopped task that matches this view? Besides new ${noun.plural}, it answers the ${backlog} and any it hadn't answered yet.`
           : `Jev will answer ${subject} ${
               unit === "sessions"
                 ? "for each session that matches this view's filters the next time it has activity, including sessions that started earlier. Each session is answered once; later turns don't change its answer."
@@ -233,13 +253,12 @@ export default function KeepAnswering({
         size="small"
         startIcon={<Iconify icon="solar:refresh-circle-linear" width={16} />}
         disabled={disabled || state.step === "checking"}
-        onClick={() => {
-          if (resumeStopped) start(true);
-          else setState({ step: "confirm" });
-        }}
+        onClick={
+          resumeStopped ? start : () => setState({ step: "confirm" })
+        }
       >
         {state.step === "checking"
-          ? "Checking saved tasks…"
+          ? "Checking…"
           : `Keep answering new ${noun.plural}`}
       </Button>
     </>

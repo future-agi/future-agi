@@ -12,6 +12,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -107,20 +108,30 @@ function renderRail({ hub = true } = {}) {
   );
 }
 
-// Each list read pages the current snapshot; each log read returns its count.
+// The task list is `tables` in turn, the last one after that, a page of it
+// as asked; each task's logs say how many answers it saved: `answered`, or
+// `answered(taskId)`.
 function serve(tables, answered = 42) {
   let call = 0;
   http.get.mockImplementation((url, { params } = {}) => {
     if (isList(url)) {
-      const rows = tables[Math.min(call, tables.length - 1)];
+      const table = tables[Math.min(call, tables.length - 1)];
       call += 1;
-      const start = params.page_number * params.page_size;
-      const table = rows.slice(start, start + params.page_size);
-      return Promise.resolve(ok({ table, metadata: { total_rows: rows.length }, config: [] }));
+      const from = params.page_number * params.page_size;
+      const page = table.slice(from, from + params.page_size);
+      return Promise.resolve(
+        ok({ table: page, metadata: { total_rows: table.length }, config: [] }),
+      );
     }
     if (isLogs(url))
       return Promise.resolve(
-        ok({ success_count: typeof answered === "function" ? answered() : answered, eval_task_id: params.eval_task_id }),
+        ok({
+          success_count:
+            typeof answered === "function"
+              ? answered(params.eval_task_id)
+              : answered,
+          eval_task_id: params.eval_task_id,
+        }),
       );
     return Promise.reject(new Error(`unexpected ${url}`));
   });
@@ -128,6 +139,7 @@ function serve(tables, answered = 42) {
 
 const listCalls = () => http.get.mock.calls.filter(([url]) => isList(url));
 const STOP = `Stop answering: ${QUESTION}`;
+const PAUSE_PATH = "/tracer/eval-task/pause_eval_task/";
 
 beforeEach(() => {
   http.get.mockReset();
@@ -169,47 +181,123 @@ describe("the rail's Always on group", () => {
     });
   });
 
-  it.each([[50, "paused"], [10, "running"]])("pages past %i %s tasks and counts the older card", async (length, status) => {
-    const first = Array.from({ length }, (_, i) => task({ id: `recent-${i}`, status }));
-    serve([[...first, task({ id: "older", name: "Instant eval (live) · Older question?" })]]);
+  it("reaches a live question behind a page of stopped ones", async () => {
+    const stopped = Array.from({ length: 10 }, (_, n) =>
+      task({ id: `paused-${n}`, status: "paused" }),
+    );
+    serve([[...stopped, task({ id: "live-older" })]]);
     renderRail();
     const group = await screen.findByRole("region", { name: "Always on" });
-    if (status === "paused") expect(within(group).queryByRole("link")).toBeNull();
-    expect(http.get.mock.calls.some(([, opts]) => opts.params.eval_task_id === "older")).toBe(false);
-    for (let page = 0; page < length / 10; page += 1) {
-      await waitFor(() => expect(within(group).getByRole("button", { name: "Next" })).toBeEnabled());
+    // Not "nothing is live": only nothing on this page.
+    expect(
+      within(group).getByText("No live questions on this page."),
+    ).toBeInTheDocument();
+    expect(within(group).queryAllByRole("link")).toHaveLength(0);
+    await act(async () => {
       fireEvent.click(within(group).getByRole("button", { name: "Next" }));
-    }
-    const card = await within(group).findByRole("link", { name: /Older question/ });
-    expect(await within(card).findByText("Live · 42 answered")).toBeInTheDocument();
-    expect(listCalls().at(-1)[1].params.page_number).toBe(length / 10);
+    });
+    const card = await within(group).findByRole("link", {
+      name: `Open the live question: ${QUESTION}`,
+    });
+    expect(listCalls().at(-1)[1].params).toMatchObject({
+      page_number: 1,
+      page_size: 10,
+    });
+    fireEvent.click(card);
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/dashboard/tasks/live-older",
+    );
   });
 
-  it("offers a retry when the list could not be read", async () => {
-    serve([[task()]]);
-    http.get.mockRejectedValueOnce({ statusCode: 503 });
+  it("reads the answer count of every card it shows, a page at a time", async () => {
+    const running = Array.from({ length: 11 }, (_, n) =>
+      task({ id: `live-${n + 1}` }),
+    );
+    serve([running], (taskId) => Number(taskId.slice("live-".length)));
     renderRail();
     const group = await screen.findByRole("region", { name: "Always on" });
-    fireEvent.click(within(group).getByRole("button", { name: "Retry" }));
-    expect(await within(group).findByText(QUESTION)).toBeInTheDocument();
+    expect(within(group).getAllByRole("link")).toHaveLength(10);
+    expect(
+      await within(group).findByText("Live · 10 answered"),
+    ).toBeInTheDocument();
+    const counted = () =>
+      new Set(
+        http.get.mock.calls
+          .filter(([url]) => isLogs(url))
+          .map(([, { params }]) => params.eval_task_id),
+      );
+    expect(counted().size).toBe(10);
+    // The eleventh card is on the next page, and reads its count there.
+    await act(async () => {
+      fireEvent.click(within(group).getByRole("button", { name: "Next" }));
+    });
+    expect(
+      await within(group).findByText("Live · 11 answered"),
+    ).toBeInTheDocument();
+    expect(within(group).getAllByRole("link")).toHaveLength(1);
+    expect(counted().has("live-11")).toBe(true);
   });
 
-  it("refreshes a running card's count and removes it when answering stops", async () => {
+  it("says when the live questions couldn't be read, and reads them again", async () => {
+    let reachable = false;
+    http.get.mockImplementation((url) => {
+      if (isList(url))
+        return reachable
+          ? Promise.resolve(ok({ table: [task()], metadata: { total_rows: 1 } }))
+          : Promise.reject({ statusCode: 503 });
+      return Promise.resolve(ok({ success_count: 42 }));
+    });
+    renderRail();
+    const group = await screen.findByRole("region", { name: "Always on" });
+    expect(
+      within(group).getByText("Live questions couldn't be loaded."),
+    ).toBeInTheDocument();
+    expect(within(group).queryAllByRole("link")).toHaveLength(0);
+    reachable = true;
+    await act(async () => {
+      fireEvent.click(within(group).getByRole("button", { name: "Retry" }));
+    });
+    expect(
+      await within(group).findByRole("link", {
+        name: `Open the live question: ${QUESTION}`,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(group).queryByText("Live questions couldn't be loaded."),
+    ).toBeNull();
+  });
+
+  it("keeps a live card's status and count current while it shows", async () => {
     vi.useFakeTimers();
     try {
-      let count = 1;
-      serve([[task()], [task()], [task({ status: "paused" })]], () => count);
+      let status = "running";
+      let answered = 42;
+      http.get.mockImplementation((url) =>
+        Promise.resolve(
+          isList(url)
+            ? ok({ table: [task({ status })], metadata: { total_rows: 1 } })
+            : ok({ success_count: answered }),
+        ),
+      );
+      const wait = (ms) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
       renderRail();
-      const tick = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-      await tick(1);
-      await tick(1);
-      expect(screen.getByText("Live · 1 answered")).toBeInTheDocument();
-      count = 2;
-      await tick(60_000);
-      await tick(1);
-      expect(screen.getByText("Live · 2 answered")).toBeInTheDocument();
-      await tick(60_000);
-      await tick(1);
+      await wait(0);
+      await wait(0);
+      await wait(0);
+      const group = screen.getByRole("region", { name: "Always on" });
+      expect(within(group).getByText("Live · 42 answered")).toBeInTheDocument();
+      // Answers land: a minute on, the card counts them.
+      answered = 57;
+      await wait(60_000);
+      await wait(0);
+      expect(within(group).getByText("Live · 57 answered")).toBeInTheDocument();
+      // Stopped from its task page: a minute on, the card is gone.
+      status = "paused";
+      await wait(60_000);
+      await wait(0);
       expect(screen.queryByRole("region", { name: "Always on" })).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -239,13 +327,23 @@ describe("the rail's Always on group", () => {
   });
 
   it("stops a live question and reads the list again", async () => {
-    const active = task();
-    serve([[active]]);
-    http.post.mockImplementation(async (url) => {
-      const target = new URL(url, "http://app.test");
-      if (target.pathname === "/tracer/eval-task/pause_eval_task/" &&
-          target.searchParams.get("eval_task_id") === active.id) active.status = "paused";
-      return ok({ message: "Eval task paused" });
+    // The task stops only when its own pause request arrives.
+    let status = "running";
+    http.get.mockImplementation((url) =>
+      Promise.resolve(
+        isList(url)
+          ? ok({ table: [task({ status })], metadata: { total_rows: 1 } })
+          : ok({ success_count: 42 }),
+      ),
+    );
+    http.post.mockImplementation((url) => {
+      const sent = new URL(url, "http://app.test");
+      if (
+        sent.pathname === PAUSE_PATH &&
+        sent.searchParams.get("eval_task_id") === "live-1"
+      )
+        status = "paused";
+      return Promise.resolve(ok({ message: "Eval task paused" }));
     });
     renderRail();
     const group = await screen.findByRole("region", { name: "Always on" });
@@ -254,9 +352,9 @@ describe("the rail's Always on group", () => {
     });
     expect(http.post).toHaveBeenCalledTimes(1);
     const [url, body] = http.post.mock.calls[0];
-    const target = new URL(url, "http://app.test");
-    expect(target.pathname).toBe("/tracer/eval-task/pause_eval_task/");
-    expect(target.searchParams.get("eval_task_id")).toBe("live-1");
+    const sent = new URL(url, "http://app.test");
+    expect(sent.pathname).toBe(PAUSE_PATH);
+    expect(sent.searchParams.get("eval_task_id")).toBe("live-1");
     expect(body).toEqual({});
     expect(toast).toHaveBeenCalledWith("Stopped. The answers so far are kept.");
     await waitFor(() =>
@@ -279,6 +377,7 @@ describe("the rail's Always on group", () => {
       "Couldn't stop it. Try again.",
     );
     expect(toast).not.toHaveBeenCalled();
+    // Read again all the same: a Stop can fail after it took effect.
     expect(listCalls()).toHaveLength(2);
     expect(within(group).getAllByRole("link")).toHaveLength(1);
   });
@@ -289,6 +388,47 @@ describe("the rail's Always on group", () => {
     const group = await screen.findByRole("region", { name: "Always on" });
     expect(within(group).getByText("Starting")).toBeInTheDocument();
     expect(within(group).getByRole("button", { name: STOP })).toBeDisabled();
+  });
+
+  it("keeps Stop off for a Viewer, who can read the live questions", async () => {
+    serve([[task()]]);
+    render(
+      <AuthContext.Provider
+        value={{
+          authenticated: true,
+          user: { id: "user-1" },
+          role: "workspace_viewer",
+        }}
+      >
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <ThemeProvider theme={theme}>
+            <InsightsHubContext.Provider
+              value={{ inHub: true, projectId: "p1", setProject: () => {} }}
+            >
+              <MemoryRouter>
+                <AskRail
+                  projectId="p1"
+                  configsById={{}}
+                  onToggle={vi.fn()}
+                  onNew={vi.fn()}
+                  onOpen={vi.fn()}
+                />
+              </MemoryRouter>
+            </InsightsHubContext.Provider>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+    const group = await screen.findByRole("region", { name: "Always on" });
+    expect(
+      await within(group).findByText("Live · 42 answered"),
+    ).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: STOP })).toBeDisabled();
+    expect(http.post).not.toHaveBeenCalled();
   });
 
   it("opens a live question's task", async () => {

@@ -79,7 +79,12 @@ import {
 } from "./askFilter";
 import { MAX_HANDOVER } from "./askPopulation";
 import { downloadRowsCsv, fetchRowIds, useAskRows } from "./useAskRows";
-import { RERUNNABLE_STATES, SUMMARY_POLL_MS, isNotFound } from "./useAskRun";
+import {
+  RERUNNABLE_STATES,
+  SUMMARY_POLL_MS,
+  isNotFound,
+  isUnavailable,
+} from "./useAskRun";
 import {
   GRID_LINK_MAX,
   answerGridLink,
@@ -136,8 +141,9 @@ const EXPLAIN_SAMPLE = 300;
 
 // A run the server can delete: one no longer being answered. Pause and Stop
 // mark the task paused at once; a run still answering is paused or stopped
-// first. A stalled run's task can still read as running: Delete pauses it
-// first when the server refuses.
+// first. A stalled run's task can still read as running, or have been resumed
+// since: the server then refuses, and the run is read again to show where it
+// stands. Delete never pauses or stops anything itself.
 const DELETABLE_STATES = new Set([
   ...RERUNNABLE_STATES,
   "paused",
@@ -877,31 +883,6 @@ SelectionBar.propTypes = {
   hub: PropTypes.bool,
 };
 
-export function AskRunReadError({ run }) {
-  if (isNotFound(run.error))
-    return (
-      <Alert severity="error">
-        This run can&apos;t be opened. It or its project was deleted, or it
-        belongs to another organization.
-      </Alert>
-    );
-  return (
-    <Alert
-      severity="error"
-      action={
-        <Button size="small" onClick={run.refetch}>
-          Retry
-        </Button>
-      }
-    >
-      This run couldn&apos;t be loaded. It may have been deleted, or the
-      connection dropped.
-    </Alert>
-  );
-}
-
-AskRunReadError.propTypes = { run: PropTypes.object.isRequired };
-
 /**
  * One Instant eval run, full page: the question, where Jev is (with pause,
  * resume, cancel and retry), what a sample estimates for the whole view, the
@@ -1281,10 +1262,12 @@ export default function AskRunView({
     try {
       await deleteAskRun(run.taskId);
       setConfirmDelete(false);
-      await onDeleted?.(run.taskId);
+      onDeleted?.(run.taskId);
     } catch (error) {
       setConfirmDelete(false);
-      run.refetch();
+      // Refused: it may have been resumed since the dialog opened. It is read
+      // again so the page shows where it stands, and nothing else is tried.
+      run.refetch?.();
       setActionError(
         getSafeActionErrorMessage(error, "The run couldn't be deleted."),
       );
@@ -1917,8 +1900,26 @@ export default function AskRunView({
           />
         )}
 
-        {run.status === "error" ? (
-          <AskRunReadError run={run} />
+        {run.status === "error" && isUnavailable(run.error) ? (
+          // Deleted (or another organization's), or no longer this person's
+          // to read: a retry won't bring it back.
+          <Alert severity="error">
+            {isNotFound(run.error)
+              ? "This run can't be opened. It or its project was deleted, or it belongs to another organization."
+              : "This run can't be opened. You don't have access to it."}
+          </Alert>
+        ) : run.status === "error" ? (
+          <Alert
+            severity="error"
+            action={
+              <Button size="small" onClick={run.refetch}>
+                Retry
+              </Button>
+            }
+          >
+            This run couldn&apos;t be loaded. It may have been deleted, or the
+            connection dropped.
+          </Alert>
         ) : (
           <>
             <AskChartBoundary name="Timeline" resetKey={summary}>
