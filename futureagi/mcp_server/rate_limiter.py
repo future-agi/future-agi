@@ -137,8 +137,8 @@ def _redis_script(lua: str):
 # Maps subscription tier names to rate limit tier keys
 TIER_MAPPING = {
     "free": "free",
-    "basic": "pro",
-    "basic_yearly": "pro",
+    "basic": "basic",
+    "basic_yearly": "basic",
     "custom": "enterprise",
 }
 
@@ -150,7 +150,7 @@ def get_rate_limit_tier(organization) -> str:
     the free tier so MCP requests continue to work.
     """
     try:
-        from ee.usage.models.usage import OrganizationSubscription
+        from ee.usage.models.usage import OrganizationSubscription, PlanChoices
     except ImportError:
         return "free"
 
@@ -158,6 +158,8 @@ def get_rate_limit_tier(organization) -> str:
         sub = OrganizationSubscription.objects.select_related("subscription_tier").get(
             organization=organization
         )
+        if sub.plan == PlanChoices.ENTERPRISE:
+            return "enterprise"
         tier_name = sub.subscription_tier.name
         return TIER_MAPPING.get(tier_name, "free")
     except OrganizationSubscription.DoesNotExist:

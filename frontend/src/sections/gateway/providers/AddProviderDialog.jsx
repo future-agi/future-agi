@@ -34,6 +34,7 @@ import {
 } from "./hooks/useGatewayConfig";
 import {
   DEFAULT_API_PATH_PREFIX,
+  DEEPGRAM_API_FORMAT,
   SYSTEMONE_API_FORMAT,
   apiFormatLabel,
   getApiPathPrefix,
@@ -55,6 +56,7 @@ import {
   withDecisionModels,
 } from "./modelCompatibility";
 
+// Each named preset's label is also in PROVIDER_LABELS (providerDisplayName.js).
 const PROVIDER_PRESETS = {
   openai: {
     label: "OpenAI",
@@ -143,6 +145,13 @@ const PROVIDER_PRESETS = {
     keyPlaceholder: "pplx-...",
     supportedFormats: ["openai"],
   },
+  deepgram: {
+    label: "Deepgram",
+    baseUrl: "https://api.deepgram.com",
+    apiFormat: DEEPGRAM_API_FORMAT,
+    keyPlaceholder: "Enter your Deepgram API key",
+    supportedFormats: [DEEPGRAM_API_FORMAT],
+  },
   // OpenAI-compatible. Public base URL: https://www.api-route.com/integrations
   "api-route": {
     label: "API Route",
@@ -150,6 +159,73 @@ const PROVIDER_PRESETS = {
     apiFormat: "openai",
     keyPlaceholder: "Enter your API Route API key",
     supportedFormats: ["openai"],
+  },
+  // OpenAI-compatible; the gateway presets these too
+  // (agentcc-gateway/internal/config/provider_presets.go). Each base URL is
+  // the gateway's preset base URL with its path prefix (pathPrefix, /v1 when
+  // unstated), which picking the preset fills in. DeepInfra serves chat
+  // completions and its model list under /v1/openai, so its host takes that
+  // prefix. Replicate is left out: its model list and inference API are not
+  // OpenAI-compatible.
+  // A custom provider could take one of these IDs before it was a preset
+  // (formerlyCustomId), so editing one does not narrow its API formats.
+  cerebras: {
+    label: "Cerebras",
+    baseUrl: "https://api.cerebras.ai/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "csk-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  deepinfra: {
+    label: "DeepInfra",
+    baseUrl: "https://api.deepinfra.com",
+    pathPrefix: "/v1/openai",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your DeepInfra API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  huggingface: {
+    label: "Hugging Face",
+    baseUrl: "https://router.huggingface.co/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "hf_...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  anyscale: {
+    label: "Anyscale",
+    baseUrl: "https://api.endpoints.anyscale.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Anyscale API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  xai: {
+    label: "xAI",
+    baseUrl: "https://api.x.ai/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "xai-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  openrouter: {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "sk-or-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  telnyx: {
+    label: "Telnyx",
+    baseUrl: "https://api.telnyx.com/v2/ai/openai",
+    pathPrefix: "/openai",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Telnyx API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
   },
   custom: {
     label: "Custom / Self-hosted",
@@ -636,6 +712,15 @@ const AddProviderDialog = ({
         : comparableBaseUrl(baseUrl) !== comparableBaseUrl(savedFor.baseUrl) ||
           apiFormat !== savedFor.apiFormat));
 
+  // A key only goes to a base URL stated here: left blank, a listing falls
+  // back to a default host, not this provider's. Only an edit that keeps a
+  // saved blank URL and types no key sends no key anywhere new.
+  const keepsSavedBlankUrl =
+    savedFor !== null &&
+    !apiKey.trim() &&
+    !baseUrl.trim() &&
+    !String(savedFor.baseUrl ?? "").trim();
+
   // Auto-fetch when an API key is entered (debounced). Edit mode included: a
   // typed key replaces the stored one, so it has to list models before Save.
   // Skip auto-fetch for AWS providers (Bedrock models must be entered manually)
@@ -687,9 +772,9 @@ const AddProviderDialog = ({
       setHasFetched(false);
       return;
     }
-    // Don't fetch if base URL is required but empty (azure, custom)
-    const preset = providerPresetFor(name);
-    if (preset && !preset.baseUrl && !baseUrl.trim()) {
+    // Never without a base URL, a preset's included: a cleared preset URL is
+    // only a placeholder, and the listing would go to a default host instead.
+    if (!baseUrl.trim()) {
       setFetchScheduled(false);
       return;
     }
@@ -742,15 +827,37 @@ const AddProviderDialog = ({
       comparablePathPrefix(savedDestination.current?.apiPathPrefix, apiFormat)
     )
       return;
+    // Nor at a new base URL or API format, which move the key as a new prefix
+    // does, nor in a format without the prefix field (System One is never
+    // probed). A by-name fetch lists at the saved base URL and format, so it
+    // would show their models under the new ones.
+    const saved = savedDestination.current;
+    if (
+      !saved ||
+      apiFormat !== "openai" ||
+      apiFormat !== saved.apiFormat ||
+      comparableBaseUrl(baseUrl) !== comparableBaseUrl(saved.baseUrl)
+    )
+      return;
 
+    // Held from the edit, as a typed key is: a Save clicked inside the debounce
+    // would land on the button just as the refetch disables it. The returns
+    // above leave the flag alone, since it may be the key effect's hold; this
+    // effect's own hold is dropped by the cleanup, which runs before either
+    // effect does again.
+    setFetchScheduled(true);
     const timer = setTimeout(() => {
+      setFetchScheduled(false);
       doFetchModels({
         providerName: provider.name,
         format: apiFormat,
         prefix: apiPathPrefix,
       });
     }, 600);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setFetchScheduled(false);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     apiPathPrefix,
@@ -760,6 +867,11 @@ const AddProviderDialog = ({
     isAwsAuth,
     isVertexAuth,
     requiresDeploymentIds,
+    // The key effect clears the flag whenever it runs with a blank key, so
+    // this one runs on all of its deps too, after it, and holds again while
+    // the refetch is still due.
+    baseUrl,
+    apiFormat,
   ]);
 
   const resetForm = () => {
@@ -825,7 +937,7 @@ const AddProviderDialog = ({
     setGcpProject("");
     setGcpLocation("us-central1");
     setServiceAccountJSON("");
-    setApiPathPrefix(DEFAULT_API_PATH_PREFIX);
+    setApiPathPrefix(preset?.pathPrefix ?? DEFAULT_API_PATH_PREFIX);
     // Clear models since provider changed. A System One preset brings its own
     // list, offered and selected, since nothing will fetch one.
     const builtIn = systemOneModelsFor(newName);
@@ -915,6 +1027,9 @@ const AddProviderDialog = ({
     if (!isEditMode && name === "custom") {
       const nameError = customNameError(customName.trim(), existingNames);
       if (nameError) newErrors.customName = nameError;
+    } else if (!isEditMode && existingNames.includes(name)) {
+      // Adding under an ID that exists would replace that provider and its key.
+      newErrors.name = `A provider named "${name}" already exists. Edit that provider instead`;
     }
 
     if (isVertexAuth) {
@@ -972,12 +1087,14 @@ const AddProviderDialog = ({
         newErrors.awsSecretAccessKey = NEW_AWS_KEY_ID_NEEDS_SECRET;
       }
     } else {
-      // Base URL validation — required for providers without a preset URL
+      // Base URL validation — required for providers without a preset URL,
+      // and for a preset's too whenever a key would go to it.
       const preset = providerPresetFor(name);
-      const needsBaseUrl = !preset || !preset.baseUrl;
-      if (needsBaseUrl && !baseUrl.trim()) {
+      if (!baseUrl.trim() && !preset?.baseUrl) {
         newErrors.baseUrl =
           "This provider has no preset endpoint — enter its base URL, e.g. https://your-endpoint.com";
+      } else if (!baseUrl.trim() && !keepsSavedBlankUrl) {
+        newErrors.baseUrl = `Enter the provider's base URL, e.g. ${preset.baseUrl}`;
       }
       if (baseUrl.trim() && !/^https?:\/\//i.test(baseUrl.trim())) {
         newErrors.baseUrl = `Base URL must start with http:// or https:// (got "${baseUrl.trim()}")`;
@@ -1068,6 +1185,9 @@ const AddProviderDialog = ({
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
+    // An add never replaces a saved provider: the backend refuses one whose
+    // ID exists, a turned-off one this dialog is not told about included.
+    if (!isEditMode) config.create_only = true;
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;
@@ -1344,7 +1464,7 @@ const AddProviderDialog = ({
               <TextField
                 label="Base URL"
                 fullWidth
-                required={!preset.baseUrl}
+                required={!preset.baseUrl || !keepsSavedBlankUrl}
                 value={baseUrl}
                 onChange={(e) => {
                   setBaseUrl(e.target.value);
@@ -1399,7 +1519,13 @@ const AddProviderDialog = ({
           )}
 
           {(() => {
-            const currentPreset = providerPresetFor(name);
+            // A saved provider whose ID a custom one could have taken keeps
+            // every format, as a custom one does: the ID alone does not say it
+            // was added from the preset.
+            const currentPreset =
+              isEditMode && providerPresetFor(name)?.formerlyCustomId
+                ? undefined
+                : providerPresetFor(name);
             // Keep a saved adapter until the user explicitly chooses the native one.
             const visibleFormats =
               currentPreset && name !== "custom"
