@@ -237,6 +237,9 @@ def _read_property_catalog_value_page(request, query_params, *, deadline):
     return PropertyCatalogValueReader(
         catalog_database=settings.PROPERTY_CATALOG_DATABASE,
         deadline=deadline,
+        # A value holding a URL is served only where one of its source traces
+        # keeps its recordings, decided in the request's organization.
+        organization=recording_organization(request),
     ).read_page(
         scope=scope,
         query={
@@ -3470,11 +3473,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             ]
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
+            # A page that left out a value holding a URL whose verdict was not
+            # reached reads as degraded; a value its verdict withholds is left
+            # out with no mark.
+            complete = catalog_page.complete is True
             return self._gm.success_response(
                 {
                     "values": values,
-                    "query_complete": True,
-                    "query_status": "complete",
+                    "query_complete": complete,
+                    "query_status": "complete" if complete else "degraded",
+                    **({} if complete else {"query_error_code": "query_failed"}),
                     "query_exact": False,
                     "query_count": catalog_page.query_count,
                     "has_more": catalog_page.has_more,
