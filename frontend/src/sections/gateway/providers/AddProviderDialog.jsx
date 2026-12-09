@@ -450,6 +450,7 @@ const FIELD_LABELS = {
   baseUrl: "Base URL",
   apiKey: "API Key",
   timeout: "Timeout",
+  weight: "Weight",
 };
 
 // Names the endpoint a model is served on. It rides with the ID so the warning
@@ -495,6 +496,10 @@ const AddProviderDialog = ({
   const [modelInput, setModelInput] = useState("");
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
+  // null keeps the locked row's weight; only a server refusal opens the input.
+  const [replacementWeight, setReplacementWeight] = useState(null);
+  // The refusal's own words, kept as the Weight field's hint while it is edited.
+  const [weightRule, setWeightRule] = useState("");
 
   // AWS Bedrock credentials
   const [awsAccessKeyId, setAwsAccessKeyId] = useState("");
@@ -539,6 +544,10 @@ const AddProviderDialog = ({
   // The base URL and API format the stored key was saved for, as the dialog
   // opened them. Moving away from either needs the key typed again.
   const savedDestination = useRef(null);
+
+  // The timeout the dialog opened with. A saved value of 0 or below does not
+  // parse, but an edit that leaves its text alone sends it back unchanged.
+  const savedTimeout = useRef(null);
 
   const doFetchModels = useCallback(
     ({ providerName, url, key, format, prefix }) => {
@@ -642,9 +651,12 @@ const AddProviderDialog = ({
       setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
       setTimeoutVal(timeoutRaw != null ? String(timeoutRaw) : "");
+      savedTimeout.current = timeoutRaw != null ? Number(timeoutRaw) : null;
       // Stored negative concurrency already inherits the gateway's base limit.
       const storedLimit = c.max_concurrent;
       setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
+      setReplacementWeight(null);
+      setWeightRule("");
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -893,6 +905,8 @@ const AddProviderDialog = ({
     setHasFetched(false);
     setTimeoutVal("");
     setMaxConcurrent("");
+    setReplacementWeight(null);
+    setWeightRule("");
     setAwsAccessKeyId("");
     setAwsSecretAccessKey("");
     setAwsRegion("us-east-1");
@@ -905,6 +919,7 @@ const AddProviderDialog = ({
     offeredModels.current = new Set();
     storedKeyResult.current = null;
     savedDestination.current = null;
+    savedTimeout.current = null;
   };
 
   const handleClose = () => {
@@ -1139,13 +1154,30 @@ const AddProviderDialog = ({
       newErrors.timeout = `Timeout must be a whole number of seconds, e.g. 30 or 30s (got "${timeoutVal.trim()}")`;
     }
 
+    if (
+      replacementWeight !== null &&
+      (replacementWeight === "" || !Number.isFinite(Number(replacementWeight)))
+    ) {
+      newErrors.weight = errors.weight || "Enter a finite number.";
+    }
+
     setErrors(newErrors);
     setSummaryDismissed(false);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSave = () => {
-    const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
+    // An unchanged saved timeout of 0 or below goes back as it was. Leaving it
+    // out would not keep it: update-provider resets an omitted timeout.
+    const storedTimeout = savedTimeout.current;
+    const keepsStoredTimeout =
+      isEditMode &&
+      storedTimeout !== null &&
+      storedTimeout <= 0 &&
+      timeoutVal.trim() === String(storedTimeout);
+    const timeoutSeconds = keepsStoredTimeout
+      ? storedTimeout
+      : parseTimeoutSeconds(timeoutVal);
     if (!validate(timeoutSeconds)) {
       // scrollTo is missing in jsdom — never throw on a cosmetic scroll.
       contentRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
@@ -1184,9 +1216,28 @@ const AddProviderDialog = ({
       // carried to the new endpoint.
       config.api_key = "";
     }
+    // The pool size has no input, but update-provider resets it if omitted.
+    // No display name is sent: update-provider keeps the saved one, where the
+    // config read shows a blank name as the provider name.
+    if (provider?.config?.conn_pool_size != null) {
+      config.conn_pool_size = provider.config.conn_pool_size;
+    }
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
+    if (isEditMode) {
+      if (replacementWeight === null) {
+        config.keep_weight = true;
+      } else {
+        // If a JSON number would change the digits, the API accepts numeric
+        // text and converts it to float64 only for the gateway push.
+        const numericWeight = Number(replacementWeight);
+        config.weight =
+          String(numericWeight) === replacementWeight
+            ? numericWeight
+            : replacementWeight;
+      }
+    }
     // An add never replaces a saved provider: the backend refuses one whose
     // ID exists, a turned-off one this dialog is not told about included.
     if (!isEditMode) config.create_only = true;
@@ -1213,6 +1264,18 @@ const AddProviderDialog = ({
           handleClose();
         },
         onError: (err) => {
+          const weightMessage = err?.details?.weight?.[0];
+          if (
+            isEditMode &&
+            err?.statusCode === 400 &&
+            typeof weightMessage === "string"
+          ) {
+            setReplacementWeight((value) => value ?? "");
+            setWeightRule(weightMessage);
+            setErrors((prev) => ({ ...prev, weight: weightMessage }));
+            setSummaryDismissed(false);
+            return;
+          }
           enqueueSnackbar(
             getSafeActionErrorMessage(
               err,
@@ -1227,6 +1290,11 @@ const AddProviderDialog = ({
     );
   };
 
+  const saveErrorDetails = updateProvider.error?.details;
+  const weightErrorShownInline =
+    replacementWeight !== null &&
+    saveErrorDetails?.weight &&
+    Object.keys(saveErrorDetails).length === 1;
   const modelsLoading = fetchScheduled || fetchModels.isPending;
   // A hand-entered model needs no listing, so a slow lookup does not hold it.
   const waitingForModels = modelsLoading && !manualModels;
@@ -1756,7 +1824,22 @@ const AddProviderDialog = ({
             />
           </Stack>
 
-          {updateProvider.isError && (
+          {isEditMode && replacementWeight !== null && (
+            <TextField
+              label="Weight"
+              type="number"
+              inputProps={{ step: "any" }}
+              value={replacementWeight}
+              onChange={(e) => {
+                setReplacementWeight(e.target.value);
+                setErrors((prev) => ({ ...prev, weight: undefined }));
+              }}
+              error={!!errors.weight}
+              helperText={errors.weight || weightRule}
+            />
+          )}
+
+          {updateProvider.isError && !weightErrorShownInline && (
             <Alert severity="error">
               {updateProvider.error?.message ||
                 (isEditMode
