@@ -10683,7 +10683,12 @@ def _trace_list_page(surface: str) -> Any:
     organization = SimpleNamespace(id="org-a")
     request = SimpleNamespace(
         organization=organization,
-        user=SimpleNamespace(organization=organization),
+        # An organization Admin: with no workspace selected, the request reads
+        # the project versions of every workspace in its organization.
+        user=SimpleNamespace(
+            organization=organization,
+            has_global_workspace_access=lambda org: True,
+        ),
         query_params={},
     )
     view.request = request
@@ -10723,6 +10728,8 @@ def _trace_list_page(surface: str) -> Any:
         project_version.objects.get.return_value = SimpleNamespace(
             project_id=PROJECT_ID
         )
+        in_scope = project_version.no_workspace_objects.filter.return_value
+        in_scope.get.return_value = SimpleNamespace(project_id=PROJECT_ID)
         eval_config.objects.filter.return_value.select_related.return_value = []
         if surface == "traces_of_session":
             return view._list_traces_of_session_clickhouse(
