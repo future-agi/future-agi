@@ -2528,6 +2528,12 @@ image is built.
     text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Read when the UI image is built, not when its container starts: pass it as a build argument of the `frontend` image (`--build-arg VITE_INSIGHTS_HUB=on`). For Standalone, rebuild the Standalone image using that frontend image as `FRONTEND_IMAGE`, then deploy the rebuilt Standalone image. Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
 
     [[part.section.row]]
+    keys = ["INSIGHTS_HUB"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that build the web app with `VITE_INSIGHTS_HUB=on` must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]
     default = "empty: the built-in engine"
     setups = ["S", "D", "H"]
