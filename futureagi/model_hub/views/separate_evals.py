@@ -8869,7 +8869,11 @@ class TestEvaluationTemplateAPIView(APIView):
                 return self._gm.bad_request(get_error_message("MISSING_TEMPLATE_TYPE"))
 
             try:
-                config = prepare_user_eval_config(validated_data, True)
+                config = prepare_user_eval_config(
+                    validated_data, True, organization=org, workspace=workspace
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
             except UnavailableModelError as exc:
                 # An LLM judge's provider is resolved here, before the runner
                 # (which logs the catalog misses it raises itself).
