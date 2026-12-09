@@ -860,6 +860,20 @@ describe("harnessJobQuery", () => {
     expect(asked).toEqual([undefined, { eventsAfter: 3 }, undefined]);
   });
 
+  it("reads a design's chat from the start on its first read", async () => {
+    const design = (conversation) => ({
+      ...answer(conversation),
+      job: { metadata: { design: {} } },
+    });
+    const { sequences, asked } = await held(
+      design({ events: events(4, 5), history: starts(4, true) }),
+      design({ events: events(1, 3), events_has_newer: true }),
+      design({ events: events(4, 5), events_has_newer: false }),
+    );
+    expect(sequences).toEqual([1, 2, 3, 4, 5]);
+    expect(asked).toEqual([undefined, { eventsAfter: 0 }, { eventsAfter: 3 }]);
+  });
+
   it("reads the job whole where the provider refuses the cursor", async () => {
     const { sequences, asked } = await held(
       answer({ events: events(1, 2) }),
@@ -1080,7 +1094,9 @@ describe("building environment scenario counts", () => {
     const { result } = renderHook(() => useEnvironment("job-live-28"), {
       wrapper: Wrapper,
     });
-    await waitFor(() => expect(result.current.env?.testSubject?.name).toBe("agent"));
+    await waitFor(() =>
+      expect(result.current.env?.testSubject?.name).toBe("agent"),
+    );
     expect(result.current.env?.counts?.scenarios).toBe(28);
   });
 

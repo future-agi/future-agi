@@ -104,18 +104,8 @@ const DESIGN_BUILD_STEPS = DESIGN_STEPS.map((one, index) => ({
   design: true,
 }));
 
-// A fresh read holds only the newest chat events, so a step's own tool can be out of view. The
-// builder edits the world only once approved, and writes scenarios only once the world is saved,
-// so those tools stand in for the earlier steps, and a later step implies the ones before it.
-const STANDS_IN = {
-  approved: ["change_tool", "change_data", "change_policy_rule"],
-  world: [
-    "submit_scenario",
-    "save_scenarios",
-    "prove_scenarios",
-    "edit_scenario",
-  ],
-};
+// A copy edits the world it starts from, so its first edit also marks the design approved.
+const EDITS = ["change_tool", "change_data", "change_policy_rule"];
 const used = (event, tools) =>
   event?.kind === "tool_result" &&
   !event.payload?.is_error &&
@@ -125,12 +115,11 @@ const used = (event, tools) =>
       String(event.payload?.tool || "").endsWith(`__${one}`),
   );
 
+// A later step implies the ones before it, even when its own tool failed or went unlogged.
 const designReached = (conversation) => {
   const reached = designProgress(conversation);
-  Object.entries(STANDS_IN).forEach(([key, tools]) => {
-    if (conversation?.events?.some((event) => used(event, tools)))
-      reached.add(key);
-  });
+  if (conversation?.events?.some((event) => used(event, EDITS)))
+    reached.add("approved");
   const last = DESIGN_STEPS.findLastIndex((one) => reached.has(one.key));
   return DESIGN_STEPS.slice(0, last + 1).map((one) => one.key);
 };
@@ -141,9 +130,9 @@ export function designBuildStep(conversation) {
 }
 
 // Its clock starts at the first build tool to succeed, once the person approved the design,
-// not when the design chat opened. Unknown when that tool is out of view.
+// not when the design chat opened.
 export function designStartTime(conversation) {
-  const approving = [...DESIGN_STEPS[0].tools, ...STANDS_IN.approved];
+  const approving = [...DESIGN_STEPS[0].tools, ...EDITS];
   const first = (conversation?.events || []).find((event) =>
     used(event, approving),
   );

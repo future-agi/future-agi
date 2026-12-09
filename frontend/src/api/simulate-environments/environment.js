@@ -106,9 +106,22 @@ const readNewer = async (envId, { conversation_id, events: held }) => {
   }
 };
 
+// A design's build progress comes from its whole chat, but a plain read holds
+// only the newest events, so its first read takes the rest from the start.
+const readFirst = async (envId) => {
+  const job = await getHarnessJob(envId);
+  const { conversation } = job;
+  if (!job.job?.metadata?.design || !(conversation?.events?.[0]?.sequence > 1))
+    return job;
+  return readNewer(envId, {
+    conversation_id: conversation.conversation_id,
+    events: [{ sequence: 0 }],
+  });
+};
+
 const readHarnessJob = async (envId, held) => {
-  if (!held?.conversation?.events?.length) return getHarnessJob(envId);
   try {
+    if (!held?.conversation?.events?.length) return await readFirst(envId);
     return await readNewer(envId, held.conversation);
   } catch (error) {
     // Only the hosted provider reads from a cursor.
