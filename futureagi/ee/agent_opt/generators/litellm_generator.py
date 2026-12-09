@@ -9,6 +9,8 @@ from ..base.base_generator import BaseGenerator
 
 import structlog
 
+from simulate.utils.llm import litellm_credential_kwargs
+
 logger = structlog.get_logger(__name__)
 
 
@@ -37,9 +39,13 @@ class LiteLLMGenerator(BaseGenerator):
         Args:
             prompt_vars: A dictionary of variables to fill the prompt template.
             litellm_kwargs: Any litellm supported kwargs, including:
-                - api_key: Optional API key to use for the request.
+                - api_key: Optional saved credentials (a key, or a saved JSON
+                           or custom model credential) to use for the request.
                            If provided, detailed errors are shown to user.
                            If not provided (using env keys), generic errors are shown.
+                - api_key_provider: The provider the credentials were saved
+                           for. They are mapped and pinned to it, and refused
+                           before any call when they can't be sent.
 
         Returns:
             The string content of the model's response.
@@ -57,13 +63,23 @@ class LiteLLMGenerator(BaseGenerator):
         messages = [LLMMessage(role="user", content=prompt)]
         messages_for_litellm = [msg.model_dump(exclude_none=True) for msg in messages]
 
-        # Check if user provided their own api_key
-        user_provided_api_key = litellm_kwargs.get("api_key") is not None
+        # Extract the credentials separately so they are never dropped:
+        # drop_params=True drops unsupported model params, not authentication.
+        api_key = litellm_kwargs.pop("api_key", None)
+        api_key_provider = litellm_kwargs.pop("api_key_provider", None)
+        user_provided_api_key = api_key is not None
+        if user_provided_api_key:
+            # Saved credentials are mapped by the provider they were saved for
+            # and pinned to it; ones that can't be sent are refused here,
+            # before any call.
+            request = {
+                **litellm_kwargs,
+                **litellm_credential_kwargs(self.model, api_key, api_key_provider),
+            }
+        else:
+            request = {**litellm_kwargs, "model": self.model, "api_key": None}
 
         try:
-            # Extract api_key separately to ensure it's never dropped
-            # drop_params=True will drop unsupported model params but not authentication params
-            api_key = litellm_kwargs.pop("api_key", None)
             # As in LLM.call_llm: Gemini 4 platform calls only. It is served only
             # from global, us or eu, while LiteLLM would otherwise use
             # VERTEXAI_LOCATION or us-central1. Other models keep that
@@ -71,14 +87,12 @@ class LiteLLMGenerator(BaseGenerator):
             # and an explicit location wins.
             location = ModelConfigs.get_vertex_location(self.model)
             if location and api_key is None and is_gemini4(self.model):
-                litellm_kwargs.setdefault("vertex_location", location)
+                request.setdefault("vertex_location", location)
             request = apply_gemini4_policy(
                 {
-                    "model": self.model,
                     "messages": messages_for_litellm,
-                    "api_key": api_key,
                     "drop_params": True,
-                    **litellm_kwargs,
+                    **request,
                 }
             )
 

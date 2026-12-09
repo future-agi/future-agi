@@ -7,6 +7,58 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import structlog
+
+logger = structlog.get_logger(__name__)
+
+
+def resolve_fixed_runtime_resources(
+    runtime: Mapping[str, Any],
+    fixed_resources: tuple[int, int, int] | None = None,
+) -> tuple[int, int, int]:
+    """Resolve CPU, memory, and disk against a fixed provider template.
+
+    Stored environments created under a larger template can carry higher
+    resource values than the active fixed template. Clamp positive values down
+    to the template ceiling without upsizing smaller configs or hiding invalid
+    non-positive inputs.
+    """
+    if fixed_resources is None:
+        from simulate.services.hosted_sandbox import sandbox_runtime_policy
+
+        fixed_resources = sandbox_runtime_policy().fixed_resources
+    default_cpu, default_memory, default_disk = fixed_resources or (4, 8192, 10)
+    raw_cpu = (
+        int(runtime["cpu_units"])
+        if runtime.get("cpu_units") is not None
+        else default_cpu
+    )
+    raw_memory = (
+        int(runtime["memory_mb"])
+        if runtime.get("memory_mb") is not None
+        else default_memory
+    )
+    raw_disk = (
+        int(runtime["disk_gb"]) if runtime.get("disk_gb") is not None else default_disk
+    )
+    if not fixed_resources:
+        return raw_cpu, raw_memory, raw_disk
+    avail_cpu, avail_memory, avail_disk = fixed_resources
+    cpu = min(raw_cpu, avail_cpu) if raw_cpu > 0 else raw_cpu
+    memory = min(raw_memory, avail_memory) if raw_memory > 0 else raw_memory
+    disk = min(raw_disk, avail_disk) if raw_disk > 0 else raw_disk
+    if (cpu, memory, disk) != (raw_cpu, raw_memory, raw_disk):
+        logger.info(
+            "harness_runtime_resources_clamped",
+            requested_cpu_units=raw_cpu,
+            requested_memory_mb=raw_memory,
+            requested_disk_gb=raw_disk,
+            clamped_cpu_units=cpu,
+            clamped_memory_mb=memory,
+            clamped_disk_gb=disk,
+        )
+    return cpu, memory, disk
+
 
 def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
     from django.conf import settings
@@ -16,10 +68,12 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
     runtime = dict(payload.get("runtime") or {})
     policy = sandbox_runtime_policy()
     if policy.fixed_resources:
-        cpu_units, memory_mb, disk_gb = policy.fixed_resources
-        runtime.setdefault("cpu_units", cpu_units)
-        runtime.setdefault("memory_mb", memory_mb)
-        runtime.setdefault("disk_gb", disk_gb)
+        cpu_units, memory_mb, disk_gb = resolve_fixed_runtime_resources(
+            runtime, policy.fixed_resources
+        )
+        runtime["cpu_units"] = cpu_units
+        runtime["memory_mb"] = memory_mb
+        runtime["disk_gb"] = disk_gb
     enabled = getattr(settings, "HARNESS_PARALLELISM_ENABLED", False)
     unpinned = policy.permits_unpinned_parallelism
     if not enabled:

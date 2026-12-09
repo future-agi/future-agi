@@ -360,12 +360,17 @@ def test_generator_injects_a_location_only_for_gemini_4_platform_calls(
 
     generator = LiteLLMGenerator(model, "{q}")
     generator.generate({"q": "hi"})
-    generator.generate({"q": "hi"}, api_key="customer-key")
+    generator.generate(
+        {"q": "hi"}, api_key=SERVICE_ACCOUNT, api_key_provider="vertex_ai"
+    )
     generator.generate({"q": "hi"}, vertex_location="eu")
     platform, customer, explicit = litellm_calls
     assert platform.get("vertex_location") == platform_location
+    assert "vertex_credentials" not in platform
     assert "vertex_location" not in customer
-    assert customer["api_key"] == "customer-key"
+    assert customer["custom_llm_provider"] == "vertex_ai"
+    credentials = json.loads(customer["vertex_credentials"])
+    assert credentials["project_id"] == SERVICE_ACCOUNT["project_id"]
     assert explicit["vertex_location"] == "eu"
 
 
@@ -393,4 +398,18 @@ def test_saved_key_keeps_its_provider_for_a_bare_gemini_4_id(
         assert sent["custom_llm_provider"] == provider
     thinking = sent.get("thinkingConfig")
     assert (thinking["thinkingLevel"].upper() if thinking else None) == level
+    assert "vertex_location" not in sent and "vertex_credentials" not in sent
+
+
+@pytest.mark.unit
+def test_generator_sends_a_saved_string_key_on_its_own_route(litellm_calls):
+    from ee.agent_opt.generators.litellm_generator import LiteLLMGenerator
+
+    LiteLLMGenerator("gemini-4-hydrogen", "{q}").generate(
+        {"q": "hi"}, api_key="customer-key", api_key_provider="gemini"
+    )
+    (sent,) = litellm_calls
+    assert sent["api_key"] == "customer-key"
+    assert sent["model"] == "gemini-4-hydrogen"
+    assert sent["custom_llm_provider"] == "gemini"
     assert "vertex_location" not in sent and "vertex_credentials" not in sent

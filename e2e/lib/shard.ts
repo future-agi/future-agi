@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -10,7 +10,8 @@ import path from 'node:path';
 // function of the checkout (the spec files on disk and .test-durations.json)
 // and of one answer the run's plan job gives every leg alike (E2E_DB_RESTORES,
 // below), so every shard of a run computes the same split and a re-run of
-// failed legs repeats it.
+// failed legs repeats it. The Error Feed legs (errorFeedLegSpecs) are planned
+// the same way from the entitled specs on disk and .error-feed-durations.json.
 
 /** Where specs live. playwright.config.ts builds its testMatch from this list. */
 export const SPEC_ROOTS = ['flows', 'harness'];
@@ -47,11 +48,10 @@ export function listEntitledErrorFeedSpecs(dir: string = E2E_DIR): string[] {
 const SET_TIMEOUT = /\btest\.setTimeout\(\s*(\d[\d_]*)\s*\)/g;
 
 /**
- * An Error Feed spec's weight for splitting the suite into legs: the sum of
- * the budgets its tests set with test.setTimeout, or Playwright's 120 s
- * default when it sets none. These specs never run on the ordinary legs, so
- * .test-durations.json has no time for them; their budgets are the measure
- * that lives in the checkout.
+ * An Error Feed spec's budget: the sum of the budgets its tests set with
+ * test.setTimeout, or Playwright's 120 s default when it sets none. The legs
+ * are weighted by it only when .error-feed-durations.json records none of the
+ * entitled specs (see errorFeedSpecWeights).
  */
 export function errorFeedSpecWeight(source: string): number {
   let total = 0;
@@ -60,22 +60,53 @@ export function errorFeedSpecWeight(source: string): number {
 }
 
 /**
+ * Seconds of test time per entitled Error Feed spec. These specs never run on
+ * the ordinary legs, so .test-durations.json has no time for them. The means
+ * are Playwright's result.duration from the case receipts of four green dev
+ * runs (47764934392, 47764814199, 47764689668, 47764229953), rounded to whole
+ * seconds; a spec's time is the sum of its cases.
+ */
+const ERROR_FEED_DURATIONS_FILE = '.error-feed-durations.json';
+
+const recorded = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+/**
+ * Each spec's weight for splitting the entitled specs into legs. When the
+ * durations file records any of `files`, the weights are those seconds only:
+ * planShards counts a spec without one (a new spec) as the median spec. When
+ * it records none of them, or does not exist, every spec weighs its
+ * setTimeout budgets instead, so the two units are never mixed. A file that
+ * is not an object of spec file to seconds is an error.
+ */
+export function errorFeedSpecWeights(files: string[], dir: string = E2E_DIR,
+  durationsFile: string = path.join(dir, ERROR_FEED_DURATIONS_FILE)): Record<string, number> {
+  const durations: Record<string, number> = existsSync(durationsFile) ? readDurations(durationsFile) : {};
+  const weights: Record<string, number> = {};
+  if (files.some(file => recorded(durations[file]))) {
+    for (const file of files) if (recorded(durations[file])) weights[file] = durations[file];
+    return weights;
+  }
+  for (const file of files) weights[file] = errorFeedSpecWeight(readFileSync(path.join(dir, file), 'utf8'));
+  return weights;
+}
+
+/**
  * E2E_ERROR_FEED_LEG=k/N runs leg k's share of the entitled Error Feed specs.
- * The split is planShards over the spec files on disk, weighted by their
- * budgets, so every leg of a run computes the same plan and each spec runs on
+ * The split is planShards over the spec files on disk, weighted by
+ * errorFeedSpecWeights (their recorded seconds, else their budgets), so every
+ * leg of a run computes the same plan from the checkout and each spec runs on
  * exactly one leg. Unset means one leg with every spec (local runs). A leg
  * with no specs is an error, never an empty green run.
  */
 export function errorFeedLegSpecs(value: string | undefined = process.env.E2E_ERROR_FEED_LEG,
-  dir: string = E2E_DIR): string[] {
+  dir: string = E2E_DIR, durationsFile: string = path.join(dir, ERROR_FEED_DURATIONS_FILE)): string[] {
   const files = listEntitledErrorFeedSpecs(dir);
   const leg = parseShard(value);
   if (!leg || leg.total === 1) return files;
   const special = files.find(file => /[*?[\]{}()!\\]/.test(file));
   if (special) throw new Error(`shard: spec path "${special}" contains a glob character`);
-  const weights: Record<string, number> = {};
-  for (const file of files) weights[file] = errorFeedSpecWeight(readFileSync(path.join(dir, file), 'utf8'));
-  const mine = planShards(files, weights, leg.total)[leg.index - 1];
+  const mine = planShards(files, errorFeedSpecWeights(files, dir, durationsFile), leg.total)[leg.index - 1];
   if (!mine.length) throw new Error(`shard: Error Feed leg ${value} has no spec files (${files.length} in total)`);
   return mine;
 }
