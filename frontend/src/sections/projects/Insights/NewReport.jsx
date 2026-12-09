@@ -21,7 +21,6 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { handoffBack } from "src/sections/projects/observeHandoff";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
@@ -392,7 +391,6 @@ export default function NewReport({
   const canRun = useCanStartRuns();
   // In the Insights hub a seed can say where it came from, with a way back
   // (a topic, say); elsewhere the banner names its source only.
-  const { inHub } = useInsightsHub();
   const back = inHub ? handoffBack(seed) : null;
   const draftCredits = useActionCredits(projectId, "draft");
   const previewCredits = useActionCredits(projectId, "preview");

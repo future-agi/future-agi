@@ -27,7 +27,6 @@ import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { RECENT_QUESTIONS_KEY } from "src/sections/insights-hub/recentQuestions.js";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   ASK_NEW_PARAM,
   ASK_SEED_PARAM,
@@ -238,7 +237,6 @@ export default function AskPage() {
   const handedOff = useMemo(() => readHandoff(seedKey), [seedKey]);
   // In the Insights hub a hand-over can say where it came from, with a way
   // back; the composer and the run it starts show it. Elsewhere, never.
-  const { inHub } = useInsightsHub();
   const back = useMemo(
     () => (inHub ? handoffBack(handedOff) : null),
     [inHub, handedOff],

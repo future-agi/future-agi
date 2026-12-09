@@ -217,7 +217,6 @@ vi.mock("../viz", async (importOriginal) => ({
   AskHeatmap: () => null,
 }));
 
-import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import AskPage from "../AskPage";
 import { fetchRowIds } from "../useAskRows";
 import RecentQuestions from "src/sections/insights-hub/RecentQuestions.jsx";
@@ -318,8 +317,7 @@ function renderAt(path, { hub = false, client: suppliedClient } = {}) {
   );
 }
 
-// The page as the Insights hub mounts it, on the hub's Ask tab.
-const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
+// The page as the Insights hub mounts it, on the hub's Ask tab (HUB above).
 function renderInHub(path) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
