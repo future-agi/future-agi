@@ -54,6 +54,7 @@ from simulate.services.harness_releases import (
     copy_modality,
     design_world_outputs,
     register_release,
+    world_cache_value,
 )
 from simulate.services.harness_storage import put_private, read_private
 from simulate.services.hosted_harness import HostedHarnessError
@@ -950,11 +951,12 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
     job.payload = payload
     if world:
         # The workspace shows the sealed world beside what the session checkpointed.
-        job.stage_outputs = [
+        outputs = [
             output
             for output in (job.stage_outputs or [])
             if output.get("kind") not in ("environment", "stores")
         ] + world
+        job.stage_outputs = world_cache_value(outputs)
     job.state = (
         HostedHarnessJob.State.FAILED if failure else HostedHarnessJob.State.COMPLETED
     )
@@ -974,6 +976,8 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    if world:
+        job.stage_outputs = outputs
     # The builder has finished; nothing it asked is left to answer here. A parked
     # question is asked again by the design that continues this one.
     # Its sandbox is gone too, so a turn cut off mid-reply no longer reads as running.

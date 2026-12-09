@@ -25,13 +25,15 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Q, Func, JSONField, Value
+from django.db.models import Func, JSONField, Q, Value
+from django.db.models.functions import Cast
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -2332,8 +2334,11 @@ def _open_release_world(world: bytes) -> Iterator[sqlite3.Connection]:
             raise _error(
                 "release_invalid", "The world database cannot be read."
             ) from exc
-        raise _error(
-            "world_read_unavailable", "The world database could not be read now.", 503
+        raise HostedHarnessError(
+            "world_read_unavailable",
+            "The world database could not be read now.",
+            status_code=503,
+            retryable=True,
         ) from exc
 
 
@@ -2402,6 +2407,7 @@ def _world_sample_cell(
     connection: sqlite3.Connection,
     source: str,
     columns: list[str],
+    text_unit_bytes: int,
     offset: int,
     index: int,
     budget: int,
@@ -2410,10 +2416,13 @@ def _world_sample_cell(
     text_factory = connection.text_factory
     connection.text_factory = _decode_sample_text
     try:
+        # Each byte (UTF-8) or code unit (UTF-16) needs at least one byte
+        # inside the ASCII JSON string. Numbers are sized by their JSON text.
         (value,) = connection.execute(
-            f"SELECT CASE WHEN length(CAST({field} AS BLOB)) <= ? "  # noqa: S608
-            f"THEN {field} END FROM {source} LIMIT 1 OFFSET ?",
-            (budget, offset),
+            f"SELECT CASE typeof({field}) WHEN 'blob' THEN NULL "  # noqa: S608
+            f"WHEN 'text' THEN CASE WHEN length(CAST({field} AS BLOB)) <= ? "
+            f"THEN {field} END ELSE {field} END FROM {source} LIMIT 1 OFFSET ?",
+            ((budget - 2) * text_unit_bytes, offset),
         ).fetchone()
     except sqlite3.DataError as exc:
         if exc.sqlite_errorcode != sqlite3.SQLITE_TOOBIG:
@@ -2432,6 +2441,17 @@ def _sample_scalar(value: Any, budget: int) -> tuple[Any, int]:
         validate_jsonb_strings(value, field="World sample")
     except HostedHarnessError:
         return None, 4
+    if (
+        isinstance(value, int)
+        and not -(2**63) <= value < 2**63
+        and value.bit_length() <= 1024
+    ):
+        # Only a REAL can produce an integer this large in a SQLite sample.
+        number = float(str(value))
+        if Decimal(str(number)) == value:
+            value = number
+    elif isinstance(value, float) and value == 0:
+        value = 0.0  # JSONB has no negative zero.
     size = len(json.dumps(value, allow_nan=False))
     return (value, size) if size <= budget else (None, 4)
 
@@ -2465,8 +2485,36 @@ def _sample_budget(table_count: int) -> tuple[int, int]:
     return slots, _WORLD_SAMPLE_BYTES - 2 * slots
 
 
+# JSONB retains decimal scale but not exponent notation. In the range shared
+# with SQLite INTEGER, retain a fractional place on REALs so their type is
+# unambiguous on the next read. Quoted JSON strings remain verbatim.
+_CACHE_NUMBER_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?e\+1[678]\b')
+
+
+def world_cache_value(outputs):
+    """Store release REALs as JSON numbers distinct from signed 64-bit integers."""
+
+    def with_scale(match):
+        token = match[0]
+        return token if token.startswith('"') else f"{Decimal(token):f}.0"
+
+    parts = []
+    for output in outputs:
+        text = json.dumps(output)
+        if (
+            isinstance(output, dict)
+            and output.get("id") == "release-environment"
+            and "e+1" in text
+        ):
+            text = _CACHE_NUMBER_TOKEN.sub(with_scale, text)
+        parts.append(text)
+    return Cast(Value("[" + ",".join(parts) + "]"), JSONField())
+
+
 # Match _sample_budget and _world_sample inside the cache projection. Row starts
 # reserve every cell as null; a retained cell then pays only its difference.
+# Keep each priced token as json through the outer aggregates: converting it
+# back to jsonb would expand exponent notation before Django receives it.
 _CACHED_WORLD_TABLES_SQL = r"""(
     WITH RECURSIVE tables AS (
         SELECT entry, pos FROM jsonb_array_elements(item #> '{data,tables}')
@@ -2478,22 +2526,46 @@ _CACHED_WORLD_TABLES_SQL = r"""(
         SELECT pos, r, entry->'sample'->r AS cells
         FROM tables CROSS JOIN quota CROSS JOIN generate_series(0, row_limit - 1) r
         WHERE pos <= slots AND jsonb_typeof(entry->'sample'->r) = 'array'
+    ), tokens AS (
+        SELECT pos, r, col, jsonb_typeof(cell) AS kind,
+               CASE WHEN digits IS NULL THEN txt ELSE
+                   sign || left(digits, 1) || CASE WHEN length(digits) > 1
+                       THEN '.' || substr(digits, 2) ELSE '' END || 'e' || exponent
+               END AS token
+        FROM sample_rows CROSS JOIN LATERAL jsonb_array_elements(cells)
+            WITH ORDINALITY AS v(cell, col)
+        CROSS JOIN LATERAL (VALUES (cell::text)) AS encoded(txt)
+        CROSS JOIN LATERAL (VALUES (CASE WHEN jsonb_typeof(cell) = 'number'
+            THEN regexp_match(txt, '^(-?)0\.(0{4,})([1-9][0-9]{0,16})$') END,
+            CASE WHEN jsonb_typeof(cell) = 'number' THEN
+                regexp_match(txt, '^(-?)([1-9][0-9]{16,})(\.0)?$') END)) AS num(sm, lg)
+        CROSS JOIN LATERAL (VALUES (CASE WHEN lg IS NOT NULL THEN
+            lg[3] IS NOT NULL OR cell::numeric NOT BETWEEN -9223372036854775808
+                AND 9223372036854775807 END)) AS provenance(is_real)
+        CROSS JOIN LATERAL (VALUES (
+            coalesce(sm[1], lg[1]),
+            CASE WHEN length(sm[2]) <= 323 THEN sm[3]
+                 WHEN is_real AND length(lg[2]) <= 309
+                     AND length(rtrim(lg[2], '0')) <= 17 THEN rtrim(lg[2], '0') END,
+            CASE WHEN sm IS NOT NULL THEN
+                (CASE WHEN length(sm[2]) < 9 THEN '-0' ELSE '-' END)
+                || (length(sm[2]) + 1)::text
+                ELSE '+' || (length(lg[2]) - 1)::text END
+        )) AS scientific(sign, digits, exponent)
     ), steps AS (
-        SELECT pos, r, 0::bigint AS col,
+        SELECT pos, r, 0::bigint AS col, NULL::text AS token,
                greatest(2, 6::bigint * jsonb_array_length(cells))
                    + CASE WHEN r > 0 THEN 2 ELSE 0 END AS cost
         FROM sample_rows
         UNION ALL
-        SELECT pos, r, col,
+        SELECT pos, r, col, CASE WHEN octet_length(token) <= budget THEN token END,
                -- An ASCII JSON string uses two Unicode escapes per non-BMP character.
-               CASE WHEN octet_length(txt) <= budget AND jsonb_typeof(cell) = 'string'
-                    THEN length(regexp_replace(regexp_replace(txt COLLATE "C",
+               CASE WHEN octet_length(token) <= budget AND kind = 'string'
+                    THEN length(regexp_replace(regexp_replace(token COLLATE "C",
                         U&'[\+010000-\+10ffff]', '............', 'g'),
                         '[^ -~]', '......', 'g'))
-                    ELSE octet_length(txt) END - 4
-        FROM sample_rows CROSS JOIN LATERAL jsonb_array_elements(cells)
-            WITH ORDINALITY AS v(cell, col)
-        CROSS JOIN LATERAL (VALUES (cell::text)) AS encoded(txt)
+                    ELSE octet_length(token) END - 4
+        FROM tokens
     ), ordered AS (
         SELECT *, row_number() OVER (ORDER BY pos, r, col) AS n FROM steps
     ), prices AS MATERIALIZED (
@@ -2510,19 +2582,20 @@ _CACHED_WORLD_TABLES_SQL = r"""(
             AS decision(fits)
         WHERE n < cardinality(costs)
     ), kept_rows AS (
-        SELECT pos, r, COALESCE(jsonb_agg(CASE WHEN kept THEN item #> ARRAY[
-                   'data', 'tables', (pos - 1)::text, 'sample', r::text, (col - 1)::text
-               ] END ORDER BY col) FILTER (WHERE col > 0), '[]'::jsonb) AS cells
+        SELECT pos, r, COALESCE(json_agg(CASE WHEN kept THEN token::json END
+                   ORDER BY col) FILTER (WHERE col > 0), '[]'::json) AS cells
         FROM ordered JOIN walk USING (n)
         GROUP BY pos, r HAVING bool_or(col = 0 AND kept)
     ), samples AS (
-        SELECT pos, jsonb_agg(cells ORDER BY r) AS sample FROM kept_rows GROUP BY pos
+        SELECT pos, json_agg(cells ORDER BY r) AS sample FROM kept_rows GROUP BY pos
     )
-    SELECT COALESCE(jsonb_agg(CASE
-        WHEN jsonb_typeof(entry) <> 'object' OR NOT (entry ? 'sample') THEN entry
-        WHEN pos > slots THEN entry - 'sample'
-        ELSE jsonb_set(entry, '{sample}', COALESCE(sample, '[]'::jsonb))
-        END ORDER BY pos), '[]'::jsonb)
+    SELECT COALESCE(json_agg(CASE
+        WHEN jsonb_typeof(entry) <> 'object' OR NOT (entry ? 'sample') THEN entry::json
+        WHEN pos > slots THEN (entry - 'sample')::json
+        ELSE (SELECT json_object_agg(k, CASE WHEN k = 'sample'
+                   THEN COALESCE(sample, '[]'::json) ELSE v::json END)
+              FROM jsonb_each(entry) AS field(k, v))
+        END ORDER BY pos), '[]'::json)
     FROM tables LEFT JOIN samples USING (pos) CROSS JOIN quota
 )"""
 
@@ -2537,19 +2610,23 @@ def with_world_preview_cache(jobs):
             output_field=JSONField(),
             bounded_tables=_CACHED_WORLD_TABLES_SQL,
             template="""(
-                SELECT jsonb_build_array(COALESCE(bounded, outputs),
-                    bounded IS NOT NULL AND bounded <> outputs)
+                SELECT json_build_array(COALESCE(bounded, outputs::json),
+                    bounded IS NOT NULL AND bounded::jsonb <> outputs)::text
                 FROM (VALUES (%(expressions)s)) AS cache(outputs, budget, row_limit)
                 CROSS JOIN LATERAL (
-                    SELECT jsonb_agg(CASE
+                    SELECT json_agg(CASE
                         WHEN item->>'id' = 'release-environment'
                             AND item->>'kind' = 'environment'
                             AND item #>> '{data,kind}' = 'world'
                             AND jsonb_typeof(item #> '{data,release}') = 'object'
                             AND item #> '{data,release}' <> '{}'::jsonb
                             AND jsonb_typeof(item #> '{data,tables}') = 'array'
-                        THEN jsonb_set(item, '{data,tables}', %(bounded_tables)s)
-                        ELSE item END ORDER BY ordinal) AS bounded
+                        THEN (SELECT json_object_agg(k, CASE WHEN k = 'data' THEN
+                            (SELECT json_object_agg(dk, CASE WHEN dk = 'tables'
+                                THEN %(bounded_tables)s ELSE dv::json END)
+                             FROM jsonb_each(v) AS data_field(dk, dv)) ELSE v::json END)
+                            FROM jsonb_each(item) AS output_field(k, v))
+                        ELSE item::json END ORDER BY ordinal) AS bounded
                     FROM jsonb_array_elements(CASE
                         WHEN outputs @> '[{"id":"release-environment"}]'::jsonb
                         THEN outputs END) WITH ORDINALITY AS o(item, ordinal)
@@ -2591,16 +2668,15 @@ def bounded_cached_world(output: dict[str, Any]) -> dict[str, Any]:
                     budget,
                     lambda r, c, _limit, rows=rows: rows[r][c],
                 )
-                if sample != rows:
-                    entry = {**table, "sample": sample}
+                entry = {**table, "sample": sample}
         bounded.append(entry)
-    if bounded == tables:
-        return output
     return {**output, "data": {**data, "tables": bounded}}
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with _open_release_world(world) as connection:
+        (encoding,) = connection.execute("PRAGMA encoding").fetchone()
+        text_unit_bytes = 1 if encoding == "UTF-8" else 2
         tables = []
         names = [
             name for name in table_names(connection) if name not in _INTERNAL_TABLES
@@ -2623,7 +2699,9 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                     len(columns),
                     rows,
                     budget,
-                    partial(_world_sample_cell, connection, source, columns),
+                    partial(
+                        _world_sample_cell, connection, source, columns, text_unit_bytes
+                    ),
                 )
             tables.append(entry)
         return tables
@@ -2794,7 +2872,7 @@ def composition_stage_outputs(
     if cache:
         HostedHarnessJob.no_workspace_objects.filter(
             id=job.id, updated_at=job.updated_at
-        ).update(stage_outputs=outputs)
+        ).update(stage_outputs=world_cache_value(outputs))
     return outputs
 
 
