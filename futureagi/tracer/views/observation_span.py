@@ -209,6 +209,7 @@ from tracer.utils.bounded_csv import (
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
     scrub_pii_in_otel_spans,
+    scrub_pii_in_span_views,
 )
 from tracer.utils.eval import (
     evaluate_observation_span,
@@ -223,12 +224,14 @@ from tracer.utils.helper import (
     update_column_config_based_on_eval_config,
     update_span_column_config_based_on_annotations,
 )
+from tracer.utils.langfuse_upsert import langfuse_pii_redaction_enabled
 from tracer.utils.otel import (
     ResourceLimitError,
     calculate_cost_from_tokens,
 )
-from tracer.utils.pii_scrubber import PIIScrubError
+from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
 from tracer.utils.property_registry import validate_property_graph_namespace
+from tracer.utils.skill_attributes import drop_skill_read_markers
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
@@ -794,6 +797,66 @@ def _span_relation_scopes(request: Any, project: Project) -> dict[str, QuerySet[
             | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value)
         ),
     }
+
+
+# The parts of the span shape the single-span scrub reads, each with the bulk row
+# field that holds it. Conversion stores the same attributes as a span's
+# span_attributes and eval_attributes, so each of them is scrubbed.
+_BULK_SPAN_VIEWS = (
+    {
+        "attributes": "span_attributes",
+        "resource_attributes": "resource_attributes",
+        "events": "span_events",
+    },
+    {"attributes": "eval_attributes"},
+)
+# The top-level columns get the rule Langfuse ingestion applies to the same
+# fields (langfuse_upsert._redacted_fields): a strict scrub of each value sent.
+_BULK_PII_COLUMNS = ("input", "output", "metadata")
+
+
+def _redact_bulk_spans(rows: list[dict[str, Any]]) -> None:
+    """Prepare bulk span rows, in place, to be stored as sent.
+
+    No adapter runs on this path, so a skill-read marker in a row's attributes
+    was sent with it and is dropped. Each row then gets the single-span PII scrub
+    if the project resolved for it redacts, and its input, output and metadata
+    columns get a strict scrub. Raises as ``scrub_pii_in_span_views`` does; the
+    caller must then store none of the rows.
+    """
+    pii_settings: dict[str, bool] = {}
+    scrubbed: list[tuple[dict[str, Any], dict[str, str], dict[str, Any]]] = []
+    for row in rows:
+        project = row["project"]
+        # The resolved row's own setting: a lookup by name in the request's
+        # workspace can miss a project the request's scope admits. The scrub
+        # reads settings by project_name, so the id keeps same-named ones apart.
+        key = str(project.pk)
+        if key not in pii_settings:
+            pii_settings[key] = langfuse_pii_redaction_enabled(project)
+        for fields in _BULK_SPAN_VIEWS:
+            attributes = row.get(fields["attributes"])
+            if isinstance(attributes, dict):
+                drop_skill_read_markers(attributes)
+            view = {
+                "project_name": key,
+                "resource_attributes": None,
+                "events": None,
+                **{part: row.get(field) for part, field in fields.items()},
+            }
+            scrubbed.append((row, fields, view))
+    scrub_pii_in_span_views([view for _row, _fields, view in scrubbed], pii_settings)
+    for row, fields, view in scrubbed:
+        # The scrub replaces what it redacts and never edits it.
+        for part, field in fields.items():
+            if view[part] is not row.get(field):
+                row[field] = view[part]
+    for row in rows:
+        if not pii_settings[str(row["project"].pk)]:
+            continue
+        for column in _BULK_PII_COLUMNS:
+            if row.get(column) is not None:
+                row[column] = scrub_pii_in_value(row[column], strict=True)
 
 
 def allowed_root_spans_for_request(
@@ -1838,6 +1901,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
                 observation_span["cost"] = cost
+
+            try:
+                _redact_bulk_spans(observation_span_data)
+            except ValueError:
+                return self._gm.bad_request("resource_attributes must be an object")
+            except PIIScrubError as e:
+                # Nothing was stored. No traceback: its frames hold the raw request.
+                logger.warning("pii_scrub_bulk_span_rejected", error=str(e))
+                message = get_error_message("FAILED_TO_CREATE_OBS_SPAN_BULK")
+                return self._gm.bad_request(
+                    f"Error creating bulk observation spans: {message}"
+                )
 
             spans = [ObservationSpan(**req) for req in observation_span_data]
             added_observation_spans = ObservationSpan.objects.bulk_create(spans)
