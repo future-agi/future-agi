@@ -49,7 +49,10 @@ BACKEND_READS = (
     "frontend/src/sections/evals/constant.js",
 )
 PIN_INPUTS = {
+    b".github/workflows/base-image-publish.yml",
+    b"futureagi/code-executor/.dockerignore",
     b"futureagi/code-executor/Dockerfile.base",
+    b"futureagi/code-executor/Dockerfile.base.dockerignore",
     b"futureagi/code-executor/requirements.sandbox.txt",
 }
 SUITES = ("backend", "metrics", "any", "collector", "ordinary_update")

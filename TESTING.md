@@ -212,6 +212,14 @@ image) is on [Container images](https://docs.futureagi.com/docs/self-hosting/ima
 pinned tag has moved (a Debian security update, for example). To pick one up,
 replace the digest in every file it lists in one pull request.
 
+**Code-executor base pin.** On pull requests and merge groups, Backend CI checks
+`CODE_EXECUTOR_BASE` when the diff changes `.github/workflows/base-image-publish.yml`
+or any of these files under `futureagi/code-executor/`: `Dockerfile.base`,
+`requirements.sandbox.txt`, `.dockerignore`, or `Dockerfile.base.dockerignore`.
+The last file is optional; adding or removing it also runs the check. Choose an
+unpublished tag in `futureagi/code-executor/Dockerfile` so the next release
+publishes the changed base instead of reusing an immutable tag.
+
 **Images built on the default backend.** The Enterprise and cloud backend
 images are built outside this repository, `FROM futureagi/future-agi:<version>`
 as published, followed by `uv pip install --system -r ee/requirements.txt`
