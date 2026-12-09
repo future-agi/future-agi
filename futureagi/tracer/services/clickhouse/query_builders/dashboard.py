@@ -1072,6 +1072,22 @@ class DashboardQueryBuilder:
         ).lower()
 
     @classmethod
+    def _trace_presence_filter_name(cls, payload: dict) -> str:
+        if payload.get("source", "traces") not in ("traces", "", "all", "both"):
+            return ""
+        return cls._presence_filter_name(payload)
+
+    @classmethod
+    def filter_requires_annotation_labels(
+        cls, payload: dict, *, trace_only: bool
+    ) -> bool:
+        # Trace-only snapshots share a worker contract that freezes labels for
+        # every annotation presence operator, including comparisons to NULL.
+        return cls._trace_presence_filter_name(payload) == "has_annotation" and (
+            trace_only or cls._presence_filter_constant(payload) is None
+        )
+
+    @classmethod
     def _is_presence_filter(cls, payload: dict) -> bool:
         return cls._presence_filter_name(payload) in PRESENCE_SYSTEM_METRIC_FILTERS
 
@@ -1304,14 +1320,7 @@ class DashboardQueryBuilder:
 
         predicates: list[str] = []
         for payload in filters:
-            if payload.get("source", "traces") not in (
-                "traces",
-                "",
-                "all",
-                "both",
-            ):
-                continue
-            metric_name = self._presence_filter_name(payload)
+            metric_name = self._trace_presence_filter_name(payload)
             if metric_name not in PRESENCE_SYSTEM_METRIC_FILTERS:
                 continue
             constant = self._presence_filter_constant(payload)

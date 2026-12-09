@@ -31,6 +31,9 @@ logger = structlog.get_logger(__name__)
 # namespace could otherwise serve results computed by pre-deploy code.
 # 5: session-graph and eval primary-traffic buckets are keyed by one UTC form.
 _CACHE_VERSION = 5
+SOURCE_SCOPED_DASHBOARD_NAMESPACE = "dashboard-query-source-scoped-v1"
+ORDERED_DASHBOARD_NAMESPACE = "dashboard-query-selection-order-v1"
+GROUPED_FILTER_DASHBOARD_NAMESPACE = "dashboard-query-filter-groups-v1"
 # Admission is a shared resource guard, not a result contract. Preserve its
 # deployed key across semantic cache bumps so rolling workers do not each get
 # an independent allowance for the same project's expensive queries.
