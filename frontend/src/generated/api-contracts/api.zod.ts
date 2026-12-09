@@ -49071,7 +49071,7 @@ export const modelHubSkillsWebhooksCreateBodyDescriptionMax = 200;
 
 export const modelHubSkillsWebhooksCreateBodyEventTypesItemMax = 64;
 
-export const modelHubSkillsWebhooksCreateBodyEventTypesMax = 5;
+export const modelHubSkillsWebhooksCreateBodyEventTypesMax = 9;
 
 export const ModelHubSkillsWebhooksCreateBody = zod.object({
   url: zod
@@ -49094,7 +49094,9 @@ export const ModelHubSkillsWebhooksCreateBody = zod.object({
     )
     .max(modelHubSkillsWebhooksCreateBodyEventTypesMax)
     .optional()
-    .describe("Defaults to every supported type: skill.label.moved"),
+    .describe(
+      "Defaults to skill.label.moved. Supported: skill.archived, skill.label.moved, skill.release_request.executed, skill.restored, skill.version.created",
+    ),
 });
 
 export const ModelHubSkillsWebhooksCreateResponse = zod.object({
