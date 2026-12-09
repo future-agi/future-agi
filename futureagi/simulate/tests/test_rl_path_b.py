@@ -2386,6 +2386,17 @@ def test_live_e2b_source_chat_lock_starts_run_with_certify_enabled_and_world_ir(
     tree = archives.read_archive(archives.get_archive(archive_key))
     assert "generic-harness/world-ir.json" in tree
     assert "world.sqlite" in tree
+    assert assembly.SEALED_MANIFEST in tree
+    assert "environment-bundle/contract.json" in tree
+    assert "environment-bundle/seed/world.sql" in tree
+    manifest = json.loads(tree[assembly.SEALED_MANIFEST])
+    assert manifest["runtime"]["control_service"] == "agent"
+    assert any(
+        p["name"] == "agent" and p["user"] == "svc-agent" for p in manifest["processes"]
+    )
+    assert len(manifest["files"]) > 0
+    source_model = json.loads(tree["generic-harness/source-model.json"])
+    assert any(p["name"] == "agent" for p in source_model["processes"])
 
 
 def test_live_e2b_storage_guard_rejects_non_local_and_cached_cloud_clients(monkeypatch):

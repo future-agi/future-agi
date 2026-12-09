@@ -469,6 +469,15 @@ _LIVE_CONTRACT: dict[str, Any] = {
     "modality": "text",
     "tools": [],
     "data_store": {"kind": "sqlite"},
+    "runtime": {
+        "interface": {
+            "kind": "http",
+            "protocol": "fi.alk",
+            "port": 8000,
+            "path": "/chat",
+            "health_path": "/health",
+        }
+    },
 }
 _LIVE_CHECKS: dict[str, str] = {
     "static": "passed",
@@ -480,6 +489,29 @@ _LIVE_CHECKS: dict[str, str] = {
     "reset_equivalence": "passed",
     "world_isolation": "passed",
 }
+_WORLD_SQL = (
+    "CREATE TABLE IF NOT EXISTS public.harness_seed_sentinel (id text PRIMARY KEY);\n"
+    "INSERT INTO public.harness_seed_sentinel (id) VALUES ('ready') "
+    "ON CONFLICT (id) DO NOTHING;\n"
+    "CREATE TABLE IF NOT EXISTS orders (id integer);\n"
+)
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+
+
+def _source_tree_fingerprint(files: dict[str, bytes]) -> str:
+    """Match fi.alk.harness.provision.source_fingerprint over in-memory source files."""
+    digest = hashlib.sha256()
+    for rel_path, data in sorted(files.items()):
+        encoded_path = rel_path.encode("utf-8")
+        digest.update(len(encoded_path).to_bytes(8, "big"))
+        digest.update(encoded_path)
+        digest.update(data)
+    return digest.hexdigest()
 
 
 def _source_model_json(source_digest: str) -> str:
@@ -489,10 +521,26 @@ def _source_model_json(source_digest: str) -> str:
         "engine": "sqlite",
         "engine_version": None,
         "tables": [],
-        "processes": [],
+        "processes": [
+            {
+                "name": "agent",
+                "kind": "http",
+                "working_directory": ".",
+                "entrypoint": "agent.py",
+                "command": ["python3", "agent.py"],
+                "dependencies": [],
+                "configuration_names": [
+                    "AGENT_MODEL",
+                    "OPENAI_BASE_URL",
+                    "PORT",
+                ],
+                "ports": [8000],
+                "evidence": [],
+            }
+        ],
         "interfaces": [],
         "actions": [],
-        "configuration_names": [],
+        "configuration_names": ["AGENT_MODEL", "OPENAI_BASE_URL", "PORT"],
         "migrations": [],
         "seeds": [],
         "evidence": [],
@@ -526,6 +574,157 @@ def _empty_world_sqlite() -> bytes:
             db.execute("PRAGMA user_version = 1")
             db.execute("create table orders(id int);")
         return Path(handle.name).read_bytes()
+
+
+def _sealed_bundle_files(
+    scenario_names: list[str], source_fingerprint_hex: str
+) -> dict[str, bytes]:
+    """Build a valid, sealed futureagi.environment-bundle.v2 tree for E2B."""
+    inner: dict[str, bytes] = {
+        "contract.json": _canonical_json(_LIVE_CONTRACT),
+        "sub_goals.json": _canonical_json(
+            {"sub_goals": [{"name": "refunded", "what": "a refund was issued"}]}
+        ),
+        "seed/world.sql": _WORLD_SQL.encode("utf-8"),
+        "certificate.json": _canonical_json({"checks": _LIVE_CHECKS}),
+    }
+    for name in scenario_names:
+        inner[f"scenarios/{name}/scenario.json"] = _canonical_json(
+            {
+                "name": name,
+                "scenario_key": name,
+                "instruction": f"Help the customer with {name}.",
+                "tests": "t",
+                "max_turns": 2,
+            }
+        )
+
+    sql_bytes = inner["seed/world.sql"]
+    inputs_hash = hashlib.sha256()
+    inputs_hash.update(b"seed/world.sql\n")
+    inputs_hash.update(f"{len(sql_bytes)}\n".encode())
+    inputs_hash.update(sql_bytes)
+    inputs_hash.update(b"postgres:16\n")
+    inputs_digest = "sha256:" + inputs_hash.hexdigest()
+
+    manifest: dict[str, Any] = {
+        "schema_version": "futureagi.environment-bundle.v2",
+        "name": "path-b-live",
+        "runtime": {
+            "kind": "process",
+            "control_service": "agent",
+            "evidence_seam": "http_tool",
+            "document": None,
+        },
+        "processes": [
+            {
+                "name": "world-db",
+                "kind": "managed",
+                "engine": "postgres",
+                "version": "16",
+                "user": "svc-data",
+                "depends_on": [],
+            },
+            {
+                "name": "agent",
+                "kind": "source",
+                "working_directory": ".",
+                "source_origin": "repository",
+                "build_commands": [],
+                "build_environment": None,
+                "fixed_port": None,
+                "started_check": None,
+                "run_command": ["python3", "agent.py"],
+                "environment": {
+                    "PORT": "{{PORT_agent}}",
+                    "AGENT_MODEL": "trainer-policy",
+                    "OPENAI_BASE_URL": "https://api.openai.com/v1",
+                },
+                "secret_purposes": ["target_provider"],
+                "user": "svc-agent",
+                "depends_on": ["world-db"],
+            },
+        ],
+        "seed": {
+            "stores": [
+                {
+                    "capability": "world_db",
+                    "migrations": ["seed/world.sql"],
+                    "seed_files": [],
+                    "baseline": {
+                        "strategy": "template_database",
+                        "inputs_digest": inputs_digest,
+                    },
+                    "sentinel": {
+                        "query": "SELECT id FROM public.harness_seed_sentinel WHERE id='ready'",
+                        "expected": "ready",
+                        "expected_depth": None,
+                        "key": None,
+                        "queue": None,
+                    },
+                }
+            ]
+        },
+        "capabilities": {
+            "world_db": {
+                "protocol": "postgres",
+                "service": "world-db",
+                "container_port": 5432,
+                "configuration_name": "WORLD_DATABASE_URL",
+            },
+            "target_http": {
+                "protocol": "http",
+                "service": "agent",
+                "container_port": 8000,
+                "configuration_name": "TARGET_HTTP_URL",
+            },
+        },
+        "readiness": [
+            {
+                "capability": "world_db",
+                "interval_seconds": 1.0,
+                "path": None,
+                "timeout_seconds": 180.0,
+            },
+            {
+                "capability": "target_http",
+                "interval_seconds": 1.0,
+                "path": "/health",
+                "timeout_seconds": 180.0,
+            },
+        ],
+        "metadata": {},
+        "provenance": {
+            "source_kind": "archive",
+            "repository": None,
+            "commit": None,
+            "source_digest": source_fingerprint_hex,
+            "generator": "fi.alk.harness",
+            "generator_version": "1",
+            "adopted_files": [],
+            "generated_files": [],
+        },
+    }
+    digest = hashlib.sha256(_canonical_json(manifest))
+    records = [
+        {
+            "path": path,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+        }
+        for path, data in sorted(inner.items())
+    ]
+    for record in records:
+        encoded = _canonical_json(record)
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+    manifest["files"] = records
+    manifest["digest"] = "sha256:" + digest.hexdigest()
+
+    sealed = {f"environment-bundle/{path}": data for path, data in inner.items()}
+    sealed[assembly.SEALED_MANIFEST] = _canonical_json(manifest)
+    sealed[assembly.CERTIFICATE] = json.dumps({"checks": _LIVE_CHECKS}).encode()
+    return sealed
 
 
 def _live_authoring(names: list[str], source_digest: str) -> bytes:
@@ -575,10 +774,11 @@ def _create_source_chat_lock(user, workspace) -> tuple[HarnessLockedVersion, lis
     backfill_environment(environment.id)
     environment.refresh_from_db()
 
+    suite_names = [f"s{i}" for i in range(20)]
     suite = _suite(environment, _scenarios(20))
     archives.put_archive(
         suite.archive_object_key,
-        _live_authoring([f"s{i}" for i in range(20)], source_digest),
+        _live_authoring(suite_names, source_digest),
     )
     lock_version(
         environment,
@@ -603,14 +803,11 @@ def _create_source_chat_lock(user, workspace) -> tuple[HarnessLockedVersion, lis
         f"harness-bundles/{environment.organization_id}/{environment.id}/"
         f"{uuid.uuid4().hex}.tar.gz"
     )
+    source_fp = _source_tree_fingerprint({"agent.py": _AGENT_PY.encode()})
+    sealed_files = _sealed_bundle_files(suite_names, source_fp)
     archives.put_archive(
         bundle_key,
-        archives.pack_archive(
-            {
-                assembly.SEALED_MANIFEST: json.dumps({"files": []}).encode(),
-                assembly.CERTIFICATE: json.dumps({"checks": _LIVE_CHECKS}).encode(),
-            }
-        ),
+        archives.pack_archive(sealed_files),
     )
     HarnessAssembledBundle._base_manager.update_or_create(
         job_id=environment.id,
@@ -624,7 +821,7 @@ def _create_source_chat_lock(user, workspace) -> tuple[HarnessLockedVersion, lis
             "suite_version_id": lock.suite_version_id,
             "state": HarnessAssembledBundle.State.READY,
             "object_key": bundle_key,
-            "certificate": {"checks": _LIVE_CHECKS},
+            "certificate": {"checks": _LIVE_CHECKS, "source_digest": source_fp},
             "warnings": [],
             "error": None,
         },
