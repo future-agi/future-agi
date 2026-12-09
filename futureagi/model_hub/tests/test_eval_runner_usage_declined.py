@@ -408,6 +408,39 @@ def test_a_declined_batch_run_completes_when_another_eval_column_has_a_result(
     assert limiter.evaluator.calls == 0
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_declined_full_run_completes_when_another_eval_column_has_a_result(
+    eval_run, limiter, pre_check_allows
+):
+    # Pins the metric-wide check of a full run in EvaluationRunner.update_cell,
+    # eval_runner.py:3514 (`and self._all_eval_cells_declined(dataset)`):
+    # every row of this run is declined, but another eval column of the same
+    # metric already holds a result, so the run ends COMPLETED.
+    # The run writes to the metric's first eval column, the fixture's.
+    other_column = add_eval_column(
+        eval_run,
+        SourceChoices.EVALUATION.value,
+        str(eval_run.metric.id),
+        {"reason": "Synthetic reason."},
+        CellStatus.PASS.value,
+    )
+
+    runner_for(eval_run).run_prompt()
+
+    assert status_of(eval_run.metric) == StatusType.COMPLETED.value
+    cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
+    assert sorted(cell.row_id for cell in cells) == sorted(
+        row.id for row in eval_run.rows
+    )
+    for cell in cells:
+        assert_declined(cell)
+    [result] = Cell.objects.filter(column=other_column, deleted=False)
+    assert result.status == CellStatus.PASS.value
+    assert limiter.evaluator.calls == 0
+    assert limiter.refunds == []
+    assert limiter.usage == []
+
+
 def rerun_rows(eval_run):
     run_evaluation_task._original_func(
         {
