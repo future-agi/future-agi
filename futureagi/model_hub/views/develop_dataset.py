@@ -12830,7 +12830,10 @@ class SingleRowEvaluationView(APIView):
 
 
 def _run_dataset_evaluation_row(metric_id, row_id, runner_args):
-    """Keep initialization and all mutable runner state inside one row's future."""
+    """Keep initialization and all mutable runner state inside one row's future.
+
+    Returns True when the usage limiter declined the row.
+    """
     close_old_connections()
     try:
         row_args = dict(runner_args)
@@ -12840,7 +12843,7 @@ def _run_dataset_evaluation_row(metric_id, row_id, runner_args):
         runner = EvaluationRunner(
             user_eval_metric_id=metric_id, update_metric_status=False, **row_args
         )
-        runner.run_evaluation_for_row(row_id)
+        return runner.run_evaluation_for_row(row_id)
     finally:
         close_old_connections()
 
@@ -12967,6 +12970,8 @@ def run_evaluation_task(evaluation_data):
         futures = {}
         failed_metric_ids = set()
         success_counts: defaultdict[str, int] = defaultdict(int)
+        # Rows of each metric the usage limiter declined.
+        declined_counts: defaultdict[str, int] = defaultdict(int)
         reporting_inputs: dict[str, tuple[Any, Any]] = {}
         with ThreadPoolExecutor(max_workers=5) as executor:
             for metric_id in metric_ids:
@@ -13102,7 +13107,9 @@ def run_evaluation_task(evaluation_data):
             for future in as_completed(futures):
                 metric_id, row_id = futures[future]
                 try:
-                    future.result()
+                    # True means the usage limiter declined the row.
+                    if future.result() is True:
+                        declined_counts[str(metric_id)] += 1
                     success_counts[str(metric_id)] += 1
                 except Exception:
                     logger.exception(
@@ -13112,6 +13119,17 @@ def run_evaluation_task(evaluation_data):
                     )
                     failed_metric_ids.add(str(metric_id))
                     _finish_failed_rerun_rows(metric_id, [row_id], target_column_id)
+
+        # A metric whose every row the usage limiter declined did not succeed;
+        # each cell holds the reason.
+        for metric_id, declined_rows in declined_counts.items():
+            if row_ids and declined_rows == len(row_ids):
+                logger.warning(
+                    "dataset_eval_rerun_usage_declined",
+                    eval_id=metric_id,
+                    declined_rows=declined_rows,
+                )
+                failed_metric_ids.add(metric_id)
 
         # Record final statuses before reporting: every row has finished, so an
         # analytics failure must not relabel completed metrics as FAILED.

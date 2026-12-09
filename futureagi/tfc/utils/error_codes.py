@@ -1298,6 +1298,23 @@ def get_error_for_api_status(status):
         return f"API call not allowed: {status}"
 
 
+class UsageLimitDeclined(ValueError):
+    """The usage limiter declined a call before it was made.
+
+    Raised only for the ``rate_limited`` API call status: nothing was sent to a
+    model provider and nothing was charged. The message is the plan text users
+    see, and ``error_code`` is the per-cell usage code the upgrade banner reads
+    (see get_usage_error_code). Every other status keeps
+    get_error_for_api_status.
+    """
+
+    error_code = "RATE_LIMITED"
+
+    def __init__(self, status):
+        super().__init__(get_error_message("RATE_LIMIT_REACHED"))
+        self.status = str(status)
+
+
 # ── Billing & Entitlement Error Codes (Phase 4.7) ──────────────────────────
 # These codes are returned by billing/entitlement checks in API responses.
 # Each entry: code → [message]. HTTP status is set by the view, not here.
