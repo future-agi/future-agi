@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import math
-import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
+import structlog
+from publicsuffixlist import PublicSuffixList
 from rest_framework import serializers
 
-from simulate.constants.remote_browser import remote_browser_egress_domains
+from simulate.constants.remote_browser import (
+    _PUBLIC_HOST_RE,
+    remote_browser_egress_domains,
+)
 from simulate.constants.url_gym import (
     MAX_URL_GYM_EXTRA_ORIGINS,
     MAX_URL_GYM_MAX_STATES,
@@ -22,59 +26,32 @@ from simulate.constants.url_gym import (
     URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS,
     URL_GYM_MAX_URL_LENGTH,
     URL_GYM_PROVENANCE_FILENAME,
+    URL_GYM_PROVENANCE_REL_PATH,
+    URL_GYM_PROVENANCE_SANDBOX_PATH,
     URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
     CaptureWritePolicy,
     UrlGymMode,
-    UrlGymTrack,
 )
 from simulate.models.url_gym import HarnessUrlGymBuild
+from simulate.services.harness_environment_evidence import (
+    _secret_safe,
+    _secret_safe_url,
+)
 from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public
 from tfc.utils.ssrf_httpx import check_outbound_url, refuse_internal_name
 
-_PUBLIC_HOST_RE = re.compile(
-    r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$",
-    re.ASCII,
-)
-
-# Common two-label public suffixes so sibling-domain matching never treats a
-# shared country-code SLD (e.g. ``co.uk``) as a single registrable domain.
-_TWO_LABEL_PUBLIC_SUFFIXES = frozenset(
-    {
-        "ac.uk",
-        "co.il",
-        "co.in",
-        "co.jp",
-        "co.kr",
-        "co.nz",
-        "co.uk",
-        "co.za",
-        "com.ar",
-        "com.au",
-        "com.br",
-        "com.cn",
-        "com.hk",
-        "com.mx",
-        "com.pl",
-        "com.sg",
-        "com.tr",
-        "com.tw",
-        "gov.uk",
-        "ne.jp",
-        "net.au",
-        "net.in",
-        "or.jp",
-        "org.au",
-        "org.in",
-        "org.uk",
-    }
-)
+logger = structlog.get_logger(__name__)
 
 _PROVENANCE_CANDIDATE_PATHS = (
-    f"generic-harness/{URL_GYM_PROVENANCE_FILENAME}",
+    URL_GYM_PROVENANCE_REL_PATH,
     URL_GYM_PROVENANCE_FILENAME,
-    f"/work/authoring/generic-harness/{URL_GYM_PROVENANCE_FILENAME}",
-    f"/work/authoring/{URL_GYM_PROVENANCE_FILENAME}",
 )
+
+
+@lru_cache(maxsize=1)
+def _psl() -> PublicSuffixList:
+    """Return the cached Public Suffix List including private suffixes (e.g. github.io, nip.io)."""
+    return PublicSuffixList(only_icann=False)
 
 
 def _is_ip_literal(host: str) -> bool:
@@ -94,26 +71,22 @@ def _is_valid_public_hostname(host: str) -> bool:
     )
 
 
-def _registrable_domain(host: str) -> str | None:
-    """Return the eTLD+1 registrable domain for a public hostname, or ``None``."""
+def _registrable_domain(host: str) -> str:
+    """Return the PSL registrable domain (eTLD+1) for ``host``, or ``""`` for IP literals/invalid hosts."""
     normalized = host.strip().lower().rstrip(".")
-    if not _is_valid_public_hostname(normalized):
-        return None
-    labels = normalized.split(".")
-    if len(labels) < 2:
-        return None
-    last_two = ".".join(labels[-2:])
-    if last_two in _TWO_LABEL_PUBLIC_SUFFIXES:
-        if len(labels) < 3:
-            return None
-        return ".".join(labels[-3:])
-    return last_two
+    if (
+        not normalized
+        or _is_ip_literal(normalized)
+        or not _is_valid_public_hostname(normalized)
+    ):
+        return ""
+    return str(_psl().privatesuffix(normalized) or "")
 
 
 def _shares_registrable_domain(host_a: str, host_b: str) -> bool:
     reg_a = _registrable_domain(host_a)
     reg_b = _registrable_domain(host_b)
-    return reg_a is not None and reg_a == reg_b
+    return bool(reg_a) and reg_a == reg_b
 
 
 def _has_forbidden_url_chars(value: str) -> bool:
@@ -132,7 +105,10 @@ def _validate_https_public_url(url: Any) -> tuple[str | None, str | None]:
     if len(url) > URL_GYM_MAX_URL_LENGTH:
         return None, f"URL must be at most {URL_GYM_MAX_URL_LENGTH} characters"
     if _has_forbidden_url_chars(url):
-        return None, "URL must not contain whitespace, control characters, or backslashes"
+        return (
+            None,
+            "URL must not contain whitespace, control characters, or backslashes",
+        )
 
     parsed = urlsplit(url)
     if parsed.scheme.lower() != "https":
@@ -162,14 +138,16 @@ def _validate_https_public_url(url: Any) -> tuple[str | None, str | None]:
     return host, None
 
 
-def _validate_extra_origin(entry: Any, *, target_host: str | None) -> str | None:
-    """Validate one ``extra_origins`` entry. Returns an error message or ``None``."""
+def _validate_extra_origin(entry: Any) -> str | None:
+    """Validate one ``extra_origins`` entry with full SSRF checks. Returns an error message or ``None``."""
     if not isinstance(entry, str) or not entry:
         return "extra_origins entries must be non-empty strings"
     if _has_forbidden_url_chars(entry):
         return "extra_origins entries must not contain whitespace or control characters"
     if "@" in entry:
-        return "extra_origins entries must not include username or password credentials"
+        return (
+            "extra_origins entries must not include username or password credentials"
+        )
 
     if "://" in entry:
         parsed = urlsplit(entry)
@@ -207,17 +185,6 @@ def _validate_extra_origin(entry: Any, *, target_host: str | None) -> str | None
 
     try:
         refuse_internal_name(origin_host)
-    except SsrfBlocked as exc:
-        return str(exc)
-
-    if (
-        target_host
-        and _is_valid_public_hostname(origin_host)
-        and _shares_registrable_domain(origin_host, target_host)
-    ):
-        return None
-
-    try:
         check_outbound_url(check_url)
         assert_url_host_public(check_url)
     except (SsrfBlocked, ValueError, TimeoutError) as exc:
@@ -280,11 +247,13 @@ def validate_website_source(
 ) -> None:
     """Validate a ``website`` job source (SSRF, attestation, secret refs, sandbox_tenant rules)."""
     if not isinstance(data, Mapping):
-        raise serializers.ValidationError({"website": "website source must be an object"})
+        raise serializers.ValidationError(
+            {"website": "website source must be an object"}
+        )
 
     errors: dict[str, str] = {}
 
-    target_host, url_err = _validate_https_public_url(data.get("url"))
+    _target_host, url_err = _validate_https_public_url(data.get("url"))
     if url_err is not None:
         errors["url"] = url_err
 
@@ -309,7 +278,7 @@ def validate_website_source(
             )
         else:
             for origin in extra_origins:
-                origin_err = _validate_extra_origin(origin, target_host=target_host)
+                origin_err = _validate_extra_origin(origin)
                 if origin_err is not None:
                     errors["extra_origins"] = origin_err
                     break
@@ -362,7 +331,11 @@ def validate_website_source(
                 "and target_is_test_tenant=true"
             )
 
-    if validate_secret_refs and auth_alias is not None and "auth_secret_alias" not in errors:
+    if (
+        validate_secret_refs
+        and auth_alias is not None
+        and "auth_secret_alias" not in errors
+    ):
         if not _has_matching_target_site_login_ref(auth_alias, secret_refs):
             errors["auth_secret_alias"] = (
                 f"auth_secret_alias {auth_alias!r} must reference a secret_ref "
@@ -388,21 +361,35 @@ def _extract_job_payload(job: Any) -> Mapping[str, Any]:
     return {}
 
 
-def _extract_website_source(job: Any) -> Mapping[str, Any] | None:
-    """Return the validated ``website`` source dict when ``job`` is a website build, else ``None``."""
+def _job_source_kind(job: Any) -> str | None:
     payload = _extract_job_payload(job)
     source = payload.get("source")
     if not isinstance(source, Mapping) and not isinstance(job, Mapping):
         source = getattr(job, "source", None)
-
-    source_kind = None
     if isinstance(source, Mapping):
-        source_kind = source.get("kind")
-    if not source_kind and not isinstance(job, Mapping):
-        source_kind = getattr(job, "source_kind", None)
+        kind = source.get("kind")
+        if isinstance(kind, str) and kind:
+            return kind
+    if not isinstance(job, Mapping):
+        kind = getattr(job, "source_kind", None)
+        if isinstance(kind, str) and kind:
+            return kind
+    return None
 
-    if source_kind != "website":
+
+def is_website_job(job: Any) -> bool:
+    """Return True when ``job`` (model or payload mapping) has ``source.kind == 'website'``."""
+    return _job_source_kind(job) == "website"
+
+
+def _extract_website_source(job: Any) -> Mapping[str, Any] | None:
+    """Return the validated ``website`` source dict when ``job`` is a website build, else ``None``."""
+    if not is_website_job(job):
         return None
+    payload = _extract_job_payload(job)
+    source = payload.get("source")
+    if not isinstance(source, Mapping) and not isinstance(job, Mapping):
+        source = getattr(job, "source", None)
 
     if isinstance(source, Mapping):
         website = source.get("website")
@@ -455,7 +442,7 @@ def authoring_egress(job: Any) -> frozenset[str]:
     remote cloud browser provider so the authoring sandbox only needs egress to
     the provider's API and WSS endpoints.
     """
-    if _extract_website_source(job) is None:
+    if not is_website_job(job):
         return frozenset()
 
     payload = _extract_job_payload(job)
@@ -473,87 +460,117 @@ def authoring_egress(job: Any) -> frozenset[str]:
     return URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
 
 
-class _FiniteFloatField(serializers.FloatField):
-    """FloatField that rejects ``NaN`` and infinite values."""
+def authoring_egress_domains(
+    job: Any, *, gateway_host: str | None = None
+) -> list[str]:
+    """Return the provider-only authoring egress host list for a website job.
 
-    def to_internal_value(self, data: Any) -> float:
-        value = super().to_internal_value(data)
-        if not math.isfinite(value):
-            raise serializers.ValidationError("Value must be a finite number.")
-        return value
+    Excludes code-host and package-index domains (GitHub/PyPI) as well as the
+    target website host.
+    """
+    domains = sorted(authoring_egress(job))
+    if gateway_host and gateway_host not in domains:
+        domains.insert(0, gateway_host)
+    return domains
 
 
-class UrlGymProvenanceSerializer(serializers.Serializer):
-    """Typed schema validator for ``url-gym-provenance.json`` written by ALK authoring."""
-
-    schema_version = serializers.CharField(
-        max_length=64, required=False, allow_blank=True, allow_null=True
-    )
-    track = serializers.ChoiceField(choices=UrlGymTrack.choices)
-    reasons = serializers.ListField(
-        child=serializers.CharField(max_length=128),
-        required=False,
-        default=list,
-    )
-    target_url = serializers.URLField(max_length=URL_GYM_MAX_URL_LENGTH)
-    requested_mode = serializers.ChoiceField(
-        choices=UrlGymMode.choices, required=False, allow_null=True
-    )
-    mode = serializers.ChoiceField(
-        choices=UrlGymMode.choices, required=False, allow_null=True
-    )
-    capture_epoch_ms = serializers.IntegerField(
-        min_value=0, required=False, allow_null=True
-    )
-    origins = serializers.ListField(
-        child=serializers.CharField(max_length=255),
-        required=False,
-        default=list,
-    )
-    origins_count = serializers.IntegerField(
-        min_value=0, required=False, allow_null=True
-    )
-    states = serializers.IntegerField(min_value=0, required=False, allow_null=True)
-    exchanges = serializers.IntegerField(min_value=0, required=False, allow_null=True)
-    miss_rate = _FiniteFloatField(
-        min_value=0.0, max_value=1.0, required=False, allow_null=True
-    )
-    critic_iterations = serializers.IntegerField(
-        min_value=0, required=False, allow_null=True
-    )
-    structural_score = _FiniteFloatField(
-        min_value=0.0, max_value=1.0, required=False, allow_null=True
-    )
-    structural_scores = serializers.DictField(
-        child=_FiniteFloatField(min_value=0.0, max_value=1.0),
-        required=False,
-        default=dict,
-    )
-    archive_digest = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+def build_website_authoring_message(job: Any) -> str | None:
+    """Return the initial authoring prompt for a website job, or ``None`` for other jobs."""
+    website = _extract_website_source(job)
+    if website is None:
+        return None
+    target_label = str(website.get("url") or "").strip() or "the target website"
+    scenario_count = getattr(job, "scenario_count", None)
+    if scenario_count is None and isinstance(job, Mapping):
+        scenario_count = job.get("scenario_count")
+    return (
+        f"Capture and build a sealed URL-to-Gym environment for {target_label}, "
+        f"with {scenario_count} scenarios."
     )
 
-    def to_internal_value(self, data: Any) -> dict[str, Any]:
-        if not isinstance(data, Mapping):
-            raise serializers.ValidationError("provenance payload must be a JSON object")
-        normalized = dict(data)
-        raw_origins = normalized.get("origins")
-        if isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
-            normalized.setdefault("origins_count", raw_origins)
-            normalized["origins"] = []
-        elif isinstance(raw_origins, list):
-            coerced_origins: list[Any] = []
-            for item in raw_origins:
-                if isinstance(item, Mapping) and isinstance(item.get("host"), str):
-                    coerced_origins.append(item["host"])
-                else:
-                    coerced_origins.append(item)
-            normalized["origins"] = coerced_origins
-        return super().to_internal_value(normalized)
+
+def _strip_origin_credentials(value: str) -> str:
+    if "://" in value:
+        return _secret_safe_url(value)
+    return value.rsplit("@", 1)[-1].split("?", 1)[0].split("#", 1)[0]
+
+
+def _sanitize_provenance_data(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a secret-safe copy of provenance data with query strings and userinfo stripped."""
+    safe = _secret_safe(dict(data))
+    if not isinstance(safe, dict):
+        return {}
+    raw_origins = safe.get("origins")
+    if isinstance(raw_origins, list):
+        safe["origins"] = [
+            _strip_origin_credentials(item) if isinstance(item, str) else item
+            for item in raw_origins
+        ]
+    return safe
+
+
+def _provenance_origins_count(data: Mapping[str, Any]) -> int:
+    origins_count = data.get("origins_count")
+    if isinstance(origins_count, int) and not isinstance(origins_count, bool):
+        return origins_count
+    raw_origins = data.get("origins")
+    if isinstance(raw_origins, (list, tuple)):
+        return len(raw_origins)
+    if isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
+        return raw_origins
+    return 0
+
+
+def _provenance_summary(
+    *, track: str, target_host: str, origins_count: int
+) -> str:
+    parts = [track]
+    if target_host:
+        parts.append(target_host)
+    if origins_count:
+        parts.append(f"{origins_count} origins")
+    return " · ".join(parts)
+
+
+def build_stage_output_block(
+    url_gym_provenance: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Build a secret-safe ``url_gym_provenance`` stage-output snapshot, or ``None``."""
+    if not isinstance(url_gym_provenance, Mapping):
+        return None
+    if url_gym_provenance.get("kind") == "url_gym_provenance" and isinstance(
+        url_gym_provenance.get("data"), Mapping
+    ):
+        return {
+            "id": str(
+                url_gym_provenance.get("id") or URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
+            ),
+            "kind": "url_gym_provenance",
+            "title": str(
+                url_gym_provenance.get("title") or "URL-to-Gym provenance"
+            ),
+            "summary": str(url_gym_provenance.get("summary") or ""),
+            "data": _sanitize_provenance_data(url_gym_provenance["data"]),
+        }
+    safe_data = _sanitize_provenance_data(url_gym_provenance)
+    target_url = str(safe_data.get("target_url") or "")
+    target_host = (urlsplit(target_url).hostname or "").lower().rstrip(".")
+    summary = _provenance_summary(
+        track=str(safe_data.get("track") or "unknown"),
+        target_host=target_host,
+        origins_count=_provenance_origins_count(safe_data),
+    )
+    return {
+        "id": URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
+        "kind": "url_gym_provenance",
+        "title": "URL-to-Gym provenance",
+        "summary": summary,
+        "data": safe_data,
+    }
 
 
 def _read_provenance_document(reader: Any) -> dict[str, Any] | None:
-    """Attempt to read ``url-gym-provenance.json`` from ``reader`` across known paths."""
+    """Attempt to read ``url-gym-provenance.json`` from ``reader`` across canonical relative paths."""
     if reader is None:
         return None
     for path in _PROVENANCE_CANDIDATE_PATHS:
@@ -579,9 +596,7 @@ def _read_provenance_document(reader: Any) -> dict[str, Any] | None:
         if isinstance(raw, str):
             raw = json.loads(raw)
         if not isinstance(raw, Mapping):
-            raise serializers.ValidationError(
-                {"provenance": "url-gym-provenance.json must contain a JSON object"}
-            )
+            raise ValueError("url-gym-provenance.json must contain a JSON object")
         return dict(raw)
     return None
 
@@ -598,27 +613,59 @@ def _resolved_structural_score(validated: Mapping[str, Any]) -> float | None:
 
 
 def sync_provenance(job: Any, reader: Any) -> dict[str, Any] | None:
-    """Read ``url-gym-provenance.json`` from authoring outputs and upsert ``HarnessUrlGymBuild``."""
-    raw = _read_provenance_document(reader)
+    """Read ``url-gym-provenance.json`` from authoring outputs and upsert ``HarnessUrlGymBuild``.
+
+    Returns ``None`` immediately for non-website jobs (no reads, no DB writes).
+    Malformed sandbox provenance logs a structured warning and returns ``None``
+    rather than breaking job polling. ``target_url``, ``target_host``, and
+    ``requested_mode`` are always sourced authoritatively from ``job.payload``.
+    """
+    if not is_website_job(job):
+        return None
+
+    try:
+        raw = _read_provenance_document(reader)
+    except (UnicodeDecodeError, ValueError) as exc:
+        logger.warning(
+            "url_gym_provenance_parse_failed",
+            job_id=str(getattr(job, "id", "")),
+            error=str(exc),
+        )
+        return None
     if raw is None:
         return None
 
+    from simulate.serializers.harness_job import UrlGymProvenanceSerializer
+
     serializer = UrlGymProvenanceSerializer(data=raw)
-    serializer.is_valid(raise_exception=True)
+    if not serializer.is_valid():
+        logger.warning(
+            "url_gym_provenance_validation_failed",
+            job_id=str(getattr(job, "id", "")),
+            errors=serializer.errors,
+        )
+        return None
+
     validated: dict[str, Any] = dict(serializer.validated_data)
 
-    target_url = str(validated["target_url"])
-    target_host = (urlsplit(target_url).hostname or "").lower().rstrip(".")
-
+    # Trust boundary: target_url, target_host, and requested_mode ALWAYS come
+    # authoritatively from the submitted job payload, never the untrusted sandbox file.
     website = _extract_website_source(job) or {}
-    requested_mode = (
-        validated.get("requested_mode")
-        or validated.get("mode")
-        or website.get("mode")
-        or UrlGymMode.AUTO
+    auth_target_url_raw = str(website.get("url") or "").strip()
+    target_url = (
+        _secret_safe_url(auth_target_url_raw) if auth_target_url_raw else ""
     )
-    if requested_mode not in UrlGymMode.values:
-        requested_mode = UrlGymMode.AUTO
+    target_host = (urlsplit(auth_target_url_raw).hostname or "").lower().rstrip(".")
+    raw_requested_mode = website.get("mode") or UrlGymMode.AUTO
+    requested_mode = (
+        str(raw_requested_mode)
+        if raw_requested_mode in UrlGymMode.values
+        else UrlGymMode.AUTO
+    )
+
+    safe_provenance = _sanitize_provenance_data(validated)
+    safe_provenance["target_url"] = target_url
+    safe_provenance["requested_mode"] = requested_mode
 
     structural_score = _resolved_structural_score(validated)
 
@@ -629,37 +676,54 @@ def sync_provenance(job: Any, reader: Any) -> dict[str, Any] | None:
             "target_host": target_host,
             "requested_mode": requested_mode,
             "resolved_track": validated["track"],
-            "track_reasons": list(validated.get("reasons") or []),
+            "track_reasons": list(safe_provenance.get("reasons") or []),
             "capture_epoch_ms": validated.get("capture_epoch_ms"),
             "miss_rate": validated.get("miss_rate"),
             "structural_score": structural_score,
-            "provenance": validated,
+            "provenance": safe_provenance,
         },
     )
 
-    origins_count = validated.get("origins_count")
-    if origins_count is None:
-        origins_count = len(validated.get("origins") or [])
-    summary_parts = [str(validated["track"])]
-    if target_host:
-        summary_parts.append(target_host)
-    if origins_count:
-        summary_parts.append(f"{origins_count} origins")
-
+    summary = _provenance_summary(
+        track=str(validated["track"]),
+        target_host=target_host,
+        origins_count=_provenance_origins_count(safe_provenance),
+    )
     return {
         "id": URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
         "kind": "url_gym_provenance",
         "title": "URL-to-Gym provenance",
-        "summary": " · ".join(summary_parts),
-        "data": validated,
+        "summary": summary,
+        "data": safe_provenance,
     }
 
 
+def sync_provenance_from_sandbox(
+    job: Any, read_json: Callable[[str], Any]
+) -> dict[str, Any] | None:
+    """Read canonical provenance once from a sandbox JSON reader and sync it.
+
+    Non-website jobs return ``None`` immediately with zero sandbox downloads.
+    Website jobs read only the single canonical ``generic-harness/url-gym-provenance.json``
+    path.
+    """
+    if not is_website_job(job):
+        return None
+    doc = read_json(URL_GYM_PROVENANCE_SANDBOX_PATH)
+    if doc is None:
+        return None
+    return sync_provenance(job, lambda _path: doc)
+
+
 __all__ = [
-    "UrlGymProvenanceSerializer",
     "authoring_egress",
+    "authoring_egress_domains",
+    "build_stage_output_block",
+    "build_website_authoring_message",
     "dispatch_metadata",
+    "is_website_job",
     "sync_provenance",
+    "sync_provenance_from_sandbox",
     "validate_website_auth_secret_ref",
     "validate_website_source",
 ]

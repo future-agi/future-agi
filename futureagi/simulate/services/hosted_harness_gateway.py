@@ -59,7 +59,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
-from simulate.services import harness_capacity
+from simulate.services import harness_capacity, url_gym
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
     approved_design_ignored,
@@ -552,25 +552,11 @@ def _ask_harness_to_build(
     caller's locks."""
     from simulate.services.hosted_harness_conversation import send_to_harness
 
-    payload = job.payload or {}
-    source = payload.get("source") or {}
-    if isinstance(source, Mapping) and source.get("kind") == "website":
-        website = (
-            source.get("website") if isinstance(source.get("website"), Mapping) else {}
-        )
-        url_gym_req = (payload.get("metadata") or {}).get("url_gym_request")
-        url_gym_req = url_gym_req if isinstance(url_gym_req, Mapping) else {}
-        target_url = str(
-            website.get("url") or source.get("url") or url_gym_req.get("url") or ""
-        ).strip()
-        target_label = target_url or "the target website"
-        content = (
-            f"Capture and build a sealed URL-to-Gym environment for {target_label}, "
-            f"with {job.scenario_count} scenarios."
-        )
-    else:
-        content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
-    if focus := (payload.get("metadata") or {}).get("test_focus"):
+    content = (
+        url_gym.build_website_authoring_message(job)
+        or f"Build the test environment for this agent, with {job.scenario_count} scenarios."
+    )
+    if focus := ((job.payload or {}).get("metadata") or {}).get("test_focus"):
         content += f"\nRequested testing focus:\n{focus}"
     send_to_harness(
         job,
@@ -2507,7 +2493,7 @@ def acquire_source_archive(
     is read from its archive; any other is cloned once and stored for it. With
     ``require_stored`` a clone that could not be stored is refused, to be retried."""
     kind = source["kind"]
-    if kind in {"remote", "provider"}:
+    if kind in {"remote", "provider", "website"}:
         return _empty_source_archive(), ""
     if kind in {"archive", "bundle"}:
         return (
@@ -4025,17 +4011,8 @@ def _authoring_egress_domains(
         }.get(connector)
         if provider_domain and provider_domain not in allowed_domains:
             allowed_domains.insert(0, provider_domain)
-    if job is not None:
-        from simulate.services import url_gym
-
-        allowed_domains = list(
-            dict.fromkeys(
-                [
-                    *sorted(_normalize_egress_domains(url_gym.authoring_egress(job))),
-                    *allowed_domains,
-                ]
-            )
-        )
+    if job is not None and url_gym.is_website_job(job):
+        return url_gym.authoring_egress_domains(job, gateway_host=gateway_host)
     return allowed_domains
 
 
@@ -4359,7 +4336,11 @@ class HostedHarnessGateway:
         """
 
         _mark_stage(job, "acquiring_source")
-        source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
+        source_archive, commit_sha = (
+            (_empty_source_archive(), "")
+            if url_gym.is_website_job(job)
+            else HostedSourceAcquirer().acquire(job)
+        )
         payload = dict(job.payload)
         source = dict(payload["source"])
         if source["kind"] == "github":
@@ -4654,7 +4635,11 @@ class HostedHarnessGateway:
             return self._complete_without_sandbox(job, endpoint_base_url)
         reviewed = reviewed_builds.launch_material(job)
         _mark_stage(job, "acquiring_source")
-        source_archive, commit_sha = HostedSourceAcquirer().acquire(job)
+        source_archive, commit_sha = (
+            (_empty_source_archive(), "")
+            if url_gym.is_website_job(job)
+            else HostedSourceAcquirer().acquire(job)
+        )
         # A pinned run replays its assembled pair; on a cache miss it certifies it first.
         assembled, assembly_error = (
             (None, None) if provided_bundle or reviewed else _prepare_assembly(job)
@@ -4849,14 +4834,9 @@ class HostedHarnessGateway:
                     ),
                 ]
             )
-        if release is None and (payload.get("source") or {}).get("kind") == "website":
+        if release is None and url_gym.is_website_job(job):
             allowed_domains = _normalize_egress_domains(
-                [
-                    *allowed_domains,
-                    *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False, job=job
-                    ),
-                ]
+                [*allowed_domains, *url_gym.authoring_egress(job)]
             )
         if benchmark_job is not None:
             allowed_domains = _normalize_egress_domains(
@@ -5034,7 +5014,7 @@ class HostedHarnessGateway:
             if not unrestricted:
                 provider_hosts = _remote_browser_provider_hosts(
                     dispatch_payload.get("metadata")
-                )
+                ) | url_gym.authoring_egress(job)
                 dispatch_payload = _with_egress_allowed_hosts(
                     dispatch_payload,
                     _agent_egress_domains(allowed_domains, provider_hosts),
@@ -6181,7 +6161,11 @@ class HostedHarnessGateway:
             )
             job = copy.copy(job)
             job.payload = payload
-        source_archive, _commit_sha = HostedSourceAcquirer().acquire(job)
+        source_archive, _commit_sha = (
+            (_empty_source_archive(), "")
+            if url_gym.is_website_job(job)
+            else HostedSourceAcquirer().acquire(job)
+        )
         simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
         browser_sites = browser_sites_at_pin(job.payload)
@@ -6192,9 +6176,7 @@ class HostedHarnessGateway:
             platform_host,
             browser_sites=browser_sites,
         )
-        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS | {
-            "website"
-        }:
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
             # The builder installs and starts the agent's own code here to check the environment
             # it builds, so a job with code reaches the package indexes and source hosts authoring
             # does. A provider, phone or remote agent's chat keeps its own list.
@@ -6205,6 +6187,10 @@ class HostedHarnessGateway:
                         simulator_env, "", provider_profile=False, job=job
                     ),
                 ]
+            )
+        elif url_gym.is_website_job(job):
+            allowed_domains = _normalize_egress_domains(
+                [*allowed_domains, *url_gym.authoring_egress(job)]
             )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
@@ -6254,7 +6240,7 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             provider_hosts = _remote_browser_provider_hosts(
                 _effective_metadata(job.payload)
-            )
+            ) | url_gym.authoring_egress(job)
             shared = _with_used_scenario_keys(
                 _with_browser_allowed_sites(
                     _with_egress_allowed_hosts(
@@ -6845,20 +6831,7 @@ class HostedHarnessGateway:
         cua_certification = _json(
             "/work/authoring/generic-harness/cua-certification.json"
         )
-        from simulate.services import url_gym
-
-        def _url_gym_reader(
-            path: str = "/work/authoring/generic-harness/url-gym-provenance.json",
-        ):
-            if path.startswith("/"):
-                return _json(path)
-            rel = path.lstrip("/")
-            doc = _json(f"/work/authoring/{rel}")
-            if doc is None and "/" not in rel:
-                doc = _json(f"/work/authoring/generic-harness/{rel}")
-            return doc
-
-        url_gym_provenance = url_gym.sync_provenance(job, _url_gym_reader)
+        url_gym_provenance = url_gym.sync_provenance_from_sandbox(job, _json)
         procedural_coverage = _json(
             "/work/authoring/generic-harness/procedural-coverage.json"
         )
@@ -9368,8 +9341,6 @@ def prepare_dispatch_payload(
             *(str(name).upper() for name in secrets_map),
         }
     )
-    from simulate.services import url_gym
-
     metadata.update(url_gym.dispatch_metadata(job if job is not None else payload))
     dispatched["metadata"] = metadata
     config = dict(agent.get("config") or {})
@@ -10005,53 +9976,8 @@ def authoring_stage_outputs(
                 "data": _secret_safe(dict(procedural_coverage)),
             }
         )
-    if isinstance(url_gym_provenance, Mapping):
-        from simulate.constants.url_gym import URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
-
-        if url_gym_provenance.get("kind") == "url_gym_provenance" and isinstance(
-            url_gym_provenance.get("data"), Mapping
-        ):
-            outputs.append(
-                {
-                    "id": str(
-                        url_gym_provenance.get("id")
-                        or URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
-                    ),
-                    "kind": "url_gym_provenance",
-                    "title": str(
-                        url_gym_provenance.get("title") or "URL-to-Gym provenance"
-                    ),
-                    "summary": str(url_gym_provenance.get("summary") or ""),
-                    "data": _secret_safe(dict(url_gym_provenance["data"])),
-                }
-            )
-        else:
-            track = str(url_gym_provenance.get("track") or "unknown")
-            target_url = str(url_gym_provenance.get("target_url") or "")
-            target_host = _hostname_from_url(target_url) or ""
-            raw_origins = url_gym_provenance.get("origins")
-            origins_count = url_gym_provenance.get("origins_count")
-            if origins_count is None:
-                if isinstance(raw_origins, (list, tuple)):
-                    origins_count = len(raw_origins)
-                elif isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
-                    origins_count = raw_origins
-                else:
-                    origins_count = 0
-            summary_parts = [track]
-            if target_host:
-                summary_parts.append(target_host)
-            if origins_count:
-                summary_parts.append(f"{origins_count} origins")
-            outputs.append(
-                {
-                    "id": URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
-                    "kind": "url_gym_provenance",
-                    "title": "URL-to-Gym provenance",
-                    "summary": " · ".join(summary_parts),
-                    "data": _secret_safe(dict(url_gym_provenance)),
-                }
-            )
+    if block := url_gym.build_stage_output_block(url_gym_provenance):
+        outputs.append(block)
     return outputs
 
 

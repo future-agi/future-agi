@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any, get_args
@@ -18,6 +19,7 @@ from simulate.constants.url_gym import (
     URL_GYM_MAX_URL_LENGTH,
     CaptureWritePolicy,
     UrlGymMode,
+    UrlGymTrack,
 )
 from simulate.credential_validation import (
     check_credential_values,
@@ -172,6 +174,102 @@ class WebsiteSourceSerializer(StrictInputSerializer):
     )
     authorization_attested = serializers.BooleanField()
     target_is_test_tenant = serializers.BooleanField(default=False, required=False)
+
+
+class _FiniteFloatField(serializers.FloatField):
+    """FloatField that rejects ``NaN`` and infinite values."""
+
+    def to_internal_value(self, data: Any) -> float:
+        value = float(super().to_internal_value(data))
+        if not math.isfinite(value):
+            raise serializers.ValidationError("Value must be a finite number.")
+        return value
+
+
+class UrlGymProvenanceSerializer(serializers.Serializer):
+    """Typed schema validator for ``url-gym-provenance.json`` written by ALK authoring."""
+
+    schema_version = serializers.CharField(
+        max_length=64, required=False, allow_blank=True, allow_null=True
+    )
+    track = serializers.ChoiceField(choices=UrlGymTrack.choices)
+    reasons = serializers.ListField(
+        child=serializers.CharField(max_length=128),
+        required=False,
+        default=list,
+    )
+    target_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH, required=False, allow_null=True
+    )
+    final_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    redirect_url = serializers.URLField(
+        max_length=URL_GYM_MAX_URL_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    requested_mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    mode = serializers.ChoiceField(
+        choices=UrlGymMode.choices, required=False, allow_null=True
+    )
+    capture_epoch_ms = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    origins = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        default=list,
+    )
+    origins_count = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    states = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    exchanges = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    miss_rate = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    critic_iterations = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    structural_score = _FiniteFloatField(
+        min_value=0.0, max_value=1.0, required=False, allow_null=True
+    )
+    structural_scores = serializers.DictField(
+        child=_FiniteFloatField(min_value=0.0, max_value=1.0),
+        required=False,
+        default=dict,
+    )
+    archive_digest = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        if not isinstance(data, Mapping):
+            raise serializers.ValidationError("provenance payload must be a JSON object")
+        normalized = dict(data)
+        raw_origins = normalized.get("origins")
+        if isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
+            normalized.setdefault("origins_count", raw_origins)
+            normalized["origins"] = []
+        elif isinstance(raw_origins, list):
+            coerced_origins: list[Any] = []
+            for item in raw_origins:
+                if isinstance(item, Mapping) and isinstance(item.get("host"), str):
+                    coerced_origins.append(item["host"])
+                else:
+                    coerced_origins.append(item)
+            normalized["origins"] = coerced_origins
+        raw_scores = normalized.get("structural_scores")
+        if raw_scores == [] or raw_scores is None:
+            normalized["structural_scores"] = {}
+        return dict(super().to_internal_value(normalized))
 
 
 class HarnessSourceSerializer(serializers.Serializer):

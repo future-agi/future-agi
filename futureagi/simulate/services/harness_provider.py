@@ -1478,10 +1478,10 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
         detect_source_credentials,
     )
 
-    # Remote/provider targets have no source tree to acquire. Provider metadata
+    # Remote/provider/website targets have no source tree to acquire. Provider metadata
     # is checked through its authenticated target lookup below, not by invoking
     # the repository source scanner with a synthetic source.
-    if payload["source"]["kind"] in {"remote", "provider"}:
+    if payload["source"]["kind"] in {"remote", "provider", "website"}:
         return [], [], 0, [], []
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
@@ -1731,7 +1731,7 @@ def _preflight_checks(
     connector="",
 ):
     checks = []
-    if source_kind in {"remote", "provider"}:
+    if source_kind in {"remote", "provider", "website"}:
         checks.append(
             _check(
                 "source",
@@ -6067,6 +6067,14 @@ class SandboxHarnessProvider:
                 flat["github_installation_id"] = source["installation_id"]
         elif kind == "archive":
             flat["source_id"] = str(source["archive_artifact_id"])
+        elif kind == "website":
+            from simulate.services import url_gym
+
+            flat["website"] = dict(source.get("website") or {})
+            flat["metadata"] = {
+                **flat["metadata"],
+                **url_gym.dispatch_metadata(data),
+            }
         else:  # remote — the sandbox server has no external-target mode
             raise _SandboxMappingError(
                 f"source kind {kind!r} is not supported by the sandbox provider"

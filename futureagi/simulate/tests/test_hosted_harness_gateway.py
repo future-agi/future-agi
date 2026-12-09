@@ -10811,3 +10811,226 @@ def test_unauthenticated_remote_cdp_does_not_fail_managed_secret_resolution():
         },
     }
     assert resolve_platform_browser_provider_secrets(payload) == {}
+
+
+@pytest.mark.django_db
+def test_website_job_launch_skips_source_acquirer_and_uses_provider_only_egress(
+    organization, settings, monkeypatch
+):
+    """P0-3 & P1-20: website jobs must launch cleanly without archive_source_not_configured
+    and receive provider-only authoring egress (never github/pypi or target host)."""
+    from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/start",
+            "mode": "replay",
+            "extra_origins": ["cdn.example.com"],
+            "max_states": 20,
+            "capture_write_policy": "block",
+            "authorization_attested": True,
+            "target_is_test_tenant": False,
+        },
+    }
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    payload["metadata"] = {}
+
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-website-e2e"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire",
+        Mock(
+            side_effect=AssertionError(
+                "HostedSourceAcquirer.acquire must not be called for website jobs"
+            )
+        ),
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    assert dispatched["source"]["kind"] == "website"
+    assert dispatched["source"]["website"]["url"] == "https://docs.example.com/start"
+    assert dispatched["metadata"]["url_gym_request"] == {
+        "url": "https://docs.example.com/start",
+        "mode": "replay",
+        "extra_origins": ["cdn.example.com"],
+        "max_states": 20,
+        "capture_write_policy": "block",
+        "auth_secret_alias": None,
+        "target_is_test_tenant": False,
+        "authorization_attested": True,
+    }
+    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    assert "docs.example.com" not in sandbox_domains
+    assert "cdn.example.com" not in sandbox_domains
+    assert "github.com" not in sandbox_domains
+    assert "pypi.org" not in sandbox_domains
+    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+    assert "docs.example.com" not in agent_egress
+
+
+def test_website_job_chat_sandbox_skips_source_acquirer_and_uses_provider_only_egress(
+    monkeypatch,
+):
+    """P0-3 & P1-20: chat sandbox for a website job skips HostedSourceAcquirer and uses provider-only egress."""
+    from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+
+    job = _unbound_job()
+    job.payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/",
+            "mode": "auto",
+            "extra_origins": ["cdn.example.com"],
+            "authorization_attested": True,
+        },
+    }
+    job.payload["metadata"] = {}
+
+    client = _Daytona()
+    client.sandbox.fs = _StoppingFilesystem()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources", lambda _job: False
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire",
+        Mock(
+            side_effect=AssertionError(
+                "HostedSourceAcquirer.acquire must not be called for website chat sandbox"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.issue_conversation_capability",
+        lambda *_a, **_k: SimpleNamespace(document={"conversation": "x"}),
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
+
+    with pytest.raises(_StopAfterJobJson):
+        gateway._start_chat_sandbox(
+            job,
+            conversation=SimpleNamespace(id=uuid.uuid4(), job_id=job.id),
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    sandbox_domains = set(client.params.allowed_domains)
+    document = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    agent_egress = set(document["metadata"]["egress_allowed_hosts"])
+
+    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    assert "docs.example.com" not in sandbox_domains
+    assert "cdn.example.com" not in sandbox_domains
+    assert "github.com" not in sandbox_domains
+    assert "pypi.org" not in sandbox_domains
+    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+
+
+@pytest.mark.django_db
+def test_sync_authoring_progress_provenance_download_count_per_job_kind(organization):
+    """P1-20: non-website jobs trigger 0 provenance downloads; website jobs trigger exactly 1."""
+    from simulate.constants.url_gym import (
+        URL_GYM_PROVENANCE_FILENAME,
+        URL_GYM_PROVENANCE_SANDBOX_PATH,
+    )
+
+    class _SpyFS:
+        def __init__(self, files: dict[str, bytes]) -> None:
+            self._files = dict(files)
+            self.downloaded: list[str] = []
+
+        def download_file(self, path: str, timeout: int = 30) -> bytes:
+            self.downloaded.append(path)
+            if path not in self._files:
+                raise FileNotFoundError(path)
+            return self._files[path]
+
+    now = timezone.now()
+
+    def _make_job_and_attempt(payload: dict, key: str):
+        job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash=hashlib.sha256(f"t-{key}".encode()).hexdigest(),
+            fence_hash=hashlib.sha256(f"f-{key}".encode()).hexdigest(),
+            expires_at=now + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+        )
+        return job, attempt
+
+    # 1. Non-website job -> 0 provenance downloads
+    _gh_job, gh_attempt = _make_job_and_attempt(_payload(), "prov-dl-github")
+    gh_fs = _SpyFS({})
+    HostedHarnessGateway._sync_authoring_progress(
+        gh_attempt, SimpleNamespace(fs=gh_fs)
+    )
+    assert [p for p in gh_fs.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == []
+
+    # 2. Website job (absent file) -> exactly 1 canonical download
+    web_payload = _payload()
+    web_payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/",
+            "mode": "auto",
+            "authorization_attested": True,
+        },
+    }
+    web_payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    _web_job, web_attempt = _make_job_and_attempt(web_payload, "prov-dl-website")
+    web_fs_empty = _SpyFS({})
+    HostedHarnessGateway._sync_authoring_progress(
+        web_attempt, SimpleNamespace(fs=web_fs_empty)
+    )
+    assert [
+        p for p in web_fs_empty.downloaded if URL_GYM_PROVENANCE_FILENAME in p
+    ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+
+    # 3. Website job (present file) -> still exactly 1 canonical download
+    prov_bytes = json.dumps(
+        {
+            "schema_version": "alk.url-gym-provenance.v1",
+            "track": "replay",
+            "target_url": "https://docs.example.com/",
+            "origins": ["docs.example.com"],
+        }
+    ).encode("utf-8")
+    web_fs_present = _SpyFS({URL_GYM_PROVENANCE_SANDBOX_PATH: prov_bytes})
+    HostedHarnessGateway._sync_authoring_progress(
+        web_attempt, SimpleNamespace(fs=web_fs_present)
+    )
+    assert [
+        p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
+    ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]

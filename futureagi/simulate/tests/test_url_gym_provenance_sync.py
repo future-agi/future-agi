@@ -132,6 +132,8 @@ def test_authoring_egress_domains_for_website_job_includes_provider_hosts_and_ex
         assert host in domains
     assert "docs.acme.com" not in domains
     assert "cdn.acme.com" not in domains
+    assert "github.com" not in domains
+    assert "pypi.org" not in domains
 
 
 def test_authoring_egress_domains_for_website_job_with_pinned_provider_excludes_target() -> (
@@ -149,6 +151,8 @@ def test_authoring_egress_domains_for_website_job_with_pinned_provider_excludes_
     assert "connect.browserbase.com" in domains
     assert "api.steel.dev" not in domains
     assert "docs.acme.com" not in domains
+    assert "github.com" not in domains
+    assert "pypi.org" not in domains
 
 
 def test_authoring_egress_domains_for_non_website_job_omits_url_gym_provider_hosts() -> (
@@ -368,3 +372,183 @@ def test_authoring_stage_outputs_and_archive_extract_url_gym_provenance() -> Non
     by_kind = {item["kind"]: item for item in from_archive}
     assert by_kind["url_gym_provenance"]["data"]["track"] == "clone"
     assert by_kind["url_gym_provenance"]["id"] == URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
+
+
+@pytest.mark.django_db
+def test_sync_provenance_malformed_file_does_not_crash_sync_or_poll(workspace) -> None:
+    """P1-18: malformed sandbox provenance logs a warning and returns None instead of crashing inspect()."""
+    job, attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(url="https://docs.acme.com/", mode="replay"),
+    )
+    provenance_path = f"/work/authoring/generic-harness/{URL_GYM_PROVENANCE_FILENAME}"
+
+    for bad_raw in (
+        b"{not valid json",
+        b"[]",
+        json.dumps({"track": "not_a_real_track", "target_url": "https://docs.acme.com/"}).encode(),
+        json.dumps(
+            {
+                "track": "replay",
+                "target_url": "https://docs.acme.com/",
+                "structural_scores": ["not-a-dict"],
+            }
+        ).encode(),
+    ):
+        assert url_gym.sync_provenance(job, lambda _p, payload=bad_raw: payload) is None
+        HostedHarnessGateway._sync_authoring_progress(
+            attempt, _make_sandbox({provenance_path: bad_raw})
+        )
+
+    assert not HarnessUrlGymBuild.objects.filter(job=job).exists()
+
+
+@pytest.mark.django_db
+def test_sync_provenance_tolerates_empty_list_structural_scores(workspace) -> None:
+    """P1-18: ALK writing structural_scores=[] must not break provenance sync."""
+    job, attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(url="https://docs.acme.com/", mode="auto"),
+    )
+    provenance_path = f"/work/authoring/generic-harness/{URL_GYM_PROVENANCE_FILENAME}"
+    doc = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "reasons": ["zero_mutations"],
+        "target_url": "https://docs.acme.com/",
+        "structural_scores": [],
+        "miss_rate": 0.0,
+    }
+
+    HostedHarnessGateway._sync_authoring_progress(
+        attempt, _make_sandbox({provenance_path: json.dumps(doc).encode("utf-8")})
+    )
+
+    build = HarnessUrlGymBuild.objects.get(job=job)
+    assert build.resolved_track == "replay"
+    assert build.structural_score is None
+    assert build.provenance["structural_scores"] == {}
+
+
+@pytest.mark.django_db
+def test_sync_provenance_is_noop_for_non_website_job(workspace) -> None:
+    """P1-19 & P1-20: non-website jobs trigger zero reads and zero DB writes."""
+    job, attempt = _create_job_and_attempt(
+        workspace,
+        payload={
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "metadata": {},
+        },
+    )
+
+    called = False
+
+    def _forbidden_reader(_path: str):
+        nonlocal called
+        called = True
+        return {"track": "replay", "target_url": "https://docs.acme.com/"}
+
+    assert url_gym.sync_provenance(job, _forbidden_reader) is None
+    assert called is False
+
+    downloaded_paths: list[str] = []
+
+    class _TrackingFS(_FakeSandboxFS):
+        def download_file(self, path: str, timeout: int = 30) -> bytes:
+            downloaded_paths.append(path)
+            return super().download_file(path, timeout=timeout)
+
+    HostedHarnessGateway._sync_authoring_progress(
+        attempt, SimpleNamespace(fs=_TrackingFS({}))
+    )
+
+    assert not any(URL_GYM_PROVENANCE_FILENAME in p for p in downloaded_paths)
+    assert not HarnessUrlGymBuild.objects.filter(job=job).exists()
+
+
+@pytest.mark.django_db
+def test_sync_provenance_enforces_authoritative_target_and_mode_from_job_payload(
+    workspace,
+) -> None:
+    """P1-19: untrusted sandbox provenance cannot override target_url, target_host, or requested_mode."""
+    job, _attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(url="https://docs.acme.com/guide", mode="replay"),
+    )
+    spoofed = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "target_url": "https://evil.attacker.example/hijacked",
+        "requested_mode": "clone",
+        "mode": "clone",
+        "origins": ["docs.acme.com"],
+    }
+
+    stage_output = url_gym.sync_provenance(job, lambda _path: spoofed)
+    assert stage_output is not None
+
+    build = HarnessUrlGymBuild.objects.get(job=job)
+    assert build.target_url == "https://docs.acme.com/guide"
+    assert build.target_host == "docs.acme.com"
+    assert build.requested_mode == "replay"
+    assert build.provenance["target_url"] == "https://docs.acme.com/guide"
+    assert build.provenance["requested_mode"] == "replay"
+    assert stage_output["data"]["target_url"] == "https://docs.acme.com/guide"
+    assert stage_output["data"]["requested_mode"] == "replay"
+
+
+@pytest.mark.django_db
+def test_sync_provenance_strips_query_and_userinfo_from_urls_before_db_save(
+    workspace,
+) -> None:
+    """P1-19: token-bearing URLs have query strings, fragments, and userinfo stripped before Postgres save."""
+    job, _attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(
+            url="https://docs.acme.com/start?api_token=topsecret_query_1",
+            mode="auto",
+        ),
+    )
+    token_provenance = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "target_url": "https://alice:hunter2@docs.acme.com/cb?token=leak_target#frag",
+        "final_url": "https://bob:pw123@docs.acme.com/done?session=leak_final#top",
+        "redirect_url": "https://carol:pw456@sso.acme.com/auth?code=leak_redirect",
+        "origins": ["https://dave:pw789@cdn.acme.com?sig=leak_origin"],
+        "reasons": ["redirected https://eve:pw000@docs.acme.com/r?token=leak_reason"],
+    }
+
+    stage_output = url_gym.sync_provenance(job, lambda _path: token_provenance)
+    assert stage_output is not None
+
+    build = HarnessUrlGymBuild.objects.get(job=job)
+    assert build.target_url == "https://docs.acme.com/start"
+    assert build.target_host == "docs.acme.com"
+    assert build.provenance["final_url"] == "https://docs.acme.com/done"
+    assert build.provenance["redirect_url"] == "https://sso.acme.com/auth"
+    assert build.provenance["origins"] == ["https://cdn.acme.com"]
+
+    serialized = json.dumps(
+        {
+            "target_url": build.target_url,
+            "provenance": build.provenance,
+            "reasons": build.track_reasons,
+            "stage_output": stage_output,
+        }
+    )
+    for leaked in (
+        "topsecret_query_1",
+        "hunter2",
+        "leak_target",
+        "leak_final",
+        "leak_redirect",
+        "leak_origin",
+        "leak_reason",
+        "alice",
+        "bob",
+        "carol",
+        "dave",
+        "eve",
+    ):
+        assert leaked not in serialized

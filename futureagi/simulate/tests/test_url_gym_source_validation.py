@@ -27,11 +27,21 @@ from simulate.models import HarnessUrlGymBuild
 from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessSourceSerializer,
+    UrlGymProvenanceSerializer,
     WebsiteSourceSerializer,
 )
+from simulate.services.harness_provider import (
+    SandboxHarnessProvider,
+    _preflight_checks,
+    _preflight_source_connectors,
+)
 from simulate.services.hosted_harness import create_hosted_job
+from simulate.services.hosted_harness_gateway import (
+    HostedSourceAcquirer,
+    acquire_source_archive,
+)
 from simulate.services.url_gym import (
-    UrlGymProvenanceSerializer,
+    _registrable_domain,
     authoring_egress,
     dispatch_metadata,
     sync_provenance,
@@ -677,3 +687,117 @@ def test_provenance_serializer_rejects_invalid_payloads() -> None:
     )
     assert not bad_miss_rate.is_valid()
     assert "miss_rate" in bad_miss_rate.errors
+
+    # Empty list structural_scores (legacy/empty ALK output) coerces cleanly to {}
+    empty_scores = UrlGymProvenanceSerializer(
+        data={
+            "track": "replay",
+            "target_url": "https://docs.example.com/",
+            "structural_scores": [],
+        }
+    )
+    assert empty_scores.is_valid(), empty_scores.errors
+    assert empty_scores.validated_data["structural_scores"] == {}
+
+
+# ---------------------------------------------------------------------------
+# 8. P1-17: extra_origins ALWAYS run full SSRF validation + PSL registrable domain
+# ---------------------------------------------------------------------------
+
+
+def test_extra_origins_nip_io_metadata_ip_is_rejected() -> None:
+    """P1-17: target=https://x.nip.io with extra_origins=['169.254.169.254.nip.io'] MUST be rejected."""
+    metadata_ip = [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))
+    ]
+
+    def _fake_getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any):
+        if host == "169.254.169.254.nip.io":
+            return metadata_ip
+        return _PUBLIC_IP_ADDRINFO
+
+    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo):
+        with pytest.raises(drf_serializers.ValidationError) as exc_info:
+            validate_website_source(
+                {
+                    "url": "https://x.nip.io/",
+                    "authorization_attested": True,
+                    "extra_origins": ["169.254.169.254.nip.io"],
+                }
+            )
+        assert "extra_origins" in exc_info.value.detail
+
+
+def test_extra_origins_same_registrable_domain_private_ip_is_rejected() -> None:
+    """P1-17: same-domain extra_origins MUST NOT skip SSRF DNS validation."""
+    internal_ip = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))]
+
+    def _fake_getaddrinfo(host: str, port: Any, *args: Any, **kwargs: Any):
+        if host == "internal.example.com":
+            return internal_ip
+        return _PUBLIC_IP_ADDRINFO
+
+    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_fake_getaddrinfo):
+        with pytest.raises(drf_serializers.ValidationError) as exc_info:
+            validate_website_source(
+                {
+                    "url": "https://app.example.com/",
+                    "authorization_attested": True,
+                    "extra_origins": ["internal.example.com"],
+                }
+            )
+        assert "extra_origins" in exc_info.value.detail
+
+
+def test_registrable_domain_uses_psl_and_returns_empty_for_ip_literals() -> None:
+    assert _registrable_domain("shop.example.com.pl") == "example.com.pl"
+    assert _registrable_domain("victim.github.io") == "victim.github.io"
+    # nip.io is an ICANN domain (not a PSL private suffix), which is why same-domain extra_origins still run SSRF checks.
+    assert _registrable_domain("x.nip.io") == "nip.io"
+    assert _registrable_domain("app.acme.co.uk") == "acme.co.uk"
+    assert _registrable_domain("co.uk") == ""
+    assert _registrable_domain("10.0.0.5") == ""
+    assert _registrable_domain("::1") == ""
+
+
+# ---------------------------------------------------------------------------
+# 9. P0-3: Provider preflight, source acquisition, and sandbox provider accept website jobs
+# ---------------------------------------------------------------------------
+
+
+def test_website_source_provider_preflight_and_sandbox_flattening_do_not_raise_422() -> (
+    None
+):
+    payload = _website_job_payload(
+        website={
+            "url": "https://docs.example.com/start",
+            "mode": "replay",
+            "extra_origins": ["cdn.example.com"],
+            "authorization_attested": True,
+        }
+    )
+
+    with patch.object(
+        HostedSourceAcquirer,
+        "acquire",
+        side_effect=AssertionError("HostedSourceAcquirer must not be called for website"),
+    ):
+        assert _preflight_source_connectors(None, payload) == ([], [], 0, [], [])
+
+    checks = _preflight_checks("website", None, 0, [], [], [])
+    source_check = next(item for item in checks if item["id"] == "source")
+    assert source_check["status"] == "skipped"
+
+    archive, commit = acquire_source_archive(
+        organization_id=None,
+        workspace_id=None,
+        source=payload["source"],
+        label="website-test",
+    )
+    assert isinstance(archive, bytes) and len(archive) > 0
+    assert commit == ""
+
+    flattened = SandboxHarnessProvider._flatten_source(payload)
+    assert flattened["website"]["url"] == "https://docs.example.com/start"
+    assert flattened["metadata"]["url_gym_request"]["url"] == "https://docs.example.com/start"
+    assert flattened["metadata"]["url_gym_request"]["mode"] == "replay"
