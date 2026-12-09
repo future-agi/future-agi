@@ -226,13 +226,15 @@ def _eval_usage_payload(identity: dict[str, Any]) -> Any:
 
     organization = Organization.objects.get(id=identity["organization_id"])
     workspace_id = identity.get("workspace_id")
-    workspace = None
-    if workspace_id:
-        workspace = Workspace.objects.get(
-            id=workspace_id,
-            organization=organization,
-            is_active=True,
-        )
+    if not workspace_id:
+        # A Usage refresh reads one workspace; reads without one are served
+        # directly and schedule none.
+        raise ValueError("Eval Usage refresh needs a workspace")
+    workspace = Workspace.objects.get(
+        id=workspace_id,
+        organization=organization,
+        is_active=True,
+    )
     query_serializer = EvalUsageQuerySerializer(
         data={
             "page": identity["page"],
@@ -251,6 +253,9 @@ def _eval_usage_payload(identity: dict[str, Any]) -> Any:
         user=SimpleNamespace(organization=organization),
         _exact_aggregation_worker=True,
     )
+    if "source_scope" in identity:
+        # The view computes nothing for a project scope other than this one.
+        request._exact_source_scope = identity["source_scope"]
     # Bypass only the HTTP serializer decorator. The original method still
     # performs template ownership checks and wire-format serialization.
     response = unwrap(EvalUsageStatsView.get)(
