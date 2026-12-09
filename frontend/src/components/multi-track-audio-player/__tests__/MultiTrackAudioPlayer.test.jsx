@@ -269,7 +269,7 @@ describe("MultiTrackAudioPlayer — audio failed to load", () => {
 });
 
 describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
-  it("reports the replacement only after its own tracks are ready", () => {
+  it("reports the replacement only after its own tracks are ready", async () => {
     const onInstance = vi.fn();
     const { rerender } = renderPlayer({ onInstance });
     const original = latest();
@@ -285,9 +285,12 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
     const replacement = latest();
     expect(replacement).not.toBe(original);
     expect(onInstance).not.toHaveBeenCalled();
+    expect(screen.getByText(LOADING_COPY)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /play-pause/i })).toBeDisabled();
 
     act(() => original.wavesurfers[1].emit("ready"));
     expect(onInstance).not.toHaveBeenCalled();
+    expect(screen.getByText(LOADING_COPY)).toBeInTheDocument();
     act(() => replacement.arrive());
     expect(onInstance).not.toHaveBeenCalled();
 
@@ -297,6 +300,51 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
     expect(multitrack).toBe(replacement);
     expect(wavesurfers).toHaveLength(1);
     expect(wavesurfers[0]).toBe(replacement.wavesurfers[0]);
+    await waitFor(() =>
+      expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /play-pause/i })).toBeEnabled();
+  });
+
+  it("reports the rebuilt player only after it loads when the track list is replaced", async () => {
+    const releaseOriginal = vi.fn();
+    const releaseReplacement = vi.fn();
+    const onInstance = vi
+      .fn()
+      .mockReturnValueOnce(releaseOriginal)
+      .mockReturnValueOnce(releaseReplacement);
+    const { rerender } = renderPlayer({ onInstance });
+    const original = latest();
+    act(() => original.succeed());
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    expect(onInstance.mock.calls[0][0].multitrack).toBe(original);
+
+    // Same recordings in a new list, as when the theme changes.
+    rerender(
+      <MultiTrackAudioPlayer
+        trackUrls={TRACKS.map((track) => ({ ...track }))}
+        id="call-1"
+        onInstance={onInstance}
+      />,
+    );
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    expect(releaseOriginal).toHaveBeenCalledTimes(1);
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(LOADING_COPY)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /play-pause/i })).toBeDisabled();
+
+    act(() => original.wavesurfers.forEach((ws) => ws.emit("ready")));
+    expect(onInstance).toHaveBeenCalledTimes(1);
+
+    act(() => replacement.succeed());
+    expect(onInstance).toHaveBeenCalledTimes(2);
+    expect(onInstance.mock.calls[1][0].multitrack).toBe(replacement);
+    expect(releaseOriginal).toHaveBeenCalledTimes(1);
+    expect(releaseReplacement).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument(),
+    );
   });
 
   it("reports the current player when readiness and height change together", () => {
