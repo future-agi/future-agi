@@ -1266,6 +1266,19 @@ class MemberRemoveAPIView(APIView):
             ):
                 return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
 
+            # The membership row, after the account rows, FOR UPDATE and read
+            # under that lock. A write that re-checks this member's access
+            # under the row FOR SHARE either commits first or reads the
+            # removal (tracer ``write_access_under_lock``).
+            locked_membership = (
+                OrganizationMembership.no_workspace_objects.select_for_update()
+                .filter(pk=target_membership.pk)
+                .first()
+            )
+            if locked_membership is None:
+                return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+            target_membership = locked_membership
+
             was_active = target_membership.is_active
             target_user = User.objects.filter(id=user_id).first()
             pending_invites = (
