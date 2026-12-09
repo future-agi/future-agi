@@ -11,7 +11,6 @@ import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import PageHeader from "src/components/page-header";
 import ListToolbar from "src/components/list-toolbar";
-import EmptyState from "src/components/empty-state";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
@@ -24,7 +23,6 @@ import { isScenarioInProgress } from "src/utils/scenarioStatus";
 
 import { useAuthContext } from "src/auth/hooks";
 import { useDebounce } from "src/hooks/use-debounce";
-import { dsSize } from "src/theme/ds-tokens";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -98,6 +96,7 @@ function Scenarios() {
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  // "" lists every agent type; "voice" or "text" lists one.
   const [agentType, setAgentType] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
@@ -134,15 +133,15 @@ function Scenarios() {
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
 
-  const hasFilters = Boolean(debouncedSearchQuery || agentType);
+  // The first-run screen is only for a workspace with no scenarios at all. A
+  // search or agent type that matches nothing keeps the toolbar, so it can be
+  // changed back.
+  const hasFilters = debouncedSearchQuery !== "" || agentType !== "";
   const showEmptyScreen = !isLoading && data && total === 0 && !hasFilters;
-  // A search or type filter that matches nothing keeps the toolbar and offers
-  // Clear filters.
-  const showNoResults = !isLoading && data && total === 0 && hasFilters;
 
-  const clearFilters = useCallback(() => {
-    setSearchQuery("");
-    setAgentType("");
+  // A narrower list can have fewer pages than the one being shown.
+  const handleAgentTypeChange = useCallback((value) => {
+    setAgentType(value);
     setPage(0);
   }, []);
 
@@ -324,14 +323,15 @@ function Scenarios() {
               }
             />
 
-            {/* The page column's 12px gap spaces header, toolbar and table. */}
+            {/* Search and agent type. The column gap already spaces the
+                toolbar from the header and table. */}
             <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
               <FormSearchField
                 size="small"
                 placeholder="Search"
                 sx={{
                   minWidth: "250px",
-                  "& .MuiOutlinedInput-root": { height: dsSize.control.md },
+                  "& .MuiOutlinedInput-root": { height: "30px" },
                 }}
                 searchQuery={searchQuery}
                 onChange={(e) => {
@@ -341,34 +341,21 @@ function Scenarios() {
               />
               <AgentTypeFilter
                 value={agentType}
-                onChange={(value) => {
-                  setAgentType(value);
-                  setPage(0);
-                }}
+                onChange={handleAgentTypeChange}
               />
             </ListToolbar>
 
             {/* Table */}
-            {showNoResults ? (
-              <EmptyState
-                variant="no-results"
-                icon="solar:magnifer-linear"
-                title="No scenarios match your search or filters"
-                description="Try a different search, or clear the filters to see every scenario."
-                onClearFilters={clearFilters}
-              />
-            ) : (
-              <DataTable
-                columns={columns}
-                data={items}
-                isLoading={isLoading}
-                rowCount={total}
-                onRowClick={handleRowClick}
-                getRowId={(row) => row.id}
-                rowHeight={ROW_HEIGHT.default}
-                emptyMessage="No scenarios found"
-              />
-            )}
+            <DataTable
+              columns={columns}
+              data={items}
+              isLoading={isLoading}
+              rowCount={total}
+              onRowClick={handleRowClick}
+              getRowId={(row) => row.id}
+              rowHeight={ROW_HEIGHT.default}
+              emptyMessage="No scenarios found"
+            />
 
             <DataTablePagination
               page={page}

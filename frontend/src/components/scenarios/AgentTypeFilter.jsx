@@ -1,20 +1,23 @@
 import { MenuItem, TextField } from "@mui/material";
 import PropTypes from "prop-types";
-import { dsSize } from "src/theme/ds-tokens";
 
-// The list endpoints' agent_type values; "All agent types" sends nothing.
-const AGENT_TYPE_OPTIONS = [
+// The list APIs filter on agent_type "voice" or "text"; the product names
+// text agents Chat. "All agent types" sends no agent_type at all.
+const OPTIONS = [
   { value: "", label: "All agent types" },
   { value: "voice", label: "Voice" },
   { value: "text", label: "Chat" },
 ];
 
-const labelOf = (value) =>
-  AGENT_TYPE_OPTIONS.find((option) => option.value === value)?.label;
-
-// A plain one-value toolbar filter (design system: Select and search). It
-// takes the shared 32px control height so it lines up with the search box and
-// buttons beside it.
+/**
+ * One-value agent type select for a list toolbar, beside the search box.
+ * `value` is "" for every type, or the agent_type to send.
+ *
+ * @param {{
+ *   value: string,
+ *   onChange: (value: string) => void,
+ * }} props
+ */
 export default function AgentTypeFilter({ value, onChange }) {
   return (
     <TextField
@@ -24,16 +27,15 @@ export default function AgentTypeFilter({ value, onChange }) {
       onChange={(event) => onChange(event.target.value)}
       SelectProps={{
         displayEmpty: true,
-        renderValue: labelOf,
         SelectDisplayProps: { "aria-label": "Agent type" },
       }}
       sx={{
         minWidth: 160,
-        "& .MuiOutlinedInput-root": { height: dsSize.control.md },
-        "& .MuiSelect-select": { py: 0 },
+        // Same height as the list search box beside it.
+        "& .MuiOutlinedInput-root": { height: "30px" },
       }}
     >
-      {AGENT_TYPE_OPTIONS.map((option) => (
+      {OPTIONS.map((option) => (
         <MenuItem key={option.value} value={option.value}>
           {option.label}
         </MenuItem>

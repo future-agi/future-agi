@@ -20,7 +20,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
-import EmptyState from "src/components/empty-state";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
@@ -32,7 +31,6 @@ import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/Custom
 
 import { useAuthContext } from "src/auth/hooks";
 import { useDebounce } from "src/hooks/use-debounce";
-import { dsSize } from "src/theme/ds-tokens";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -273,10 +271,15 @@ const RunTestsContent = ({
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  // "" lists every agent type; "voice" or "text" lists one.
   const [agentType, setAgentType] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [testToDelete, setTestToDelete] = useState(null);
+
+  // Every prompt simulation runs as Chat, so a type filter there would only
+  // ever list all of them or none.
+  const showAgentTypeFilter = simulationType !== SIMULATION_TYPE.PROMPT;
 
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
@@ -337,10 +340,12 @@ const RunTestsContent = ({
       search: debouncedSearchQuery,
       simulation_type: simulationType,
       summary: true,
-      ...(agentType && { agent_type: agentType }),
     };
     if (simulationType === SIMULATION_TYPE.PROMPT && promptTemplateId) {
       params.prompt_template_id = promptTemplateId;
+    }
+    if (agentType) {
+      params.agent_type = agentType;
     }
     return params;
   }, [
@@ -371,17 +376,15 @@ const RunTestsContent = ({
   const total = data?.count ?? 0;
   const hasData = items.length > 0;
 
-  const hasFilters = Boolean(debouncedSearchQuery || agentType);
+  // The first-run screen is only for a list with no simulations at all. A
+  // search or agent type that matches nothing keeps the toolbar and its
+  // actions, so it can be changed back.
+  const hasFilters = debouncedSearchQuery !== "" || agentType !== "";
   const showEmptyScreen = !isPending && data && total === 0 && !hasFilters;
-  // A search or type filter that matches nothing keeps the toolbar and offers
-  // Clear filters.
-  const showNoResults = !isPending && data && total === 0 && hasFilters;
-  // Every prompt simulation is Chat, so a type filter adds nothing there.
-  const showAgentTypeFilter = simulationType !== SIMULATION_TYPE.PROMPT;
 
-  const clearFilters = useCallback(() => {
-    setSearchQuery("");
-    setAgentType("");
+  // A narrower list can have fewer pages than the one being shown.
+  const handleAgentTypeChange = useCallback((value) => {
+    setAgentType(value);
     setPage(0);
   }, []);
 
@@ -605,8 +608,8 @@ const RunTestsContent = ({
           />
         ) : (
           <>
-            {/* Search, type filter, spacer, create. The column's 12px gap
-                spaces it from the header and table. */}
+            {/* Search, agent type, then the actions on the right. The column
+                gap already spaces the toolbar from the header and table. */}
             <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
               <ShowComponent condition={showSearch}>
                 <FormSearchField
@@ -619,17 +622,14 @@ const RunTestsContent = ({
                   placeholder="Search"
                   sx={{
                     minWidth: "250px",
-                    "& .MuiOutlinedInput-root": { height: dsSize.control.md },
+                    "& .MuiOutlinedInput-root": { height: "30px" },
                   }}
                 />
               </ShowComponent>
-              <ShowComponent condition={showSearch && showAgentTypeFilter}>
+              <ShowComponent condition={showAgentTypeFilter}>
                 <AgentTypeFilter
                   value={agentType}
-                  onChange={(value) => {
-                    setAgentType(value);
-                    setPage(0);
-                  }}
+                  onChange={handleAgentTypeChange}
                 />
               </ShowComponent>
               <Box sx={{ flex: 1 }} />
@@ -673,26 +673,16 @@ const RunTestsContent = ({
             </ListToolbar>
 
             {/* Table */}
-            {showNoResults ? (
-              <EmptyState
-                variant="no-results"
-                icon="solar:magnifer-linear"
-                title="No simulations match your search or filters"
-                description="Try a different search, or clear the filters to see every simulation."
-                onClearFilters={clearFilters}
-              />
-            ) : (
-              <DataTable
-                columns={columns}
-                data={items}
-                isLoading={isPending}
-                rowCount={total}
-                onRowClick={handleRowClick}
-                getRowId={(row) => row.id}
-                rowHeight={ROW_HEIGHT.default}
-                emptyMessage="No tests found"
-              />
-            )}
+            <DataTable
+              columns={columns}
+              data={items}
+              isLoading={isPending}
+              rowCount={total}
+              onRowClick={handleRowClick}
+              getRowId={(row) => row.id}
+              rowHeight={ROW_HEIGHT.default}
+              emptyMessage="No tests found"
+            />
 
             <DataTablePagination
               page={page}
