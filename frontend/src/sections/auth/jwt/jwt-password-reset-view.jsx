@@ -41,7 +41,7 @@ export default function ResetPasswordView() {
     }));
   };
 
-  const { handleSubmit, control, reset, watch, trigger } = useForm({
+  const { handleSubmit, control, watch, trigger } = useForm({
     mode: "onChange",
     defaultValues,
     resolver: zodResolver(ResetPasswordSchema),
@@ -76,6 +76,8 @@ export default function ResetPasswordView() {
     }
   }, [newPassword, repeatPassword]);
 
+  // The submit stays busy while the page leaves for login.
+  const [leaving, setLeaving] = useState(false);
   const { mutate: setNewPassword, isPending } = useMutation({
     mutationFn: (body) =>
       axios.post(endpoints.auth.passwordReset(uuid, token), body),
@@ -88,7 +90,7 @@ export default function ResetPasswordView() {
           updateClicked: true,
         },
       });
-      reset();
+      setLeaving(true);
       redirectToLoginWithNotice("reset", enqueueSnackbar, navigate);
     },
     meta: { errorHandled: true },
@@ -216,7 +218,7 @@ export default function ResetPasswordView() {
         size="large"
         type="submit"
         variant="contained"
-        loading={isPending}
+        loading={isPending || leaving}
         color="primary"
       >
         Update Password

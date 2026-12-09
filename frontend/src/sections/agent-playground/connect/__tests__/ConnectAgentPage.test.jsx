@@ -742,7 +742,9 @@ describe("ConnectAgentPage", () => {
     fireEvent.mouseDown(screen.getByPlaceholderText("Choose a repository"));
     fireEvent.click(screen.getByText("acme/support-agent"));
 
-    expect(mockBranches).toHaveBeenLastCalledWith("connection-1", 7);
+    expect(mockBranches).toHaveBeenLastCalledWith("connection-1", 7, {
+      enabled: true,
+    });
     expect(screen.getByText("trunk")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
 
