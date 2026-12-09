@@ -626,6 +626,15 @@ jobs:
           if (( n > 8 )); then n=8; fi
           echo "count=$n" >> "$GITHUB_OUTPUT"
 
+      - name: Install the Postgres extension the models need
+        # model_hub migration 0088 creates pg_trgm; --nomigrations (next step)
+        # skips it, and a model index needs gin_trgm_ops. template1 hands it
+        # to every test database created from it.
+        working-directory: .
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec "$POSTGRES_CONTAINER" psql -U postgres -d template1 -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+
       - name: Run annotation/filter contract tests
         # Each worker gets its own test database, ClickHouse database and
         # Redis db (futureagi/tfc/settings/xdist_isolation.py). worksteal lets
