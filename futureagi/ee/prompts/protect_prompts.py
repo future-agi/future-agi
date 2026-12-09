@@ -231,7 +231,9 @@ def build_mm_messages_for_protect(
             if names_own_storage(input_value):
                 audio_bytes = read_own_storage_audio(input_value, organization_id)
             else:
-                audio_bytes = download_audio_from_url(input_value)
+                audio_bytes = download_audio_from_url(
+                    input_value, refuse_own_storage=True
+                )
             b64 = base64.b64encode(audio_bytes).decode("ascii")
             blocks.append(
                 {"type": "input_audio", "input_audio": {"data": b64, "format": "mp3"}}

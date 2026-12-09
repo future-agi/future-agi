@@ -77,6 +77,7 @@ from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult
 from model_hub.utils import call_websocket
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.storage import (
+    OwnStorageAudioRefused,
     download_audio_from_url,
     names_own_storage,
     read_own_storage_audio,
@@ -2213,6 +2214,10 @@ class LLM:
                     logger.error(error_msg)
                     raise ValueError(error_msg)
 
+        except OwnStorageAudioRefused:
+            # Audio in the platform's own bucket that this organization may
+            # not read is an error, never graded as stand-in text.
+            raise
         except Exception as e:
             logger.error(f"Transcription failed: {str(e)}")
             traceback.print_exc()
@@ -2253,7 +2258,9 @@ class LLM:
                 # organization; any other URL is downloaded with checks.
                 if names_own_storage(audio_input):
                     return read_own_storage_audio(audio_input, self.org_id)
-                audio_bytes_from_url = download_audio_from_url(audio_input)
+                audio_bytes_from_url = download_audio_from_url(
+                    audio_input, refuse_own_storage=True
+                )
                 return (
                     audio_bytes_from_url
                     if isinstance(audio_bytes_from_url, bytes)

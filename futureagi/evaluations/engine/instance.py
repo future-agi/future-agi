@@ -852,6 +852,10 @@ def create_eval_instance(
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)
+        if eval_type_id == "DeterministicEvaluator" and organization_id:
+            # Protect reads audio in the platform's own bucket for the
+            # request's organization only.
+            config["organization_id"] = str(organization_id)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):

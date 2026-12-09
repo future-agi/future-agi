@@ -9,6 +9,7 @@ no connection is opened.
 
 import base64
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -28,6 +29,8 @@ RECORDING_KEY = f"call-recordings/{PROJECT}/{CALL}.mp3"
 RECORDING = f"http://minio:9000/{BUCKET}/{RECORDING_KEY}"
 OTHER_RECORDING_KEY = f"call-recordings/{OTHER_PROJECT}/{CALL}.mp3"
 OTHER_RECORDING = f"http://minio:9000/{BUCKET}/{OTHER_RECORDING_KEY}"
+# The same recording in the platform's own bucket on hosted S3.
+HOSTED = f"https://{BUCKET}.s3.amazonaws.com/{RECORDING_KEY}"
 
 
 class _CapturedEvaluator:
@@ -255,3 +258,94 @@ def test_an_org_template_keeps_its_workspace_unless_the_request_names_one():
         _CapturedEvaluator, template, organization_id=ORG, workspace_id=str(other.id)
     )
     assert built.kwargs["workspace_id"] == str(other.id)
+
+
+@pytest.mark.django_db
+def test_a_deterministic_template_is_built_with_the_requests_organization():
+    """A built-in deterministic (Protect) template keeps the request's
+    organization, so its audio in the platform's own bucket is read for it;
+    with no request organization it gets none."""
+    from evaluations.engine.instance import create_eval_instance
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"protect-system-{uuid.uuid4().hex[:8]}",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "DeterministicEvaluator",
+            "output": "choices",
+            "required_keys": ["input"],
+        },
+        criteria="Is the audio toxic? {{input}}",
+        choices=["toxic", "non-toxic"],
+        model="turing_large",
+    )
+
+    built, _ = create_eval_instance(_CapturedEvaluator, template, organization_id=ORG)
+    assert built.kwargs["organization_id"] == ORG
+
+    built, _ = create_eval_instance(_CapturedEvaluator, template)
+    assert "organization_id" not in built.kwargs
+
+
+def test_protect_mode_builds_its_model_client_for_the_requests_org():
+    """Protect and Protect Flash build their model client with the request's
+    organization, which their audio reads use."""
+    from ee.evals.futureagi.eval_deterministic import evaluator as deterministic
+
+    evaluator = SimpleNamespace(
+        _validate_protect_input_types=lambda: None,
+        _resolve_protect_metric=lambda eval_name, call_type: "toxicity",
+        temperature=0.0,
+        max_tokens=16,
+        kwargs={"organization_id": ORG},
+    )
+    with patch.object(deterministic, "LLM") as client:
+        client.return_value._get_completion_content.return_value = {"choices": []}
+        for call_type in ("protect", "protect_flash"):
+            deterministic.DeterministicEvaluator._run_protect_mode(
+                evaluator, {}, "Toxicity", call_type
+            )
+
+    assert [call.kwargs["org_id"] for call in client.call_args_list] == [ORG, ORG]
+
+
+def test_protect_reads_a_hosted_s3_recording_of_the_requests_org(storage):
+    audio = _protect_audio(HOSTED, ORG)
+
+    assert base64.b64decode(audio["data"]) == b"padded:" + AUDIO
+    storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
+    storage.open_pool.assert_not_called()
+
+
+def _transcriber(organization):
+    """The model client's transcription with its real audio read, and a
+    stand-in for the speech-to-text provider."""
+    from agentic_eval.core.llm.llm import LLM
+
+    client = SimpleNamespace(org_id=organization)
+    client._process_audio_input = lambda audio: LLM._process_audio_input(client, audio)
+    client._try_groq_transcription = lambda audio_bytes: f"heard {len(audio_bytes)}"
+    return lambda url: LLM.transcribe_audio(client, url)
+
+
+def test_flash_transcribes_a_hosted_s3_recording_of_the_requests_org(storage):
+    text = _transcriber(ORG)(HOSTED)
+
+    assert text == f"heard {len(b'padded:' + AUDIO)}"
+    storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
+
+
+@pytest.mark.parametrize("organization", [OTHER_ORG, None])
+def test_flash_reports_a_refused_recording_as_an_error_not_text(storage, organization):
+    """A recording in the platform's own bucket that the organization may not
+    read stops the evaluation; it is never graded as stand-in text."""
+    with pytest.raises(OwnStorageAudioRefused):
+        _transcriber(organization)(HOSTED)
+
+    storage.client.get_object.assert_not_called()
+    storage.open_pool.assert_not_called()
