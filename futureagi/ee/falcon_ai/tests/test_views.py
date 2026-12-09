@@ -922,6 +922,24 @@ class TestSkillDetailView:
 class TestSkillListView:
     URL = "/falcon-ai/skills/"
 
+    def test_create_rejects_name_without_slash_command(self, auth_client, organization):
+        name = "周报"
+        response = auth_client.post(
+            self.URL,
+            {
+                "name": name,
+                "instructions": "Summarize the week",
+                "trigger_phrases": ["weekly review"],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert response.data["details"]["name"]
+        assert not Skill.no_workspace_objects.filter(
+            organization=organization, name=name
+        ).exists()
+
     def test_recreate_deleted_custom_skill(self, auth_client):
         original = {
             "name": "Summary Style",
