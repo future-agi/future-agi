@@ -117,6 +117,46 @@ class TestVersionsList:
             environment.agent_version_id
         )
 
+    @pytest.mark.parametrize("uploaded", [True, False])
+    def test_environment_version_provenance(
+        self, auth_client, user, workspace, storage, uploaded
+    ):
+        import json
+
+        from simulate.services.harness_versioning import archives
+
+        environment = _versioned(user, workspace, "api-provenance", storage)
+        environment.payload["metadata"]["provided_bundle"] = uploaded
+        environment.bundle_digest = "sha256:" + "b" * 64
+        environment.save(update_fields=["payload", "bundle_digest"])
+        files = archives.read_archive(
+            _authoring(contract={"agent": "changed", "tools": []})
+        )
+        files["environment-bundle/manifest.json"] = json.dumps(
+            {
+                "digest": environment.bundle_digest,
+                "metadata": {"built_at": "2026-12-01T10:00:00Z"},
+            }
+        ).encode()
+        record_authoring(
+            environment, archives.pack_archive(files), origin="authoring", user=user
+        )
+        # The response must use the version snapshot, not mutable job metadata.
+        environment.payload["metadata"]["provided_bundle"] = False
+        environment.bundle_digest = "sha256:" + "c" * 64
+        environment.save(update_fields=["payload", "bundle_digest"])
+
+        response = _get(auth_client, f"{BASE}/{environment.id}/versions/")
+        assert response.status_code == 200
+        from simulate.serializers.harness_environment import HarnessVersionsSerializer
+
+        newest, older = HarnessVersionsSerializer(response.json()).data["environment"]
+        assert newest["source_kind"] == ("bundle" if uploaded else "platform")
+        assert newest["bundle_digest"] == "sha256:" + "b" * 64
+        assert newest["built_at"] == ("2026-12-01T10:00:00Z" if uploaded else None)
+        assert older["source_kind"] == "platform"
+        assert older["bundle_digest"] is None
+
     def test_created_by_never_shows_an_email(
         self, auth_client, user, workspace, storage
     ):
@@ -477,7 +517,7 @@ class TestVersionsList:
         # flag, never the whole column.
         version_selects = [
             re.sub(
-                r"\"documents\" -> '(stage_outputs|release_checks)'"
+                r"\"documents\" -> '(stage_outputs|release_checks|bundle_provenance)'"
                 r"|\"documents\" ->> 'uncertified'"
                 # Whether a set-aside draft became a saved version: a key test, never the column.
                 r"|\"documents\" \? 'saved_version_id'",
@@ -526,6 +566,7 @@ class TestVersionDiff:
             id=environment.suite_version_id
         )
         s1 = s2.parent
+        assert s1 is not None
 
         body = _get(
             auth_client,
@@ -707,6 +748,7 @@ class TestSuiteMembers:
         s1 = HarnessSuiteVersion.no_workspace_objects.get(
             id=environment.suite_version_id
         ).parent
+        assert s1 is not None
 
         response = _get(
             auth_client, f"{BASE}/{environment.id}/versions/suite/{s1.id}/members/"
@@ -727,10 +769,16 @@ class TestSuiteMembers:
             "use_case",
             "issue_cluster_id",
             "issue_project_id",
+            "evidence_origin",
         }
         assert members[0]["name"] == NAMES[0]
-        # No Error Feed issue drafted these scenarios.
-        assert (members[0]["issue_cluster_id"], members[0]["issue_project_id"]) == (
+        # No Error Feed issue or evidence import drafted these scenarios.
+        assert (
+            members[0]["issue_cluster_id"],
+            members[0]["issue_project_id"],
+            members[0]["evidence_origin"],
+        ) == (
+            None,
             None,
             None,
         )
@@ -840,10 +888,12 @@ class TestSecondReviewRound:
             id=environment.suite_version_id
         )
         s1_id = s2.parent_id
+        assert s1_id is not None
         HarnessSuiteVersion.no_workspace_objects.filter(id=s1_id).update(deleted=True)
         hidden = HarnessSuiteMember.no_workspace_objects.filter(
             suite_version=s2
         ).first()
+        assert hidden is not None
         HarnessSuiteMember.no_workspace_objects.filter(id=hidden.id).update(
             deleted=True
         )
@@ -1111,6 +1161,7 @@ class TestSuiteMembersSearchAndPaging:
             "use_case",
             "issue_cluster_id",
             "issue_project_id",
+            "evidence_origin",
         }
 
     @pytest.mark.parametrize(

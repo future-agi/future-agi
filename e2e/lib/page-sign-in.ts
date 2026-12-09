@@ -51,8 +51,8 @@ export async function signInThroughPage(page: Page, who: { email: string; passwo
   const timeout = opts.timeout ?? UI_READY;
   await page.goto('/auth/jwt/login');
   await page.getByLabel(/email/i).fill(who.email);
-  await page.getByLabel(/password/i).fill(who.password);
-  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('Password', { exact: true }).fill(who.password);
+  await page.getByRole('button', { name: 'Log in', exact: true }).click();
   try {
     await page.waitForURL(url => !url.pathname.startsWith('/auth/'), { timeout });
   } catch {

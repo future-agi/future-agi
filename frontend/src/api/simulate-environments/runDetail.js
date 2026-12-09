@@ -22,6 +22,7 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import { scenarioCountsOf } from "./runs";
 
 /**
  * The run/execution DETAIL data source.
@@ -35,7 +36,7 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  * @typedef {Object} RunIdentity
  * @property {string} id            The execution id.
  * @property {string} executionId   Same as `id` (routing convenience).
- * @property {number} ordinal       "Run N" — stamped from newest-first order.
+ * @property {?number} ordinal      "Run N" — stamped from newest-first order; null on check runs.
  * @property {string} letter        `String(ordinal)`; the identity-chip glyph.
  * @property {string} color         Ordinal-keyed identity colour (hex).
  * @property {?string} name         The environment name (from `envName` opt).
@@ -47,7 +48,7 @@ import { fetchRunCalls, runSummaryKey } from "./runCalls";
  * @property {?string} executionStatus  The execution's own status
  *                                   (`completed`, `evaluating`, …).
  * @property {string} runState      Execution lifecycle shared with the runs list.
- * @property {?{id: string, label: string}} fixRun  The fix that started this
+ * @property {?{id: string, label: string, source_execution_id?: ?string}} fixRun  The fix that started this
  *                                   check run; null on the user's own runs.
  */
 
@@ -217,7 +218,7 @@ export function useRunDetail(
       id: execution.id,
       executionId: execution.id,
       ordinal: execution.ordinal,
-      letter: String(execution.ordinal),
+      letter: execution.ordinal != null ? String(execution.ordinal) : "",
       color: runColor(execution.ordinal),
       name: envName ?? null,
       agentVersion: execution.agent_version ?? null,
@@ -262,7 +263,7 @@ export function useRunDetail(
       readinessSelection: execution.readiness_selection ?? null,
       // Said by the server when the run replayed a build without its environment's actors.
       buildNotice: execution.build_notice ?? null,
-      // A fix's check run: `{ id, label }` of the fix that started it, else null.
+      // A fix's check run: `{ id, label, source_execution_id }` of the fix that started it, else null.
       fixRun: execution.fix_run ?? null,
       // Must-pass cases this run failed, by name.
       mustPassFailed: Array.isArray(execution.must_pass_failed)
@@ -300,7 +301,11 @@ export function useRunDetail(
   }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
     () => ({
-      total: summary?.total ?? 0,
+      // The run's scenarios, as its Test runs table and chips count them; its
+      // calls from a server that only counts calls.
+      total: execution?.scenarios_total ?? summary?.total ?? 0,
+      calls: summary?.total ?? 0,
+      scenarioCounts: scenarioCountsOf(execution),
       passed: summary?.outcomes?.passed ?? 0,
       failed:
         (summary?.outcomes?.failed ?? 0) + (summary?.outcomes?.error ?? 0),
@@ -522,7 +527,12 @@ export function callTranscript(raw) {
     const startB = b.start_time_seconds;
     if (startA == null) return startB == null ? 0 : 1;
     if (startB == null) return -1;
-    return startA - startB;
+    // The agent's tool call carries the start of the turn whose reply reports
+    // its result, so on a tie it goes first.
+    return (
+      startA - startB ||
+      Number(a.speaker_role !== "tool") - Number(b.speaker_role !== "tool")
+    );
   });
 }
 
@@ -710,7 +720,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
-    durationS: raw.duration ?? raw.duration_seconds ?? null,
+    // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
+    durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
     // Absent without actors or faults.
     trial_state: raw.trial_state ?? null,

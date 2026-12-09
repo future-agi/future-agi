@@ -8,7 +8,8 @@ export const ACTORS_COPY = {
   limits: {
     title: "Limits",
     subtitle:
-      "Every limit on actors is a setting. Empty is the default for the channel; none is no limit.",
+      "Leave a limit empty to use the channel's default, or type none for no limit.",
+    channelDefault: "Channel default",
     labels: {
       max_active: "How many at once on a call",
       caller_takes_back_after_turns: "User takes back after agent turns",
@@ -21,6 +22,7 @@ export const ACTORS_COPY = {
     model: "Model actors are played on",
     modelHelp: "Each actor can also have its own",
     callerModel: "The user's model",
+    summary: (n) => (n ? `${n} set` : "All defaults"),
     save: "Save limits to draft",
     saveFailed: "The limits could not be saved",
     scenarioOverride: "A scenario can set its own values for any of these.",
@@ -38,8 +40,6 @@ export const ACTORS_COPY = {
     reachesNoOne: "No other actor",
     none: "—",
   },
-  showSettings: "Limits",
-  hideSettings: "Hide limits",
   noCaller:
     "There is no user record yet. The user is an actor too: the builder writes one when it builds or first edits this environment, or add one with the id caller.",
   callActors: {
