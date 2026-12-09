@@ -161,6 +161,37 @@ describe("bootstrapCurrentUser", () => {
     expect(sessionStorage.getItem("workspaceId")).toBe("ws-saved");
   });
 
+  // Only a 403 that names the unavailable selection forgets it. The same code
+  // on another status, another 403 and a failed request leave the tab as it
+  // was and are not asked again.
+  it.each([
+    ["a scope conflict", { ...otherRefusal(), code: "saml_scope_conflict" }],
+    [
+      "a 401 with the same code",
+      { ...selectionUnavailable("organization"), statusCode: 401 },
+    ],
+    [
+      "a 500 with the same code",
+      { ...selectionUnavailable("organization"), statusCode: 500 },
+    ],
+    [
+      "a network failure",
+      { message: "Network Error", transportCode: "ERR_NETWORK" },
+    ],
+  ])("keeps the tab's selection after %s", async (_label, error) => {
+    pinSelection();
+    axios.get.mockRejectedValue(error);
+
+    await expect(bootstrapCurrentUser(TOKEN)).rejects.toBe(error);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem("organizationId")).toBe("org-saved");
+    expect(sessionStorage.getItem("workspaceId")).toBe("ws-saved");
+    expect(axios.defaults.headers.common).toEqual({
+      "X-Organization-Id": "org-saved",
+      "X-Workspace-Id": "ws-saved",
+    });
+  });
+
   it("leaves the tab alone when another sign-in replaced the session first", async () => {
     pinSelection();
     axios.get.mockImplementationOnce(async () => {

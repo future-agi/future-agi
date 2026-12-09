@@ -471,4 +471,46 @@ describe("user-info refusals and the tab's selection", () => {
     expect(valueOf("x-organization-id")).toBe("org-destination");
     expect(valueOf("x-workspace-id")).toBeUndefined();
   });
+
+  it.each([
+    ["no pinned organization", null, undefined],
+    ["a pinned organization", "org-pinned", "org-pinned"],
+  ])(
+    "keeps a switch destination out of the default after a token refresh, with %s",
+    async (_label, pinned, expected) => {
+      // An organization switch meets an expired token. The refresh succeeds,
+      // and the default must come from the tab's pin only, never from the
+      // switch's own header: the retried switch may still be turned away.
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      localStorage.setItem("rememberMe", "true");
+      localStorage.setItem("refreshToken", "synthetic-refresh");
+      if (pinned) sessionStorage.setItem("organizationId", pinned);
+      const common = axiosInstance.defaults.headers.common;
+      common["X-Organization-Id"] = "org-before-switch";
+      vi.spyOn(axiosInstance, "post").mockResolvedValue({
+        data: { access: "synthetic-new-access" },
+      });
+      const config = {
+        url: "/accounts/organizations/switch/",
+        method: "post",
+        headers: { "X-Organization-Id": "org-destination" },
+        adapter: async (retried) => ({
+          data: {},
+          status: 200,
+          statusText: "OK",
+          headers: {},
+          config: retried,
+        }),
+      };
+      try {
+        await rejectedHandler()({ config, response: { status: 401, config } });
+
+        expect(common["X-Organization-Id"]).toBe(expected);
+      } finally {
+        delete common["X-Organization-Id"];
+        delete common.Authorization;
+        sessionStorage.clear();
+      }
+    },
+  );
 });
