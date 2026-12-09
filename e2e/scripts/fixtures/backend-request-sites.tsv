@@ -115,13 +115,14 @@ flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
 flows/observe/list-pagination-interaction.spec.ts	factory req=request	4	collector
 flows/observe/list-pagination.spec.ts	factory req=request	5	collector
 flows/observe/native-accounting-and-source-details.spec.ts	binding page,request,actor,probe	1	backendRequestContext
+flows/observe/native-accounting-filters-and-sorts.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-session-accounting-navigation.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.spec.ts	factory req=request	1	collector
-flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-bookmark-dates-session-user-compare.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-bookmark-dates-trace-span.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates.spec.ts	factory req=request	3	collector
 flows/observe/saved-view-user-dates-trace-span-tabs.spec.ts	factory req=request	1	collector
