@@ -1,15 +1,28 @@
 """The user an API key acts as, on the X-Api-Key and Basic credential paths."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
+from django.db import connections, transaction
+from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
-from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from accounts.authentication import (
+    APIKeyAuthentication,
+    LangfuseBasicAuthentication,
+    _is_workspace_write,
+    generate_encrypted_message,
+)
+from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.member_role_service import update_member_role
+from accounts.services.workspace_membership import create_workspace_membership
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
     add_user,
@@ -18,8 +31,13 @@ from accounts.tests._api_key_tenant import (
     system_key_tenant,
     user_key_tenant,
 )
+from accounts.utils import lock_account_and_membership
 from tfc.constants.levels import Level
-from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    get_current_workspace,
+)
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
@@ -33,9 +51,9 @@ def _clear_context():
     clear_workspace_context()
 
 
-def _request():
+def _request(method="GET"):
     request = MagicMock(spec=[])
-    request.method = "GET"
+    request.method = method
     request.path = "/api/test/"
     request.headers = {}
     request.GET = {}
@@ -43,15 +61,15 @@ def _request():
     return request
 
 
-def _header_auth(key):
-    request = _request()
+def _header_auth(key, *, method="GET"):
+    request = _request(method)
     request.headers = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
     return APIKeyAuthentication().authenticate(request)
 
 
-def _basic_auth(key):
+def _basic_auth(key, *, method="GET"):
     pair = f"{key.api_key}:{key.secret_key}".encode()
-    request = _request()
+    request = _request(method)
     request.META = {"HTTP_AUTHORIZATION": f"Basic {base64.b64encode(pair).decode()}"}
     return LangfuseBasicAuthentication().authenticate(request)
 
@@ -88,6 +106,262 @@ def test_key_of_removed_member_is_refused(authenticate, key_type):
 
     with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
         authenticate(key)
+
+
+@each_path
+@pytest.mark.parametrize("key_type", ["user", "mcp"])
+def test_key_of_hard_deleted_member_is_refused(authenticate, key_type, mocker):
+    key, user = user_key_tenant(key_type=key_type, active=True)
+    memberships = OrganizationMembership.all_objects.filter(
+        user=user, organization=key.organization
+    )
+    memberships.delete()
+
+    assert not memberships.exists()
+    user.refresh_from_db()
+    assert user.is_active
+    assert user.organization_id == key.organization_id
+    resolve_workspace = mocker.spy(APIKeyAuthentication, "_get_requested_workspace")
+    with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
+        authenticate(key)
+    resolve_workspace.assert_not_called()
+
+
+@each_path
+@pytest.mark.django_db(transaction=True)
+def test_key_requires_membership_on_primary(
+    authenticate,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    key, user = user_key_tenant(key_type="user", active=True)
+    settings.READ_REPLICA_OPT_IN = ["OrganizationMembership"]
+    lagging_replica.freeze()
+    memberships = OrganizationMembership.all_objects.using("default").filter(
+        user=user, organization=key.organization
+    )
+    memberships.delete()
+
+    assert not memberships.exists()
+    assert user.get_membership(key.organization) is not None
+    with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
+        authenticate(key)
+
+
+@each_path
+@pytest.mark.django_db(transaction=True)
+def test_key_uses_active_workspace_on_primary(
+    authenticate,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    key, user = user_key_tenant(key_type="user", active=True)
+    assigned = Workspace.no_workspace_objects.create(
+        name="Assigned workspace", organization=key.organization, created_by=user
+    )
+    create_workspace_membership(
+        workspace=assigned, user=user, role=Level.to_ws_role(Level.WORKSPACE_MEMBER)
+    )
+    settings.READ_REPLICA_OPT_IN = ["OrgApiKey"]
+    lagging_replica.freeze()
+    bound = Workspace.no_workspace_objects.using("default").filter(pk=key.workspace_id)
+    assert bound.update(is_active=False) == 1
+    replica_key = OrgApiKey.objects.select_related("workspace").get(pk=key.pk)
+    assert replica_key.workspace.is_active
+
+    with lagging_replica.capture() as replica_queries:
+        assert authenticate(key) == (user, None)
+
+    assert len(replica_queries) == 0
+    assert get_current_workspace() == assigned
+
+
+@each_path
+@pytest.mark.django_db(transaction=True)
+def test_key_uses_workspace_grant_on_primary(
+    authenticate,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    organization = make_organization()
+    user = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, user, key_type="user", user=user)
+    assigned = Workspace.no_workspace_objects.create(
+        name="Assigned workspace", organization=organization, created_by=user
+    )
+    settings.READ_REPLICA_OPT_IN = ["WorkspaceMembership"]
+    lagging_replica.freeze()
+    grant = create_workspace_membership(
+        workspace=assigned, user=user, role=Level.to_ws_role(Level.WORKSPACE_MEMBER)
+    )
+    grants = WorkspaceMembership.all_objects.filter(user=user)
+    assert not grants.exists()
+
+    with lagging_replica.capture() as replica_queries:
+        assert authenticate(key, method="POST") == (user, None)
+
+    assert len(replica_queries) == 0
+    assert get_current_workspace() == assigned
+    assert grants.using("default").get() == grant
+
+
+@each_path
+@pytest.mark.parametrize("remove_before_read", [True, False], ids=["before", "after"])
+def test_key_workspace_write_requires_current_grants(
+    authenticate, remove_before_read, monkeypatch
+):
+    org = make_organization()
+    user = add_user(org, level=Level.MEMBER)
+    key = make_key(org, user, key_type="user", user=user)
+    create_workspace_membership(
+        workspace=key.workspace,
+        user=user,
+        role=Level.to_ws_role(Level.WORKSPACE_VIEWER),
+    )
+    User.objects.filter(pk=user.pk).update(
+        organization_role=Level.to_org_string(Level.ADMIN)
+    )
+    memberships = OrganizationMembership.all_objects.filter(user=user, organization=org)
+    checking_write = False
+
+    def classify_write(request):
+        nonlocal checking_write
+        checking_write = _is_workspace_write(request)
+        return checking_write
+
+    def remove_at_grant_read(execute, sql, params, many, context):
+        nonlocal checking_write
+        if checking_write and WorkspaceMembership._meta.db_table in sql:
+            checking_write = False
+            if remove_before_read:
+                memberships.delete()
+            result = execute(sql, params, many, context)
+            if not remove_before_read:
+                memberships.delete()
+            return result
+        return execute(sql, params, many, context)
+
+    monkeypatch.setattr("accounts.authentication._is_workspace_write", classify_write)
+    expected = NOT_A_MEMBER if remove_before_read else "Write access denied"
+    with (
+        connections["default"].execute_wrapper(remove_at_grant_read),
+        pytest.raises(PermissionDenied, match=expected),
+    ):
+        authenticate(key, method="POST")
+    assert not memberships.exists()
+
+
+@each_path
+def test_key_requires_current_org_membership_to_provision_workspace(
+    authenticate, monkeypatch
+):
+    key, user = user_key_tenant(key_type="user", active=True)
+    memberships = OrganizationMembership.all_objects.filter(
+        user=user, organization=key.organization
+    )
+    resolve_workspace = APIKeyAuthentication._get_requested_workspace
+
+    def resolve_after_removal(auth, request, acting_user, organization):
+        memberships.delete()
+        return resolve_workspace(auth, request, acting_user, organization)
+
+    monkeypatch.setattr(
+        APIKeyAuthentication, "_get_requested_workspace", resolve_after_removal
+    )
+    with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
+        authenticate(key)
+
+    assert not memberships.exists()
+    assert not WorkspaceMembership.all_objects.filter(
+        user=user, workspace__organization=key.organization
+    ).exists()
+
+
+@each_path
+@pytest.mark.django_db(transaction=True)
+def test_key_uses_workspace_assigned_before_provisioning(authenticate, monkeypatch):
+    organization = make_organization()
+    admin = add_user(organization, level=Level.ADMIN)
+    user = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, admin, key_type="user", user=user)
+    assigned = Workspace.no_workspace_objects.create(
+        name="Assigned workspace", organization=organization, created_by=admin
+    )
+    key_at_lock = Event()
+
+    def lock_for_key(*args, **kwargs):
+        key_at_lock.set()
+        return lock_account_and_membership(*args, **kwargs)
+
+    def authenticated_workspace():
+        try:
+            assert authenticate(key) == (user, None)
+            return get_current_workspace()
+        finally:
+            clear_workspace_context()
+            connections.close_all()
+
+    monkeypatch.setattr("accounts.utils.lock_account_and_membership", lock_for_key)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            update_member_role(
+                organization=organization,
+                actor=admin,
+                target_user_id=user.pk,
+                ws_level=Level.WORKSPACE_MEMBER,
+                workspace_id=assigned.pk,
+            )
+            result = pool.submit(authenticated_workspace)
+            # Commit after the key's initial lookup, before it acquires the locks.
+            assert key_at_lock.wait(timeout=10)
+        assert result.result(timeout=10) == assigned
+
+    grant = WorkspaceMembership.all_objects.get(user=user)
+    assert grant.workspace_id == assigned.pk
+    assert grant.is_active
+
+
+@pytest.mark.django_db(transaction=True)
+def test_key_and_session_share_first_workspace_grant(monkeypatch):
+    organization = make_organization()
+    user = add_user(organization, level=Level.MEMBER)
+    key = make_key(organization, user, key_type="user", user=user)
+    membership = user.get_membership(organization)
+    row = AuthToken.objects.create(
+        user=user, auth_type=AuthTokenType.ACCESS, last_used_at=timezone.now()
+    )
+    token = generate_encrypted_message({"user_id": str(user.pk), "id": str(row.pk)})
+    session = _request()
+    session.META = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+    key_at_insert = Event()
+
+    def create_key_grant(**fields):
+        key_at_insert.set()
+        return create_workspace_membership(**fields)
+
+    def authenticate_key():
+        try:
+            return _header_auth(key)
+        finally:
+            clear_workspace_context()
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            assert APIKeyAuthentication().authenticate(session) == (user, token)
+            assert session.workspace == key.workspace
+            # Commit the session's grant once the key also needs to insert it.
+            monkeypatch.setattr(
+                "accounts.authentication.create_workspace_membership", create_key_grant
+            )
+            result = pool.submit(authenticate_key)
+            assert key_at_insert.wait(timeout=10)
+        assert result.result(timeout=10) == (user, None)
+
+    grant = WorkspaceMembership.all_objects.get(user=user, workspace=key.workspace)
+    assert grant.is_active
+    assert grant.organization_membership == membership
+    assert grant.level_or_legacy == Level.WORKSPACE_MEMBER
 
 
 @each_system_key_case

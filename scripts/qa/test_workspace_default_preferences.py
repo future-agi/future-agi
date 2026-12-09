@@ -88,6 +88,7 @@ def load_auth_definitions():
     assert {node.targets[0].id for node in assignments} == constants
     namespace = {
         "BaseAuthentication": object,
+        "primary_required": lambda method: method,
         "PermissionDenied": PermissionDenied,
         "AuthenticationFailed": AuthenticationFailed,
         "DatabaseError": DatabaseError,
