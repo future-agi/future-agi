@@ -5,6 +5,9 @@ import {
   buildTimeRangePayload,
   resolveInitialTimeRange,
   toTimeRangePayload,
+  dashboardCustomDates,
+  dashboardDisplayDates,
+  dashboardTimeSearch,
   DEFAULT_DATE_PRESET,
 } from "../dashboardDateRange";
 
@@ -164,18 +167,11 @@ describe("buildTimeRangePayload", () => {
     expect(buildTimeRangePayload("7D")).toEqual({ preset: "7D" });
   });
 
-  it("custom without a range → falls back to the default preset", () => {
-    expect(buildTimeRangePayload("custom", null)).toEqual({
-      preset: DEFAULT_DATE_PRESET,
-    });
-  });
-
-  it("custom with a malformed date → falls back to the default preset", () => {
-    const good = new Date("2026-03-26T00:00:00.000Z");
-    expect(buildTimeRangePayload("custom", [good, new Date("nope")])).toEqual({
-      preset: DEFAULT_DATE_PRESET,
-    });
-  });
+  it.each([{ range: null }, { range: [NOW, new Date("nope")] }, { range: [NOW, NOW] }, { range: [NOW, new Date(+NOW - DAY)] }])(
+    "does not substitute a preset for invalid custom dates", ({ range }) => {
+      expect(buildTimeRangePayload("custom", range)).toBeNull();
+    },
+  );
 
   it("an off-contract preset → normalized to the default (no off-enum value ships)", () => {
     expect(buildTimeRangePayload("not-a-preset")).toEqual({
@@ -185,15 +181,14 @@ describe("buildTimeRangePayload", () => {
 });
 
 describe("resolveInitialTimeRange", () => {
-  it("saved custom range (no url preset) → custom UI state with Date objects", () => {
+  it("retains saved wire bounds in custom state until an edit", () => {
     const saved = {
       custom_start: "2026-03-26T00:00:00.000Z",
       custom_end: "2026-04-29T00:00:00.000Z",
     };
     const r = resolveInitialTimeRange(saved, null);
     expect(r.timePreset).toBe("custom");
-    expect(r.customDateRange[0].toISOString()).toBe(saved.custom_start);
-    expect(r.customDateRange[1].toISOString()).toBe(saved.custom_end);
+    expect(r.customDateRange).toEqual([saved.custom_start, saved.custom_end]);
   });
 
   it("url preset overrides a saved custom range", () => {
@@ -221,12 +216,63 @@ describe("resolveInitialTimeRange", () => {
     });
   });
 
-  it("malformed saved custom range → default preset (no Invalid Date crash)", () => {
+  it("malformed saved custom range stays incomplete instead of changing scope", () => {
     const saved = { custom_start: "garbage", custom_end: "also-garbage" };
     expect(resolveInitialTimeRange(saved, null)).toEqual({
-      timePreset: DEFAULT_DATE_PRESET,
+      timePreset: "custom",
       customDateRange: null,
     });
+  });
+});
+
+describe("dashboard ↔ widget editor time links", () => {
+  it("round-trips exact custom bounds, including microseconds", () => {
+    const range = ["2026-01-01T00:00:00.123456Z", "2026-01-02T00:00:00Z"];
+    const search = dashboardTimeSearch("custom", range);
+    expect(new URLSearchParams(search).get("timePreset")).toBe("custom");
+    expect(dashboardCustomDates(new URLSearchParams(search))).toEqual(range);
+  });
+
+  it("links a preset without bounds, and nothing for Default", () => {
+    expect(dashboardTimeSearch("7D", null)).toBe("?timePreset=7D");
+    expect(dashboardTimeSearch(null, null)).toBe("");
+    expect(
+      dashboardCustomDates(
+        new URLSearchParams(`timePreset=7D&custom_start=${NOW.toISOString()}`),
+      ),
+    ).toBeNull();
+  });
+
+  it("never links an incomplete or empty custom range", () => {
+    expect(dashboardTimeSearch("custom", [NOW, null])).toBe(
+      "?timePreset=custom",
+    );
+    expect(
+      dashboardCustomDates(
+        new URLSearchParams({
+          timePreset: "custom",
+          custom_start: NOW.toISOString(),
+          custom_end: NOW.toISOString(),
+        }),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("dashboardDisplayDates", () => {
+  it("rounds a sub-millisecond end up so the calendar keeps a nonempty range", () => {
+    const [start, end] = dashboardDisplayDates([
+      "2026-01-01T00:00:00.000100Z",
+      "2026-01-01T00:00:00.000200Z",
+    ]);
+    expect(start.toISOString()).toBe("2026-01-01T00:00:00.000Z");
+    expect(end.toISOString()).toBe("2026-01-01T00:00:00.001Z");
+  });
+
+  it("keeps a whole-millisecond end and rejects an incomplete range", () => {
+    const end = new Date(+NOW + DAY);
+    expect(dashboardDisplayDates([NOW, end])).toEqual([NOW, end]);
+    expect(dashboardDisplayDates([NOW, null])).toBeNull();
   });
 });
 
