@@ -76,3 +76,9 @@ export const EXAMPLES = {
     },
   ],
 };
+
+/** The labels a new Categories question starts from, for this unit. */
+export const presetLabels = (unit) =>
+  (EXAMPLES[unit] || EXAMPLES.traces).find(
+    (example) => example.answerType === ANSWER_TYPES.CATEGORY,
+  )?.categories || [];

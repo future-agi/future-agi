@@ -37,6 +37,8 @@ export default function ScopeFilterBar({
   onChange,
   disabled = false,
   dateLabel,
+  presetCounts,
+  onDateMenuChange,
 }) {
   const config = filterConfigFor(unit);
   const filterButtonRef = useRef(null);
@@ -104,6 +106,8 @@ export default function ScopeFilterBar({
               : undefined)
           }
           sx={{ ...pillSx, height: 28 }}
+          optionCounts={presetCounts}
+          onMenuChange={onDateMenuChange}
         />
         <Button
           ref={filterButtonRef}
@@ -210,4 +214,9 @@ ScopeFilterBar.propTypes = {
   disabled: PropTypes.bool,
   // Names a date the presets don't (a legacy report's "Past 24 hours").
   dateLabel: PropTypes.string,
+  // Each date preset's count, shown in the date menu ({"7D": "1,280"}).
+  presetCounts: PropTypes.object,
+  // Called with whether the date menu is open, so those counts are read
+  // only while it is.
+  onDateMenuChange: PropTypes.func,
 };
