@@ -28,6 +28,7 @@ from tracer.utils.adapters.base import (
 )
 from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import has_io_alias
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.normalization import uses_content_presence
 from tracer.utils.otel import SpanAttributes
 from tracer.utils.semantic_conventions import AttributeRegistry
@@ -145,10 +146,16 @@ def _system_message(value: Any) -> dict[str, Any] | None:
 
 def _set_tool_io(attributes: dict[str, Any], key: str, value: Any) -> None:
     """Tool arguments or result as ``{key}.value``. Non-strings, such as
-    ``false`` or ``0``, are JSON-encoded so they decode to the same value."""
+    ``false`` or ``0``, are JSON-encoded so they decode to the same value. A
+    float that is not finite is encoded as null (``sanitize_nonfinite_floats``),
+    as the bare ``NaN``/``Infinity`` token ``json.dumps`` writes is not JSON."""
     if value is None:
         return
-    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    text = (
+        value
+        if isinstance(value, str)
+        else json.dumps(sanitize_nonfinite_floats(value), default=str)
+    )
     is_json = isinstance(parse_json_attr(text), dict | list)
     attributes[f"{key}.value"] = text
     attributes[f"{key}.mime_type"] = "application/json" if is_json else "text/plain"

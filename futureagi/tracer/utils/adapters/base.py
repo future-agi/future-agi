@@ -14,6 +14,7 @@ from typing import Any
 import structlog
 
 from tracer.utils.attribute_text import text_attribute
+from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.normalization import normalize_span
 
 logger = structlog.get_logger(__name__)
@@ -123,6 +124,11 @@ def set_io_value(
     """
     Set input.value or output.value with appropriate MIME type.
 
+    A dict or list is written as JSON text with null for each float in it that
+    is not finite (``sanitize_nonfinite_floats``): ``json.dumps`` writes such a
+    float as a bare ``NaN`` or ``Infinity`` token, which is not JSON, so the
+    stored input or output would be that text instead of the object.
+
     Args:
         attributes: The attributes dict to modify.
         key: Either "input" or "output".
@@ -131,7 +137,9 @@ def set_io_value(
     if value is None:
         return
     if isinstance(value, (dict, list)):
-        attributes[f"{key}.value"] = json.dumps(value, default=str)
+        attributes[f"{key}.value"] = json.dumps(
+            sanitize_nonfinite_floats(value), default=str
+        )
         attributes[f"{key}.mime_type"] = "application/json"
     else:
         attributes[f"{key}.value"] = str(value)
