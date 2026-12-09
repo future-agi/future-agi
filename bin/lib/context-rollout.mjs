@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { CampaignBatch, DEFAULT_CONCURRENCY, inOrder, limiter, lockedVersion } from './context-campaign-batch.mjs';
+import { CampaignBatch, DEFAULT_CONCURRENCY, lockedVersion } from './context-campaign-batch.mjs';
 import { probeCodexLoad } from './context-load-probe.mjs';
 
 const ROOT = '/model-hub/skills/contexts/';
@@ -225,24 +225,22 @@ export class ContextRollout {
 
   /**
    * One load check over every installed checkout; each target gets its own
-   * model-boundary receipt. Distinct checkouts run up to `concurrency` at once
-   * while preserving target order; shared checkouts stay sequential.
+   * model-boundary receipt. Runs sequentially regardless of `concurrency` so
+   * sandboxed host probes do not contend with each other.
    */
   async loadCheck({ host, targets, probe = probeCodexLoad }) {
     need(host?.executable && host.sha256, 'native_host_pin_required');
     const receipts = [];
-    const distinct = new Set(targets.map((row) => row.project)).size === targets.length;
-    const check = async (row) => {
+    for (const row of targets) {
       this.signal?.throwIfAborted();
       try {
-        return { repository_id: row.repository_id, ...(await probe({ executable: host.executable, executableSha256: host.sha256,
-          expectedVersion: host.version ?? null, project: row.project, expectedInstructions: row.expected_instructions, signal: this.signal })) };
+        receipts.push({ repository_id: row.repository_id, ...(await probe({ executable: host.executable, executableSha256: host.sha256,
+          expectedVersion: host.version ?? null, project: row.project, expectedInstructions: row.expected_instructions, signal: this.signal })) });
       } catch (error) {
         if (this.signal?.aborted) throw error;
-        return { repository_id: row.repository_id, source: 'model_boundary', discovery: 'not_observed', delivery: 'not_observed', error: error.message };
+        receipts.push({ repository_id: row.repository_id, source: 'model_boundary', discovery: 'not_observed', delivery: 'not_observed', error: error.message });
       }
-    };
-    await inOrder(limiter(distinct ? this.concurrency : 1), targets.map((row) => () => check(row)), (receipt) => { receipts.push(receipt); });
+    }
     return receipts;
   }
 
