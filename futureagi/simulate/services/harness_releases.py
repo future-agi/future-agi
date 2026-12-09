@@ -44,6 +44,7 @@ from simulate.models import (
     HarnessAgentBinding,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
@@ -354,11 +355,20 @@ def organization_agent_version(
     return version
 
 
-def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
+def scenario_origin(entry: dict[str, Any]) -> str:
+    """Benchmark tasks without a recorded origin belong to the base suite."""
+    origin = entry.get("origin")
+    return origin if isinstance(origin, str) else "base"
+
+
+def _suite_summary(
+    suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
+) -> dict[str, Any]:
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
-        origins[entry["origin"]] = origins.get(entry["origin"], 0) + 1
+        origin = scenario_origin(entry)
+        origins[origin] = origins.get(origin, 0) + 1
     return {
         "id": str(suite.id),
         "digest": suite.digest,
@@ -366,6 +376,7 @@ def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
         "scenario_count": len(scenarios),
         "origins": origins,
         "policy_profile": suite.manifest.get("policy_profile") or {},
+        "lock": lock,
     }
 
 
@@ -394,6 +405,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
+    from simulate.services.harness_release_locks import lock_summary
+
+    locks = {
+        lock.suite_id: lock_summary(lock)
+        for lock in HarnessReleaseLock._base_manager.filter(
+            suite__environment__in=environments
+        )
+    }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,
     )
@@ -446,7 +465,8 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     ],
                 },
                 "suites": [
-                    _suite_summary(suite) for suite in suites.get(environment.id, [])
+                    _suite_summary(suite, locks.get(suite.id))
+                    for suite in suites.get(environment.id, [])
                 ],
                 "catalogue": (environment.manifest.get("metadata") or {}).get(
                     "catalogue"
@@ -881,7 +901,7 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
     )
     admitted = min(admitted, capacity.parallelism)
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
-        admitted = min(admitted, runtime["cpu_units"])
+        admitted = min(admitted, capacity.cpu_units)
     return max(1, admitted)
 
 
@@ -1109,6 +1129,9 @@ def create_composition(
                 "updated_at",
             ]
         )
+        from simulate.services.harness_release_locks import inherit_release_lock
+
+        inherit_release_lock(job)
     return job
 
 
@@ -2178,6 +2201,23 @@ def open_approval(job: HostedHarnessJob) -> dict[str, Any] | None:
         .first()
     )
     return question if is_approval(question) else None
+
+
+def open_adaptation_recovery(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """A blocker is a request for a decision, never approval of an unproved binding."""
+    from simulate.models import HostedHarnessConversation
+
+    question = (
+        HostedHarnessConversation.no_workspace_objects.filter(job=job)
+        .values_list("blocking_input", flat=True)
+        .first()
+    )
+    data = (question or {}).get("data")
+    return (
+        data
+        if isinstance(data, dict) and data.get("kind") == "adaptation_recovery"
+        else None
+    )
 
 
 def record_approval(job: HostedHarnessJob, question: Any, answer: str) -> None:

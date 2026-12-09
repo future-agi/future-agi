@@ -753,7 +753,7 @@ platformdirs==4.3.8
     # via virtualenv
 ply==3.11
     # via jsonpath-ng
-posthog==7.54.0
+posthog==7.9.12
     # via core-backend (pyproject.toml)
 pre-commit==4.2.0
     # via core-backend (pyproject.toml)

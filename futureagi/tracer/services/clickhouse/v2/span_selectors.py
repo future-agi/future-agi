@@ -75,22 +75,32 @@ def bound_observe_list_value(value: Any) -> Any:
     return value
 
 
-def flatten_span_attributes_into_entry(
-    entry: dict[str, Any], row: dict[str, Any]
-) -> None:
-    """Surface a span's merged attributes as top-level keys on `entry` for custom columns.
-
-    Standard columns already on `entry` are not clobbered; internal/oversized
-    payloads are skipped/truncated.
-    """
+def merged_row_span_attributes(row: dict[str, Any]) -> dict[str, Any]:
+    """A list row's span attributes: its typed maps merged with attributes_extra."""
     from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 
-    attrs = merge_span_attributes(
+    return merge_span_attributes(
         row.get("attrs_string"),
         row.get("attrs_number"),
         row.get("attrs_bool"),
         row.get("attributes_extra", "{}"),
     )
+
+
+def flatten_span_attributes_into_entry(
+    entry: dict[str, Any],
+    row: dict[str, Any],
+    attrs: dict[str, Any] | None = None,
+) -> None:
+    """Surface a span's merged attributes as top-level keys on `entry` for custom columns.
+
+    Standard columns already on `entry` are not clobbered; internal/oversized
+    payloads are skipped/truncated. ``attrs``, when given, are the row's
+    attributes as the caller serves them (``merged_row_span_attributes``,
+    then any withholding); otherwise they are merged from the row here.
+    """
+    if attrs is None:
+        attrs = merged_row_span_attributes(row)
     # Span-list rows use canonical identity keys. Their optional detail aliases
     # must not be fabricated from custom attributes: a conflicting `id`, for
     # example, makes the client's exact physical reference unverifiable.

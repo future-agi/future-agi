@@ -264,7 +264,7 @@ def test_entrypoint_exposes_one_shot_bootstrap_service():
     )
     assert "python manage.py seed_system_evals" in source
     assert "python manage.py seed_system_personas" in source
-    assert "python manage.py seed_ready_environments" in source
+    assert "python manage.py seed_ready_environments --lock" in source
     # Personas come after evals and before the advisory ready environments.
     assert (
         source.index("python manage.py seed_system_evals")
