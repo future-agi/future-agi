@@ -48,6 +48,11 @@ TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
+GEMINI_BASE_ALIASES = ("GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL")
+GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
+GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
+_GEMINI_MODEL_ALIASES = ("GOOGLE_GENAI_MODEL", "GEMINI_MODEL", "MODEL")
+_GEMINI_MODEL_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 AGENTCC_BASE_ALIASES = ("AGENTCC_BASE_URL",)
 AGENTCC_DEFAULT_HOST = "gateway.futureagi.com"
 AGENTCC_DEFAULT_BASE_URL = f"https://{AGENTCC_DEFAULT_HOST}"
@@ -214,6 +219,37 @@ def _bearer(url, alias: str, **extra_headers: str):
         )
 
     return build
+
+
+def _gemini_fallback_model(values: Mapping[str, str]) -> str:
+    """Pick the model for the Gemini compatible-gateway fallback POST: prefer a Gemini
+    model name the agent already configured, else fall back to GEMINI_FALLBACK_MODEL."""
+    for alias in _GEMINI_MODEL_ALIASES:
+        raw = str(values.get(alias) or "").strip()
+        if not raw:
+            continue
+        for prefix in ("vertex_ai/", "google/", "gemini/", "models/"):
+            if raw.startswith(prefix):
+                raw = raw[len(prefix) :]
+        if raw.startswith("gemini-") and _GEMINI_MODEL_NAME.fullmatch(raw):
+            return raw
+    return GEMINI_FALLBACK_MODEL
+
+
+def _gemini_compatible_fallback(values: Mapping[str, str]) -> ProbeRequest:
+    model = _gemini_fallback_model(values)
+    return ProbeRequest(
+        "POST",
+        _at_base(
+            GEMINI_DEFAULT_BASE_URL,
+            f"/v1beta/models/{model}:generateContent",
+            GEMINI_BASE_ALIASES,
+        )(values),
+        {
+            "x-goog-api-key": values["GEMINI_API_KEY"].strip(),
+            "Content-Type": "application/json",
+        },
+    )
 
 
 def _header(url, alias: str, header: str, **extra_headers: str):
@@ -405,12 +441,18 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         "Gemini",
         ("GEMINI_API_KEY",),
         _header(
-            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+            _at_base(
+                GEMINI_DEFAULT_BASE_URL,
+                "/v1beta/models?pageSize=1",
+                GEMINI_BASE_ALIASES,
+            ),
             "GEMINI_API_KEY",
             "x-goog-api-key",
         ),
+        base_aliases=GEMINI_BASE_ALIASES,
         # Google answers an invalid key with 400 and the reason API_KEY_INVALID, not 401.
         rejected_reasons=frozenset({"API_KEY_INVALID"}),
+        compatible_fallback=_gemini_compatible_fallback,
     ),
     "deepgram": ProviderProbe(
         "Deepgram",
@@ -528,16 +570,16 @@ def _verdict_against_an_invalid_key(
     """The real key's chat call was refused as a bad request. Passed only when the same call with a key that
     cannot be valid is refused as a key error; anything else could not tell a good key from a bad one."""
     invalid = {**values, **dict.fromkeys(spec.aliases, INVALID_PROBE_KEY)}
+    control_resp = None
     try:
-        control = _fallback_call(spec, invalid, base_name).status_code
+        control_resp = _fallback_call(spec, invalid, base_name)
     except Exception as exc:  # noqa: BLE001 - an unanswered control is no proof
         logger.warning(
             "credential_probe_control_failed",
             provider=provider,
             error=type(exc).__name__,
         )
-        control = None
-    if control in _rejected_statuses(spec, fallback=True):
+    if control_resp is not None and _key_refused(spec, control_resp, fallback=True):
         return ProbeResult(
             provider,
             spec.label,
@@ -545,6 +587,7 @@ def _verdict_against_an_invalid_key(
             True,
             f"{spec.label}{at} accepted {named} (it has no model list; checked with a chat call)",
         )
+    control = getattr(control_resp, "status_code", None)
     logger.warning(
         "credential_probe_unverified", provider=provider, status=status, control=control
     )
