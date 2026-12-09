@@ -240,7 +240,8 @@ class AgentLoop:
         else:
             # Entitlement checks may query the database, so run them off the loop.
             self.tools = await database_sync_to_async(drop_unentitled_tools)(
-                load_tools_for_mode(self.mode), self.tool_context.organization
+                load_tools_for_mode(self.mode, active_skill=skill),
+                self.tool_context.organization,
             )
 
         # 1b. Load external MCP connector tools (skip when tools are overridden)
