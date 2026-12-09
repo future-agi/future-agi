@@ -222,7 +222,11 @@ describe("sandboxLogUtils", () => {
 
     const excerpt = errorExcerptOf(log, 1, 1);
     expect(excerpt?.step.id).toBe("run");
-    expect(excerpt?.lines.map((l) => l.id)).toEqual(["run-2", "run-3", "run-4"]);
+    expect(excerpt?.lines.map((l) => l.id)).toEqual([
+      "run-2",
+      "run-3",
+      "run-4",
+    ]);
 
     expect(errorTurnsOf(log)).toEqual({
       1: "preset-line",
@@ -404,10 +408,18 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
     expect(shouldPollSandboxLog(null, true, "pending")).toBe(5000);
     expect(shouldPollSandboxLog(null, false, "pending")).toBe(false);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, false, "success"),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        false,
+        "success",
+      ),
     ).toBe(5000);
     expect(
-      shouldPollSandboxLog({ live: false, outcome: "running" }, true, "success"),
+      shouldPollSandboxLog(
+        { live: false, outcome: "running" },
+        true,
+        "success",
+      ),
     ).toBe(false);
     expect(
       shouldPollSandboxLog({ live: true, outcome: "passed" }, true, "success"),
@@ -424,19 +436,39 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
 
     // Transient error while live backs off (10s -> 15s) instead of stopping permanently.
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 1),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        1,
+      ),
     ).toBe(10000);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 2),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        2,
+      ),
     ).toBe(15000);
     expect(
-      shouldPollSandboxLog({ live: true, outcome: "running" }, true, "error", 4),
+      shouldPollSandboxLog(
+        { live: true, outcome: "running" },
+        true,
+        "error",
+        4,
+      ),
     ).toBe(15000);
     expect(shouldPollSandboxLog(null, true, "error", 1)).toBe(10000);
     expect(shouldPollSandboxLog(null, true, "error", 2)).toBe(15000);
     expect(shouldPollSandboxLog(null, false, "error", 1)).toBe(false);
     expect(
-      shouldPollSandboxLog({ live: false, outcome: "passed" }, true, "error", 1),
+      shouldPollSandboxLog(
+        { live: false, outcome: "passed" },
+        true,
+        "error",
+        1,
+      ),
     ).toBe(false);
   });
 
@@ -461,8 +493,20 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Run trials",
           status: "done",
           lines: [
-            { id: "l-1", t: 1000, level: "info", source: "system", text: "Line 1" },
-            { id: "l-2", t: 2000, level: "info", source: "system", text: "Line 2" },
+            {
+              id: "l-1",
+              t: 1000,
+              level: "info",
+              source: "system",
+              text: "Line 1",
+            },
+            {
+              id: "l-2",
+              t: 2000,
+              level: "info",
+              source: "system",
+              text: "Line 2",
+            },
           ],
         },
       ],
@@ -478,7 +522,13 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Run trials",
           status: "done",
           lines: [
-            { id: "l-3", t: 3000, level: "info", source: "system", text: "Line 3" },
+            {
+              id: "l-3",
+              t: 3000,
+              level: "info",
+              source: "system",
+              text: "Line 3",
+            },
           ],
         },
         {
@@ -486,7 +536,13 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
           label: "Clean up",
           status: "done",
           lines: [
-            { id: "l-4", t: 4000, level: "info", source: "system", text: "Line 4" },
+            {
+              id: "l-4",
+              t: 4000,
+              level: "info",
+              source: "system",
+              text: "Line 4",
+            },
           ],
         },
       ],
@@ -553,14 +609,54 @@ describe("LogViewer", () => {
 
   it("renders loading, error, and friendly unavailable states without leaking raw codes", () => {
     const { rerender } = render(<LogViewer log={null} loading />);
-    expect(screen.getByText("Loading sandbox log…")).toBeInTheDocument();
+    expect(screen.getByTestId("log-viewer-loading")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(screen.getByPlaceholderText("Search the log")).toBeDisabled();
 
+    const onRetry = vi.fn();
     rerender(
-      <LogViewer log={null} error={new Error("Internal stack trace")} />,
+      <LogViewer
+        log={null}
+        error={new Error("Internal stack trace")}
+        onRetry={onRetry}
+      />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Could not load sandbox logs. Try again.",
+      "Couldn't load the sandbox logs.",
     );
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Internal");
+    const failed = (retrying) => (
+      <LogViewer
+        log={null}
+        error={new Error("Internal stack trace")}
+        onRetry={onRetry}
+        retrying={retrying}
+      />
+    );
+    const tryAgain = () => screen.getByRole("button", { name: "Try again" });
+    // A background poll doesn't spin the button; its own click does, until it ends.
+    rerender(failed(true));
+    expect(tryAgain()).toBeEnabled();
+    fireEvent.click(tryAgain());
+    expect(onRetry).toHaveBeenCalled();
+    expect(tryAgain()).toBeDisabled();
+    rerender(failed(false));
+    expect(tryAgain()).toBeEnabled();
+
+    rerender(
+      <LogViewer
+        log={null}
+        error={{ statusCode: 404 }}
+        emptyText="This run hasn't started a sandbox yet."
+        onRetry={onRetry}
+      />,
+    );
+    expect(
+      screen.getByText("This run hasn't started a sandbox yet."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 
     rerender(<LogViewer log={null} />);
     expect(screen.getByText("No log for this yet.")).toBeInTheDocument();
@@ -646,6 +742,10 @@ describe("LogViewer", () => {
     fireEvent.change(searchInput, { target: { value: "boot e2b" } });
     expect(screen.getByText("$ boot e2b")).toBeInTheDocument();
     expect(screen.queryByText("Run trials")).not.toBeInTheDocument();
+    // The search opens the step once; its own toggle still closes it.
+    const [matched] = screen.getAllByRole("button", { expanded: true });
+    fireEvent.click(matched);
+    expect(matched).toHaveAttribute("aria-expanded", "false");
 
     // Non-matching search displays "No lines match."
     fireEvent.change(searchInput, { target: { value: "does-not-exist" } });
@@ -859,7 +959,9 @@ describe("LogViewer", () => {
 
   it("shows non-blocking retry status banner when error occurs with stale log data", () => {
     const log = makeSampleLog({ live: true });
-    render(<LogViewer log={log} error={new Error("503 Service Unavailable")} />);
+    render(
+      <LogViewer log={log} error={new Error("503 Service Unavailable")} />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent(
       "Could not refresh — retrying.",
     );
