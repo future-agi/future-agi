@@ -43,6 +43,9 @@ services:
       # modest so a single dev host is not overwhelmed by parallel sandboxes.
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_RUNNER_MAX_ACTIVITIES:-8}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_RUNNER_MAX_WORKFLOWS:-20}
+    # A Temporal worker: it can call code-executor, which is on the executor
+    # network only (see docker-compose.yml).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
