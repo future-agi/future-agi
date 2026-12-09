@@ -616,9 +616,12 @@ jobs:
           fi
       # No exact dump, but this checkout may only add migration files to an
       # ancestor's migrate inputs (a migration landed on dev or in this
-      # change): then seed.sh restores that ancestor's saved dump and migrates
-      # it forward instead of migrating from zero. The control job compares
-      # the result with a fresh migrate and fails the run on a difference.
+      # change), or change settings modules but not the part that builds the
+      # schema settings (futureagi/.ci/schema_settings.py, from
+      # tfc.settings.test): then seed.sh restores that ancestor's saved dump
+      # and migrates it forward instead of migrating from zero. The control
+      # job compares the result with a fresh migrate and fails the run on a
+      # difference.
       # First attempts only, so "Re-run all jobs" after such a failure
       # migrates from zero. A queue entry is a new first attempt each time:
       # the repository variable BACKEND_DB_FORWARD=off turns this step off.
