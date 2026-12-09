@@ -80,7 +80,9 @@ export function presetToRange(key, now = new Date()) {
   const dayStart = startOfDay(now);
   const nextDayStart = addDays(dayStart, 1);
   if (key === "Today") return [dayStart, nextDayStart];
-  if (key === "Yesterday") return [subDays(dayStart, 1), dayStart];
+  // Yesterday's own start: when today's midnight was skipped, today starts at
+  // 01:00, and one day before that is not a midnight.
+  if (key === "Yesterday") return [startOfDay(subDays(dayStart, 1)), dayStart];
   if (key === "30 mins" || key === "6 hrs") {
     return [sub(now, DURATIONS[key]), now];
   }

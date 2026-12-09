@@ -464,7 +464,7 @@ function ImportBenchmarkDialogContent({
     primaryLabel = parityRunning
       ? "Checking…"
       : lockRunning
-        ? "Sealing in E2B…"
+        ? "Sealing…"
         : "Lock release";
     primaryValid =
       parityMatched && !busy && !(isServerLockRunning && hasPollInterruption);

@@ -520,14 +520,48 @@ def test_build_preflight_names_the_version_its_check_and_its_code(
     assert [one["name"] for one in body["checks"]] == ["version", "code", "credentials"]
 
     draft = _connect(agent, parent=production, commit="b")
-    blocked = auth_client.get(url, {"version_id": str(draft.id)}).json()
+    checking = auth_client.get(url, {"version_id": str(draft.id)}).json()
 
-    assert blocked["ok"] is False
-    assert blocked["checks"][0] == {
+    assert checking["ok"] is False
+    assert checking["checks"][0] == {
         "name": "version",
-        "status": "blocked",
+        "status": "in_progress",
         "message": "v2 is still checking. Wait for the check to pass before building.",
     }
+
+
+def test_build_preflight_marks_pending_v1_and_found_check_as_non_failed(
+    auth_client, agent
+):
+    version = _connect(agent)
+    url = f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+
+    body = auth_client.get(url).json()
+    by_name = {one["name"]: one for one in body["checks"]}
+
+    assert body["ok"] is False
+    assert body["version_id"] == str(version.id)
+    assert by_name["version"] == {
+        "name": "version",
+        "status": "in_progress",
+        "message": "v1 is still checking. Wait for the check to pass before building.",
+    }
+    assert by_name["found_check"] == {
+        "name": "found_check",
+        "status": "pending",
+        "message": "check what we found about this agent first",
+    }
+    assert not any(one["status"] == "blocked" for one in body["checks"])
+
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED)
+    failed_body = auth_client.get(url).json()
+    failed_by_name = {one["name"]: one for one in failed_body["checks"]}
+
+    assert failed_body["ok"] is False
+    assert failed_by_name["version"]["status"] == "blocked"
+    assert failed_by_name["found_check"]["status"] == "pending"
 
 
 def _code_check(auth_client, agent):
@@ -701,7 +735,10 @@ def test_build_preflight_with_a_warning_and_a_blocked_check_is_blocked(
     auth_client, agent, production
 ):
     draft = _connect(agent, parent=production, commit="b")
-    _lacking(draft)
+    _lacking(
+        draft,
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+    )
 
     body = auth_client.get(
         f"/simulate/agent-definitions/{agent.id}/build-preflight/",
@@ -710,6 +747,25 @@ def test_build_preflight_with_a_warning_and_a_blocked_check_is_blocked(
 
     assert body["ok"] is False
     assert {one["status"] for one in body["checks"]} == {"ok", "warning", "blocked"}
+
+
+def test_build_preflight_with_a_warning_and_an_in_progress_check_is_not_ok(
+    auth_client, agent, production
+):
+    draft = _connect(agent, parent=production, commit="b")
+    _lacking(draft)
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(draft.id)},
+    ).json()
+
+    assert body["ok"] is False
+    assert {one["status"] for one in body["checks"]} == {
+        "ok",
+        "warning",
+        "in_progress",
+    }
 
 
 @pytest.mark.parametrize("case", ["no_list", "none_missing", "legacy"])

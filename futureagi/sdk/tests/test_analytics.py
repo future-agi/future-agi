@@ -11,6 +11,7 @@ These endpoints use APIKeyAuthentication (x-api-key / x-secret-key headers).
 
 import json
 import uuid
+from decimal import Decimal
 from itertools import permutations
 from unittest.mock import MagicMock, patch
 
@@ -20,7 +21,8 @@ from rest_framework import status
 
 from accounts.models import OrgApiKey
 from accounts.models.organization import Organization
-from simulate.models import CallExecution, TestExecution
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 
@@ -922,6 +924,154 @@ class TestSimulationAnalyticsView:
         assert "eval_explanation_summary" in result
         assert "eval_explanation_summary_status" in result
 
+    @pytest.mark.parametrize(
+        ("passed", "failed"),
+        [({"failure": False}, "Failed"), ("Passed", {"failure": True})],
+    )
+    def test_stored_output_types_in_eval_rates(
+        self, sdk_client, organization, test_execution, scenario, passed, failed
+    ):
+        template = EvalTemplate.objects.create(
+            name="Quality", config={"output": " PASS_FAIL "}, organization=organization
+        )
+        accuracy = SimulateEvalConfig.objects.create(
+            name="Accuracy", eval_template=template, run_test=test_execution.run_test
+        )
+        other = SimulateEvalConfig.objects.create(
+            name="Other", eval_template=template, run_test=test_execution.run_test
+        )
+        cells = [
+            (" pass_fail ", passed),
+            ("\tPASS/FAIL\n", failed),
+            ("unrecognized", "Failed"),
+            ("pass_fail", {"failure": "false"}),
+            ("pass_fail", []),
+        ]
+        for output_type, verdict in cells:
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    str(accuracy.id): {
+                        "name": accuracy.name,
+                        "output_type": output_type,
+                        "output": verdict,
+                    },
+                    str(other.id): {
+                        "name": other.name,
+                        "output_type": "unrecognized",
+                        "output": "Passed",
+                    },
+                },
+            )
+
+        with patch("simulate.utils.eval_summary.logger") as logger:
+            response = sdk_client.get(
+                ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (summary,) = result["eval_results"]
+        assert summary["output_type"] == "Pass/Fail"
+        assert summary["total_pass_rate"] == 50
+        bindings = {binding["id"]: binding for binding in summary["result"]}
+        mixed = bindings[str(accuracy.id)]
+        assert mixed["total_cells"] == 2
+        assert mixed["output"]["pass_count"] == mixed["output"]["fail_count"] == 1
+        assert mixed["output"]["pass"] == 50
+        unknown = bindings[str(other.id)]
+        assert unknown["output_type"] == "unknown"
+        assert unknown["total_cells"] == len(cells)
+        assert unknown["output"] == {}
+        assert result["eval_averages"] == {"avg_accuracy": 50}
+        logger.warning.assert_any_call(
+            "unknown_eval_output_type", eval_config_id=str(accuracy.id), skipped_cells=1
+        )
+        logger.warning.assert_any_call(
+            "unknown_eval_output_type",
+            eval_config_id=str(other.id),
+            skipped_cells=len(cells),
+        )
+
+    def test_stored_outputs_that_are_not_objects_are_skipped(
+        self, sdk_client, organization, test_execution, scenario
+    ):
+        template = EvalTemplate.objects.create(
+            name="Quality", config={"output": "Pass/Fail"}, organization=organization
+        )
+        accuracy = SimulateEvalConfig.objects.create(
+            name="Accuracy", eval_template=template, run_test=test_execution.run_test
+        )
+        for eval_outputs in (
+            ["not", "an", "object"],
+            {str(accuracy.id): ["Passed"]},
+            {
+                str(accuracy.id): {
+                    "name": accuracy.name,
+                    "output_type": "Pass/Fail",
+                    "output": "Passed",
+                }
+            },
+        ):
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs=eval_outputs,
+            )
+
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (summary,) = result["eval_results"]
+        assert summary["total_pass_rate"] == 100
+        assert result["eval_averages"] == {"avg_accuracy": 100}
+
+    def test_score_summary_clamps_before_converting_to_percent(
+        self, sdk_client, organization, test_execution, scenario
+    ):
+        template = EvalTemplate.objects.create(
+            name="Quality",
+            config={"output": "score"},
+            output_type_normalized="percentage",
+            organization=organization,
+        )
+        binding = SimulateEvalConfig.objects.create(
+            name="Accuracy", eval_template=template, run_test=test_execution.run_test
+        )
+        for value in (1e307, -5, "NaN", "Infinity"):
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={
+                    str(binding.id): {
+                        "name": binding.name,
+                        "output_type": "score",
+                        "output": value,
+                    }
+                },
+            )
+
+        response = sdk_client.get(
+            ANALYTICS_URL, {"execution_id": str(test_execution.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        (summary,) = result["eval_results"]
+        (stats,) = summary["result"]
+        assert stats["total_cells"] == 2
+        assert stats["output"]["p50"] == 50
+        assert stats["output"]["p100"] == 100
+        assert stats["avg_score"] == summary["total_avg"] == 50
+        assert result["eval_averages"] == {"avg_accuracy": 50}
+
     def test_execution_id_eval_averages_populated(
         self, sdk_client, test_execution, call_execution
     ):
@@ -991,6 +1141,13 @@ class TestSimulationAnalyticsView:
     @pytest.mark.parametrize(
         ("eval_rows", "expected_json"),
         [
+            (
+                [
+                    ("eval-score", "Tone", "score", Decimal("NaN"), None, 0),
+                    ("eval-choice", "Rating", "choices", Decimal("1e400"), None, 0),
+                ],
+                '{"avg_tone":null}',
+            ),
             (
                 [
                     ("eval-score", "Tone", "score", 75.0, None, None),
