@@ -131,7 +131,7 @@ export const WORKSPACE_COPY = {
   run: "Run simulation",
   // Run simulation ▾ (the design): run it here, or open Run from code.
   runHere: "Run here",
-  runHereHint: "Starts now — you watch it here, and it lands in Runs.",
+  runHereHint: "Starts now. You watch it here, and it lands in Runs.",
   runFromCode: "Run from code",
   runFromCodeHint:
     "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
