@@ -101,10 +101,8 @@ func queuedStreamError(err error) *models.APIError {
 	return models.ErrUpstreamProvider(0, err.Error())
 }
 
-// upstreamStreamError is a failure the upstream reported inside its own
-// stream: an Anthropic or Responses error event, or response.failed. The
-// client gets the event as the upstream sent it; this is what records the
-// request as failed rather than as a success.
+// upstreamStreamError records a failure for routes that relay the provider's
+// own error event.
 func upstreamStreamError(data []byte) *models.APIError {
 	var payload struct {
 		Message string `json:"message"`
