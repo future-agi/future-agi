@@ -58,6 +58,11 @@ NODE_EXECUTION_RETRY_POLICY = RetryPolicy(
     non_retryable_error_types=["ValueError", "NodeRunnerNotFoundError"],
 )
 
+# A node skipped because its conditional branch was not taken no longer fails
+# the run. Histories without this marker keep failing on every skip. Checked
+# only when such a skip happens, so graphs without conditionals record nothing.
+BRANCH_SKIP_PATCH = "graph-branch-not-taken-skip-v1"
+
 
 # =============================================================================
 # Helper Functions
@@ -197,6 +202,9 @@ class GraphExecutionWorkflow:
 
                 ready_node_ids = get_result_field(ready_result, "ready_node_ids", [])
                 skip_nodes = get_result_field(ready_result, "skip_nodes", [])
+                branch_skip_ids = set(
+                    get_result_field(ready_result, "branch_skip_node_ids", []) or []
+                )
                 pending_node_ids = get_result_field(
                     ready_result, "pending_node_ids", []
                 )
@@ -215,9 +223,8 @@ class GraphExecutionWorkflow:
                         start_to_close_timeout=timedelta(seconds=30),
                         retry_policy=SETUP_RETRY_POLICY,
                     )
-                    self._failed = (
-                        True  # At least one node was skipped due to upstream failure
-                    )
+                    if self._skip_fails_run(node_id, branch_skip_ids):
+                        self._failed = True
                     node_actions += 1
 
                 # No more work to do - exit when there are no ready nodes,
@@ -344,6 +351,10 @@ class GraphExecutionWorkflow:
             output_payload=output_payload,
             error=final_error,
         )
+
+    def _skip_fails_run(self, node_id: str, branch_skip_ids: set[str]) -> bool:
+        """Every skip fails the run, except a branch not taken (patched runs)."""
+        return not (node_id in branch_skip_ids and workflow.patched(BRANCH_SKIP_PATCH))
 
     async def _execute_module_node(
         self,

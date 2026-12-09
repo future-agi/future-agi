@@ -372,6 +372,7 @@ def _get_ready_nodes_sync(
             GraphTopology,
             get_ready_and_skip_nodes,
         )
+        from agent_playground.services.engine.branching import BRANCH_NOT_TAKEN_REASON
 
         topology = GraphTopology.from_dict(topology_data)
 
@@ -385,6 +386,11 @@ def _get_ready_nodes_sync(
             "skip_nodes": [(str(nid), reason) for nid, reason in skip_nodes],
             "pending_node_ids": [str(nid) for nid in pending_nodes],
             "status": "SUCCESS",
+            "branch_skip_node_ids": [
+                str(nid)
+                for nid, reason in skip_nodes
+                if reason == BRANCH_NOT_TAKEN_REASON
+            ],
         }
     except Exception as e:
         activity.logger.exception(f"Failed to get ready nodes: {e}")

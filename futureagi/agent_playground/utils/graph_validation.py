@@ -64,6 +64,12 @@ def validate_version_for_activation(version) -> None:
                     f"Port '{port.node.name}.{port.key}' ({port.direction}): {msg}"
                 )
 
+    from agent_playground.services.handlers.conditional import (
+        conditional_activation_errors,
+    )
+
+    errors.extend(conditional_activation_errors(nodes, version))
+
     if errors:
         raise ValidationError(errors)
 
