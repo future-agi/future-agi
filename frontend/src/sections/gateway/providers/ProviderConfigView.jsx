@@ -172,12 +172,16 @@ const ProviderConfigView = ({ config, orgConfig, gatewayId }) => {
           )
         }
       />
-      <AddProviderDialog
-        open={Boolean(editTarget)}
-        onClose={() => setEditTarget(null)}
-        gatewayId={gatewayId}
-        provider={editTarget}
-      />
+      {/* Keep pending saves and their repair fields in the submitting editor. */}
+      {editTarget && (
+        <AddProviderDialog
+          key={`${gatewayId}:${editTarget.name}`}
+          open
+          onClose={() => setEditTarget(null)}
+          gatewayId={gatewayId}
+          provider={editTarget}
+        />
+      )}
     </Stack>
   );
 };

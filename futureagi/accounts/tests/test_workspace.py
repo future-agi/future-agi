@@ -5,16 +5,25 @@ Comprehensive tests for workspace management and membership endpoints.
 Tests cover WorkspaceManagementView and WorkspaceMembershipView from workspace.py.
 """
 
+from unittest.mock import patch
+
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
+from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import DEACTIVATION_SOURCE_STAFF, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.workspace_membership import WORKSPACE_ROLE_VALUES
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.utils.error_codes import get_error_message
+from tracer.services.derived_metrics.base_list_current_pg_state import (
+    PG_RESPONSE_WRITER_LOCK,
+)
 
 
 def _assert_unknown_field(response, field_name):
@@ -246,6 +255,76 @@ class TestWorkspaceListAPI:
 # =============================================================================
 
 
+def _workspace_invitee(owner: User, *, is_active: bool) -> User:
+    invitee: User = User.objects.create_user(
+        email="Invited.Member@example.invalid",
+        name="Invited Member",
+        organization=owner.organization,
+        organization_role=OrganizationRoles.MEMBER,
+        invited_by=owner,
+        is_active=is_active,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=invitee,
+        organization=owner.organization,
+        defaults={"role": OrganizationRoles.MEMBER, "is_active": True},
+    )
+    return invitee
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("revisions_enabled", [True, False])
+@pytest.mark.parametrize(
+    ("url", "target", "expected_status"),
+    [
+        ("/accounts/workspaces/", {"name": "Mixed Invite"}, status.HTTP_201_CREATED),
+        ("/accounts/workspace/invite/", {"select_all": True}, status.HTTP_200_OK),
+    ],
+)
+def test_workspace_batch_takes_revision_writer_before_account_locks(
+    auth_client,
+    member_user,
+    settings,
+    revisions_enabled,
+    url,
+    target,
+    expected_status,
+):
+    settings.FI_SESSIONS_PG_REVISIONS_ENABLED = revisions_enabled
+    emails = [member_user.email, "new.member@example.invalid"]
+    payload = {**target, "emails": emails, "role": OrganizationRoles.WORKSPACE_MEMBER}
+    with (
+        patch("accounts.views.workspace.email_helper"),
+        patch("accounts.views.workspace_management.email_helper"),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        response = auth_client.post(url, payload, format="json")
+
+    assert response.status_code == expected_status
+    result = response.json()["result"]
+    if url == "/accounts/workspaces/":
+        assert result["added_users"] == emails
+    else:
+        assert [item["email"] for item in result["results"]] == emails
+
+    locks = []
+    for query in queries:
+        sql = query["sql"]
+        if "pg_advisory_xact_lock(" in sql and all(
+            str(key) in sql for key in PG_RESPONSE_WRITER_LOCK
+        ):
+            locks.append("writer")
+        if f'FROM "{User._meta.db_table}"' in sql and "FOR NO KEY UPDATE" in sql:
+            locks.append("account")
+    assert "account" in locks
+    if revisions_enabled:
+        assert "writer" in locks[: locks.index("account")]
+    else:
+        assert "writer" not in locks
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestWorkspaceCreateAPI:
@@ -368,6 +447,80 @@ class TestWorkspaceCreateAPI:
         result = response.json()["result"]
         # camelCase: addedUsers
         assert member_user.email in result["added_users"]
+        assert WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=result["workspace"]["id"],
+            user=member_user,
+            is_active=True,
+        ).exists()
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "address",
+        ["Invited.Member@example.invalid", "INVITED.MEMBER@EXAMPLE.INVALID"],
+    )
+    def test_create_workspace_refuses_batch_with_deactivated_member(
+        self, auth_client, user, address
+    ):
+        org = user.organization
+        invitee = _workspace_invitee(user, is_active=True)
+        assert invitee.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+        assert OrganizationMembership.no_workspace_objects.filter(
+            organization=org,
+            user=invitee,
+            is_active=True,
+        ).exists()
+        seats = WorkspaceMembership.no_workspace_objects.filter(
+            workspace__organization=org,
+        )
+        seat_count = seats.count()
+        fresh = "new.member@example.invalid"
+        name = "Requested Workspace"
+
+        with patch("accounts.views.workspace.email_helper") as mail:
+            response = auth_client.post(
+                "/accounts/workspaces/",
+                {
+                    "name": name,
+                    "emails": [fresh, address],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"] == get_error_message("CANNOT_INVITE_ADDRESS")
+        assert not Workspace.objects.filter(organization=org, name=name).exists()
+        assert seats.count() == seat_count
+        assert not User.objects.filter(email__iexact=fresh).exists()
+        assert not OrganizationInvite.objects.filter(organization=org).exists()
+        invitee.refresh_from_db()
+        assert invitee.is_deactivated
+        mail.assert_not_called()
+
+    @pytest.mark.django_db
+    def test_create_with_member_awaiting_first_activation(self, auth_client, user):
+        invitee = _workspace_invitee(user, is_active=False)
+        with patch("accounts.views.workspace.email_helper"):
+            response = auth_client.post(
+                "/accounts/workspaces/",
+                {
+                    "name": "Pending Member Workspace",
+                    "emails": [invitee.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.json()["result"]
+        assert result["added_users"] == [invitee.email]
+        assert WorkspaceMembership.no_workspace_objects.filter(
+            workspace_id=result["workspace"]["id"],
+            user=invitee,
+        ).exists()
+        invitee.refresh_from_db()
+        assert not invitee.is_active
+        assert invitee.activated_at is None
 
     @pytest.mark.parametrize(
         ("role", "stored"),
