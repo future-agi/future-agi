@@ -972,6 +972,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="run results scan reads call execution and scenario rows",
             table="CallExecution and Scenarios",
         ),
+        "_VERDICTS_SCAN_SQL": filed(
+            NO_SPAN_TABLE,
+            why="run verdicts scan reads call execution and hosted harness rows",
+            table="CallExecution, HostedHarnessScenario, HostedHarnessExecution, HostedHarnessJob",
+        ),
     },
     "simulate.services.run_traces_v3": {
         "run_traces_sql": filed(
