@@ -81,6 +81,8 @@ def current_request_workspace(request):
     if workspace is None:
         return None
     actor_id = getattr(actor, "pk", None)
+    if actor is None or actor_id is None:
+        return None
     if not User.objects.filter(pk=actor_id, is_active=True).exists():
         return None
     return workspace if actor.can_access_workspace(workspace) else None
@@ -99,6 +101,8 @@ def reads_without_workspace(request) -> bool:
     if not org_id or not getattr(actor, "is_active", False):
         return False
     actor_id = getattr(actor, "pk", None)
+    if actor_id is None:
+        return False
     if not User.objects.filter(pk=actor_id, is_active=True).exists():
         return False
     return reads_every_workspace(request)
@@ -194,11 +198,11 @@ class CurrentTraceAuthorityMixin:
     workspace.
     """
 
-    workspace_independent_actions = frozenset()
+    workspace_independent_actions: frozenset[str] = frozenset()
 
     @primary_required
     def check_permissions(self, request):
-        super().check_permissions(request)
+        super().check_permissions(request)  # type: ignore[misc]
         action = getattr(self, "action", None)
         if (
             action in self.workspace_independent_actions

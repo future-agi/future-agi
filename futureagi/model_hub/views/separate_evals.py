@@ -6491,7 +6491,7 @@ def _refresh_scope_matches(request, cache_identity) -> bool:
     """
     if not hasattr(request, "_exact_source_scope"):
         return True
-    return request._exact_source_scope == cache_identity["source_scope"]
+    return bool(request._exact_source_scope == cache_identity["source_scope"])
 
 
 # How a Usage payload lists trace-attached logs. Every payload this code
