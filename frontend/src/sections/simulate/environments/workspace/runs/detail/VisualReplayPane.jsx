@@ -119,19 +119,266 @@ function stepLabel(step) {
   return act;
 }
 
-export default function VisualReplayPane({ visualEvidence }) {
+function stepTimeSec(step) {
+  if (!step) return null;
+  if (typeof step.t_s === "number" && Number.isFinite(step.t_s)) return step.t_s;
+  if (typeof step.timestamp_ms === "number" && Number.isFinite(step.timestamp_ms)) return step.timestamp_ms / 1000;
+  if (typeof step.t_ms === "number" && Number.isFinite(step.t_ms)) return step.t_ms / 1000;
+  if (typeof step.at === "number" && Number.isFinite(step.at)) return step.at;
+  return null;
+}
+
+function formatClock(sec) {
+  if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) return "0:00";
+  const total = Math.floor(sec);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function unescapePyString(raw) {
+  return raw.replace(/\\(n|r|t|\\|'|"|0)/g, (_, ch) => {
+    if (ch === "n") return "\n";
+    if (ch === "r") return "\r";
+    if (ch === "t") return "\t";
+    if (ch === "0") return "\0";
+    return ch;
+  });
+}
+
+function parsePyDictStrings(rawDict) {
+  if (!rawDict || typeof rawDict !== "string") return {};
+  const trimmed = rawDict.trim();
+  if (!trimmed.startsWith("{")) return {};
+  // Try JSON first when valid double-quoted JSON is present.
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // Fall through to Python repr key-value scanner.
+  }
+  const out = {};
+  const re =
+    /['"]([a-zA-Z0-9_]+)['"]\s*:\s*(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|(True|False|None|-?\d+(?:\.\d+)?))/g;
+  let match = re.exec(trimmed);
+  while (match !== null) {
+    const key = match[1];
+    if (match[2] !== undefined) {
+      out[key] = unescapePyString(match[2]);
+    } else if (match[3] !== undefined) {
+      out[key] = unescapePyString(match[3]);
+    } else if (match[4] === "True") {
+      out[key] = true;
+    } else if (match[4] === "False") {
+      out[key] = false;
+    } else if (match[4] === "None") {
+      out[key] = null;
+    } else {
+      out[key] = Number(match[4]);
+    }
+    match = re.exec(trimmed);
+  }
+  return out;
+}
+
+const BASH_TOOL_NAMES = new Set([
+  "bash",
+  "shell",
+  "terminal",
+  "run_bash",
+  "execute_bash",
+  "run_command",
+  "bash_tool",
+]);
+
+const FILE_TOOL_NAMES = new Set([
+  "str_replace_based_edit_tool",
+  "str_replace_editor",
+  "text_editor",
+  "text_editor_20250124",
+  "edit_file",
+  "write_file",
+  "create_file",
+  "view_file",
+  "read_file",
+]);
+
+const MAX_HEADLESS_TEXT_LEN = 64000;
+const MAX_HEADLESS_ACTIONS = 200;
+
+function classifyHeadlessTool(toolName, input) {
+  const lower = String(toolName || "").trim().toLowerCase();
+  if (
+    !lower ||
+    lower === "computer" ||
+    lower.startsWith("computer_") ||
+    lower.startsWith("browser") ||
+    lower.startsWith("mouse") ||
+    lower.startsWith("keyboard") ||
+    lower.startsWith("playwright")
+  ) {
+    return null;
+  }
+  if (BASH_TOOL_NAMES.has(lower)) {
+    const cmd = typeof input?.command === "string" ? input.command.trim() : "";
+    if (!cmd && !input?.restart) return null;
+    return {
+      kind: "bash",
+      tool: toolName,
+      badge: input?.restart && !cmd ? "RESTART" : "BASH",
+      title: cmd ? `$ ${cmd}` : "Restart bash session",
+      command: cmd,
+    };
+  }
+  if (FILE_TOOL_NAMES.has(lower)) {
+    const op = String(input?.command || "edit").toUpperCase();
+    const path = String(input?.path || input?.filename || "(file)");
+    return {
+      kind: "file",
+      tool: toolName,
+      badge: op === "STR_REPLACE" ? "EDIT" : op,
+      title: path,
+      path,
+      fileText: typeof input?.file_text === "string" ? input.file_text : null,
+      oldStr: typeof input?.old_str === "string" ? input.old_str : null,
+      newStr: typeof input?.new_str === "string" ? input.new_str : null,
+    };
+  }
+  return null;
+}
+
+export function extractHeadlessActions(turns, visualEvidence) {
+  const results = [];
+  if (Array.isArray(visualEvidence?.headless_actions)) {
+    for (let i = 0; i < visualEvidence.headless_actions.length && results.length < MAX_HEADLESS_ACTIONS; i += 1) {
+      const item = visualEvidence.headless_actions[i];
+      if (!item || typeof item !== "object") continue;
+      const classified = classifyHeadlessTool(
+        item.tool || item.name || item.kind || "",
+        item.input || item.args || item,
+      );
+      if (classified) {
+        results.push({ id: `ve-${i}`, ...classified, output: item.output || null });
+      }
+    }
+  }
+  if (results.length > 0 || !Array.isArray(turns)) return results;
+
+  for (let turnIdx = 0; turnIdx < turns.length && results.length < MAX_HEADLESS_ACTIONS; turnIdx += 1) {
+    const turn = turns[turnIdx];
+    if (!turn || typeof turn !== "object") continue;
+    const role = String(turn.role || "").toLowerCase();
+    if (role === "user" || role === "customer") continue;
+
+    let foundStructured = false;
+    const structuredCalls = turn.toolCalls || turn.tool_calls;
+    if (Array.isArray(structuredCalls)) {
+      for (let tcIdx = 0; tcIdx < structuredCalls.length && results.length < MAX_HEADLESS_ACTIONS; tcIdx += 1) {
+        const tc = structuredCalls[tcIdx];
+        const name = tc?.name || tc?.tool || tc?.function?.name || "";
+        const rawArgs = tc?.input || tc?.arguments || tc?.function?.arguments || {};
+        const input =
+          typeof rawArgs === "string"
+            ? parsePyDictStrings(rawArgs.slice(0, MAX_HEADLESS_TEXT_LEN))
+            : rawArgs;
+        const classified = classifyHeadlessTool(name, input);
+        if (classified) {
+          foundStructured = true;
+          results.push({
+            id: `tc-${turnIdx}-${tcIdx}`,
+            turn: turnIdx + 1,
+            ...classified,
+            output: tc?.output || tc?.result || null,
+          });
+        }
+      }
+    }
+    if (foundStructured) continue;
+
+    const rawText = String(turn.text ?? turn.content ?? "");
+    if (!rawText.includes("Tool Use:")) continue;
+    const text = rawText.slice(0, MAX_HEADLESS_TEXT_LEN);
+    const segments = text.split(/\n{2,}Tool Use:\s*|^Tool Use:\s*/);
+    let idx = 0;
+    for (let s = 0; s < segments.length && results.length < MAX_HEADLESS_ACTIONS; s += 1) {
+      const seg = segments[s];
+      const nl = seg.indexOf("\nInput:");
+      if (nl <= 0) continue;
+      const toolName = seg.slice(0, nl).trim();
+      const rest = seg.slice(nl + 7).trim();
+      if (!rest.startsWith("{")) continue;
+      const endOfBlock = rest.indexOf("\n\n");
+      const dictChunk = endOfBlock >= 0 ? rest.slice(0, endOfBlock) : rest;
+      const inputObj = parsePyDictStrings(dictChunk);
+      const classified = classifyHeadlessTool(toolName, inputObj);
+      if (classified) {
+        results.push({
+          id: `txt-${turnIdx}-${idx}`,
+          turn: turnIdx + 1,
+          ...classified,
+        });
+        idx += 1;
+      }
+    }
+  }
+  return results;
+}
+
+function inferFrameRole(shot, matchedStep) {
+  if (shot?.frame_role === "before" || shot?.frame_role === "after") {
+    return shot.frame_role;
+  }
+  if (shot?.frame_ref && matchedStep) {
+    if (
+      matchedStep.before_frame === shot.frame_ref &&
+      matchedStep.after_frame !== shot.frame_ref
+    ) {
+      return "before";
+    }
+    if (matchedStep.after_frame === shot.frame_ref) {
+      return "after";
+    }
+    if (matchedStep.before_frame === shot.frame_ref) {
+      return "before";
+    }
+  }
+  return null;
+}
+
+export default function VisualReplayPane({ visualEvidence, turns = [] }) {
   const videoRef = useRef(null);
   const seekingFromStepRef = useRef(false);
+  const ignoreTimeUpdateUntilRef = useRef(0);
+  const showStepKeyframeRef = useRef(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedShotKey, setSelectedShotKey] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(1);
   const [showStepKeyframe, setShowStepKeyframe] = useState(false);
+  const [frameDims, setFrameDims] = useState(null);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(null);
+  const [viewMode, setViewMode] = useState("screen");
 
   useEffect(() => {
     setSelectedIdx(0);
+    setSelectedShotKey(null);
     setPlaying(false);
     setShowStepKeyframe(false);
+    showStepKeyframeRef.current = false;
+    setFrameDims(null);
+    setVideoTime(0);
+    setVideoDuration(null);
+    setViewMode("screen");
   }, [visualEvidence]);
+
+  const headlessActions = useMemo(
+    () => extractHeadlessActions(turns, visualEvidence),
+    [turns, visualEvidence],
+  );
+  const effectiveViewMode = headlessActions.length > 0 ? viewMode : "screen";
 
   const steps = useMemo(
     () => (Array.isArray(visualEvidence?.steps) ? visualEvidence.steps : []),
@@ -162,6 +409,52 @@ export default function VisualReplayPane({ visualEvidence }) {
         : [],
     [visualEvidence?.expected_checks],
   );
+  const orderedShots = useMemo(() => {
+    const safe = screenshots.filter((s) => isSafeMediaUrl(s?.url));
+    const annotated = safe.map((shot, origIdx) => {
+      let stepIdx = -1;
+      if (shot.frame_ref) {
+        stepIdx = steps.findIndex(
+          (s) =>
+            s?.before_frame === shot.frame_ref ||
+            s?.after_frame === shot.frame_ref,
+        );
+      }
+      if (stepIdx < 0 && shot.step != null) {
+        stepIdx = steps.findIndex((s) => s?.step === shot.step);
+      }
+      const matchedStep = stepIdx >= 0 ? steps[stepIdx] : null;
+      const frameRole = inferFrameRole(shot, matchedStep);
+      const atRaw =
+        typeof shot.at === "number" && Number.isFinite(shot.at)
+          ? shot.at
+          : stepTimeSec(matchedStep);
+      return {
+        key: `${shot.frame_ref ?? shot.url ?? "shot"}-${origIdx}`,
+        shot,
+        origIdx,
+        stepIdx,
+        matchedStep,
+        frameRole,
+        at: typeof atRaw === "number" && Number.isFinite(atRaw) ? atRaw : null,
+      };
+    });
+    annotated.sort((a, b) => {
+      const aStep = a.stepIdx < 0 ? Number.POSITIVE_INFINITY : a.stepIdx;
+      const bStep = b.stepIdx < 0 ? Number.POSITIVE_INFINITY : b.stepIdx;
+      if (aStep !== bStep) return aStep - bStep;
+      const aRole =
+        a.frameRole === "before" ? 0 : a.frameRole === "after" ? 1 : 2;
+      const bRole =
+        b.frameRole === "before" ? 0 : b.frameRole === "after" ? 1 : 2;
+      if (aRole !== bRole) return aRole - bRole;
+      const aAt = a.at ?? Number.POSITIVE_INFINITY;
+      const bAt = b.at ?? Number.POSITIVE_INFINITY;
+      if (aAt !== bAt) return aAt - bAt;
+      return a.origIdx - b.origIdx;
+    });
+    return annotated;
+  }, [screenshots, steps]);
 
   if (!visualEvidence) return null;
 
@@ -172,8 +465,27 @@ export default function VisualReplayPane({ visualEvidence }) {
   const guards = visualEvidence.cua_guards || null;
   const actionCounts = visualEvidence.action_counts || {};
   const videoUrl = isSafeMediaUrl(visualEvidence.video_url) ? visualEvidence.video_url : null;
-  const safeScreenshots = screenshots.filter((s) => isSafeMediaUrl(s?.url));
-  const posterUrl = safeScreenshots[0]?.url || undefined;
+  const nonBeforeShots = orderedShots.filter(
+    ({ shot, frameRole }) =>
+      frameRole !== "before" &&
+      shot?.frame_role !== "before" &&
+      !/^(?:frames\/)?before[_-]/i.test(String(shot?.frame_ref || shot?.label || "")),
+  );
+  const meaningfulPoster =
+    nonBeforeShots[nonBeforeShots.length - 1]?.shot ||
+    orderedShots[orderedShots.length - 1]?.shot;
+  const posterUrl = meaningfulPoster?.url || undefined;
+  const rldsTrajectory = visualEvidence.rlds_trajectory || null;
+  const rldsLabelParts = ["RLDS"];
+  if (rldsTrajectory?.step_count != null) {
+    rldsLabelParts.push(`${rldsTrajectory.step_count} steps`);
+  }
+  if (rldsTrajectory?.unique_frames != null) {
+    rldsLabelParts.push(`${rldsTrajectory.unique_frames} frames`);
+  }
+  if (rldsLabelParts.length === 1 && rldsTrajectory?.format) {
+    rldsLabelParts.push(String(rldsTrajectory.format).toUpperCase());
+  }
   const currentUrl =
     activeStep?.detail?.url ||
     steps.find((s) => s?.detail?.url)?.detail?.url ||
@@ -183,19 +495,64 @@ export default function VisualReplayPane({ visualEvidence }) {
 
   const activeFrameRef =
     activeStep?.after_frame || activeStep?.before_frame || null;
-  // Match screenshots strictly by frame_ref (never a fragile sha prefix substring);
-  // fall back to exact step number only when the step carries no frame_ref.
-  const activeShot =
+  // When the user explicitly clicked a keyframe thumbnail (including a "before" frame),
+  // display that exact keyframe. Otherwise match by the active step's frame_ref, step number,
+  // or fall back to the nearest prior keyframe so scrubbing any step shows the current screen.
+  const activeShotEntry =
+    (selectedShotKey
+      ? orderedShots.find((entry) => entry.key === selectedShotKey)
+      : null) ||
     (activeFrameRef
-      ? screenshots.find((s) => s.frame_ref === activeFrameRef)
-      : screenshots.find((s) => s.step === activeStep?.step)) ||
+      ? orderedShots.find((entry) => entry.shot.frame_ref === activeFrameRef)
+      : (
+          orderedShots.find(
+            (entry) =>
+              entry.shot.step != null &&
+              entry.shot.step === activeStep?.step &&
+              entry.frameRole !== "before",
+          ) ||
+          orderedShots.find(
+            (entry) =>
+              entry.shot.step != null && entry.shot.step === activeStep?.step,
+          )
+        )) ||
+    (() => {
+      let prior = null;
+      for (let i = 0; i < orderedShots.length; i += 1) {
+        const entry = orderedShots[i];
+        if (entry.stepIdx >= 0 && entry.stepIdx <= selectedIdx) {
+          prior = entry;
+        }
+      }
+      return prior;
+    })() ||
     null;
+  const activeShot = activeShotEntry?.shot || null;
+
+  const tFirst = steps.length ? stepTimeSec(steps[0]) : null;
+  const tLast = steps.length ? stepTimeSec(steps[steps.length - 1]) : null;
+  const wallSpan =
+    tFirst !== null && tLast !== null && tLast > tFirst ? tLast - tFirst : null;
+
+  const handleFrameLoad = (url) => (e) => {
+    const nw = e?.currentTarget?.naturalWidth;
+    const nh = e?.currentTarget?.naturalHeight;
+    if (nw > 0 && nh > 0) {
+      setFrameDims((prev) =>
+        prev && prev.url === url && prev.width === nw && prev.height === nh
+          ? prev
+          : { url, width: nw, height: nh },
+      );
+    }
+  };
 
   const togglePlay = () => {
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
+      setSelectedShotKey(null);
       setShowStepKeyframe(false);
+      showStepKeyframeRef.current = false;
       el.play?.().catch(() => {});
       setPlaying(true);
     } else {
@@ -212,30 +569,39 @@ export default function VisualReplayPane({ visualEvidence }) {
     }
   };
 
-  const stepTimeSec = (step) => {
-    if (!step) return null;
-    if (typeof step.t_s === "number") return step.t_s;
-    if (typeof step.timestamp_ms === "number") return step.timestamp_ms / 1000;
-    if (typeof step.t_ms === "number") return step.t_ms / 1000;
-    if (typeof step.at === "number") return step.at;
-    return null;
+  const syncVideoClock = (el) => {
+    if (!el) return;
+    if (Number.isFinite(el.currentTime) && el.currentTime >= 0) {
+      setVideoTime(el.currentTime);
+    }
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      setVideoDuration(el.duration);
+    }
   };
 
   const handleVideoTimeUpdate = () => {
     const el = videoRef.current;
-    if (!el || !steps.length) return;
+    if (!el) return;
+    if (showStepKeyframeRef.current) return;
+    if (Date.now() < ignoreTimeUpdateUntilRef.current) return;
     if (seekingFromStepRef.current) {
       seekingFromStepRef.current = false;
       return;
     }
+    syncVideoClock(el);
+    if (!steps.length) return;
     const current = el.currentTime;
     if (!Number.isFinite(current)) return;
-    const t0 = stepTimeSec(steps[0]);
-    if (t0 !== null) {
+    if (tFirst !== null) {
+      const hasDuration = Number.isFinite(el.duration) && el.duration > 0;
+      const isTimeLapsed = hasDuration && wallSpan !== null && wallSpan > el.duration + 1.5;
+      const effectiveElapsed = isTimeLapsed
+        ? (Math.max(0, Math.min(el.duration, current)) / el.duration) * wallSpan
+        : current;
       let matched = 0;
       for (let i = 0; i < steps.length; i += 1) {
         const ti = stepTimeSec(steps[i]);
-        if (ti !== null && ti - t0 <= current + 0.05) {
+        if (ti !== null && ti - tFirst <= effectiveElapsed + 0.05) {
           matched = i;
         }
       }
@@ -249,30 +615,103 @@ export default function VisualReplayPane({ visualEvidence }) {
     }
   };
 
-  const handleSelectStep = (idx) => {
-    setSelectedIdx(idx);
-    if (!playing) {
-      setShowStepKeyframe(true);
-    }
+  const seekVideoToStep = (idx) => {
     const el = videoRef.current;
     if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
-    const t0 = stepTimeSec(steps[0]);
     const tCur = stepTimeSec(steps[idx]);
-    if (t0 !== null && tCur !== null && tCur >= t0) {
-      seekingFromStepRef.current = true;
-      el.currentTime = Math.min(el.duration, Math.max(0, tCur - t0));
+    let targetTime = null;
+    if (tFirst !== null && tCur !== null && tCur >= tFirst) {
+      targetTime =
+        wallSpan !== null && wallSpan > el.duration + 1.5
+          ? ((tCur - tFirst) / wallSpan) * el.duration
+          : tCur - tFirst;
     } else if (steps.length > 1) {
+      targetTime = (idx / (steps.length - 1)) * el.duration;
+    }
+    if (targetTime !== null && Number.isFinite(targetTime)) {
+      const clamped = Math.min(el.duration, Math.max(0, targetTime));
       seekingFromStepRef.current = true;
-      el.currentTime = (idx / (steps.length - 1)) * el.duration;
+      ignoreTimeUpdateUntilRef.current = Date.now() + 500;
+      setVideoTime(clamped);
+      try {
+        el.currentTime = clamped;
+      } catch {
+        // Ignore seek errors on unloaded media elements.
+      }
     }
   };
 
+  const handleStepDelta = (delta) => {
+    if (!steps.length) return;
+    const nextIdx = Math.max(0, Math.min(steps.length - 1, selectedIdx + delta));
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause?.();
+      setPlaying(false);
+    }
+    setSelectedIdx(nextIdx);
+    setSelectedShotKey(null);
+    setShowStepKeyframe(true);
+    showStepKeyframeRef.current = true;
+    seekVideoToStep(nextIdx);
+  };
+
+  const handleSelectStep = (idx) => {
+    setSelectedIdx(idx);
+    setSelectedShotKey(null);
+    if (!playing) {
+      setShowStepKeyframe(true);
+      showStepKeyframeRef.current = true;
+    }
+    seekVideoToStep(idx);
+  };
+
+  const handleSelectShot = (entry, fallbackIdx) => {
+    const targetIdx =
+      entry.stepIdx >= 0
+        ? entry.stepIdx
+        : Math.min(fallbackIdx, Math.max(0, steps.length - 1));
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause?.();
+      setPlaying(false);
+    }
+    setSelectedShotKey(entry.key);
+    setShowStepKeyframe(true);
+    showStepKeyframeRef.current = true;
+    if (steps.length > 0) {
+      setSelectedIdx(targetIdx);
+      seekVideoToStep(targetIdx);
+    }
+  };
+
+  const showingKeyframe = Boolean(
+    isSafeMediaUrl(activeShot?.url) && (!videoUrl || (!playing && showStepKeyframe)),
+  );
+  const activeFrameDims =
+    showingKeyframe &&
+    frameDims &&
+    frameDims.url === activeShot?.url &&
+    frameDims.width > 0 &&
+    frameDims.height > 0
+      ? frameDims
+      : null;
+  const coordSpace = activeFrameDims || viewport;
   const hasCoords = activeStep?.x != null && activeStep?.y != null;
-  const coordLeftPct = hasCoords
-    ? Math.max(0, Math.min(100, (Number(activeStep.x) / viewport.width) * 100))
+  const isDesktopSurface =
+    visualEvidence.surface === "desktop" || visualEvidence.works_by === "screen";
+  const activeFrameKind = activeStep?.frame_kind || activeShot?.frame_kind || null;
+  const hideCoordOnDesktopVideo =
+    Boolean(videoUrl) &&
+    !showingKeyframe &&
+    isDesktopSurface &&
+    activeFrameKind === "viewport";
+  const showCoordMarker = hasCoords && !hideCoordOnDesktopVideo;
+  const coordLeftPct = showCoordMarker
+    ? Math.max(0, Math.min(100, (Number(activeStep.x) / coordSpace.width) * 100))
     : 0;
-  const coordTopPct = hasCoords
-    ? Math.max(0, Math.min(100, (Number(activeStep.y) / viewport.height) * 100))
+  const coordTopPct = showCoordMarker
+    ? Math.max(0, Math.min(100, (Number(activeStep.y) / coordSpace.height) * 100))
     : 0;
   const actionCount = visualEvidence.step_count ?? steps.length;
   const keyframeCount = screenshots.length;
@@ -395,26 +834,259 @@ export default function VisualReplayPane({ visualEvidence }) {
               <Iconify icon="solar:copy-linear" width={14} />
             </IconButton>
           </Tooltip>
+          {headlessActions.length > 0 && (
+            <Stack
+              direction="row"
+              spacing={0.5}
+              data-testid="replay-mode-toggle"
+              sx={{
+                bgcolor: "grey.900",
+                p: 0.25,
+                borderRadius: 1,
+                border: "1px solid rgba(148,163,184,0.22)",
+                flexShrink: 0,
+              }}
+            >
+              <Chip
+                size="small"
+                clickable
+                onClick={() => setViewMode("screen")}
+                data-testid="replay-mode-screen"
+                label="Screen"
+                sx={{
+                  bgcolor: viewMode === "screen" ? "info.main" : "transparent",
+                  color: viewMode === "screen" ? "common.white" : "grey.400",
+                  "&:hover": {
+                    bgcolor: viewMode === "screen" ? "info.dark" : "rgba(148,163,184,0.14)",
+                  },
+                }}
+              />
+              <Chip
+                size="small"
+                clickable
+                onClick={() => {
+                  if (videoRef.current && !videoRef.current.paused) {
+                    videoRef.current.pause?.();
+                    setPlaying(false);
+                  }
+                  setViewMode("terminal");
+                }}
+                data-testid="replay-mode-terminal"
+                label={`Terminal & Files (${headlessActions.length})`}
+                sx={{
+                  bgcolor: viewMode === "terminal" ? "secondary.main" : "transparent",
+                  color: viewMode === "terminal" ? "common.white" : "grey.300",
+                  "&:hover": {
+                    bgcolor: viewMode === "terminal" ? "secondary.dark" : "rgba(148,163,184,0.14)",
+                  },
+                }}
+              />
+            </Stack>
+          )}
           <Chip
             size="small"
             color="info"
             variant="soft"
             label={`${worksByLabel} · ${viewport.width} × ${viewport.height}`}
           />
+          {rldsTrajectory && (
+            <Chip
+              size="small"
+              color="secondary"
+              variant="soft"
+              component={isSafeMediaUrl(rldsTrajectory.url) ? "a" : "div"}
+              href={isSafeMediaUrl(rldsTrajectory.url) ? rldsTrajectory.url : undefined}
+              target={isSafeMediaUrl(rldsTrajectory.url) ? "_blank" : undefined}
+              rel={isSafeMediaUrl(rldsTrajectory.url) ? "noopener noreferrer" : undefined}
+              clickable={isSafeMediaUrl(rldsTrajectory.url)}
+              data-testid="replay-rlds-chip"
+              label={rldsLabelParts.join(" · ")}
+            />
+          )}
         </Stack>
 
-        {/* Stage: Video or Screenshot + Animated Coordinate Target Ring */}
+        {/* Stage: Video/Screenshot (always mounted so seek/playback position survives toggle) + Terminal overlay */}
         <Box
           sx={{
             position: "relative",
             width: "100%",
-            aspectRatio: `${viewport.width} / ${viewport.height}`,
-            bgcolor: "common.black",
+            aspectRatio: `${coordSpace.width} / ${coordSpace.height}`,
+            bgcolor: effectiveViewMode === "terminal" ? "grey.900" : "common.black",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
+            overflow: "hidden",
           }}
         >
+          {effectiveViewMode === "terminal" && (
+            <Stack
+              spacing={1.25}
+              data-testid="visual-replay-terminal-panel"
+              sx={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 5,
+                bgcolor: "grey.900",
+                overflowY: "auto",
+                p: 2,
+                color: "grey.100",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              }}
+            >
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                sx={{
+                  pb: 1,
+                  borderBottom: "1px solid rgba(148,163,184,0.2)",
+                }}
+              >
+                <Typography variant="caption" sx={{ color: "grey.300", fontWeight: 600, fontFamily: "inherit" }}>
+                  Background terminal &amp; file commands ({headlessActions.length})
+                </Typography>
+                <Chip
+                  size="small"
+                  clickable
+                  onClick={() => setViewMode("screen")}
+                  data-testid="replay-back-to-screen"
+                  label="← Back to Screen"
+                  sx={{
+                    color: "grey.200",
+                    bgcolor: "rgba(148,163,184,0.18)",
+                  }}
+                />
+              </Stack>
+              {headlessActions.map((act, idx) => (
+                <Box
+                  key={act.id}
+                  data-testid={`headless-action-card-${idx}`}
+                  sx={{
+                    p: 1.25,
+                    borderRadius: 1,
+                    bgcolor: "rgba(15,23,42,0.92)",
+                    border: "1px solid",
+                    borderColor:
+                      act.kind === "bash"
+                        ? "rgba(52,211,153,0.32)"
+                        : act.kind === "file"
+                          ? "rgba(56,189,248,0.32)"
+                          : "rgba(148,163,184,0.25)",
+                  }}
+                >
+                  <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: act.fileText || act.newStr || act.rawInput ? 0.75 : 0 }}>
+                    <Typography variant="caption" sx={{ color: "grey.500", fontFamily: "inherit" }}>
+                      #{idx + 1}
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={act.badge}
+                      sx={{
+                        bgcolor:
+                          act.kind === "bash"
+                            ? "rgba(16,185,129,0.2)"
+                            : act.kind === "file"
+                              ? "rgba(14,165,233,0.2)"
+                              : "rgba(148,163,184,0.2)",
+                        color:
+                          act.kind === "bash"
+                            ? "success.light"
+                            : act.kind === "file"
+                              ? "info.light"
+                              : "grey.200",
+                      }}
+                    />
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        color: act.kind === "bash" ? "success.light" : "grey.100",
+                        fontFamily: "inherit",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {act.title}
+                    </Typography>
+                  </Stack>
+                  {act.fileText && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 1,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(2,6,23,0.85)",
+                        color: "grey.200",
+                        fontSize: 11,
+                        lineHeight: 1.45,
+                        overflowX: "auto",
+                        maxHeight: 180,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {act.fileText}
+                    </Box>
+                  )}
+                  {act.oldStr && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        mb: 0.5,
+                        p: 0.75,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(244,63,94,0.12)",
+                        color: "error.light",
+                        fontSize: 11,
+                        lineHeight: 1.4,
+                        overflowX: "auto",
+                        maxHeight: 120,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {`- ${act.oldStr}`}
+                    </Box>
+                  )}
+                  {act.newStr && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 0.75,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(16,185,129,0.12)",
+                        color: "success.light",
+                        fontSize: 11,
+                        lineHeight: 1.4,
+                        overflowX: "auto",
+                        maxHeight: 160,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {`+ ${act.newStr}`}
+                    </Box>
+                  )}
+                  {!act.fileText && !act.newStr && act.rawInput && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 0.75,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(2,6,23,0.75)",
+                        color: "grey.300",
+                        fontSize: 11,
+                        overflowX: "auto",
+                        maxHeight: 120,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {act.rawInput}
+                    </Box>
+                  )}
+                </Box>
+              ))}
+            </Stack>
+          )}
           {videoUrl ? (
             <>
               <Box
@@ -424,12 +1096,23 @@ export default function VisualReplayPane({ visualEvidence }) {
                 poster={posterUrl}
                 preload="metadata"
                 playsInline
+                onLoadedMetadata={(e) => syncVideoClock(e.currentTarget)}
+                onDurationChange={(e) => syncVideoClock(e.currentTarget)}
+                onSeeked={(e) => syncVideoClock(e.currentTarget)}
                 onPlay={() => {
+                  setSelectedShotKey(null);
                   setShowStepKeyframe(false);
+                  showStepKeyframeRef.current = false;
                   setPlaying(true);
                 }}
                 onPause={() => setPlaying(false)}
-                onEnded={() => setPlaying(false)}
+                onEnded={(e) => {
+                  syncVideoClock(e.currentTarget);
+                  setPlaying(false);
+                  if (steps.length > 0) {
+                    setSelectedIdx(steps.length - 1);
+                  }
+                }}
                 onTimeUpdate={handleVideoTimeUpdate}
                 data-testid="visual-replay-video"
                 sx={{ width: "100%", height: "100%", objectFit: "contain" }}
@@ -438,7 +1121,8 @@ export default function VisualReplayPane({ visualEvidence }) {
                 <Box
                   component="img"
                   src={activeShot.url}
-                  alt={`Step ${activeStep?.step || selectedIdx + 1}`}
+                  alt={activeStep?.step != null ? `Step ${activeStep.step}` : "Step keyframe"}
+                  onLoad={handleFrameLoad(activeShot.url)}
                   data-testid="visual-replay-paused-keyframe"
                   sx={{
                     position: "absolute",
@@ -456,7 +1140,8 @@ export default function VisualReplayPane({ visualEvidence }) {
             <Box
               component="img"
               src={activeShot.url}
-              alt={`Step ${activeStep?.step || 1}`}
+              alt={activeStep?.step != null ? `Step ${activeStep.step}` : "Step keyframe"}
+              onLoad={handleFrameLoad(activeShot.url)}
               data-testid="visual-replay-screenshot"
               sx={{ width: "100%", height: "100%", objectFit: "contain" }}
             />
@@ -469,7 +1154,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             </Stack>
           )}
 
-          {hasCoords && (
+          {showCoordMarker && effectiveViewMode !== "terminal" && (
             <Tooltip
               title={`${activeStep.action} (${activeStep.x}, ${activeStep.y})`}
             >
@@ -532,46 +1217,159 @@ export default function VisualReplayPane({ visualEvidence }) {
             }}
           />
 
-          <Stack
-            direction="row"
-            spacing={0.5}
-            sx={{ flex: 1, alignItems: "center" }}
-            data-testid="replay-step-scrubber"
-          >
-            {steps.map((step, idx) => {
-              const blocked = isBlockedStep(step);
-              const active = idx === selectedIdx;
-              return (
-                <Tooltip key={step.step ?? idx} title={stepLabel(step)}>
+          {steps.length > 1 && (
+            <Stack direction="row" spacing={0.25} alignItems="center">
+              <Tooltip title="Previous step">
+                <span>
+                  <IconButton
+                    size="small"
+                    onClick={() => handleStepDelta(-1)}
+                    disabled={selectedIdx <= 0}
+                    aria-label="Previous step"
+                    data-testid="replay-prev-step"
+                    sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
+                  >
+                    <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <Tooltip title="Next step">
+                <span>
+                  <IconButton
+                    size="small"
+                    onClick={() => handleStepDelta(1)}
+                    disabled={selectedIdx >= steps.length - 1}
+                    aria-label="Next step"
+                    data-testid="replay-next-step"
+                    sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
+                  >
+                    <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            </Stack>
+          )}
+
+          {steps.length > 48 ? (
+            <Box
+              data-testid="replay-step-scrubber"
+              role="slider"
+              tabIndex={0}
+              aria-label="Replay step scrubber"
+              aria-valuemin={1}
+              aria-valuemax={steps.length}
+              aria-valuenow={selectedIdx + 1}
+              aria-valuetext={`Step ${selectedIdx + 1} of ${steps.length}: ${stepLabel(activeStep)}`}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  handleStepDelta(1);
+                } else if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  handleStepDelta(-1);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  handleSelectStep(0);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  handleSelectStep(steps.length - 1);
+                }
+              }}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (!rect.width) return;
+                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                handleSelectStep(Math.round(ratio * (steps.length - 1)));
+              }}
+              sx={{
+                position: "relative",
+                flex: 1,
+                minWidth: 80,
+                height: 8,
+                borderRadius: 1,
+                bgcolor: "grey.700",
+                cursor: "pointer",
+                overflow: "hidden",
+              }}
+            >
+              <Box
+                sx={{
+                  width: `${steps.length > 1 ? (selectedIdx / (steps.length - 1)) * 100 : 100}%`,
+                  height: "100%",
+                  bgcolor: "info.main",
+                  transition: "width 0.12s ease",
+                }}
+              />
+              {steps.map((step, idx) =>
+                isBlockedStep(step) ? (
                   <Box
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => handleSelectStep(idx)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        handleSelectStep(idx);
-                      }
-                    }}
+                    key={`blk-${step.step ?? idx}`}
                     sx={{
-                      flex: 1,
-                      height: active ? 8 : 5,
-                      borderRadius: 1,
-                      cursor: "pointer",
-                      bgcolor: blocked
-                        ? "error.main"
-                        : active
-                          ? "info.main"
-                          : idx < selectedIdx
-                            ? "grey.500"
-                            : "grey.700",
-                      transition: "all 0.15s ease",
+                      position: "absolute",
+                      top: 0,
+                      bottom: 0,
+                      left: `${steps.length > 1 ? (idx / (steps.length - 1)) * 100 : 0}%`,
+                      width: 3,
+                      bgcolor: "error.main",
+                      pointerEvents: "none",
                     }}
                   />
-                </Tooltip>
-              );
-            })}
-          </Stack>
+                ) : null,
+              )}
+            </Box>
+          ) : (
+            <Stack
+              direction="row"
+              spacing={0.5}
+              sx={{ flex: 1, minWidth: 0, overflow: "hidden", alignItems: "center" }}
+              data-testid="replay-step-scrubber"
+            >
+              {steps.map((step, idx) => {
+                const blocked = isBlockedStep(step);
+                const active = idx === selectedIdx;
+                return (
+                  <Tooltip key={step.step ?? idx} title={stepLabel(step)}>
+                    <Box
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleSelectStep(idx)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleSelectStep(idx);
+                        }
+                      }}
+                      sx={{
+                        flex: 1,
+                        minWidth: 2,
+                        height: active ? 8 : 5,
+                        borderRadius: 1,
+                        cursor: "pointer",
+                        bgcolor: blocked
+                          ? "error.main"
+                          : active
+                            ? "info.main"
+                            : idx < selectedIdx
+                              ? "grey.500"
+                              : "grey.700",
+                        transition: "all 0.15s ease",
+                      }}
+                    />
+                  </Tooltip>
+                );
+              })}
+            </Stack>
+          )}
+
+          {videoUrl && videoDuration != null && (
+            <Typography
+              variant="caption"
+              data-testid="replay-video-clock"
+              sx={{ color: "grey.400", fontFamily: "monospace", whiteSpace: "nowrap" }}
+            >
+              {formatClock(videoTime)} / {formatClock(videoDuration)}
+            </Typography>
+          )}
 
           <Typography
             variant="caption"
@@ -580,10 +1378,87 @@ export default function VisualReplayPane({ visualEvidence }) {
             Step {steps.length ? selectedIdx + 1 : 0} / {steps.length}
           </Typography>
         </Stack>
+
+        {/* Active step action readout + skip-idle-wait jump pill */}
+        {activeStep && (() => {
+          const curT = stepTimeSec(activeStep);
+          const nextStep = selectedIdx + 1 < steps.length ? steps[selectedIdx + 1] : null;
+          const nextT = stepTimeSec(nextStep);
+          const relCur = curT !== null && tFirst !== null ? Math.max(0, curT - tFirst) : null;
+          const idleGapSec = curT !== null && nextT !== null ? nextT - curT : 0;
+          const isTimeLapsedClock =
+            videoDuration !== null &&
+            videoDuration > 0 &&
+            wallSpan !== null &&
+            wallSpan > videoDuration + 1.5;
+          const playbackGapSec = isTimeLapsedClock
+            ? (idleGapSec / wallSpan) * videoDuration
+            : idleGapSec;
+          return (
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1}
+              data-testid="replay-active-step-bar"
+              sx={{
+                px: 1.5,
+                py: 0.5,
+                bgcolor: "grey.900",
+                borderTop: "1px solid rgba(148,163,184,0.12)",
+              }}
+            >
+              <Typography
+                variant="caption"
+                noWrap
+                sx={{ color: "grey.300", fontFamily: "monospace", minWidth: 0 }}
+              >
+                {stepLabel(activeStep)}
+                {relCur !== null ? ` · +${relCur.toFixed(1)}s` : ""}
+              </Typography>
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexShrink: 0 }}>
+                {headlessActions.length > 0 && effectiveViewMode === "screen" && nextStep && playbackGapSec >= 8 && (
+                  <Chip
+                    size="small"
+                    color="secondary"
+                    variant="soft"
+                    onClick={() => {
+                      if (videoRef.current && !videoRef.current.paused) {
+                        videoRef.current.pause?.();
+                        setPlaying(false);
+                      }
+                      setViewMode("terminal");
+                    }}
+                    aria-label={`View ${headlessActions.length} terminal and file commands in this run`}
+                    data-testid="replay-view-headless-chip"
+                    label={`Terminal & Files (${headlessActions.length} in run) · View →`}
+                    sx={{ cursor: "pointer", flexShrink: 0 }}
+                  />
+                )}
+                {nextStep && playbackGapSec >= 8 && (
+                  <Chip
+                    size="small"
+                    color="warning"
+                    variant="soft"
+                    onClick={() => handleStepDelta(1)}
+                    aria-label={`Jump forward ${Math.round(playbackGapSec)}s to Step ${selectedIdx + 2}`}
+                    data-testid="replay-skip-idle-gap"
+                    label={
+                      headlessActions.length > 0
+                        ? `Jump to Step ${selectedIdx + 2} →`
+                        : `Agent thinking ${Math.round(playbackGapSec)}s · Jump to Step ${selectedIdx + 2} →`
+                    }
+                    sx={{ cursor: "pointer", flexShrink: 0 }}
+                  />
+                )}
+              </Stack>
+            </Stack>
+          );
+        })()}
       </Box>
 
       {/* Screenshots thumbnail strip */}
-      {safeScreenshots.length > 0 && (
+      {orderedShots.length > 0 && (
         <Box>
           <Typography
             variant="caption"
@@ -591,7 +1466,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             fontWeight={600}
             sx={{ display: "block", mb: 0.75 }}
           >
-            Keyframes · {safeScreenshots.length}
+            Keyframes · {orderedShots.length}
           </Typography>
           <Stack
             direction="row"
@@ -599,27 +1474,32 @@ export default function VisualReplayPane({ visualEvidence }) {
             sx={{ overflowX: "auto", pb: 0.5 }}
             data-testid="replay-screenshots-strip"
           >
-            {safeScreenshots.map((shot, idx) => {
-              const stepIdx = shot.frame_ref
-                ? steps.findIndex(
-                    (s) =>
-                      s.after_frame === shot.frame_ref ||
-                      s.before_frame === shot.frame_ref,
-                  )
-                : steps.findIndex((s) => s.step === shot.step);
-              const targetIdx = stepIdx >= 0 ? stepIdx : Math.min(idx, Math.max(0, steps.length - 1));
-              const blocked = isBlockedStep(steps[targetIdx]);
-              const selected = targetIdx === selectedIdx;
+            {orderedShots.map((entry, idx) => {
+              const { key: entryKey, shot, stepIdx, frameRole } = entry;
+              const blocked = stepIdx >= 0 && isBlockedStep(steps[stepIdx]);
+              const selected = selectedShotKey
+                ? entryKey === selectedShotKey
+                : activeShotEntry?.key === entryKey;
+              const rawStepLabel =
+                shot.step ?? (stepIdx >= 0 ? steps[stepIdx]?.step : null);
+              let shotLabel = "—";
+              if (rawStepLabel != null && rawStepLabel !== "") {
+                const base =
+                  typeof rawStepLabel === "number"
+                    ? String(rawStepLabel).padStart(2, "0")
+                    : String(rawStepLabel);
+                shotLabel = frameRole === "before" ? `${base} before` : base;
+              }
               return (
                 <Box
-                  key={shot.frame_ref ?? shot.step ?? idx}
+                  key={entryKey}
                   role="button"
                   tabIndex={0}
-                  onClick={() => handleSelectStep(targetIdx)}
+                  onClick={() => handleSelectShot(entry, idx)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      handleSelectStep(targetIdx);
+                      handleSelectShot(entry, idx);
                     }
                   }}
                   sx={{
@@ -644,6 +1524,7 @@ export default function VisualReplayPane({ visualEvidence }) {
                   />
                   <Typography
                     variant="caption"
+                    data-testid={`replay-screenshot-label-${idx}`}
                     sx={{
                       display: "block",
                       textAlign: "center",
@@ -652,7 +1533,7 @@ export default function VisualReplayPane({ visualEvidence }) {
                       bgcolor: blocked ? "error.lighter" : "background.neutral",
                     }}
                   >
-                    {String(shot.step ?? idx + 1).padStart(2, "0")}
+                    {shotLabel}
                   </Typography>
                 </Box>
               );
@@ -882,6 +1763,13 @@ VisualReplayPane.propTypes = {
     step_count: PropTypes.number,
     screenshots: PropTypes.arrayOf(PropTypes.object),
     cua_guards: PropTypes.object,
+    rlds_trajectory: PropTypes.shape({
+      schema_version: PropTypes.string,
+      step_count: PropTypes.number,
+      unique_frames: PropTypes.number,
+      format: PropTypes.string,
+      url: PropTypes.string,
+    }),
     task: PropTypes.string,
     persona: PropTypes.oneOfType([
       PropTypes.string,
@@ -906,5 +1794,7 @@ VisualReplayPane.propTypes = {
     site_changes: PropTypes.arrayOf(PropTypes.object),
     allowed_sites: PropTypes.arrayOf(PropTypes.string),
     action_counts: PropTypes.object,
+    headless_actions: PropTypes.arrayOf(PropTypes.object),
   }),
+  turns: PropTypes.arrayOf(PropTypes.object),
 };

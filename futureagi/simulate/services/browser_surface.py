@@ -12,8 +12,39 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import urlsplit
+
+from django.core.exceptions import ObjectDoesNotExist
+
+
+class CuaCertificationCheckOutput(TypedDict):
+    name: str
+    status: str
+    passed: bool
+    duration_ms: int
+    detail: str
+
+
+class CuaCertificationOutput(TypedDict):
+    schema_version: str
+    certified: bool
+    passed_count: int
+    total_checks: int
+    checks: list[CuaCertificationCheckOutput]
+
+
+class ProceduralCoverageOutput(TypedDict):
+    schema_version: str
+    total_variants: int
+    kept_count: int
+    dropped_impossible_count: int
+    dropped_too_hard_count: int
+    dropped_trivial_count: int
+    dropped_ungraded_count: int
+    k: int
+    splits: dict[str, Any]
+
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _INTERNAL_SUFFIXES = (
@@ -47,7 +78,7 @@ class SurfaceValidationError(ValueError):
         super().__init__(", ".join(f"{k}: {v}" for k, v in self.errors.items()))
 
 
-def _is_ip_literal(host: str) -> bool:
+def is_ip_literal(host: str) -> bool:
     stripped = host.strip("[]")
     try:
         ipaddress.ip_address(stripped)
@@ -56,15 +87,20 @@ def _is_ip_literal(host: str) -> bool:
         return False
 
 
-def _is_internal_or_single_label(host: str) -> bool:
+def is_internal_or_single_label(host: str) -> bool:
     h = host.strip().lower().rstrip(".")
     if not h or "." not in h:
         return True
     if h in _LOOPBACK_HOSTS:
         return True
-    if _is_ip_literal(h):
+    if is_ip_literal(h):
         return True
     return any(h.endswith(suffix) for suffix in _INTERNAL_SUFFIXES)
+
+
+# Backwards-compatible internal aliases.
+_is_ip_literal = is_ip_literal
+_is_internal_or_single_label = is_internal_or_single_label
 
 
 def _is_exact_host(host: str) -> bool:
@@ -420,6 +456,12 @@ def validate_surface_metadata(
                 f"must be an integer between 1 and {MAX_PARALLEL_BROWSERS}"
             )
 
+    for reserved_key in ("cua_certification", "procedural_coverage"):
+        if reserved_key in metadata and metadata[reserved_key] is not None:
+            errors[reserved_key] = (
+                "managed by harness certification; cannot be self-asserted"
+            )
+
     if errors:
         raise SurfaceValidationError(errors)
 
@@ -555,9 +597,134 @@ def environment_needs_for_job(
     return [kind] if kind else []
 
 
+def has_live_sites(
+    metadata_or_payload: Mapping[str, Any] | None,
+    contract: Mapping[str, Any] | None = None,
+    *,
+    is_payload: bool = False,
+) -> bool:
+    """Return True when the environment targets any live (non-simulated) site.
+
+    True if ``browser_allowed_sites`` contains any host not covered by ``simulated_sites``
+    (or ``browser_host_overrides`` / contract simulated sites), or if the authored contract
+    declares any surface site with ``mode == "live"``.
+    """
+    if is_payload:
+        meta = effective_surface_metadata(metadata_or_payload)
+    else:
+        meta = (
+            dict(metadata_or_payload)
+            if isinstance(metadata_or_payload, Mapping)
+            else {}
+        )
+
+    simulated_hosts: set[str] = set()
+    raw_explicit_sim = meta.get("simulated_sites")
+    if isinstance(raw_explicit_sim, list):
+        for item in raw_explicit_sim:
+            if isinstance(item, Mapping) and item.get("host"):
+                simulated_hosts.add(str(item["host"]).strip().lower().rstrip("."))
+    raw_overrides = meta.get("browser_host_overrides")
+    if isinstance(raw_overrides, Mapping):
+        for host in raw_overrides:
+            h = str(host).strip().lower().rstrip(".")
+            if h:
+                simulated_hosts.add(h)
+
+    raw_contract = meta.get("contract")
+    contract_map: Mapping[str, Any] = (
+        contract
+        if isinstance(contract, Mapping)
+        else (raw_contract if isinstance(raw_contract, Mapping) else {})
+    )
+    surface_block = contract_map.get("surface")
+    if isinstance(surface_block, Mapping):
+        sites = surface_block.get("sites")
+        if isinstance(sites, list):
+            for site in sites:
+                if not isinstance(site, Mapping):
+                    continue
+                mode = str(site.get("mode") or "simulated").strip().lower()
+                host = str(site.get("host") or "").strip().lower().rstrip(".")
+                if mode == "live":
+                    return True
+                if host:
+                    simulated_hosts.add(host)
+
+    raw_allowed = meta.get("browser_allowed_sites")
+    allowed_sites = (
+        [str(s).strip().lower().rstrip(".") for s in raw_allowed if str(s).strip()]
+        if isinstance(raw_allowed, list)
+        else []
+    )
+    if not allowed_sites:
+        return False
+    return any(site not in simulated_hosts for site in allowed_sites)
+
+
+def normalize_cua_certification(
+    raw: Mapping[str, Any] | None,
+) -> CuaCertificationOutput | None:
+    """Normalize raw ALK ``cua-certification.json`` into ``CuaCertificationOutput``.
+
+    ``certified`` is True iff ``raw["certified"] is True`` and every named check passed.
+    """
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("checks"), list):
+        return None
+    clean_checks: list[CuaCertificationCheckOutput] = []
+    for chk in raw["checks"]:
+        if not isinstance(chk, Mapping) or not chk.get("name"):
+            continue
+        raw_status = (
+            str(
+                chk.get("status")
+                or ("passed" if chk.get("passed") is True else "failed")
+            )
+            .strip()
+            .lower()
+        )
+        passed_flag = (
+            bool(chk["passed"])
+            if isinstance(chk.get("passed"), bool)
+            else raw_status == "passed"
+        )
+        clean_checks.append(
+            {
+                "name": str(chk["name"]),
+                "status": raw_status,
+                "passed": passed_flag,
+                "duration_ms": _safe_int(chk.get("duration_ms"), 0, min_value=0),
+                "detail": str(chk.get("detail") or ""),
+            }
+        )
+    if not clean_checks:
+        return None
+    passed_count = sum(1 for c in clean_checks if c["passed"])
+    return {
+        "schema_version": str(raw.get("schema_version") or "alk.cua-certification.v1"),
+        "certified": raw.get("certified") is True and passed_count == len(clean_checks),
+        "passed_count": passed_count,
+        "total_checks": len(clean_checks),
+        "checks": clean_checks,
+    }
+
+
+def is_cua_certification_passed(raw: Mapping[str, Any] | None) -> bool:
+    """Return True iff ``raw`` represents a passing CUA certification payload."""
+    if not isinstance(raw, Mapping):
+        return False
+    normalized = normalize_cua_certification(raw)
+    if normalized is not None:
+        return normalized["certified"]
+    return raw.get("certified") is True and not isinstance(raw.get("checks"), list)
+
+
 def surface_summary_from_metadata(
     metadata: Mapping[str, Any] | None,
     contract: Mapping[str, Any] | None = None,
+    *,
+    certification: Mapping[str, Any] | None = None,
+    coverage: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Project a UI-ready ``world.surface`` summary from job metadata + ALK contract."""
     meta = dict(metadata) if isinstance(metadata, Mapping) else {}
@@ -681,6 +848,54 @@ def surface_summary_from_metadata(
     if max_parallel_browsers == 0:
         max_parallel_browsers = None
 
+    cua_certification = normalize_cua_certification(certification)
+
+    raw_proc = coverage
+    procedural_coverage: ProceduralCoverageOutput | None = None
+    if isinstance(raw_proc, Mapping) and (
+        raw_proc.get("total_variants") is not None
+        or raw_proc.get("total_evaluated") is not None
+        or raw_proc.get("kept_count") is not None
+    ):
+        procedural_coverage = {
+            "schema_version": str(
+                raw_proc.get("schema_version") or "alk.pass-at-k-filter.v1"
+            ),
+            "total_variants": _safe_int(
+                raw_proc.get("total_variants")
+                if raw_proc.get("total_variants") is not None
+                else raw_proc.get("total_evaluated"),
+                0,
+                min_value=0,
+            ),
+            "kept_count": _safe_int(raw_proc.get("kept_count"), 0, min_value=0),
+            "dropped_impossible_count": _safe_int(
+                raw_proc.get("dropped_impossible_count"), 0, min_value=0
+            ),
+            "dropped_too_hard_count": _safe_int(
+                raw_proc.get("dropped_too_hard_count"), 0, min_value=0
+            ),
+            "dropped_trivial_count": _safe_int(
+                raw_proc.get("dropped_trivial_count"), 0, min_value=0
+            ),
+            "dropped_ungraded_count": _safe_int(
+                raw_proc.get("dropped_ungraded_count"), 0, min_value=0
+            ),
+            "k": _safe_int(raw_proc.get("k"), 4, min_value=1),
+            "splits": (
+                dict(raw_proc["splits"])
+                if isinstance(raw_proc.get("splits"), Mapping)
+                else {}
+            ),
+        }
+
+    live_sites = has_live_sites(meta, contract=contract, is_payload=False)
+    rl_blocked_reason: str | None = None
+    if live_sites:
+        rl_blocked_reason = "live_site"
+    elif cua_certification is not None and not cua_certification["certified"]:
+        rl_blocked_reason = "cua_certification_failed"
+
     return {
         "kind": kind,
         "works_by": works_by,
@@ -690,10 +905,14 @@ def surface_summary_from_metadata(
         "read_only_writes": bool(meta.get("browser_read_only_writes", False)),
         "allowed_sites": allowed_sites,
         "simulated_sites": simulated_sites,
+        "live_sites": live_sites,
+        "rl_blocked_reason": rl_blocked_reason,
         "action_limit": _safe_int(
             meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
         ),
         "max_parallel_browsers": max_parallel_browsers,
+        "cua_certification": cua_certification,
+        "procedural_coverage": procedural_coverage,
         "readiness_checks": [
             _check_entry("opens_page", "Opens a page", None),
             _check_entry("isolated_browser", "One browser per task", None),
@@ -724,6 +943,148 @@ def _resolve_media_url(raw_url: str, object_key: str | None = None) -> str:
             signed = artifact_read_url(object_key)
             return signed if _is_safe_media_url(signed) else ""
     return raw_url if _is_safe_media_url(raw_url) else ""
+
+
+def _non_empty_text(value: Any) -> str | None:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            return text
+    return None
+
+
+def _humanize_scenario_key(value: Any) -> str | None:
+    text = _non_empty_text(value)
+    if not text:
+        return None
+    return re.sub(r"[-_]+", " ", text).strip() or None
+
+
+def _non_empty_persona(value: Any) -> Any:
+    if isinstance(value, Mapping) and value:
+        return value
+    if _non_empty_text(value):
+        return value
+    return None
+
+
+def resolve_source_scenario(call_execution: Any) -> Any | None:
+    """Resolve the per-scenario ``HostedHarnessScenario`` for a call, if any.
+
+    Checks, in order:
+    1. Direct ``source_scenario`` attribute (for callers/tests that attach it).
+    2. ``hosted_harness_execution.source_scenario`` (selected/child harness runs).
+    3. ``hosted_registration`` (direct hosted harness runs).
+
+    Avoids raising ``RelatedObjectDoesNotExist`` when reverse OneToOne rows are absent.
+    """
+    direct = getattr(call_execution, "source_scenario", None)
+    if direct is not None:
+        return direct
+    for relation, nested in (
+        ("hosted_harness_execution", "source_scenario"),
+        ("hosted_registration", None),
+    ):
+        try:
+            target = getattr(call_execution, relation, None)
+        except (ObjectDoesNotExist, AttributeError):
+            target = None
+        if target is None:
+            continue
+        if nested is not None:
+            try:
+                target = getattr(target, nested, None)
+            except (ObjectDoesNotExist, AttributeError):
+                target = None
+        if target is not None:
+            return target
+    return None
+
+
+def extract_source_scenario_task(
+    source_scenario: Any,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Extract the distinct per-scenario task text from a ``HostedHarnessScenario``.
+
+    Reads per-scenario fields before any shared legacy ``Scenarios.description``
+    (which holds the environment's ``one_liner`` for ALK runs).
+    """
+    if source_scenario is not None:
+        for attr in ("situation", "instruction"):
+            text = _non_empty_text(getattr(source_scenario, attr, None))
+            if text:
+                return text
+        surface_task = getattr(source_scenario, "surface_task", None)
+        if isinstance(surface_task, Mapping):
+            for key in ("task", "situation", "instruction", "prompt", "goal"):
+                text = _non_empty_text(surface_task.get(key))
+                if text:
+                    return text
+        for attr in ("goal", "expected_outcome", "tests"):
+            text = _non_empty_text(getattr(source_scenario, attr, None))
+            if text:
+                return text
+        for container_attr in ("payload", "data"):
+            container = getattr(source_scenario, container_attr, None)
+            if isinstance(container, Mapping):
+                for key in (
+                    "situation",
+                    "instruction",
+                    "task",
+                    "goal",
+                    "expected_outcome",
+                    "tests",
+                ):
+                    text = _non_empty_text(container.get(key))
+                    if text:
+                        return text
+
+    if isinstance(call_metadata, Mapping):
+        row_data = call_metadata.get("row_data")
+        if isinstance(row_data, Mapping):
+            for key in ("situation", "instruction", "task", "goal", "outcome"):
+                text = _non_empty_text(row_data.get(key))
+                if text:
+                    return text
+
+    if source_scenario is not None:
+        name = _non_empty_text(getattr(source_scenario, "name", None))
+        if name:
+            return name
+        humanized = _humanize_scenario_key(
+            getattr(source_scenario, "scenario_key", None)
+        )
+        if humanized:
+            return humanized
+
+    return None
+
+
+def _extract_source_scenario_persona(
+    source_scenario: Any,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> Any:
+    if source_scenario is not None:
+        persona = _non_empty_persona(getattr(source_scenario, "persona", None))
+        if persona is not None:
+            return persona
+        for container_attr in ("payload", "data"):
+            container = getattr(source_scenario, container_attr, None)
+            if isinstance(container, Mapping):
+                c_persona = _non_empty_persona(container.get("persona"))
+                if c_persona is not None:
+                    return c_persona
+    if isinstance(call_metadata, Mapping):
+        meta_persona = _non_empty_persona(call_metadata.get("persona"))
+        if meta_persona is not None:
+            return meta_persona
+        row_data = call_metadata.get("row_data")
+        if isinstance(row_data, Mapping):
+            row_persona = _non_empty_persona(row_data.get("persona"))
+            if row_persona is not None:
+                return row_persona
+    return None
 
 
 def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
@@ -799,22 +1160,36 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             action_counts[act] = action_counts.get(act, 0) + 1
 
     scenario_obj = getattr(call_execution, "scenario", None)
+    source_scenario = resolve_source_scenario(call_execution)
     task_text = (
-        visual_map.get("task")
-        or (timeline.get("task") if isinstance(timeline, Mapping) else None)
-        or getattr(scenario_obj, "prompt", None)
-        or getattr(scenario_obj, "description", None)
+        _non_empty_text(visual_map.get("task"))
+        or (
+            _non_empty_text(timeline.get("task"))
+            if isinstance(timeline, Mapping)
+            else None
+        )
+        or extract_source_scenario_task(source_scenario, meta)
+        or _non_empty_text(getattr(scenario_obj, "prompt", None))
+        or _non_empty_text(getattr(scenario_obj, "description", None))
         or ""
     )
     persona_raw = (
-        visual_map.get("persona")
-        or (timeline.get("persona") if isinstance(timeline, Mapping) else None)
+        _non_empty_persona(visual_map.get("persona"))
+        or _non_empty_persona(
+            timeline.get("persona") if isinstance(timeline, Mapping) else None
+        )
+        or _extract_source_scenario_persona(source_scenario, meta)
         or None
     )
     persona_out: dict[str, Any] | None = None
     if isinstance(persona_raw, Mapping):
         p_name = str(persona_raw.get("name") or persona_raw.get("label") or "").strip()
-        p_role = str(persona_raw.get("role") or persona_raw.get("title") or "").strip()
+        p_role = str(
+            persona_raw.get("role")
+            or persona_raw.get("title")
+            or persona_raw.get("occupation")
+            or ""
+        ).strip()
         p_desc = str(persona_raw.get("description") or "").strip()
         if p_name or p_role:
             persona_out = {"name": p_name or p_role}
@@ -867,6 +1242,34 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         ),
     }
 
+    raw_rlds = visual_map.get("rlds_trajectory")
+    rlds_trajectory: dict[str, Any] | None = None
+    if isinstance(raw_rlds, Mapping):
+        rlds_key = raw_rlds.get("object_key")
+        rlds_url = _resolve_media_url(
+            str(raw_rlds.get("url") or ""),
+            rlds_key if isinstance(rlds_key, str) else None,
+        )
+        rlds_entry: dict[str, Any] = {
+            "schema_version": str(raw_rlds.get("schema_version") or "alk.rlds-verl.v1"),
+            "format": str(raw_rlds.get("format") or "jsonl"),
+        }
+        if raw_rlds.get("step_count") is not None and not isinstance(
+            raw_rlds.get("step_count"), bool
+        ):
+            rlds_entry["step_count"] = _safe_int(
+                raw_rlds.get("step_count"), 0, min_value=0
+            )
+        if raw_rlds.get("unique_frames") is not None and not isinstance(
+            raw_rlds.get("unique_frames"), bool
+        ):
+            rlds_entry["unique_frames"] = _safe_int(
+                raw_rlds.get("unique_frames"), 0, min_value=0
+            )
+        if rlds_url:
+            rlds_entry["url"] = rlds_url
+        rlds_trajectory = rlds_entry
+
     return {
         "surface": str(surface or "browser"),
         "works_by": str(
@@ -881,6 +1284,7 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         "step_count": len(steps),
         "screenshots": screenshots,
         "cua_guards": dict(cua_guards) if isinstance(cua_guards, Mapping) else None,
+        "rlds_trajectory": rlds_trajectory,
         "site_changes": list(site_changes) if isinstance(site_changes, list) else [],
         "allowed_sites": list(allowed_sites or []),
         "action_counts": action_counts,

@@ -2816,11 +2816,14 @@ def _world_section_with_surface(
         effective_surface_metadata,
         surface_summary_from_metadata,
     )
+    from simulate.services.hosted_harness import stage_output_data
 
     base = _world_section(environment, personas, stores, contract=contract, rules=rules)
     surface = surface_summary_from_metadata(
         effective_surface_metadata(job.payload),
         contract if isinstance(contract, dict) else None,
+        certification=stage_output_data(job, "cua_certification"),
+        coverage=stage_output_data(job, "procedural_coverage"),
     )
     if surface is None:
         return base
@@ -2940,6 +2943,21 @@ def update_environment_surface_sites(
                 {"browser_allowed_sites": exc.message}
             ) from exc
 
+        from simulate.services.browser_surface import has_live_sites
+        from simulate.services.hosted_harness import authored_contract_data
+
+        meta_block = (
+            dict(payload["metadata"])
+            if isinstance(payload.get("metadata"), dict)
+            else {}
+        )
+        if has_live_sites(payload, authored_contract_data(locked), is_payload=True):
+            meta_block["rl_blocked_reason"] = "live_site"
+            payload["metadata"] = meta_block
+        elif meta_block.get("rl_blocked_reason") == "live_site":
+            meta_block.pop("rl_blocked_reason", None)
+            payload["metadata"] = meta_block
+
         locked.payload = payload
         locked.content_updated_at = timezone.now()
         locked.save(update_fields=["payload", "content_updated_at", "updated_at"])
@@ -2949,4 +2967,10 @@ def update_environment_surface_sites(
     if isinstance(world, dict) and "surface" in world:
         surface = world["surface"]
         return surface if isinstance(surface, dict) else None
-    return surface_summary_from_metadata(merged)
+    from simulate.services.hosted_harness import stage_output_data
+
+    return surface_summary_from_metadata(
+        merged,
+        certification=stage_output_data(locked, "cua_certification"),
+        coverage=stage_output_data(locked, "procedural_coverage"),
+    )
