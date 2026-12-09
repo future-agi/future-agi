@@ -79,11 +79,11 @@ interface Detail extends Summary {
 }
 
 test(
-  'SIM-E2E-068: an ask of an agent evaluation about a finished run\'s saved call reaches answered',
+  'SIM-E2E-081: an ask of an agent evaluation about a finished run\'s saved call reaches answered',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-068',
+      id: 'SIM-E2E-081',
       area: 'simulate',
       userGoal:
         'A person with a finished run asks a saved agent evaluation about one of its saved calls, launches it, and reads the answered Yes verdict and explanation produced through the mock model. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows.',
