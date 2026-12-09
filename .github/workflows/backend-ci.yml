@@ -625,9 +625,12 @@ jobs:
           fi
       # No exact dump, but this checkout may only add migration files to an
       # ancestor's migrate inputs (a migration landed on dev or in this
-      # change): then seed.sh restores that ancestor's saved dump and migrates
-      # it forward instead of migrating from zero. The control job compares
-      # the result with a fresh migrate and fails the run on a difference.
+      # change), or change settings modules but not the part that builds the
+      # schema settings (futureagi/.ci/schema_settings.py, from
+      # tfc.settings.test): then seed.sh restores that ancestor's saved dump
+      # and migrates it forward instead of migrating from zero. The control
+      # job compares the result with a fresh migrate and fails the run on a
+      # difference.
       # First attempts only, so "Re-run all jobs" after such a failure
       # migrates from zero. A queue entry is a new first attempt each time:
       # the repository variable BACKEND_DB_FORWARD=off turns this step off.
@@ -1018,6 +1021,8 @@ jobs:
           retry=$RUNNER_TEMP/shard-retry
           mkdir -p "$retry"
           # A worker that dies (the hang watchdog) ends the session, as one process does.
+          # worksteal: an idle worker takes queued tests from a busy one
+          # (--dist load pre-assigns them and leaves workers idle at the end).
           xdist=
           if (( ${WORKERS:-0} > 1 )); then
             xdist=$WORKERS
@@ -1027,7 +1032,7 @@ jobs:
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
           status=0
-          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0} \
+          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal} \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
             --ci-failed-ids="$retry/failed-ids.txt" \

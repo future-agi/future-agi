@@ -18,6 +18,7 @@ import io
 import json
 import re
 import shlex
+import sqlite3
 import tarfile
 import tempfile
 import uuid
@@ -2291,6 +2292,7 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
 
 # A world table shown on an environment's page: its first rows, enough to see what it holds.
 _WORLD_SAMPLE_ROWS = 5
+_WORLD_SAMPLE_MAX_BYTES = 1024 * 1024
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
@@ -2347,34 +2349,48 @@ def template_source_columns(
             }
 
 
+class _WorldSampleTooLarge(HostedHarnessError):
+    """The table preview exceeds the SQLite size limit."""
+
+
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        with _world_names_readable(), open_world(file.name) as connection:
-            tables = []
-            for name in table_names(connection):
-                if name in _INTERNAL_TABLES:
-                    continue
-                table = quoted(name)
-                cursor = connection.execute(
-                    f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
+        try:
+            with _world_names_readable(), open_world(file.name) as connection:
+                connection.setlimit(
+                    sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES
                 )
-                types = {
-                    row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
-                }
-                tables.append(
-                    {
-                        "name": name,
-                        "columns": [column[0] for column in cursor.description],
-                        "types": types,
-                        "rows": connection.execute(
-                            f"SELECT count(*) FROM {table}"  # noqa: S608
-                        ).fetchone()[0],
-                        "sample": [list(row) for row in cursor.fetchall()],
+                tables = []
+                for name in table_names(connection):
+                    if name in _INTERNAL_TABLES:
+                        continue
+                    table = quoted(name)
+                    cursor = connection.execute(
+                        f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
+                    )
+                    types = {
+                        row[1]: row[2] or "TEXT"
+                        for row in table_columns(connection, name)
                     }
-                )
-            return tables
+                    tables.append(
+                        {
+                            "name": name,
+                            "columns": [column[0] for column in cursor.description],
+                            "types": types,
+                            "rows": connection.execute(
+                                f"SELECT count(*) FROM {table}"  # noqa: S608
+                            ).fetchone()[0],
+                            "sample": [list(row) for row in cursor.fetchall()],
+                        }
+                    )
+                return tables
+        except sqlite3.DataError as exc:
+            raise _WorldSampleTooLarge(
+                "release_invalid",
+                "The world sample exceeds the SQLite size limit.",
+            ) from exc
 
 
 def _world_outputs(
@@ -2468,7 +2484,11 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
     rules = (environment.policy or {}).get("rules") or []
-    world, tables = _world_outputs(chain)
+    try:
+        world, tables = _world_outputs(chain)
+    except _WorldSampleTooLarge:
+        # The contract is available independently of the optional world preview.
+        world, tables = [], []
     return [
         {
             "id": "release-contract",
