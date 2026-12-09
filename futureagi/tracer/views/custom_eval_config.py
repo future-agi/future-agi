@@ -8,6 +8,8 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from tracer.queries.projects import projects_for_config_request
+
 logger = structlog.get_logger(__name__)
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
@@ -18,7 +20,6 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
-from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.serializers.custom_eval_config import (
     CustomEvalConfigListQuerySerializer,
@@ -201,20 +202,18 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             if not isinstance(eval_tags, list):
                 return self._gm.bad_request("eval_tags must be a list")
 
-            try:
-                Project.objects.get(
-                    name=project_name,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    trace_type=project_type,
-                )
-
-            except Project.DoesNotExist:
+            # Project names are unique per type and workspace, not per org.
+            # Use the same set for both existence and conflict checks.
+            projects = projects_for_config_request(request).filter(
+                name=project_name,
+                trace_type=project_type,
+            )
+            if not projects.exists():
                 return self._gm.success_response(
                     {
                         "exists": False,
-                        "message": f"Project {project_name} does not exist",  # this means that it is a new project which is not created yet
-                    }
+                        "message": f"Project {project_name} does not exist",
+                    },
                 )
 
             query = Q()
@@ -226,12 +225,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     mapping_normalized = json.dumps(mapping_data, sort_keys=True)
                     json_mapping = json.loads(mapping_normalized)
 
-                    eval_query = Q(
-                        project__name=project_name,
-                        project__organization=getattr(request, "organization", None)
-                        or request.user.organization,
-                        name=custom_eval_name,
-                    ) & (
+                    eval_query = Q(name=custom_eval_name) & (
                         ~Q(mapping__exact=json_mapping)
                         | ~Q(eval_template__name=eval_name)
                     )
@@ -247,7 +241,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # or ingestion would quietly reuse it with the old mapping.
             conflicting_config = (
                 CustomEvalConfig.objects.using("default")
-                .filter(query & Q(deleted=False))
+                .filter(query, project__in=projects, deleted=False)
                 .first()
             )
 

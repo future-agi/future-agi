@@ -933,6 +933,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="usage_apicalllog",
         ),
     },
+    "simulate.services.harness_releases": {
+        "_world_tables": filed(
+            NO_SPAN_TABLE,
+            why="lists the tables of a release's own SQLite world file",
+            table="world.sqlite",
+        ),
+    },
     "simulate.services.preview_pagination": {
         "_read_revision_state": filed(
             NO_SPAN_TABLE,
@@ -964,6 +971,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why="run results scan reads call execution and scenario rows",
             table="CallExecution and Scenarios",
+        ),
+        "_VERDICTS_SCAN_SQL": filed(
+            NO_SPAN_TABLE,
+            why="run verdicts scan reads call execution and hosted harness rows",
+            table="CallExecution, HostedHarnessScenario, HostedHarnessExecution, HostedHarnessJob",
         ),
     },
     "simulate.services.run_traces_v3": {
@@ -1151,6 +1163,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_finite_survivor_map_ctes": _SESSION_OR_USER,
         "_latest_session_rows_sql": _SESSION_OR_USER,
         "_session_aggregate_source_sql": _SESSION_OR_USER,
+        "_session_member_usage_sql": _SESSION_OR_USER,
         "_session_numeric_absence_probe_sql": _SESSION_OR_USER,
         "_user_aggregate_source_sql": filed(
             NO_SPAN_TABLE,
@@ -1515,6 +1528,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.query_builders.trace_list": {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
+        "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
         "TraceListQueryBuilder.build_content_query": _STATEMENT_BY_IDS,
@@ -1814,6 +1828,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "project of each end user row"
             ),
             row="tracer.EndUser",
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_compare": {
+        "_eval_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of an eval metric: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the eval config was checked to belong "
+                "to that project and only picks the eval rows"
+            ),
+        ),
+        "_span_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of the error rate: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
         ),
     },
     "tracer.services.clickhouse.v2.query_builders.observe_usage": {
