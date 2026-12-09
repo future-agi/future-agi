@@ -1158,6 +1158,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_finite_survivor_map_ctes": _SESSION_OR_USER,
         "_latest_session_rows_sql": _SESSION_OR_USER,
         "_session_aggregate_source_sql": _SESSION_OR_USER,
+        "_session_member_usage_sql": _SESSION_OR_USER,
         "_session_numeric_absence_probe_sql": _SESSION_OR_USER,
         "_user_aggregate_source_sql": filed(
             NO_SPAN_TABLE,
@@ -1522,6 +1523,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.query_builders.trace_list": {
         "TraceListQueryBuilder._build_global_typed_map_witness_probe": _CANDIDATE_PROBE,
+        "TraceListQueryBuilder._latest_physical_root_fragment": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build": _LEGACY_PAGE_STATEMENT,
         "TraceListQueryBuilder.build_annotation_query": _ANNOTATION_CELLS,
         "TraceListQueryBuilder.build_content_query": _STATEMENT_BY_IDS,

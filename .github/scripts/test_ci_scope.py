@@ -2574,7 +2574,7 @@ class FullLabelRerun(unittest.TestCase):
 
 
 class E2eConcurrency(unittest.TestCase):
-    """E2E CI cancels a superseded dev push run and a stale queue run."""
+    """E2E CI cancels a stale queue run, and never a dev push run in progress."""
 
     @staticmethod
     def expressions():
@@ -2609,11 +2609,33 @@ class E2eConcurrency(unittest.TestCase):
         cancel = re.fullmatch(r"\$\{\{(.*)\}\}", found["cancel-in-progress"])
         return group, render(cancel) == "True"
 
-    def test_dev_push_shares_one_group_and_cancels(self):
+    def test_dev_push_shares_one_group_and_never_cancels(self):
+        # One group with no commit or run in it: the running dev push run
+        # finishes, and GitHub keeps only the newest push waiting behind it.
         first = self.run_of("push", "refs/heads/dev", sha="a")
         second = self.run_of("push", "refs/heads/dev", sha="b")
-        self.assertEqual(first[0], second[0])
-        self.assertIs(first[1], True)
+        self.assertEqual(first[0], "e2e-ci-dev-push-candidate")
+        self.assertEqual(second[0], first[0])
+        self.assertIs(first[1], False)
+        self.assertIs(self.run_of("push", "refs/heads/dev", run_attempt="2")[1], False)
+
+    def test_the_database_dumps_are_saved_inside_that_dev_push_run(self):
+        # The dump is saved by a step of the e2e job in the dev push run (the
+        # stack's shard 3, after its control passed), so the uncancelled run
+        # above is what protects it. fetch_migrated_db.py trusts only that job.
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        step = re.search(
+            r"^      - name: Save the database dump for later dev runs\n        if: (.*)$", text, re.M
+        )
+        self.assertIsNotNone(step)
+        condition = step.group(1)
+        for term in (
+            "steps.db-control.outcome == 'success'",
+            "github.event_name == 'push' && github.ref == 'refs/heads/dev'",
+            "matrix.shard == 3",
+        ):
+            self.assertIn(term, condition)
+        self.assertEqual(len(re.findall(r"^      - name: Save the database dump", text, re.M)), 1)
 
     def test_merge_group_first_attempt_supersedes_on_its_queue_ref(self):
         ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
