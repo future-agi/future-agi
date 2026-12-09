@@ -542,6 +542,63 @@ def test_keyed_changed_ids_use_one_sanitized_copy(
         assert row.eval_attributes["measurement"] is None
 
 
+@pytest.mark.parametrize("direction", ["input", "output"])
+@pytest.mark.parametrize("repeat", [False, True], ids=["copy", "orm"])
+def test_a_root_span_with_a_nonfinite_double_is_kept_with_null(
+    organization, workspace, send_id_batch, direction, repeat
+):
+    """A root span whose input or output is a double that is not finite is
+    stored with null there, and so is its trace; the other side keeps its text.
+    When a span of the batch is already stored, the spans are inserted through
+    the ORM instead of COPY, with the same nulls."""
+    project = _project(organization, workspace, redaction=False)
+    other = "output" if direction == "input" else "input"
+    earlier, sent = "00f067aa0ba902b7", "00f067aa0ba902b8"
+
+    def amend(span):
+        attributes = span.attributes
+        attributes.add(key=f"{direction}.value").value.double_value = float("nan")
+        attributes.add(key=f"{other}.value").value.string_value = "plain text"
+        attributes.add(key="measurement").value.double_value = float("inf")
+
+    if repeat:
+        send_id_batch((project, earlier))
+    with capture_logs() as logs:
+        send_id_batch((project, earlier), (project, sent), amend=amend)
+
+    fallback = "observation_span_copy_pk_violation_falling_back"
+    assert any(entry["event"] == fallback for entry in logs) is repeat
+    span = ObservationSpan.all_objects.get(project=project, pk=sent)
+    trace = Trace.all_objects.get(pk=uuid.uuid5(project.pk, sent))
+    for row in (span, trace):
+        assert getattr(row, direction) is None
+        assert getattr(row, other) == "plain text"
+    assert span.span_attributes["measurement"] is None
+    assert span.eval_attributes["measurement"] is None
+
+
+def test_the_end_user_row_gets_null_for_nonfinite_doubles(organization, workspace):
+    """The end user row written to the analytics store has null for a double
+    that is not finite in the span's user id hash or metadata."""
+    project = _project(organization, workspace, redaction=False)
+    span = _batch_span(project)
+    span["attributes"].update(
+        {
+            "user.id": "customer-42",
+            "user.id.hash": float("nan"),
+            "user.metadata": {"score": float("inf"), "tier": "gold"},
+        }
+    )
+
+    parsed = _converted([span], organization, workspace)
+    _ids, rows = trace_ingestion._resolve_end_user_ids(parsed, str(organization.id))
+
+    (row,) = rows
+    assert row.user_id == "customer-42"
+    assert row.user_id_hash is None
+    assert row.metadata == {"score": None, "tier": "gold"}
+
+
 def test_repeated_changed_id_is_stored_and_counted_once(
     organization, workspace, send_id_batch
 ):

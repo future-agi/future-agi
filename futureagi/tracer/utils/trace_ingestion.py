@@ -132,9 +132,10 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     A double that is not finite is carried as the text "NaN", "Infinity" or
     "-Infinity", which ``parse_nested_json`` keeps as text, as it does for a
     string attribute with that text. Such a double comes back as a float, so
-    the stored copy has null for it (``_sanitize_nonfinite_floats``), while a
-    string attribute keeps its text. Every other value keeps the form
-    ``_convert_attributes`` gives it.
+    every stored copy has null for it (``_sanitize_nonfinite_floats``), while
+    a string attribute keeps its text. A ``session.id`` double keeps the text:
+    the session is named and keyed by it, and a float NaN is not equal to
+    itself. Every other value keeps the form ``_convert_attributes`` gives it.
     """
     converted = _convert_attributes(attributes, double_values=True)
     # The dict comprehension keeps the last usable entry for a repeated key.
@@ -150,6 +151,8 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
                 is_zero = False
             if is_zero:
                 converted[SpanAttributes.SESSION_ID] = 0
+        elif type_key in _DOUBLE_VALUE_FIELDS:
+            converted[SpanAttributes.SESSION_ID] = value[type_key]
         break
     return converted
 
@@ -333,6 +336,10 @@ def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
                     # text/varchar columns cannot store NUL either; COPY writes
                     # the raw byte stream, so strip \x00 off plain strings too.
                     val = val.replace("\x00", "")
+                elif isinstance(val, float):
+                    # Any other column gets null for a float that is not
+                    # finite, as a JSON field does.
+                    val = _sanitize_nonfinite_floats(val)
 
                 row.append(val)
             values_list.append(tuple(row))
@@ -341,6 +348,20 @@ def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
         with cursor.copy(copy_sql) as copy:
             for row in values_list:
                 copy.write_row(row)
+
+
+def _clear_nonfinite_floats(objects: list[models.Model]) -> None:
+    """Set each float that is not finite in the fields of *objects* to None.
+
+    Run before an ORM write, so it stores null there as
+    ``_bulk_create_with_copy`` does. The ORM writes a JSON field with
+    ``json.dumps``, whose bare ``NaN``/``Infinity`` tokens PostgreSQL's
+    json/jsonb type rejects.
+    """
+    for obj in objects:
+        for field in obj._meta.concrete_fields:
+            value = getattr(obj, field.attname)
+            setattr(obj, field.attname, _sanitize_nonfinite_floats(value))
 
 
 def _traces_by_id(trace_ids) -> dict[uuid.UUID, Trace]:
@@ -485,6 +506,9 @@ def _resolve_end_user_ids(
     ``user_id_type`` MUST be the SAME normalized value fed to
     ``deterministic_end_user_id`` (§11.1a: None → '' sentinel) so the curated row's
     key matches its id and the read-side remap.
+
+    A float that is not finite in the user id hash or the metadata is None in
+    the curated row (``_sanitize_nonfinite_floats``), as in the stored span.
     """
     end_user_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedEndUser] = []
@@ -517,8 +541,8 @@ def _resolve_end_user_ids(
                 organization_id=organization_id,
                 user_id=str(end_user["user_id"]),
                 user_id_type=user_id_type,
-                user_id_hash=end_user.get("user_id_hash"),
-                metadata=end_user.get("metadata", {}),
+                user_id_hash=_sanitize_nonfinite_floats(end_user.get("user_id_hash")),
+                metadata=_sanitize_nonfinite_floats(end_user.get("metadata", {})),
             )
         )
 
@@ -870,6 +894,7 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
         "observation_span_copy_pk_violation_falling_back",
         batch_size=len(spans_to_create),
     )
+    _clear_nonfinite_floats(spans_to_create)
     ObservationSpan.objects.bulk_create(
         spans_to_create,
         ignore_conflicts=True,
@@ -922,6 +947,9 @@ def _bulk_update_traces(
     ``traces_to_update`` holds only live traces staged by spans of the owning
     project: ``_prepare_observation_spans_and_trace_updates`` stages nothing
     for a span it refuses or skips.
+
+    A float that is not finite in a staged value is written as null
+    (``_sanitize_nonfinite_floats``), as COPY writes it in the span's row.
     """
     # attname (used for setattr) → model field name (used by bulk_update).
     _UPDATE_FIELD_NAMES = {"session_id": "session"}
@@ -934,7 +962,7 @@ def _bulk_update_traces(
             trace = all_traces.get(trace_id)
             if trace:
                 for field, value in updates.items():
-                    setattr(trace, field, value)
+                    setattr(trace, field, _sanitize_nonfinite_floats(value))
                     update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
                 traces_to_bulk_update.append(trace)
         except (ValueError, TypeError):
