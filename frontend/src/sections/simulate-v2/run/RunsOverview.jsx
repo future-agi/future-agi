@@ -21,6 +21,8 @@ const signed = (n) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}`;
  * toggles that draw themselves on the line.
  */
 export default function RunsOverview({
+  /* Inside another card: no border or radius of its own. */
+  embedded = false,
   runs,
   evals,
   referenceVersion,
@@ -66,13 +68,17 @@ export default function RunsOverview({
 
   return (
     <Box
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: "8px",
-        bgcolor: "background.paper",
-        overflow: "hidden",
-      }}
+      sx={
+        embedded
+          ? { flexShrink: 0 }
+          : {
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "8px",
+              bgcolor: "background.paper",
+              overflow: "hidden",
+            }
+      }
     >
       <Stack
         direction="row"
@@ -222,6 +228,7 @@ export default function RunsOverview({
   );
 }
 RunsOverview.propTypes = {
+  embedded: PropTypes.bool,
   unit: PropTypes.string,
   /* runSummaries rows (and trials), oldest first. */
   runs: PropTypes.array.isRequired,

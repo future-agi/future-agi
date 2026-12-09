@@ -21,6 +21,20 @@ const shareOf = (t) => t.passShare ?? (t.status === "passed" ? 1 : 0);
 const tasksOf = (run) => (run?.tasks?.length ? run.tasks : run?.trialTasks || []);
 const measuredTasks = (run) => tasksOf(run).filter((t) => !t.pulled && ["passed", "failed", "flaky"].includes(t.status));
 
+/**
+ * Calls a finished run never got to the end of (timed out, errored, cut off),
+ * against all it planned. Pulled scenarios are left out, not unfinished.
+ */
+const UNFINISHED = ["error", "errored", "timeout", "timed_out", "interrupted", "stopped", "cancelled", "canceled", "not_started", "running"];
+export const unfinishedCallsOf = (run) => {
+  if (!run?.finishedAt) return null;
+  const planned = tasksOf(run).filter((t) => !t.pulled);
+  /* Only calls that broke off — not "unmeasured" ones, which ran but
+     couldn't be graded. */
+  const count = planned.filter((t) => UNFINISHED.includes(String(t.status || "").toLowerCase())).length * (run.repeats || 1);
+  return count ? { count, total: planned.length * (run.repeats || 1) } : null;
+};
+
 /** The columns a run row shows. */
 export const runStatsOf = (run) => {
   const m = measuredTasks(run);
@@ -136,6 +150,19 @@ export const previousRunOf = (runs, run, versionOf = stampedVersion) => {
   const earlier = runs.filter((r) => r.id !== run.id && (r.ordinal || 0) < (run.ordinal || 0) && r.finishedAt && measuredTasks(r).length);
   const same = earlier.filter((r) => sameEnvVersion(r, run, versionOf));
   return [...same].sort((x, y) => (y.ordinal || 0) - (x.ordinal || 0))[0] || null;
+};
+
+/**
+ * The baseline a run is read against when nobody picked one: the first
+ * finished run on the same environment and scenario version. Every later run
+ * is measured from that same start, so small steps can't stack into a
+ * false sense of progress. The first run itself has none.
+ */
+export const firstRunOf = (runs, run, versionOf = stampedVersion) => {
+  if (!run) return null;
+  const same = runs.filter((r) => r.finishedAt && measuredTasks(r).length && sameEnvVersion(r, run, versionOf));
+  const first = [...same].sort((x, y) => (x.ordinal || 0) - (y.ordinal || 0))[0] || null;
+  return first && first.id !== run.id && (first.ordinal || 0) < (run.ordinal || 0) ? first : null;
 };
 
 /** Plain words for a delta: "+4 pts ±19 · within noise". */

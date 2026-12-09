@@ -221,6 +221,62 @@ function Delta({ delta, against }) {
 Delta.propTypes = { delta: PropTypes.object, against: PropTypes.string };
 
 /**
+ * A change beside a number, on the number's baseline: an arrow and the amount,
+ * green for better and red for worse, with "vs Run N" on hover.
+ */
+export function Change({ delta, against }) {
+  if (!delta || delta.flat) return null;
+  const up = delta.up ?? delta.better;
+  const shown = /pts$/.test(String(delta.text))
+    ? `${up ? "+" : "−"}${delta.text}`
+    : delta.text;
+  const color = delta.muted
+    ? "text.tertiary"
+    : delta.better
+      ? "status.success.fg"
+      : "status.danger.fg";
+  const vs = against || delta.vs || null;
+  const body = (
+    <Box
+      component="span"
+      tabIndex={vs ? 0 : undefined}
+      sx={{
+        display: "inline-flex",
+        alignItems: "baseline",
+        gap: 0.25,
+        ml: 0.75,
+        color,
+      }}
+    >
+      <Iconify
+        icon={up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
+        width={12}
+        sx={{ alignSelf: "center" }}
+      />
+      <Typography
+        component="span"
+        sx={{
+          typography: "s3",
+          fontWeight: "fontWeightSemiBold",
+          color: "inherit",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {shown}
+      </Typography>
+    </Box>
+  );
+  return vs ? (
+    <Tooltip arrow placement="top" title={`${shown} vs ${vs}`}>
+      {body}
+    </Tooltip>
+  ) : (
+    body
+  );
+}
+Change.propTypes = { delta: PropTypes.object, against: PropTypes.string };
+
+/**
  * A grader's result for one run.
  *
  * Tinted rather than plain, because the point of the column is to be scanned

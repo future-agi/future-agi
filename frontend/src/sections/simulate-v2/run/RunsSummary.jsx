@@ -1,12 +1,13 @@
-import { staleSince } from "../_mock/optimizationRuns";
+import { runStatus } from "./runStatus";
 import { runViaOf } from "../_mock/runVia";
 import PropTypes from "prop-types";
 import { requiredEvalIds } from "../_mock/evals";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { alpha } from "@mui/material/styles";
 import RunsOverview from "./RunsOverview";
 import {
+  firstRunOf,
+  unfinishedCallsOf,
   previousRunOf,
   runStatsOf,
   alignedStatsOf,
@@ -27,10 +28,13 @@ import {
   MenuItem,
   ListItemText,
   ListItemIcon,
-  Chip,
+  Table,
+  TableHead,
+  TableBody,
+  TableRow,
+  TableCell,
 } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import { statusStyles } from "src/sections/common/simulation";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { improvementPath } from "../improvements/improvementNav";
@@ -61,12 +65,16 @@ import { resolveEval } from "../_mock/evals";
 import { useConnectedAgents, useEnvState } from "../store";
 import { improvementRowsOf } from "../improvements/improvementRows";
 import { neutralCheckboxSx } from "../components/primitives";
-import { Head, MetricCell, ScoreCell } from "./RunsTableCells";
+import { Change } from "./RunsTableCells";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { ROW_HEIGHT } from "src/theme/sizes";
+import { statusColors } from "src/utils/runStatus";
 import { compactTokens } from "./runsTableFormat";
 import { textTone } from "../components/textTone";
 import AlsoRunIn from "./AlsoRunIn";
 import useRunGroup from "./useRunGroup";
 import { clickable, focusRing } from "../components/clickable";
+import { ObjectFilterPanel } from "src/components/filter";
 
 /* Timestamp for a run row. Falls back to startedAt and never prints
    "Invalid Date" for an in-progress run that has no finishedAt yet. */
@@ -119,15 +127,6 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
     () => runCreditsOf(env, envState),
     [env, envState],
   );
-  /* The cost column's delta against the compared run, on the credits each
-     was charged — kept from when it compared the agent's reported cost. */
-  const creditsMetric = {
-    id: "credits",
-    lowerIsBetter: true,
-    get: (x) => creditsByRun[x.id],
-  };
-  const creditsComparable = (r, against) =>
-    !!against && creditsByRun[r.id] != null && creditsByRun[against.id] != null;
   const navigate = useNavigate();
   const { patch } = useEnvState(env.id);
   const [selected, setSelected] = useState(() => []);
@@ -139,6 +138,9 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
   const [pickingWinner, setPickingWinner] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [addEvalsOpen, setAddEvalsOpen] = useState(false);
+  /* Table-only filter (the chart above keeps every run). */
+  const [filters, setFilters] = useState({});
+  const [filterAnchor, setFilterAnchor] = useState(null);
   /* Candidate runs — an improvement's trials and its winner run — are off
      until asked for. */
 
@@ -363,13 +365,100 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
   /* The environment version people see — rows are read against each other
      only on the same one. */
   const versionOf = (r) => identityOf(r).env;
-  /* The run name keeps the environment half; the agent half has its own
-     Agent version column ("v2 · main @ 5fa416d"). A run of an agent the
-     environment has since swapped out keeps that agent's name there. */
+  /* The run name reads like dev's: "agent v2 × env v3 · scenarios v1". A run
+     of an agent the environment has since swapped out keeps that agent's
+     name in it. */
   const envNameOf = (r) => identityOf(r).envName;
+  /* Like for like: the same environment AND scenario version. */
+  const likeOf = (r) => envNameOf(r) || versionOf(r);
+  /* The runs the table's changes are read from: the one picked, else each
+     version's first run that a later run is measured against. */
+  const baselineIds = new Set(
+    baselineId
+      ? [baselineId]
+      : finishedRuns
+          .map((r) => firstRunOf(finishedRuns, r, likeOf)?.id)
+          .filter(Boolean),
+  );
   const agentVersionOf = (r) => {
     const v = identityOf(r).agent || "—";
     return r.agentName ? `${r.agentName} ${v}` : v;
+  };
+
+  /* ── table filter: each field lists only the values the runs carry ── */
+  /* Only what a row shows: the run name's agent and environment versions,
+     Status, and the Started by cell (who · from where). */
+  const facetsOf = (r) => {
+    return {
+      agent: [agentVersionOf(r)],
+      status: [runStatus(r)],
+      env: [envNameOf(r) || versionOf(r) || "—"],
+      via: [r.kind === "queued-demo" ? "Console" : runViaOf(r).label],
+      startedBy: r.startedBy ? [r.startedBy] : [],
+    };
+  };
+  const filterCount = Object.values(filters).reduce(
+    (n, v) => n + (Array.isArray(v) ? v.length : 0),
+    0,
+  );
+  const shownRows = filterCount
+    ? tableRows.filter((r) => {
+        const f = facetsOf(r);
+        return Object.entries(filters).every(
+          ([k, vals]) =>
+            !vals?.length || vals.some((v) => (f[k] || []).includes(v)),
+        );
+      })
+    : tableRows;
+  const choicesFor = (k) => [
+    ...new Set(tableRows.flatMap((r) => facetsOf(r)[k] || [])),
+  ];
+  const filterFields = [
+    {
+      value: "agent",
+      label: "Agent version",
+      type: "enum",
+      choices: choicesFor("agent").sort(),
+    },
+    {
+      value: "status",
+      label: "Status",
+      type: "enum",
+      choices: choicesFor("status"),
+    },
+    {
+      value: "env",
+      label: "Environment version",
+      type: "enum",
+      choices: choicesFor("env"),
+    },
+    {
+      value: "via",
+      label: "Started from",
+      type: "enum",
+      choices: choicesFor("via"),
+    },
+    {
+      value: "startedBy",
+      label: "Started by",
+      type: "enum",
+      choices: choicesFor("startedBy").sort(),
+    },
+  ].filter((f) => f.choices.length);
+  /* The shared panel returns { field: [values] } or [{ field, value }]. */
+  const applyFilters = (result) => {
+    if (!result) return setFilters({});
+    if (!Array.isArray(result)) return setFilters(result);
+    const flat = {};
+    result.forEach((x) => {
+      const vals = Array.isArray(x.value)
+        ? x.value
+        : x.value != null
+          ? [x.value]
+          : [];
+      if (vals.length) flat[x.field] = [...(flat[x.field] || []), ...vals];
+    });
+    return setFilters(flat);
   };
 
   /*
@@ -518,77 +607,104 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
 
   const baseline = allSummaries.find((r) => r.id === baselineId) || null;
 
-  /*
-    One grid for the header and every row, because the alternative — a flex row
-    per line — cannot line numbers up. Each value sits in a fixed column and, when
-    there is a baseline, its delta sits in a second fixed sub-column beside it, so
-    the figures form a straight edge instead of drifting with the width of
-    whatever moved next to them.
-
-    The `1fr` after the run name is a spacer: on a wide screen it absorbs the
-    slack so the numbers stay together rather than stretching apart.
-  */
-  const grid = useMemo(() => {
-    /* Metric columns stretch to fill rather than sitting at a fixed size after
-       a dead spacer: the spacer put a hand's width of nothing between a run's
-       name and its numbers on a wide screen, which is a long way for an eye to
-       travel to read one row. */
-    /* Sized to each header so every label sits on one line — a header
-       row wrapping to three lines read as clutter. With a baseline each
-       column also carries a delta, so they share one wider size. */
-    /* Each floor is its header's one-line width plus the cell's padding, and no
-       more: the old floors added slack on top, so two graders already pushed
-       the last one ("Task s…") past a ~920px card on a laptop screen. */
-    /* Scenario pass · Call pass · Change · Flaky · Failing · Calls · Run time ·
-       Started by, then the per-task numbers. Only the older ones carry a
-       baseline delta, so only they widen with one. */
-    /* Every number carries its change beside it, so each column is sized for both. */
-    const added = [172, 128, 96, 124, 124, 76, 156];
-    const nums = [...added, 128, 124, 124, 148, 120];
-    /* Grader names may wrap onto two lines, so their columns can be narrow. */
-    const score = evals.length >= 4 ? 124 : 136;
-    const columns = [...nums, ...evals.map(() => score)];
-    /* The run column fits a whole name — "Run 1 · agent v1 × environment v1". */
-    return {
-      template: `26px minmax(288px, 380px) ${AGENT_COL}px ${STATUS_COL}px ${columns.map((c) => `minmax(${c}px, 1fr)`).join(" ")}`,
-      /* Below this the table scrolls rather than crushing the run names: the
-         row's left padding, every column's floor, and the slice of the fade
-         that overhangs the last grader's own right padding. */
-      min: 20 + 26 + 288 + AGENT_COL + STATUS_COL + columns.reduce((a, c) => a + c, 0) + 8,
-      deltaWidth: 56,
-      /* Where the system numbers end and the graders begin. */
-      firstEval: 12,
-    };
-  }, [evals]);
-
   return (
     <Box
       sx={{ p: 2, display: "flex", flexDirection: "column", minHeight: "100%" }}
     >
-      {/* No "Simulations summary" heading — the tab names the page. Add Evals
-          and Choose winner sit on the runs bar, beside the run count. */}
-      {/* Pass rate by run, in its own card above the runs. */}
-      <Box sx={{ mb: 2, flexShrink: 0 }}>
-        {currentNotRun && (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={0.5}
-            sx={{ mb: 1 }}
+      {currentNotRun && (
+        <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            {`${currentAgent.label} hasn't run yet`}
+          </Typography>
+          <Button
+            size="small"
+            variant="text"
+            onClick={() => navigate(runPlanHref(env.id))}
           >
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              {`${currentAgent.label} hasn't run yet`}
+            Run simulation
+          </Button>
+        </Stack>
+      )}
+
+      {/* ── did the fix do what it was projected to do ── */}
+      {expectation && verified && (
+        <Stack
+          direction="row"
+          alignItems="flex-start"
+          spacing={1.5}
+          sx={{
+            mb: 2,
+            px: 2.5,
+            py: 1.75,
+            borderRadius: "8px",
+            border: "1px solid",
+            borderColor:
+              verified.passRate >= expectation.projected
+                ? "status.success.border"
+                : "status.warning.border",
+            bgcolor:
+              verified.passRate >= expectation.projected
+                ? "status.success.bg"
+                : "status.warning.bg",
+          }}
+        >
+          <Iconify
+            icon={
+              verified.passRate >= expectation.projected
+                ? "solar:check-circle-bold"
+                : "solar:info-circle-bold"
+            }
+            width={16}
+            sx={{
+              color:
+                verified.passRate >= expectation.projected
+                  ? "status.success.fg"
+                  : "status.warning.fg",
+              flexShrink: 0,
+              mt: "1px",
+            }}
+          />
+          <Box flex={1} minWidth={0}>
+            <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+              Projected {expectation.projected}%
+              {expectation.projectedOn
+                ? ` (${expectation.projectedOn === "held out" ? "held-back scenarios" : expectation.projectedOn})`
+                : ""}{" "}
+              for agent {expectation.version} — it came in at{" "}
+              {verified.passRate}%
             </Typography>
-            <Button
-              size="small"
-              variant="text"
-              onClick={() => navigate(runPlanHref(env.id))}
-            >
-              Run simulation
-            </Button>
-          </Stack>
-        )}
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              {verified.passRate >= expectation.projected
+                ? `The change addressed ${expectation.addresses.length} ${expectation.addresses.length === 1 ? "scenario" : "scenarios"} and the run met the projection.`
+                : `The change addressed ${expectation.addresses.length} ${expectation.addresses.length === 1 ? "scenario" : "scenarios"} and the run fell ${expectation.projected - verified.passRate} points short.`}
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            onClick={() => patch({ omegaExpectation: null })}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          >
+            Dismiss
+          </Button>
+        </Stack>
+      )}
+
+      {/* One card: the pass-rate chart, then the runs bar and the table. */}
+      <Box
+        sx={{
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: "8px",
+          bgcolor: "background.paper",
+          overflow: "hidden",
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
         <RunsOverview
+          embedded
           runs={listed}
           versionOf={versionOf}
           evals={evals}
@@ -598,164 +714,117 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
             navigate(paths.dashboard.simulate.simulationRun(env.id, r.id))
           }
         />
-      </Box>
-      {/* ── the runs ──
-          Design system table: no box around it. The bar sits above the
-          table and hairlines divide the rows. */}
-      <Box
-        sx={{
-          overflow: "hidden",
-          /* Grow to fill any remaining vertical space so the card
-             reaches the bottom of the surrounding scroll container
-             instead of leaving a blank strip beneath it (e.g. on
-             Improvements L2 where the header is shorter than the
-             env workspace's). */
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        {/* ── did the fix do what it was projected to do ── */}
-        {expectation && verified && (
-          <Stack
-            direction="row"
-            alignItems="flex-start"
-            spacing={1.5}
-            sx={{
-              mb: 2,
-              px: 2.5,
-              py: 1.75,
-              borderRadius: "8px",
-              border: "1px solid",
-              borderColor:
-                verified.passRate >= expectation.projected
-                  ? "status.success.border"
-                  : "status.warning.border",
-              bgcolor:
-                verified.passRate >= expectation.projected
-                  ? "status.success.bg"
-                  : "status.warning.bg",
-            }}
-          >
-            <Iconify
-              icon={
-                verified.passRate >= expectation.projected
-                  ? "solar:check-circle-bold"
-                  : "solar:info-circle-bold"
-              }
-              width={16}
-              sx={{
-                color:
-                  verified.passRate >= expectation.projected
-                    ? "status.success.fg"
-                    : "status.warning.fg",
-                flexShrink: 0,
-                mt: "1px",
-              }}
-            />
-            <Box flex={1} minWidth={0}>
-              <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-                Projected {expectation.projected}%
-                {expectation.projectedOn
-                  ? ` (${expectation.projectedOn === "held out" ? "held-back scenarios" : expectation.projectedOn})`
-                  : ""}{" "}
-                for agent {expectation.version} — it came in at{" "}
-                {verified.passRate}%
-              </Typography>
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                {verified.passRate >= expectation.projected
-                  ? `The change addressed ${expectation.addresses.length} ${expectation.addresses.length === 1 ? "scenario" : "scenarios"} and the run met the projection.`
-                  : `The change addressed ${expectation.addresses.length} ${expectation.addresses.length === 1 ? "scenario" : "scenarios"} and the run fell ${expectation.projected - verified.passRate} points short.`}
-              </Typography>
-            </Box>
-            <Button
-              size="small"
-              onClick={() => patch({ omegaExpectation: null })}
-              sx={{ color: "text.secondary", flexShrink: 0 }}
-            >
-              Dismiss
-            </Button>
-          </Stack>
-        )}
 
-        {/* ── the runs ── */}
-        <Stack direction="row" alignItems="center" spacing={2} sx={{ pb: 1.5 }}>
-          <Box flex={1} minWidth={0}>
-            <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-              Runs ({tableRows.filter((r) => r.kind !== "improvement").length})
-            </Typography>
-            <Typography
-              noWrap
-              sx={{ typography: "s3", color: "text.tertiary" }}
-            >
-              {baseline ? (
-                <>
-                  Measured against{" "}
-                  <Box
-                    component="span"
-                    sx={{ color: "text.primary", fontWeight: 600 }}
-                  >
-                    {baseline.kind === "trial"
-                      ? `Run ${baseline.trialN}${baseline.selfImprovementName ? ` · ${baseline.selfImprovementName}` : ""}`
-                      : `Run ${baseline.ordinal}`}{" "}
-                    · {identityOf(baseline).label}
-                  </Box>{" "}
-                  — rates in points, everything else in percent; runs on other
-                  environment versions show no change.
-                </>
-              ) : (
-                "Changes: each run vs the run before it"
-              )}
-            </Typography>
-          </Box>
-          {/* The page's own actions — on the runs bar while nothing is
-              selected; a selection swaps in its own actions. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            px: 2.5,
+            py: 1,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
+        >
+          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+            Runs (
+            {filterCount
+              ? `${shownRows.length} of ${tableRows.length}`
+              : tableRows.filter((r) => r.kind !== "improvement").length}
+            )
+          </Typography>
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            across {envState.scenarios.length}{" "}
+            {envState.scenarios.length === 1 ? "scenario" : "scenarios"}
+            {" · "}
+            {baseline
+              ? `changes vs ${againstName(baseline)} (baseline)`
+              : "changes vs the first run on each version"}
+          </Typography>
+          <Box flex={1} minWidth={0} />
+          {/* The page's own actions while nothing is selected; a selection
+              swaps in its own. */}
           {selected.length === 0 && (
-            <Stack direction="row" alignItems="center" spacing={1} flexShrink={0}>
-              {/* Like dev: the compare hint and an off Compare button. */}
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            <>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  color: "text.secondary",
+                  flexShrink: 0,
+                }}
+              >
                 Select 2 or more finished runs to compare
               </Typography>
               <Button
                 variant="outlined"
-                color="inherit"
                 size="small"
                 disabled
-                sx={{ borderColor: "divider" }}
+                sx={{ flexShrink: 0 }}
               >
                 Compare
               </Button>
+              <Box
+                sx={{
+                  width: "1px",
+                  height: 20,
+                  bgcolor: "divider",
+                  mx: "4px !important",
+                  flexShrink: 0,
+                }}
+              />
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={(e) => setFilterAnchor(e.currentTarget)}
+                startIcon={<Iconify icon="solar:filter-linear" width={15} />}
+                sx={{
+                  flexShrink: 0,
+                  ...(filterCount && {
+                    color: "primary.main",
+                    borderColor: "primary.main",
+                  }),
+                }}
+              >
+                Filter{filterCount ? ` (${filterCount})` : ""}
+              </Button>
+              <ObjectFilterPanel
+                anchorEl={filterAnchor}
+                open={!!filterAnchor}
+                onClose={() => setFilterAnchor(null)}
+                filterFields={filterFields}
+                currentFilters={filters}
+                onApply={applyFilters}
+                aiPlaceholder="Ask AI — e.g. 'v2 runs started from CI'"
+                placement="bottom-end"
+              />
               {/* Only where the page has no Run simulation button of its own
-                  (Improvements) — the env workspace header already starts runs. */}
+                  (Improvements). */}
               {onStart && (
                 <Button
                   variant="outlined"
-                  color="inherit"
                   size="small"
                   onClick={(e) => setAddAnchor(e.currentTarget)}
                   startIcon={
-                    <Iconify icon="solar:test-tube-linear" width={16} />
+                    <Iconify icon="solar:test-tube-linear" width={15} />
                   }
-                  sx={{ borderColor: "divider" }}
+                  sx={{ flexShrink: 0 }}
                 >
                   Add more runs
                 </Button>
               )}
               <Button
                 variant="outlined"
-                color="inherit"
                 size="small"
                 onClick={() => setAddEvalsOpen(true)}
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={16} />
+                  <Iconify icon="solar:add-circle-linear" width={15} />
                 }
-                sx={{ borderColor: "divider" }}
+                sx={{ flexShrink: 0 }}
               >
-                Add Evals
+                Add evals
               </Button>
-              {/* The label does not change once a winner exists. Picking one is the
-                  same act every time — open the weights, decide, apply — and
-                  "Change winner" implied a different, smaller thing. */}
+              {/* The label does not change once a winner exists. */}
               <Tooltip
                 arrow
                 title={
@@ -767,22 +836,20 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                 <Box component="span" sx={{ display: "inline-flex" }}>
                   <Button
                     variant="outlined"
-                    color="inherit"
                     size="small"
                     disabled={singleAgent}
                     onClick={() => setPickingWinner(true)}
                     startIcon={
-                      <Iconify icon="solar:cup-star-bold" width={16} />
+                      <Iconify icon="solar:cup-star-linear" width={15} />
                     }
-                    sx={{ borderColor: "divider" }}
                   >
                     Choose winner
                   </Button>
                 </Box>
               </Tooltip>
-            </Stack>
+            </>
           )}
-          {selected.length === 0 && baseline ? (
+          {selected.length === 0 && baseline && (
             <Button
               variant="outlined"
               size="small"
@@ -792,985 +859,521 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
             >
               Remove baseline
             </Button>
-          ) : (
-            selected.length > 0 && (
-              <Stack direction="row" alignItems="center" spacing={1}>
-                <Typography
-                  sx={{ typography: "s2", color: "text.secondary", mr: 0.5 }}
-                >
-                  {selected.length} selected
-                </Typography>
-
-                {/* One run is a baseline; two or more is a comparison. Offering
-                  both at once would ask people to work out which button their
-                  selection is even eligible for. A queued run is neither — with
-                  one in the selection, only Delete applies to it. */}
-                {selected.length === 1 && !selectedQueued ? (
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    size="small"
-                    onClick={setBaseline}
-                    startIcon={
-                      <Iconify
-                        icon="solar:transfer-vertical-linear"
-                        width={16}
-                      />
-                    }
-                  >
-                    {selected[0] === baselineId
-                      ? "Clear baseline"
-                      : "Set as baseline"}
-                  </Button>
-                ) : (
-                  selectedFinished.length >= 2 &&
-                  !selectedQueued && (
-                    <Button
-                      variant="contained"
-                      color="primary"
-                      size="small"
-                      onClick={compare}
-                      startIcon={
-                        <Iconify
-                          icon="solar:transfer-horizontal-linear"
-                          width={16}
-                        />
-                      }
-                    >
-                      Compare
-                    </Button>
-                  )
-                )}
-
+          )}
+          {selected.length > 0 && (
+            <>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  color: "text.secondary",
+                  flexShrink: 0,
+                }}
+              >
+                {selected.length} selected
+              </Typography>
+              <Button
+                size="small"
+                onClick={() => setSelected([])}
+                sx={{ flexShrink: 0 }}
+              >
+                Clear
+              </Button>
+              {/* One run is a baseline; two or more is a comparison. A queued
+                  run is neither — with one in the selection, only Delete
+                  applies to it. */}
+              {selected.length === 1 && !selectedQueued ? (
                 <Button
                   variant="outlined"
-                  color="inherit"
                   size="small"
-                  onClick={() => setDeleting(true)}
+                  onClick={setBaseline}
                   startIcon={
-                    <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                    <Iconify icon="solar:transfer-vertical-linear" width={15} />
                   }
-                  sx={{ borderColor: "divider" }}
+                  sx={{ flexShrink: 0 }}
                 >
-                  Delete
+                  {selected[0] === baselineId
+                    ? "Clear baseline"
+                    : "Set as baseline"}
                 </Button>
-
-                <Tooltip arrow title="Clear selection">
-                  <IconButton size="small" onClick={() => setSelected([])}>
-                    <Iconify
-                      icon="solar:close-linear"
-                      width={16}
-                      sx={{ color: "text.tertiary" }}
-                    />
-                  </IconButton>
-                </Tooltip>
-              </Stack>
-            )
+              ) : (
+                selectedFinished.length >= 2 &&
+                !selectedQueued && (
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    onClick={compare}
+                    startIcon={
+                      <Iconify
+                        icon="solar:transfer-horizontal-linear"
+                        width={15}
+                      />
+                    }
+                    sx={{ flexShrink: 0 }}
+                  >
+                    Compare
+                  </Button>
+                )
+              )}
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => setDeleting(true)}
+                startIcon={
+                  <Iconify icon="solar:trash-bin-trash-linear" width={15} />
+                }
+                sx={{ flexShrink: 0 }}
+              >
+                Delete
+              </Button>
+            </>
           )}
         </Stack>
 
-        {/*
-          Scrolls, and says so. A table that runs past its own card with no
-          affordance reads as a rendering bug rather than as more content — the
-          fade is the only thing that tells you the last grader is not the last
-          column. `pr` keeps that final column clear of the fade.
-        */}
-        <Box
-          sx={{
-            overflow: "auto",
-            position: "relative",
-            /* Grow to consume any leftover vertical space inside the
-               card so the card visually reaches the bottom of the
-               surrounding scroll container. */
-            flex: 1,
-            minHeight: 0,
-            "&::after": {
-              content: '""',
-              position: "sticky",
-              right: 0,
-              top: 0,
-              float: "right",
-              width: 28,
-              height: "100%",
-              pointerEvents: "none",
-              backgroundImage: (t) =>
-                `linear-gradient(to right, transparent, ${t.palette.background.paper})`,
-            },
-          }}
-        >
-          <Box sx={{ minWidth: grid.min }}>
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: grid.template,
-                alignItems: "flex-end",
-                columnGap: 0,
-                pl: 1.5,
-                pr: 0,
-                pt: 0,
-                pb: 1,
-                borderBottom: "1px solid",
-                borderColor: "divider",
-              }}
-            >
-              <Box />
-              <Head>Run</Head>
-              <Head title="The agent version the run tested">Agent version</Head>
-              <Head>Status</Head>
-              <Head
-                right
-                title="Scenarios that passed a majority of repeats. The change beside it is grey when within noise."
-              >
-                Scenario pass
-              </Head>
-              <Head right title="Every repeat counted">
-                Call pass
-              </Head>
-              <Head right title="Passed some repeats and failed others">
-                Flaky
-              </Head>
-              <Head
-                right
-                title="Scenarios that failed a majority of their repeats"
-              >
-                Failing
-              </Head>
-              <Head right title="Scenarios × repeats">
-                Calls
-              </Head>
-              <Head right title="Start to finish">
-                Run time
-              </Head>
-              <Head gap title="Who started it">
-                Started by
-              </Head>
-              <Head right title="Average duration per task">
-                Duration
-              </Head>
-              <Head right>Tokens</Head>
-              <Head right>Cost</Head>
-              <Head
-                right
-                title="Tasks where the agent said it was done but the world shows it wasn't"
-              >
-                Said, not done
-              </Head>
-              <Head
-                right
-                title="Mean return — the environment's score, averaged over conversations"
-              >
-                Return
-              </Head>
-              {evals.map((e, i) => (
-                <Head
-                  key={e.id}
-                  right
-                  divider={i === 0}
-                  last={i === evals.length - 1}
-                  title={e.name}
-                  wrap
-                >
-                  {/* snake_case names are one long word — a break opportunity
-                      after each underscore lets them wrap like the rest. */}
-                  {e.name.replace(/_/g, "_​")}
-                </Head>
-              ))}
-            </Box>
+        {filterCount > 0 && shownRows.length === 0 && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{
+              px: 2.5,
+              py: 2,
+              borderTop: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              No runs match these filters.
+            </Typography>
+            <Button size="small" variant="text" onClick={() => setFilters({})}>
+              Clear filters
+            </Button>
+          </Stack>
+        )}
 
-            <Stack
-              divider={
-                <Box
-                  sx={{ borderBottom: "1px solid", borderColor: "divider" }}
+        {/* Scrolls both ways inside the card under a pinned header. */}
+        <Box sx={{ overflow: "auto", flex: 1, minHeight: 0 }}>
+          <Table stickyHeader size="small" sx={{ minWidth: 720 }}>
+            <TableHead>
+              <TableRow
+                sx={{
+                  "& th": {
+                    border: 0,
+                    py: 1,
+                    typography: "s3",
+                    color: "text.subtitle",
+                    whiteSpace: "nowrap",
+                  },
+                }}
+              >
+                <TableCell padding="checkbox" />
+                <TableCell>Run</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell align="right">Scenarios</TableCell>
+                <TableCell align="right" title="Repeats per scenario">
+                  Trials
+                </TableCell>
+                <TableCell align="right" title="Scenarios × repeats">
+                  Simulations
+                </TableCell>
+                <TableCell
+                  align="right"
+                  title="Scenarios that passed a majority of repeats"
+                >
+                  Scenario pass
+                </TableCell>
+                <TableCell align="right" title="Every repeat counted">
+                  Call pass
+                </TableCell>
+                <TableCell
+                  align="right"
+                  title="Passed some repeats and failed others"
+                >
+                  Flaky
+                </TableCell>
+                <TableCell align="right" title="Start to finish">
+                  Duration
+                </TableCell>
+                <TableCell align="right">Tokens</TableCell>
+                <TableCell align="right">Cost</TableCell>
+                {evals.map((e) => (
+                  <TableCell key={e.id} align="right" title={e.name}>
+                    {e.name}
+                  </TableCell>
+                ))}
+                <TableCell title="Who started it">Started by</TableCell>
+                <TableCell
+                  padding="none"
+                  sx={{ position: "sticky", right: 0, width: 0 }}
                 />
-              }
-              sx={{ borderBottom: "1px solid", borderColor: "divider" }}
-            >
-              {tableRows.map((r, i) => {
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {shownRows.map((r) => {
                 const picked = selected.includes(r.id);
                 const won = winner?.runId === r.id;
+                const queued = r.kind === "queued-demo";
+                const trial = r.kind === "trial";
                 /* What this row's red and green numbers are read against: the
-                   baseline when one is set, else the run before it — on the
-                   same environment version only. A run with no results, or on
-                   another version than the baseline, shows no deltas. */
+                   baseline someone picked, else the first finished run on the
+                   same environment and scenario version. A run with no
+                   results, or on another version, shows no deltas. */
                 const against = !r.finishedAt
                   ? null
                   : baseline
-                    ? sameEnvVersion(baseline, r, versionOf)
+                    ? sameEnvVersion(baseline, r, likeOf)
                       ? baseline
                       : null
-                    : r.kind === "trial"
+                    : trial
                       ? null
-                      : previousRunOf(finishedRuns, r, versionOf);
-
-                if (r.kind === "queued-demo") {
-                  return (
-                    <Box
-                      key={r.id}
-                      sx={{
-                        display: "grid",
-                        gridTemplateColumns: grid.template,
-                        alignItems: "stretch",
-                        columnGap: 0,
-                        pl: 1.5,
-                        pr: 0,
-                        py: 0,
-                        minHeight: 40,
-                        borderLeft: "2px solid",
-                        borderColor: "transparent",
-                      }}
-                    >
-                      <Box
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          cursor: "pointer",
-                        }}
-                        onClick={(e) => {
-                          if (e.target === e.currentTarget) toggle(r.id);
-                        }}
-                      >
-                        <Checkbox
-                          size="small"
-                          checked={picked}
-                          onChange={() => toggle(r.id)}
-                          inputProps={{
-                            "aria-label": `Select Run ${r.kind === "trial" ? r.trialN : r.ordinal}`,
-                          }}
-                          sx={{
-                            p: 0.5,
-                            pointerEvents: "none",
-                            ...neutralCheckboxSx,
-                          }}
-                        />
-                      </Box>
-                      <Stack
-                        direction="row"
-                        alignItems="center"
-                        spacing={1.25}
-                        sx={{
-                          minWidth: 0,
-                          py: 0.875,
-                          pr: 1.5,
-                          overflow: "hidden",
-                        }}
-                      >
-                        <Box
-                          sx={{
-                            minWidth: 26,
-                            height: 22,
-                            px: 0.75,
-                            borderRadius: "4px",
-                            flexShrink: 0,
-                            display: "grid",
-                            placeItems: "center",
-                            typography: "s3",
-                            fontWeight: 600,
-                            fontVariantNumeric: "tabular-nums",
-                            color: textTone(r.color),
-                            bgcolor: (t) =>
-                              alpha(
-                                r.color,
-                                t.palette.mode === "dark" ? 0.22 : 0.14,
-                              ),
-                          }}
-                        >
-                          {r.letter}
-                        </Box>
-                        <Stack
-                          direction="row"
-                          alignItems="baseline"
-                          spacing={0.75}
-                          sx={{ minWidth: 0, overflow: "hidden" }}
-                        >
-                          <Typography
-                            noWrap
-                            sx={{
-                              typography: "s2",
-                              fontWeight: 600,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {r.kind === "trial"
-                              ? `Run ${r.trialN}${r.selfImprovementName ? ` · ${r.selfImprovementName}` : ""}`
-                              : `Run ${r.ordinal}`}{" "}
-                            {envNameOf(r) ? `· ${envNameOf(r)}` : null}
-                          </Typography>
-                          <RunDetail text="waiting to start" />
-                        </Stack>
-                      </Stack>
-                      <AgentVersionCell text={agentVersionOf(r)} />
-                      <StatusCell status="Queued" />
-                      {Array.from({ length: 12 }).map((_, k) => (
-                        <MetricCell
-                          key={k}
-                          quiet
-                          deltaWidth={grid.deltaWidth}
-                          text="—"
-                        />
-                      ))}
-                      {evals.map((e, ei) => (
-                        <ScoreCell
-                          key={e.id}
-                          value={null}
-                          divider={ei === 0}
-                          last={ei === evals.length - 1}
-                          deltaWidth={grid.deltaWidth}
-                        />
-                      ))}
-                    </Box>
+                      : firstRunOf(finishedRuns, r, likeOf);
+                const vs = againstName(against);
+                const st = statsOf(r);
+                const scenarios = (
+                  r.tasks?.length ? r.tasks : r.trialTasks || []
+                ).length;
+                const open = () =>
+                  navigate(
+                    paths.dashboard.simulate.simulationRun(env.id, r.id),
                   );
-                }
-
-                /* Trial rows share the same table shape but carry different
-                   identity (parent search, winner-of-search rather than
-                   env-wide winner) so their label and their bordered-row
-                   accent are computed slightly differently. */
-                if (r.kind === "trial") {
-                  return (
-                    <Box
-                      key={r.id}
-                      sx={{
-                        display: "grid",
-                        gridTemplateColumns: grid.template,
-                        alignItems: "stretch",
-                        columnGap: 0,
-                        pl: 1.5,
-                        pr: 0,
-                        py: 0,
-                        minHeight: 40,
-                        cursor: "pointer",
-                        borderLeft: "2px solid",
-                        borderColor:
-                          r.id === baselineId ? "primary.main" : "transparent",
-                        bgcolor: picked
-                          ? (t) => alpha(t.palette.primary.main, 0.05)
-                          : "transparent",
-                        "&:hover": { bgcolor: "action.hover" },
-                        ...focusRing,
-                      }}
-                      {...clickable(
-                        () =>
-                          navigate(
-                            paths.dashboard.simulate.simulationRun(
-                              env.id,
-                              r.id,
-                            ),
-                          ),
-                        { role: "link" },
-                      )}
-                    >
-                      <Box
-                        sx={{ display: "flex", alignItems: "center" }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (e.target === e.currentTarget) toggle(r.id);
-                        }}
-                      >
-                        <Checkbox
-                          size="small"
-                          checked={picked}
-                          onChange={() => toggle(r.id)}
-                          inputProps={{
-                            "aria-label": `Select Run ${r.kind === "trial" ? r.trialN : r.ordinal}`,
-                          }}
-                          sx={{
-                            p: 0.5,
-                            pointerEvents: "none",
-                            ...neutralCheckboxSx,
-                          }}
-                        />
-                      </Box>
-
-                      <Stack
-                        direction="row"
-                        alignItems="center"
-                        spacing={1.25}
-                        sx={{
-                          minWidth: 0,
-                          py: 0.875,
-                          pr: 1.5,
-                          overflow: "hidden",
-                        }}
-                      >
-                        <Box
-                          sx={{
-                            minWidth: 26,
-                            height: 22,
-                            px: 0.75,
-                            borderRadius: "4px",
-                            flexShrink: 0,
-                            display: "grid",
-                            placeItems: "center",
-                            typography: "s3",
-                            fontWeight: 600,
-                            fontVariantNumeric: "tabular-nums",
-                            color: textTone(r.color),
-                            bgcolor: (t) =>
-                              alpha(
-                                r.color,
-                                t.palette.mode === "dark" ? 0.22 : 0.14,
-                              ),
-                          }}
-                        >
-                          {r.letter}
-                        </Box>
-                        <Stack
-                          direction="row"
-                          alignItems="baseline"
-                          spacing={0.75}
-                          sx={{ minWidth: 0, overflow: "hidden" }}
-                        >
-                          <Typography
-                            noWrap
-                            sx={{
-                              typography: "s2",
-                              fontWeight: 600,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {`Run ${r.trialN}`}{envNameOf(r) ? ` · ${envNameOf(r)}` : ""}
-                          </Typography>
-                          <RunDetail
-                            improvement={identityOf(r).improvement}
-                            text={runTimeLabel(r)}
-                          />
-                          {r.toolGap?.length > 0 && (
-                            <Tooltip
-                              arrow
-                              title={`Run anyway on ${identityOf(r).envName || `environment ${r.envVersion}`}, which can't answer ${r.toolGap.join(", ")}. Scenarios that call ${r.toolGap.length === 1 ? "it" : "them"} are not measured.`}
-                            >
-                              <Box
-                                sx={{
-                                  display: "inline-flex",
-                                  flexShrink: 0,
-                                  color: "text.secondary",
-                                }}
-                              >
-                                <Iconify
-                                  icon="solar:plug-circle-linear"
-                                  width={16}
-                                />
-                              </Box>
-                            </Tooltip>
-                          )}
-                          {r.id === baselineId && (
-                            <Typography
-                              sx={{
-                                px: 0.75,
-                                py: 0.125,
-                                borderRadius: "4px",
-                                flexShrink: 0,
-                                typography: "s3",
-                                fontWeight: 600,
-                                color: "primary.main",
-                                bgcolor: "status.discovery.bg",
-                              }}
-                            >
-                              Baseline
-                            </Typography>
-                          )}
-                        </Stack>
-                      </Stack>
-
-                      <AgentVersionCell text={agentVersionOf(r)} />
-                      <StatusCell
-                        status={runStatus(r)}
-                        improvements={improvementsByRun.get(r.id)}
-                        onOpenImprovements={() => openImprovements(r)}
-                      />
-                      {scenarioCell(r, against)}
-                      {callPassCell(
-                        r,
-                        against,
-                        grid.deltaWidth,
-                        againstName(against),
-                      )}
-                      {addedCells(r, against)}
-                      <MetricCell
-                        quiet
-                        deltaWidth={grid.deltaWidth}
-                        text={`${(r.avgDurationMs / 1000).toFixed(1)}s`}
-                        delta={calm(
-                          deltaAgainst(metrics.duration, r, against),
-                          r,
-                          against,
-                        )}
-                      />
-                      <MetricCell
-                        quiet
-                        deltaWidth={grid.deltaWidth}
-                        text={compactTokens(r.tokens)}
-                        delta={calm(
-                          deltaAgainst(metrics.tokens, r, against),
-                          r,
-                          against,
-                        )}
-                      />
-                      <MetricCell
-                        quiet
-                        deltaWidth={grid.deltaWidth}
-                        text={costText(creditsByRun[r.id])}
-                        delta={
-                          creditsComparable(r, against)
-                            ? calm(
-                                deltaAgainst(creditsMetric, r, against),
-                                r,
-                                against,
-                              )
-                            : null
-                        }
-                      />
-                      <MetricCell quiet deltaWidth={grid.deltaWidth} text="—" />
-                      <MetricCell quiet deltaWidth={grid.deltaWidth} text="—" />
-                      {evals.map((e, ei) => (
-                        <ScoreCell
-                          key={e.id}
-                          value={r.scores[e.id]}
-                          divider={ei === 0}
-                          last={ei === evals.length - 1}
-                          deltaWidth={grid.deltaWidth}
-                          delta={calm(
-                            deltaAgainst(metrics[`eval:${e.id}`], r, against),
-                            r,
-                            against,
-                          )}
-                          against={againstName(against)}
-                        />
-                      ))}
-                    </Box>
-                  );
-                }
-
+                /* Like dev: the agent, then the environment it ran against. */
+                const pairing = [
+                  agentVersionOf(r) !== "—" && `agent ${agentVersionOf(r)}`,
+                  envNameOf(r),
+                ]
+                  .filter(Boolean)
+                  .join(" × ");
+                const name = `Run ${trial ? r.trialN : r.ordinal}${pairing ? ` · ${pairing}` : ""}`;
+                const delta = (metric) =>
+                  calm(deltaAgainst(metric, r, against), r, against);
                 return (
-                  <Box
+                  <TableRow
                     key={r.id}
+                    hover={!queued}
+                    selected={picked}
                     sx={{
-                      display: "grid",
-                      gridTemplateColumns: grid.template,
-                      alignItems: "stretch",
-                      columnGap: 0,
-                      pl: 1.5,
-                      pr: 0,
-                      py: 0,
-                      minHeight: 40,
-                      cursor: "pointer",
-                      /*
-                        Marked by a rule and a chip, not by a filled row. Two
-                        tinted rows in a table of five — one amber, one blue —
-                        turned a list of numbers into a set of coloured bands,
-                        and the numbers are what people came to read.
-                      */
-                      borderLeft: "2px solid",
-                      borderColor: won
-                        ? "status.warning.solid"
-                        : r.id === baselineId
-                          ? "primary.main"
-                          : "transparent",
-                      bgcolor: picked
-                        ? (t) => alpha(t.palette.primary.main, 0.05)
-                        : "transparent",
-                      /* `relative` for the overlaid RunRowMenu. `.row-menu` fades
-                         in with `.row-open`; both stay visible when the menu is
-                         open so the row doesn't flicker while the user reads it. */
-                      position: "relative",
-                      "&:hover": {
-                        bgcolor: "action.hover",
-                        "& .row-open": { opacity: 1 },
-                        "& .row-menu": { opacity: 1 },
+                      cursor: queued ? "default" : "pointer",
+                      "& td": {
+                        border: 0,
+                        borderTop: "1px solid",
+                        borderColor: "divider",
+                        py: 0.5,
+                        height: ROW_HEIGHT.twoLine,
+                        whiteSpace: "nowrap",
                       },
+                      "&:hover .row-menu": { opacity: 1 },
                       ...focusRing,
                     }}
-                    {...clickable(
-                      () =>
-                        navigate(
-                          paths.dashboard.simulate.simulationRun(env.id, r.id),
-                        ),
-                      { role: "link" },
-                    )}
+                    {...(queued ? {} : clickable(open, { role: "link" }))}
                   >
-                    {/* Row menu — delete. Overlaid on the right
-                        of the row on hover so the grid columns stay comparable
-                        across rows. Only for finished, non-trial runs (this
-                        branch). Nothing here ships, promotes or blocks a version. */}
-                    {r.status !== "queued" && (
-                      <RunRowMenu
-                        run={r}
-                        onDelete={() => {
-                          setSelected([r.id]);
-                          setDeleting(true);
-                        }}
-                      />
-                    )}
-                    {/* The whole cell toggles. An 18px box inside a row that
-                        navigates is a target you have to aim at, and missing it
-                        opens the run instead of selecting it. */}
-                    <Box
-                      sx={{ display: "flex", alignItems: "center" }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (e.target === e.currentTarget) toggle(r.id);
-                      }}
+                    <TableCell
+                      padding="checkbox"
+                      onClick={(e) => e.stopPropagation()}
                     >
                       <Checkbox
                         size="small"
                         checked={picked}
                         onChange={() => toggle(r.id)}
                         inputProps={{
-                          "aria-label": `Select Run ${r.kind === "trial" ? r.trialN : r.ordinal}`,
+                          "aria-label": `Select Run ${trial ? r.trialN : r.ordinal}`,
                         }}
-                        sx={{
-                          p: 0.5,
-                          pointerEvents: "none",
-                          ...neutralCheckboxSx,
-                        }}
+                        sx={{ p: 0.5, ...neutralCheckboxSx }}
                       />
-                    </Box>
-
-                    <Stack
-                      direction="row"
-                      alignItems="center"
-                      spacing={1.25}
-                      sx={{ minWidth: 0, py: 0.875, pr: 1.5 }}
-                    >
-                      {/* Numeric chip = the continuous ordinal, same
-                          scheme across manual runs and trials so a row's
-                          badge always matches its "Run N" label. */}
-                      <Box
-                        sx={{
-                          minWidth: 26,
-                          height: 22,
-                          px: 0.75,
-                          borderRadius: "4px",
-                          flexShrink: 0,
-                          display: "grid",
-                          placeItems: "center",
-                          typography: "s3",
-                          fontWeight: 600,
-                          fontVariantNumeric: "tabular-nums",
-                          color: textTone(r.color),
-                          bgcolor: (t) =>
-                            alpha(
-                              r.color,
-                              t.palette.mode === "dark" ? 0.22 : 0.14,
-                            ),
-                        }}
+                    </TableCell>
+                    <TableCell>
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        spacing={1.25}
+                        sx={{ minWidth: 0 }}
                       >
-                        {r.letter}
-                      </Box>
-                      {/*
-                        Named by what distinguishes it. Every run of this
-                        environment carries the same auto-generated label, so
-                        showing it in every row identified nothing and pushed
-                        the agent version — the thing that actually changed —
-                        out of sight.
-                      */}
-                      <Box
-                        minWidth={0}
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          minWidth: 0,
-                          overflow: "hidden",
-                        }}
-                      >
-                        <Stack
-                          direction="row"
-                          alignItems="baseline"
-                          spacing={0.75}
-                          sx={{ minWidth: 0, overflow: "hidden" }}
+                        <Box
+                          sx={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: "4px",
+                            flexShrink: 0,
+                            display: "grid",
+                            placeItems: "center",
+                            bgcolor: "action.selected",
+                            color: textTone(r.color),
+                            typography: "s3",
+                            fontWeight: 500,
+                            fontVariantNumeric: "tabular-nums",
+                          }}
                         >
-                          {/* The run's name never shrinks — "Ru…" identifies
-                              nothing. The env version it was pinned to and
-                              the timestamp are the detail, so they are what
-                              truncates when the column is narrow (the full
-                              text stays in the tooltip). Env is only shown
-                              if the run recorded one; older runs omit it
-                              rather than reading as "env unknown". Short
-                              timestamp, no task count: every run here runs
-                              the same scenarios. */}
-                          <Typography
-                            noWrap
-                            sx={{
-                              typography: "s2",
-                              fontWeight: 600,
-                              flexShrink: 0,
-                            }}
+                          {r.letter}
+                        </Box>
+                        <Box minWidth={0}>
+                          <Stack
+                            direction="row"
+                            alignItems="center"
+                            spacing={0.75}
+                            sx={{ minWidth: 0 }}
                           >
-                            {r.kind === "trial"
-                              ? `Run ${r.trialN}${r.selfImprovementName ? ` · ${r.selfImprovementName}` : ""}`
-                              : `Run ${r.ordinal}`}
-                            {/* Right after the name, so a narrow column never
-                                cuts it off. */}
-                            {setupDiffs[r.id] && (
+                            <Typography
+                              noWrap
+                              sx={{
+                                typography: "s2",
+                                fontWeight: "fontWeightSemiBold",
+                              }}
+                            >
+                              {name}
+                              {setupDiffs[r.id] && (
+                                <Tooltip
+                                  arrow
+                                  title={`Setup differs from ${setupDiffs[r.id].from}: ${setupDiffs[r.id].labels.join(", ")}`}
+                                >
+                                  <Box
+                                    component="span"
+                                    sx={{ color: "status.warning.fg" }}
+                                  >
+                                    {setupDiffs[r.id].faults
+                                      ? " · tool faults"
+                                      : " · different setup"}
+                                  </Box>
+                                </Tooltip>
+                              )}
+                            </Typography>
+                            {/* Started with runs in other environments — the
+                                same agent version, one run each. */}
+                            {r.group?.members?.length > 1 && (
                               <Tooltip
                                 arrow
-                                title={`Setup differs from ${setupDiffs[r.id].from}: ${setupDiffs[r.id].labels.join(", ")}`}
+                                title={`Run group · agent ${r.group.agentVersion || r.agentVersion} also ran in ${r.group.members
+                                  .filter((m) => m.envId !== env.id)
+                                  .map((m) => m.envName)
+                                  .join(
+                                    ", ",
+                                  )}. Open the run to read them side by side.`}
+                              >
+                                <Typography
+                                  noWrap
+                                  sx={{
+                                    typography: "s3",
+                                    color: "text.subtitle",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  · group of {r.group.members.length}
+                                </Typography>
+                              </Tooltip>
+                            )}
+                            {r.toolGap?.length > 0 && (
+                              <Tooltip
+                                arrow
+                                title={`Run anyway on ${identityOf(r).envName || `environment ${r.envVersion}`}, which can't answer ${r.toolGap.join(", ")}. Scenarios that call ${r.toolGap.length === 1 ? "it" : "them"} are not measured.`}
                               >
                                 <Box
-                                  component="span"
-                                  sx={{ color: "status.warning.fg" }}
+                                  sx={{
+                                    display: "inline-flex",
+                                    flexShrink: 0,
+                                    color: "text.secondary",
+                                  }}
                                 >
-                                  {setupDiffs[r.id].faults
-                                    ? " · tool faults"
-                                    : " · different setup"}
+                                  <Iconify
+                                    icon="solar:plug-circle-linear"
+                                    width={16}
+                                  />
                                 </Box>
                               </Tooltip>
-                            )}{" "}
-                            {envNameOf(r) ? `· ${envNameOf(r)}` : null}
-                          </Typography>
-                          <RunDetail
-                            improvement={identityOf(r).improvement}
-                            text={runTimeLabel(r)}
-                          />
-                          {/* Started with runs in other environments — the
-                              same agent version, one run each. The row stays
-                              this environment's run; its page switches between
-                              the others. */}
-                          {r.group?.members?.length > 1 && (
-                            <Tooltip
-                              arrow
-                              title={`Run group · agent ${r.group.agentVersion || r.agentVersion} also ran in ${r.group.members
-                                .filter((m) => m.envId !== env.id)
-                                .map((m) => m.envName)
-                                .join(
-                                  ", ",
-                                )}. Open the run to read them side by side.`}
-                            >
+                            )}
+                            {baselineIds.has(r.id) && (
                               <Typography
-                                noWrap
                                 sx={{
-                                  typography: "s3",
-                                  color: "text.tertiary",
+                                  px: 0.75,
+                                  py: 0.125,
+                                  borderRadius: "4px",
                                   flexShrink: 0,
-                                }}
-                              >
-                                · group of {r.group.members.length}
-                              </Typography>
-                            </Tooltip>
-                          )}
-                          {r.toolGap?.length > 0 && (
-                            <Tooltip
-                              arrow
-                              title={`Run anyway on ${identityOf(r).envName || `environment ${r.envVersion}`}, which can't answer ${r.toolGap.join(", ")}. Scenarios that call ${r.toolGap.length === 1 ? "it" : "them"} are not measured.`}
-                            >
-                              <Box
-                                sx={{
-                                  display: "inline-flex",
-                                  flexShrink: 0,
-                                  color: "text.secondary",
-                                }}
-                              >
-                                <Iconify
-                                  icon="solar:plug-circle-linear"
-                                  width={16}
-                                />
-                              </Box>
-                            </Tooltip>
-                          )}
-                          {/*
-                            "X of N", "N flaky" and the measured fraction
-                            used to trail here. All three read as run
-                            health, not as what the run said — and stacking
-                            them made the row so long the label was fighting
-                            for space with the PASS column. Coverage lives
-                            in the drilled-in run view; flakiness has its
-                            own dedicated screen. The row keeps the name
-                            and timestamp and stops there.
-                          */}
-                          {/* The chip marks the row; the bar above the table is
-                              where it can be removed, because a control nobody
-                              can see is not a control. */}
-                          {r.id === baselineId && (
-                            <Typography
-                              sx={{
-                                px: 0.75,
-                                py: 0.125,
-                                borderRadius: "4px",
-                                flexShrink: 0,
-                                typography: "s3",
-                                fontWeight: 600,
-                                color: "primary.main",
-                                bgcolor: "status.discovery.bg",
-                              }}
-                            >
-                              Baseline
-                            </Typography>
-                          )}
-                          {won && (
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              spacing={0.375}
-                              sx={{
-                                px: 0.75,
-                                py: 0.125,
-                                borderRadius: "4px",
-                                flexShrink: 0,
-                                bgcolor: "status.warning.bg",
-                              }}
-                            >
-                              <Iconify
-                                icon="solar:cup-star-bold"
-                                width={12}
-                                sx={{ color: "status.warning.fg" }}
-                              />
-                              <Typography
-                                sx={{
-                                  typography: "s3",
-                                  fontWeight: 600,
-                                  color: "text.primary",
-                                }}
-                              >
-                                Winner
-                              </Typography>
-                            </Stack>
-                          )}
-                          {/* Twin-write badge, present only on twin-backed runs
-                              that stamped the count at record time. Older runs
-                              (before this field existed) omit the chip silently
-                              rather than reading as "0 writes". */}
-                          {typeof r.twinWrites === "number" && (
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              spacing={0.375}
-                              sx={{
-                                px: 0.75,
-                                py: 0.125,
-                                borderRadius: "4px",
-                                flexShrink: 0,
-                                bgcolor: "status.discovery.bg",
-                              }}
-                            >
-                              <Iconify
-                                icon="solar:pen-2-linear"
-                                width={12}
-                                sx={{ color: "primary.main" }}
-                              />
-                              <Typography
-                                sx={{
                                   typography: "s3",
                                   fontWeight: 600,
                                   color: "primary.main",
+                                  bgcolor: "status.discovery.bg",
                                 }}
                               >
-                                {r.twinWrites} write
-                                {r.twinWrites === 1 ? "" : "s"}
+                                Baseline
                               </Typography>
-                            </Stack>
-                          )}
-                        </Stack>
-                      </Box>
-                      {/* The row opens the run. Nothing else on it said so. */}
-                      <Iconify
-                        icon="solar:alt-arrow-right-linear"
-                        width={16}
-                        className="row-open"
-                        sx={{
-                          opacity: 0,
-                          transition: "opacity .12s",
-                          color: "text.tertiary",
-                          flexShrink: 0,
-                        }}
+                            )}
+                            {won && (
+                              <Stack
+                                direction="row"
+                                alignItems="center"
+                                spacing={0.375}
+                                sx={{
+                                  px: 0.75,
+                                  py: 0.125,
+                                  borderRadius: "4px",
+                                  flexShrink: 0,
+                                  bgcolor: "status.warning.bg",
+                                }}
+                              >
+                                <Iconify
+                                  icon="solar:cup-star-bold"
+                                  width={12}
+                                  sx={{ color: "status.warning.fg" }}
+                                />
+                                <Typography
+                                  sx={{
+                                    typography: "s3",
+                                    fontWeight: 600,
+                                    color: "text.primary",
+                                  }}
+                                >
+                                  Winner
+                                </Typography>
+                              </Stack>
+                            )}
+                            {/* Twin-backed runs that stamped the count when
+                                they were recorded. */}
+                            {typeof r.twinWrites === "number" && (
+                              <Stack
+                                direction="row"
+                                alignItems="center"
+                                spacing={0.375}
+                                sx={{
+                                  px: 0.75,
+                                  py: 0.125,
+                                  borderRadius: "4px",
+                                  flexShrink: 0,
+                                  bgcolor: "status.discovery.bg",
+                                }}
+                              >
+                                <Iconify
+                                  icon="solar:pen-2-linear"
+                                  width={12}
+                                  sx={{ color: "primary.main" }}
+                                />
+                                <Typography
+                                  sx={{
+                                    typography: "s3",
+                                    fontWeight: 600,
+                                    color: "primary.main",
+                                  }}
+                                >
+                                  {r.twinWrites} write
+                                  {r.twinWrites === 1 ? "" : "s"}
+                                </Typography>
+                              </Stack>
+                            )}
+                          </Stack>
+                          <RunDetail
+                            improvement={identityOf(r).improvement}
+                            text={queued ? "waiting to start" : runTimeLabel(r)}
+                          />
+                        </Box>
+                      </Stack>
+                    </TableCell>
+                    <TableCell>
+                      <StatusCell
+                        status={queued ? "Queued" : runStatus(r)}
+                        unfinished={queued ? null : unfinishedCallsOf(r)}
+                        improvements={improvementsByRun.get(r.id)}
+                        onOpenImprovements={() => openImprovements(r)}
                       />
-                    </Stack>
-
-                    <AgentVersionCell text={agentVersionOf(r)} />
-                    <StatusCell
-                      status={runStatus(r)}
-                      improvements={improvementsByRun.get(r.id)}
-                      onOpenImprovements={() => openImprovements(r)}
+                    </TableCell>
+                    <NumCell value={scenarios || DASH} />
+                    <NumCell value={queued ? DASH : r.repeats ?? 1} />
+                    <NumCell value={st ? st.calls.toLocaleString() : DASH} />
+                    <ScenarioPassCell r={r} st={st} against={against} />
+                    <CallPassCell r={r} st={st} against={against} />
+                    <NumCell
+                      value={
+                        st ? (
+                          <>
+                            {st.flaky}
+                            <Change
+                              delta={calm(
+                                countDelta(
+                                  st.flaky,
+                                  against ? statsOf(against)?.flaky : null,
+                                ),
+                                r,
+                                against,
+                              )}
+                              against={vs}
+                            />
+                          </>
+                        ) : (
+                          DASH
+                        )
+                      }
+                      muted={!st?.flaky}
                     />
-                    {scenarioCell(r, against)}
-                    {callPassCell(
-                      r,
-                      against,
-                      grid.deltaWidth,
-                      againstName(against),
-                    )}
-                    {addedCells(r, against)}
-                    <MetricCell
-                      quiet
-                      deltaWidth={grid.deltaWidth}
-                      text={`${(r.avgDurationMs / 1000).toFixed(1)}s`}
-                      delta={calm(
-                        deltaAgainst(metrics.duration, r, against),
-                        r,
-                        against,
-                      )}
+                    <NumCell
+                      value={st?.tookMs != null ? fmtTook(st.tookMs) : DASH}
                     />
-                    <MetricCell
-                      quiet
-                      deltaWidth={grid.deltaWidth}
-                      text={compactTokens(r.tokens)}
-                      delta={calm(
-                        deltaAgainst(metrics.tokens, r, against),
-                        r,
-                        against,
-                      )}
+                    <NumCell
+                      value={r.tokens != null ? compactTokens(r.tokens) : DASH}
                     />
-                    <MetricCell
-                      quiet
-                      deltaWidth={grid.deltaWidth}
-                      text={costText(creditsByRun[r.id])}
-                      delta={
-                        creditsComparable(r, against)
-                          ? calm(
-                              deltaAgainst(creditsMetric, r, against),
-                              r,
-                              against,
+                    <NumCell
+                      value={
+                        creditsByRun[r.id] != null
+                          ? costText(creditsByRun[r.id])
+                          : DASH
+                      }
+                    />
+                    {evals.map((e) => {
+                      const v = queued ? null : r.scores?.[e.id];
+                      return (
+                        <NumCell
+                          key={e.id}
+                          bold
+                          value={
+                            v == null ? (
+                              DASH
+                            ) : (
+                              <>
+                                {`${v}%`}
+                                <Change
+                                  delta={delta(metrics[`eval:${e.id}`])}
+                                  against={vs}
+                                />
+                              </>
                             )
-                          : null
-                      }
-                    />
-                    {/* The one system number that is a finding rather than a
-                        measurement, so it is the one that gets an accent. */}
-                    <MetricCell
-                      quiet={!r.saidNotDone}
-                      deltaWidth={grid.deltaWidth}
-                      text={`${r.saidNotDone}`}
-                      delta={calm(
-                        countDelta(r.saidNotDone, against?.saidNotDone),
-                        r,
-                        against,
-                      )}
-                    />
-                    {/* The environment's own number, beside the graders it is
-                        computed from so the two can be read against each other
-                        rather than living on different pages. */}
-                    <MetricCell
-                      anchor
-                      deltaWidth={grid.deltaWidth}
-                      text={
-                        r.meanReturn == null ? "—" : r.meanReturn.toFixed(2)
-                      }
-                      delta={calm(
-                        deltaAgainst(metrics.meanReturn, r, against),
-                        r,
-                        against,
-                      )}
-                    />
-
-                    {evals.map((e, ei) => (
-                      <ScoreCell
-                        key={e.id}
-                        value={r.scores[e.id]}
-                        divider={ei === 0}
-                        last={ei === evals.length - 1}
-                        deltaWidth={grid.deltaWidth}
-                        delta={calm(
-                          deltaAgainst(metrics[`eval:${e.id}`], r, against),
-                          r,
-                          against,
+                          }
+                          muted={v == null}
+                        />
+                      );
+                    })}
+                    <TableCell>
+                      <Typography
+                        noWrap
+                        sx={{ typography: "s2", color: "text.secondary" }}
+                      >
+                        {r.startedBy || DASH}
+                        {!queued && (
+                          <Box component="span" sx={{ color: "text.subtitle" }}>
+                            {" · "}
+                            {runViaOf(r).label}
+                          </Box>
                         )}
-                        against={againstName(against)}
-                      />
-                    ))}
-                  </Box>
+                      </Typography>
+                    </TableCell>
+                    {/* The row's menu, pinned to the card's right edge so it
+                        stays in reach while the table scrolls. */}
+                    <TableCell
+                      padding="none"
+                      sx={{
+                        position: "sticky",
+                        right: 0,
+                        width: 0,
+                        zIndex: 2,
+                      }}
+                    >
+                      {!trial && !queued && (
+                        <RunRowMenu
+                          run={r}
+                          onDelete={() => {
+                            setSelected([r.id]);
+                            setDeleting(true);
+                          }}
+                        />
+                      )}
+                    </TableCell>
+                  </TableRow>
                 );
               })}
-            </Stack>
-          </Box>
+            </TableBody>
+          </Table>
         </Box>
       </Box>
 
@@ -1987,74 +1590,47 @@ RunsSummary.propTypes = {
   onStart: PropTypes.func,
 };
 
-/**
- * A column heading.
- *
- * It spans the whole cell rather than sitting over the value sub-column: a
- * heading squeezed into two thirds of its own column truncates "Policy
- * adherence" into "Policy ad…", and a column nobody can name is worse than one
- * whose title is a few pixels off centre. Wrapping over aligning, for the same
- * reason.
- */
 /* ── run status ─────────────────────────────────────────────────────────
-   Where the run is in its life, not how it scored — Pass and the graders
-   already say that. Same soft chip and colours as the legacy runs table
-   (BaseStatusCellRenderer + shared statusStyles), so status reads the same
-   everywhere in the product. */
-const STATUS_COL = 140;
-/* Fits "v12 + change"; a longer one truncates with a tooltip. */
-const AGENT_COL = 128;
+   Where the run is in its life, not how it scored — the pass rates and the
+   graders already say that. A dot and its name, as dev's runs table reads. */
+const STATUS_ROLE = {
+  Finished: "success",
+  Running: "info",
+  "Stop requested": "info",
+  Queued: "neutral",
+  /* Stopped by someone or by the spending limit: a grey square. */
+  Stopped: "neutral",
+  /* Lost to infrastructure, not the agent: Retry picks it up. */
+  Interrupted: "danger",
+};
 
-function AgentVersionCell({ text }) {
+/* The cell a run with no value for a column shows. */
+const DASH = "-";
+
+/* A number, right-aligned and tabular; a missing one is a muted dash. */
+function NumCell({ value, bold, muted }) {
+  const empty = value === DASH;
   return (
-    <Tooltip arrow title={text} disableHoverListener={text.length < 22}>
-      <Typography
-        noWrap
-        sx={{ typography: "s2", color: "text.secondary", pr: 1.5, minWidth: 0, alignSelf: "center" }}
-      >
-        {text}
-      </Typography>
-    </Tooltip>
+    <TableCell
+      align="right"
+      sx={{
+        typography: "s2",
+        fontWeight: bold ? "fontWeightSemiBold" : "fontWeightMedium",
+        color: muted || empty ? "text.subtitle" : "text.primary",
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      {value}
+    </TableCell>
   );
 }
-AgentVersionCell.propTypes = { text: PropTypes.string };
+NumCell.propTypes = {
+  value: PropTypes.node,
+  bold: PropTypes.bool,
+  muted: PropTypes.bool,
+};
 
 const QUEUED_ID = "demo-queued";
-
-/* Recorded runs carry status "running" until they finish, then "passed" /
-   "failed" — which is the verdict, not the state. Trials are always done. */
-const runStatus = (r) => {
-  const raw = String(r?.status || "").toLowerCase();
-  if (r?.kind === "trial") return "Finished";
-  /* The spending limit or the person stopped new scenarios starting. */
-  if (r?.finishedAt && r?.budget?.stoppedBy) return "Stopped";
-  /* Asked to stop, still finishing what had started. */
-  if (r?.stopping && !r?.finishedAt) return "Stop requested";
-  /* Unfinished for over a day, or lost to infrastructure: Interrupted —
-     not an agent failure; Retry interrupted picks it up. */
-  if ((raw === "running" || raw === "queued") && !r.finishedAt && staleSince(r))
-    return "Interrupted";
-  if (raw === "queued" || raw === "pending") return "Queued";
-  if (raw === "running" && !r.finishedAt) return "Running";
-  if (["cancelled", "canceled", "stopped", "aborted"].includes(raw))
-    return "Stopped";
-  if (["error", "errored", "crashed", "interrupted"].includes(raw))
-    return "Interrupted";
-  return "Finished";
-};
-
-/* Running reads blue here; the neutral chip the legacy table uses for
-   Running is kept for Queued — waiting, not yet doing anything. */
-const RUN_CHIP_STYLES = {
-  ...statusStyles,
-  Running: statusStyles.Pending,
-  "Stop requested": statusStyles.Pending,
-  Queued: statusStyles.Running,
-  Finished: statusStyles.Completed,
-  Stopped: statusStyles.Inactive,
-  /* Lost to infrastructure, not the agent: red, and Retry picks it up. */
-  Interrupted: statusStyles.Failed,
-};
 
 /**
  * Per-row kebab. Overlaid on the right edge of the row on hover.
@@ -2138,7 +1714,7 @@ RunRowMenu.propTypes = {
   onDelete: PropTypes.func,
 };
 
-function StatusCell({ status, improvements, onOpenImprovements }) {
+function StatusCell({ status, unfinished, improvements, onOpenImprovements }) {
   const n = improvements?.length || 0;
   const latest = improvements?.[0];
   return (
@@ -2151,15 +1727,66 @@ function StatusCell({ status, improvements, onOpenImprovements }) {
         pr: 1,
       }}
     >
-      <Chip
-        variant="soft"
-        label={status}
-        size="small"
-        sx={{
-          pointerEvents: "none",
-          ...RUN_CHIP_STYLES[status],
-        }}
-      />
+      {status === "Stopped" ? (
+        /* Grey and square, so it never reads as Finished. */
+        <Box
+          component="span"
+          sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}
+        >
+          <Box
+            component="span"
+            sx={{
+              width: 8,
+              height: 8,
+              borderRadius: "1px",
+              flexShrink: 0,
+              bgcolor: (t) => statusColors(t, "neutral").solid,
+            }}
+          />
+          <Typography
+            component="span"
+            noWrap
+            sx={{ typography: "s3", color: "text.secondary" }}
+          >
+            {status}
+          </Typography>
+        </Box>
+      ) : (
+        <StatusBadge
+          variant="dot"
+          status={status}
+          label={status}
+          role={
+            /* Finished, but some calls never got to the end: amber, as dev. */
+            status === "Finished" && unfinished
+              ? "warning"
+              : STATUS_ROLE[status] || "neutral"
+          }
+        />
+      )}
+      {unfinished && (
+        <Tooltip
+          arrow
+          title={`${unfinished.count} of ${unfinished.total} calls didn't finish`}
+        >
+          <Box
+            component="span"
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.25,
+              flexShrink: 0,
+              typography: "s3",
+              fontWeight: 600,
+              color: "status.warning.fg",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={14} />
+            {unfinished.count}
+          </Box>
+        </Tooltip>
+      )}
       {/* Improvements started from this run — they open on its own tab. */}
       {n > 0 && (
         <Tooltip
@@ -2193,6 +1820,10 @@ function StatusCell({ status, improvements, onOpenImprovements }) {
 }
 StatusCell.propTypes = {
   status: PropTypes.string,
+  unfinished: PropTypes.shape({
+    count: PropTypes.number,
+    total: PropTypes.number,
+  }),
   improvements: PropTypes.array,
   onOpenImprovements: PropTypes.func,
 };
@@ -2295,17 +1926,12 @@ const countDelta = (now, before) =>
 
 /* "65%  37/57" — the rate, the fraction it came from, and how it moved on
    the scenarios both runs measured (grey inside the noise). */
-function scenarioCell(r, against) {
-  const st = statsOf(r);
+function ScenarioPassCell({ r, st, against }) {
   const d =
     st && against && against.id !== r.id
       ? statsDeltaOf(st, statsOf(against))
       : null;
-  const vs = against
-    ? against.kind === "trial"
-      ? `Run ${against.trialN}${against.selfImprovementName ? ` · ${against.selfImprovementName}` : ""}`
-      : `Run ${against.ordinal}`
-    : "";
+  const vs = againstName(against);
   const delta =
     d &&
     (d.pts === 0
@@ -2318,143 +1944,84 @@ function scenarioCell(r, against) {
         });
   const onlySome = r.kind === "trial" && r.partial;
   return (
-    <Tooltip
-      key="scenario"
-      arrow
-      disableHoverListener={!d && !onlySome}
-      title={[
-        /* An improvement's run measures only the scenarios it worked on. */
-        onlySome
-          ? "Target scenarios only — held-back scenarios are checked on the change it picks."
-          : null,
-        d
-          ? `${d.pts > 0 ? "+" : ""}${d.pts} pts against ${vs} on scored scenarios. Two runs of that size differ by up to ±${d.noise} pts by chance (95%)${d.within ? ", so this is within noise." : "."}`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" ")}
-    >
-      <Box sx={{ display: "grid", minWidth: 0 }}>
-        <MetricCell
-          anchor
-          quiet={!st?.measured}
-          deltaWidth={64}
-          delta={delta}
-          text={
-            st?.measured ? (
-              <>
-                {`${st.scenarioRate}%`}
-                <Box
-                  component="span"
-                  sx={{ color: "text.tertiary", fontWeight: 400, ml: 0.75 }}
-                >{`${st.scenarioPassed}/${st.measured}`}</Box>
-              </>
-            ) : (
-              "—"
-            )
-          }
-        />
-      </Box>
-    </Tooltip>
-  );
-}
-
-/* Call pass — every repeat counted, from the same stats as the other
-   columns; the change is the difference of the two numbers shown. */
-function callPassCell(r, against, deltaWidth, againstLabel) {
-  const st = statsOf(r);
-  const was = against && against.id !== r.id ? statsOf(against) : null;
-  const rate = (x) => (x?.callRate != null ? Math.round(x.callRate) : null);
-  const now = rate(st) ?? Math.round(r.passRate ?? 0);
-  const before = was ? rate(was) : null;
-  const pts = before == null ? null : now - before;
-  return (
-    <MetricCell
-      key="callpass"
-      anchor
-      deltaWidth={deltaWidth}
-      text={`${now}%`}
-      delta={
-        pts == null
-          ? null
-          : pts === 0
-            ? { flat: true }
-            : calm(
-                { text: `${Math.abs(pts)} pts`, up: pts > 0, better: pts > 0 },
-                r,
-                against,
-              )
+    <NumCell
+      bold
+      value={
+        st?.measured ? (
+          <>
+            <Tooltip
+              arrow
+              disableHoverListener={!d && !onlySome}
+              title={[
+                onlySome
+                  ? "Target scenarios only — held-back scenarios are checked on the change it picks."
+                  : null,
+                d
+                  ? `Two runs of that size differ by up to ±${d.noise} pts by chance (95%)${d.within ? ", so this is within noise." : "."}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <span>{`${st.scenarioRate}%`}</span>
+            </Tooltip>
+            <Typography
+              component="span"
+              sx={{ typography: "s3", color: "text.secondary", ml: 0.5 }}
+            >{`${st.scenarioPassed}/${st.measured}`}</Typography>
+            <Change delta={delta} against={vs} />
+          </>
+        ) : (
+          DASH
+        )
       }
-      against={againstLabel}
     />
   );
 }
+ScenarioPassCell.propTypes = {
+  r: PropTypes.object,
+  st: PropTypes.object,
+  against: PropTypes.object,
+};
 
-/* Flaky · Failing · Calls · Run time · Started by. */
-function addedCells(r, against) {
-  const st = statsOf(r);
-  const was = against ? statsOf(against) : null;
-  return [
-    <MetricCell
-      key="flaky"
-      quiet
-      deltaWidth={56}
-      text={st ? `${st.flaky}` : "—"}
-      delta={
-        st && was ? calm(countDelta(st.flaky, was.flaky), r, against) : null
+/* Call pass — every repeat counted, from the same stats as the other
+   columns; the change is the difference of the two numbers shown. */
+function CallPassCell({ r, st, against }) {
+  const was = against && against.id !== r.id ? statsOf(against) : null;
+  const rate = (x) => (x?.callRate != null ? Math.round(x.callRate) : null);
+  const now = rate(st) ?? (r.passRate != null ? Math.round(r.passRate) : null);
+  if (now == null || !r.finishedAt) return <NumCell value={DASH} />;
+  const before = was ? rate(was) : null;
+  const pts = before == null ? null : now - before;
+  return (
+    <NumCell
+      bold
+      value={
+        <>
+          {`${now}%`}
+          <Change
+            delta={
+              pts == null || pts === 0
+                ? null
+                : calm(
+                    {
+                      text: `${Math.abs(pts)} pts`,
+                      up: pts > 0,
+                      better: pts > 0,
+                    },
+                    r,
+                    against,
+                  )
+            }
+            against={againstName(against)}
+          />
+        </>
       }
-    />,
-    <MetricCell
-      key="failing"
-      quiet={!st?.failed}
-      deltaWidth={56}
-      text={st ? `${st.failed}` : "—"}
-      delta={
-        st && was ? calm(countDelta(st.failed, was.failed), r, against) : null
-      }
-    />,
-    <MetricCell
-      key="calls"
-      quiet
-      text={
-        st ? (
-          <Tooltip
-            arrow
-            title={`${(r.tasks?.length ? r.tasks : r.trialTasks || []).length} scenarios × ${r.repeats || 1} ${(r.repeats || 1) === 1 ? "repeat" : "repeats"}`}
-          >
-            <Box component="span" sx={{ cursor: "default" }}>
-              {st.calls.toLocaleString()}
-            </Box>
-          </Tooltip>
-        ) : (
-          "—"
-        )
-      }
-    />,
-    <MetricCell key="took" quiet text={fmtTook(st?.tookMs)} />,
-    <Box
-      key="who"
-      sx={{
-        pl: 2.5,
-        pr: 1.25,
-        display: "flex",
-        alignItems: "center",
-        minWidth: 0,
-      }}
-    >
-      <Typography
-        noWrap
-        sx={{
-          typography: "s2",
-          color: r.startedBy ? "text.secondary" : "text.tertiary",
-        }}
-      >
-        {r.startedBy || "—"}
-        <Box component="span" sx={{ color: "text.tertiary" }}>
-          {" · "}
-          {runViaOf(r).label}
-        </Box>
-      </Typography>
-    </Box>,
-  ];
+    />
+  );
 }
+CallPassCell.propTypes = {
+  r: PropTypes.object,
+  st: PropTypes.object,
+  against: PropTypes.object,
+};
