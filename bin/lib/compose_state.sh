@@ -28,24 +28,30 @@
 # never off.
 
 # Services whose image runs the app, and with it the telemetry sender:
-# Standalone's app, the distributed stack's backend and workers, the jobs on
-# the backend image, and serving, which reads the same settings.
+# Standalone's app, the distributed stack's backend and workers, and the jobs
+# on the backend image.
 compose_service_is_sender() { # SERVICE
   case "$1" in
-    app | backend | worker | worker-* | serving) return 0 ;;
+    app | backend | worker | worker-*) return 0 ;;
     postgres-schema-bootstrap | clickhouse-native-bootstrap | clickhouse-cdc-bootstrap) return 0 ;;
     metrics-schema-bootstrap | peerdb-temporal-init | peerdb-init) return 0 ;;
   esac
   return 1
 }
 
-# Services that never send it, whatever keys they carry.
+# The shipped services that never send it, whatever keys they carry, by
+# their exact names: a service of another name is judged by its image and
+# keys. serving is the model server, an app of its own that sends none.
 compose_service_is_non_sender() { # SERVICE
   case "$1" in
-    peerdb-temporal-init | peerdb-init) return 1 ;;
-    frontend | agentcc-gateway | code-executor | rabbitmq) return 0 ;;
+    frontend | agentcc-gateway | code-executor | serving | rabbitmq) return 0 ;;
     postgres | clickhouse | redis | minio) return 0 ;;
-    temporal* | peerdb-* | property-catalog-*) return 0 ;;
+    temporal | temporal-ui | temporal-admin-tools) return 0 ;;
+    peerdb-catalog | peerdb-temporal | peerdb-minio | peerdb-server | peerdb-ui) return 0 ;;
+    peerdb-flow-api | peerdb-flow-worker | peerdb-flow-snapshot-worker) return 0 ;;
+    property-catalog-clickhouse-bootstrap | property-catalog-kafka) return 0 ;;
+    property-catalog-kafka-volume-init | property-catalog-runtime-volume-init) return 0 ;;
+    property-catalog-topic-init) return 0 ;;
     fi-collector | fi-property-catalog-consumer) return 0 ;;
   esac
   return 1
@@ -59,6 +65,17 @@ compose_image_is_sender() { # IMAGE
   if [[ "${repository##*/}" == *:* ]]; then repository="${repository%:*}"; fi
   case "/$repository" in
     */futureagi/standalone | */futureagi/future-agi | */futureagi/future-agi-simulation-runner) return 0 ;;
+  esac
+  return 1
+}
+
+# Succeeds for the model server's image (futureagi/serving) from any
+# registry, with any tag or digest: it runs no telemetry sender.
+compose_image_is_non_sender() { # IMAGE
+  local repository="${1%%@*}"
+  if [[ "${repository##*/}" == *:* ]]; then repository="${repository%:*}"; fi
+  case "/$repository" in
+    */futureagi/serving) return 0 ;;
   esac
   return 1
 }
@@ -196,7 +213,8 @@ function clean(x,   out, k, ch) {
 # awk reading `config --format json`: the project name, and for each service
 # its image, whether it lists build or env_file, and the class of each
 # telemetry key in its environment. Exits 1 on no input, 4 on input that is
-# not one JSON object, 5 when that names no project.
+# not one JSON object (a number must follow JSON's grammar, so 1e or 01 is
+# not one), 5 when that names no project.
 _COMPOSE_AWK_RENDER='
 function ctx() {
   R = ""; K = ""
@@ -272,7 +290,7 @@ function comma() {
 }
 function literal(lit,   s) {
   if (expect != "value" && expect != "valueorend") { broken = 1; return }
-  if (lit != "true" && lit != "false" && lit != "null" && lit !~ /^-?[0-9][0-9.eE+-]*$/) { broken = 1; return }
+  if (lit != "true" && lit != "false" && lit != "null" && lit !~ /^-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?$/) { broken = 1; return }
   ctx()
   if (R == "root" && K == "name") { havename = 1; pname = "" }
   else if (R == "service" && lit != "null") {
@@ -452,15 +470,15 @@ compose_state_inventory() { # PROJECT
   return 0
 }
 
-# Sets _COMPOSE_ROLE for a service, classified by its name first: sender;
-# excluded (a listed non-sender on an image that is not the app's); then, for
-# any other name, sender on the app's image, unresolved when it is built
-# here or has no image, keyed (judged by its keys) on another image with a
-# telemetry key, else unchecked.
+# Sets _COMPOSE_ROLE for a service: sender when its name is a sender's or its
+# image is the app's; else excluded when its name is a listed non-sender's or
+# its image is the model server's; else unresolved when it is built here or
+# has no image, keyed (judged by its keys) on another image with a telemetry
+# key, else unchecked.
 _compose_role() { # SERVICE IMAGE BUILD KEYED
   if compose_service_is_sender "$1" || compose_image_is_sender "$2"; then
     _COMPOSE_ROLE=sender
-  elif compose_service_is_non_sender "$1"; then
+  elif compose_service_is_non_sender "$1" || compose_image_is_non_sender "$2"; then
     _COMPOSE_ROLE=excluded
   elif [[ "$3" == 1 || "$2" == - ]]; then
     _COMPOSE_ROLE=unresolved

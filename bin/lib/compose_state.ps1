@@ -56,8 +56,9 @@ namespace FutureAgi.Install
         const string Safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:/@+-";
 
         // Runs fileName with arguments in workingDirectory, COMPOSE_FILE set
-        // to composeFile when that is not null; stdout as UTF-8, stderr
-        // discarded.
+        // to composeFile when that is neither null nor empty, else left as
+        // this process has it (PowerShell passes $null for a string as an
+        // empty string); stdout as UTF-8, stderr discarded.
         static string Run(string fileName, string arguments, string workingDirectory, string composeFile, out int exitCode)
         {
             ProcessStartInfo info = new ProcessStartInfo(fileName, arguments);
@@ -67,7 +68,7 @@ namespace FutureAgi.Install
             info.RedirectStandardError = true;
             info.StandardOutputEncoding = new UTF8Encoding(false);
             info.WorkingDirectory = workingDirectory;
-            if (composeFile != null) info.EnvironmentVariables["COMPOSE_FILE"] = composeFile;
+            if (!string.IsNullOrEmpty(composeFile)) info.EnvironmentVariables["COMPOSE_FILE"] = composeFile;
             using (Process process = new Process())
             {
                 process.StartInfo = info;
@@ -268,18 +269,36 @@ namespace FutureAgi.Install
                 return null;
             }
 
+            // A number as JSON writes it: an optional minus, 0 or digits
+            // not starting with 0, then optionally a dot and digits, then
+            // optionally e or E, an optional sign and digits.
             static bool IsNumber(string word)
             {
-                int i = 0;
-                if (i < word.Length && word[i] == '-') i++;
-                if (i >= word.Length || word[i] < '0' || word[i] > '9') return false;
-                for (; i < word.Length; i++)
+                int i = 0, n = word.Length;
+                if (i < n && word[i] == '-') i++;
+                if (i >= n) return false;
+                if (word[i] == '0') i++;
+                else if (word[i] >= '1' && word[i] <= '9') { while (i < n && IsDigit(word[i])) i++; }
+                else return false;
+                if (i < n && word[i] == '.')
                 {
-                    char c = word[i];
-                    if (!(c >= '0' && c <= '9') && c != '.' && c != 'e' && c != 'E' && c != '+' && c != '-') return false;
+                    i++;
+                    int fraction = i;
+                    while (i < n && IsDigit(word[i])) i++;
+                    if (i == fraction) return false;
                 }
-                return true;
+                if (i < n && (word[i] == 'e' || word[i] == 'E'))
+                {
+                    i++;
+                    if (i < n && (word[i] == '+' || word[i] == '-')) i++;
+                    int exponent = i;
+                    while (i < n && IsDigit(word[i])) i++;
+                    if (i == exponent) return false;
+                }
+                return i == n;
             }
+
+            static bool IsDigit(char c) { return c >= '0' && c <= '9'; }
 
             // Reads past one value of any kind.
             public void Skip()
@@ -501,28 +520,41 @@ function Get-ComposeStateHelper {
   return ('FutureAgi.Install.ComposeState' -as [type])
 }
 
-# Services whose image runs the app, and with it the telemetry sender.
+# Services whose image runs the app, and with it the telemetry sender. Names
+# compare ordinally, as in bin/lib/compose_state.sh.
 function Test-ComposeServiceSender {
   param([string]$Service)
-  foreach ($pattern in @('app', 'backend', 'worker', 'worker-*', 'serving',
-      'postgres-schema-bootstrap', 'clickhouse-native-bootstrap', 'clickhouse-cdc-bootstrap',
-      'metrics-schema-bootstrap', 'peerdb-temporal-init', 'peerdb-init')) {
-    if ($Service -clike $pattern) { return $true }
-  }
-  return $false
+  $names = [string[]]@('app', 'backend', 'worker',
+    'postgres-schema-bootstrap', 'clickhouse-native-bootstrap', 'clickhouse-cdc-bootstrap',
+    'metrics-schema-bootstrap', 'peerdb-temporal-init', 'peerdb-init')
+  if ([Array]::IndexOf($names, $Service) -ge 0) { return $true }
+  return $Service.StartsWith('worker-', [StringComparison]::Ordinal)
 }
 
-# Services that never send it, whatever keys they carry.
+# The shipped services that never send it, whatever keys they carry, by
+# their exact names: a service of another name is judged by its image and
+# keys. serving is the model server, an app of its own that sends none.
 function Test-ComposeServiceNonSender {
   param([string]$Service)
-  if ($Service -ceq 'peerdb-temporal-init' -or $Service -ceq 'peerdb-init') { return $false }
-  foreach ($pattern in @('frontend', 'agentcc-gateway', 'code-executor', 'rabbitmq',
-      'postgres', 'clickhouse', 'redis', 'minio',
-      'temporal*', 'peerdb-*', 'property-catalog-*',
-      'fi-collector', 'fi-property-catalog-consumer')) {
-    if ($Service -clike $pattern) { return $true }
-  }
-  return $false
+  $names = [string[]]@('frontend', 'agentcc-gateway', 'code-executor', 'serving', 'rabbitmq',
+    'postgres', 'clickhouse', 'redis', 'minio',
+    'temporal', 'temporal-ui', 'temporal-admin-tools',
+    'peerdb-catalog', 'peerdb-temporal', 'peerdb-minio', 'peerdb-server', 'peerdb-ui',
+    'peerdb-flow-api', 'peerdb-flow-worker', 'peerdb-flow-snapshot-worker',
+    'property-catalog-clickhouse-bootstrap', 'property-catalog-kafka',
+    'property-catalog-kafka-volume-init', 'property-catalog-runtime-volume-init',
+    'property-catalog-topic-init',
+    'fi-collector', 'fi-property-catalog-consumer')
+  return ([Array]::IndexOf($names, $Service) -ge 0)
+}
+
+# Image without its tag or digest, after a /.
+function Get-ComposeImagePath {
+  param([string]$Image)
+  $repository = ($Image -split '@', 2)[0]
+  $last = ($repository -split '/')[-1]
+  if ($last.Contains(':')) { $repository = $repository.Substring(0, $repository.LastIndexOf([char]':')) }
+  return '/' + $repository
 }
 
 # Whether Image is the app's (futureagi/standalone, futureagi/future-agi or
@@ -530,14 +562,18 @@ function Test-ComposeServiceNonSender {
 # digest.
 function Test-ComposeImageSender {
   param([string]$Image)
-  $repository = ($Image -split '@', 2)[0]
-  $last = ($repository -split '/')[-1]
-  if ($last.Contains(':')) { $repository = $repository.Substring(0, $repository.LastIndexOf(':')) }
-  $path = '/' + $repository
+  $path = Get-ComposeImagePath $Image
   foreach ($name in @('/futureagi/standalone', '/futureagi/future-agi', '/futureagi/future-agi-simulation-runner')) {
     if ($path.EndsWith($name, [StringComparison]::Ordinal)) { return $true }
   }
   return $false
+}
+
+# Whether Image is the model server's (futureagi/serving), from any registry,
+# with any tag or digest: it runs no telemetry sender.
+function Test-ComposeImageNonSender {
+  param([string]$Image)
+  return (Get-ComposeImagePath $Image).EndsWith('/futureagi/serving', [StringComparison]::Ordinal)
 }
 
 # Whether Version, as `docker-compose version --short` prints it, is 2 or
@@ -555,18 +591,27 @@ function Get-ComposePySpaceChars {
   return , [char[]]$codes
 }
 
+# Whether A and B hold the same characters. PowerShell's -ceq, -ccontains
+# and switch compare strings by culture, which skips control characters, so
+# a value with U+0001 inside could equal true there; the helper and the app
+# compare ordinally.
+function Test-ComposeSameText {
+  param([string]$A, [string]$B)
+  return [string]::Equals($A, $B, [StringComparison]::Ordinal)
+}
+
 # The class of a telemetry value, as the helper's Classify gives it.
 function Get-ComposeKeyClass {
   param([string]$Key, [string]$Value)
   $text = $Value.Trim((Get-ComposePySpaceChars))
   if ($text -cmatch '[^\u0001-\u007f]') { return 'unreadable' }
   $text = $text.ToLowerInvariant()
-  $on = @('1', 'true', 'yes', 'on') -ccontains $text
-  if ($Key -ceq 'DO_NOT_TRACK') {
-    if ($text.Length -gt 0 -and $text -cne '0') { return 'off' }
+  $on = [Array]::IndexOf([string[]]@('1', 'true', 'yes', 'on'), $text) -ge 0
+  if (Test-ComposeSameText $Key 'DO_NOT_TRACK') {
+    if ($text.Length -gt 0 -and -not (Test-ComposeSameText $text '0')) { return 'off' }
     return 'set'
   }
-  if ($Key -ceq 'FUTURE_AGI_ANALYTICS') {
+  if (Test-ComposeSameText $Key 'FUTURE_AGI_ANALYTICS') {
     if ($text.Length -gt 0 -and -not $on) { return 'off' }
     return 'set'
   }
@@ -583,16 +628,19 @@ function ConvertFrom-ComposeJsonString {
   $out = [System.Text.StringBuilder]::new()
   $bad = $false
   $i = 0
+  # Escapes are matched by character code, never by culture.
+  $simple = [char[]]@([char]0x22, [char]0x5C, [char]0x2F, [char]0x6E, [char]0x72, [char]0x74)
+  $decoded = [char[]]@([char]0x22, [char]0x5C, [char]0x2F, [char]10, [char]13, [char]9)
   while ($i -lt $Body.Length) {
     $c = $Body[$i]
-    if ($c -cne [char]'\') {
+    if ([int]$c -ne 0x5C) {
       [void]$out.Append($c)
       $i++
       continue
     }
     if ($i + 1 -ge $Body.Length) { return $null }
-    $escape = [string]$Body[$i + 1]
-    if ($escape -ceq 'u') {
+    $escape = [int]$Body[$i + 1]
+    if ($escape -eq 0x75) {
       if ($i + 6 -gt $Body.Length) { return $null }
       $hex = $Body.Substring($i + 2, 4)
       if ($hex -cnotmatch '^[0-9A-Fa-f]{4}$') { return $null }
@@ -600,15 +648,8 @@ function ConvertFrom-ComposeJsonString {
       $i += 6
       continue
     }
-    switch -CaseSensitive ($escape) {
-      '"' { [void]$out.Append('"') }
-      '\' { [void]$out.Append('\') }
-      '/' { [void]$out.Append('/') }
-      'n' { [void]$out.Append([char]10) }
-      'r' { [void]$out.Append([char]13) }
-      't' { [void]$out.Append([char]9) }
-      default { $bad = $true }
-    }
+    $slot = [Array]::IndexOf($simple, [char]$escape)
+    if ($slot -ge 0) { [void]$out.Append($decoded[$slot]) } else { $bad = $true }
     $i += 2
   }
   [pscustomobject]@{ Text = $out.ToString(); Bad = $bad }
@@ -680,9 +721,8 @@ function Get-ComposeRender {
   $command = Get-Command $DcCmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($null -eq $command) { return $result }
   $arguments = (@($DcArgs) + @('config', '--format', 'json')) -join ' '
-  $composeFile = $null
-  if ($Setting) { $composeFile = $Setting }
-  $records = $helper::Render($command.Path, $arguments, (Get-Location).Path, $composeFile)
+  # An empty Setting leaves the COMPOSE_FILE this session has, if any.
+  $records = $helper::Render($command.Path, $arguments, (Get-Location).Path, [string]$Setting)
   if ($null -eq $records) {
     if ($helper::Cause -ceq 'parse') { $result.Cause = "the installer cannot read what ``$DcText config`` printed" }
     elseif ($helper::Cause -ceq 'name') { $result.Cause = "``$DcText config`` names no project" }
@@ -790,7 +830,7 @@ function Add-ComposeWord {
 function Get-ComposeRole {
   param([string]$Service, [string]$Image, [string]$Build, [bool]$Keyed)
   if ((Test-ComposeServiceSender $Service) -or (Test-ComposeImageSender $Image)) { return 'sender' }
-  if (Test-ComposeServiceNonSender $Service) { return 'excluded' }
+  if ((Test-ComposeServiceNonSender $Service) -or (Test-ComposeImageNonSender $Image)) { return 'excluded' }
   if ($Build -ceq '1' -or $Image -ceq '-') { return 'unresolved' }
   if ($Keyed) { return 'keyed' }
   return 'unchecked'
