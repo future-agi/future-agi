@@ -17,6 +17,7 @@ from asgiref.sync import sync_to_async
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 
+from accounts.models.user import User
 from saml2_auth.tests.test_config import _as_org_owner
 from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     SIGN_IN_ENDED_CLOSE_CODE,
@@ -27,6 +28,11 @@ from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     open_socket,
     outputs,
     process_channel_layer,
+)
+from sockets.tests.test_sign_in_generation import (
+    JoinGate,
+    connect_through_gate,
+    kinds,
 )
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.integration]
@@ -82,5 +88,44 @@ def test_ending_saml_sign_ins_closes_their_open_sockets(
             assert await ordinary.receive_json_from(timeout=10) == message
         finally:
             await disconnect(socket, ordinary)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("event", ["idp-edit", "idp-removal", "revoke-command"])
+def test_a_saml_sign_in_ended_during_the_handshake_closes_the_socket_at_connect(
+    event,
+    idp_a,
+    make_saml_token,
+):
+    org = idp_a.organization
+    # The organization's owner and one of its members, from the shared setup.
+    owner = User.objects.get(email="a1@saml-a.test")
+    member = User.objects.get(email="a2@saml-a.test")
+    _row, saml_token = make_saml_token(member, org, idp_a)
+
+    async def run():
+        # Opened first, with the member's ordinary sign-in, which stays live.
+        ordinary = await open_socket(member, org)
+        gate = JoinGate(member)
+        with gate.installed():
+            socket = await connect_through_gate(
+                gate, f"/ws/connect/?token={saml_token}&organization_id={org.pk}"
+            )
+            try:
+                # The SAML sign-in ends before the socket joins the user's
+                # group, and no new generation is recorded, so the notice
+                # sent after commit reaches only the ordinary socket.
+                await sync_to_async(end_saml_sign_ins)(event, owner, idp_a)
+                gate.release.set()
+                first = await socket.receive_output(timeout=10)
+                message = {"marker": uuid4().hex}
+                await broadcast(org, message)
+                events = [first, *await outputs(socket)]
+                assert await ordinary.receive_json_from(timeout=10) == message
+            finally:
+                await disconnect(socket, ordinary)
+        # Refused at connect: never accepted, and the push did not reach it.
+        assert kinds(events) == [("websocket.close", SIGN_IN_ENDED_CLOSE_CODE)]
 
     asyncio.run(run())

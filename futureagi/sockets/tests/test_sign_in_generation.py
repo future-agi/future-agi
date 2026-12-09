@@ -11,6 +11,7 @@ users' sockets are never affected.
 
 import asyncio
 from io import StringIO
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -53,6 +54,7 @@ from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     relay,
     remove_member,
 )
+from tfc.channel_layers import ThreadSafeInMemoryChannelLayer
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -121,6 +123,60 @@ async def assert_probe_answered(socket):
     answer = await socket.receive_json_from(timeout=10)
     assert answer["type"] == "error"
     assert answer["message"] == f"Unknown message type: {PROBE['type']}"
+
+
+class JoinGate:
+    """Make one socket of ``user`` wait just before it joins the user's group.
+
+    What runs while the socket waits there commits before the socket can hear
+    its notice, as when a session ends during the handshake.
+    """
+
+    def __init__(self, user):
+        self._group = membership.user_socket_group(user.pk)
+        self._armed = True
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+    def installed(self):
+        join = ThreadSafeInMemoryChannelLayer.group_add
+
+        async def group_add(layer, group, channel):
+            if self._armed and group == self._group:
+                self._armed = False
+                self.reached.set()
+                await self.release.wait()
+            return await join(layer, group, channel)
+
+        return patch.object(ThreadSafeInMemoryChannelLayer, "group_add", group_add)
+
+
+async def connect_through_gate(gate, path, application=APPLICATION):
+    """Send the handshake and return once the socket waits at ``gate``."""
+
+    socket = WebsocketCommunicator(application, path)
+    await socket.send_input({"type": "websocket.connect"})
+    await asyncio.wait_for(gate.reached.wait(), timeout=10)
+    return socket
+
+
+def kinds(events):
+    """Each ASGI event as ``(type, close code)``; only a close has a code."""
+
+    return [(event["type"], event.get("code")) for event in events]
+
+
+def socket_path(route, token, org, workspace):
+    """The production path of ``route``, opened with ``token``."""
+
+    if route == "relay":
+        return f"/ws/connect/?token={token}&organization_id={org.pk}"
+    if route == "prompt-stream":
+        return f"/ws/prompt-stream/?token={token}&workspace_id={workspace.pk}"
+    return (
+        f"/ws/simulation-updates/?token={token}&test_id={uuid4()}"
+        f"&organization_id={org.pk}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -303,3 +359,30 @@ def test_each_advance_moves_the_generation_on_by_one():
     advance_credential_generation(member.pk)
     advance_credential_generation(member.pk)
     assert credential_generation(member.pk) == 2
+
+
+@pytest.mark.parametrize("route", ["relay", "prompt-stream", "simulation"])
+def test_a_reset_during_the_handshake_closes_the_socket_before_any_frame(route):
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = issue_tokens(member)["access"]
+
+    async def run():
+        gate = JoinGate(member)
+        with gate.installed():
+            socket = await connect_through_gate(
+                gate, socket_path(route, token, org, workspace)
+            )
+            try:
+                # The reset commits before the socket joins the user's group,
+                # so its notice reaches no socket, and the client sends nothing.
+                await sync_to_async(reset_password)(member)
+                gate.release.set()
+                events = await outputs(socket)
+            finally:
+                await socket.disconnect()
+        # Refused at connect: never accepted, and no frame was sent.
+        assert kinds(events) == [("websocket.close", SIGN_IN_ENDED_CLOSE_CODE)]
+
+    asyncio.run(run())
+    assert credential_generation(member.pk) == 1

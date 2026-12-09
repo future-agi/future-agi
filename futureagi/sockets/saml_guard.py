@@ -100,8 +100,12 @@ class SamlSocketGuard:
     def _is_inactive(self) -> bool:
         return self.revoked or self.closed
 
-    async def ensure_live(self, *, inbound: bool) -> bool:
-        """Return whether the socket remains usable, closing ended sign-ins."""
+    async def ensure_live(self, *, inbound: bool, connecting: bool = False) -> bool:
+        """Return whether the socket remains usable, closing ended sign-ins.
+
+        ``connecting``: the socket is not accepted yet, so a check that cannot
+        complete closes it with 1011 (see ``ensure_session``).
+        """
 
         scope = self.consumer.scope
         auth_scope = scope.get("auth_scope")
@@ -110,7 +114,7 @@ class SamlSocketGuard:
             return True
         if self._is_inactive():
             return False
-        if bound and not await self._sign_in_is_current():
+        if bound and not await self._sign_in_is_current(connecting=connecting):
             return False
         if auth_scope is None:
             return True
@@ -131,7 +135,7 @@ class SamlSocketGuard:
             await self._revoke(exc.reason)
             return False
         except Exception as exc:  # noqa: BLE001 - unchecked is not refused
-            await self._check_unavailable(type(exc).__name__)
+            await self._check_unavailable(type(exc).__name__, connecting=connecting)
             return False
 
         if self._is_inactive():
@@ -142,22 +146,31 @@ class SamlSocketGuard:
         return True
 
     async def ensure_session(self, *, connecting: bool = False) -> bool:
-        """Read only the sign-in row and credential generation, as every frame
-        does, and close the socket once either has ended.
+        """Read the socket's sign-in again and close the socket if it ended.
 
         A consumer calls this after joining the user's group: a sign-in that
         ended before the join is seen here, and one that ends later sends its
-        notice to the socket. ``connecting``: the socket is not accepted yet,
-        so a read that cannot complete closes it with 1011, as a first check
-        does. A scope without a generation (a consumer built directly rather
-        than through ``JWTAuthMiddleware``) has no sign-in to read.
+        notice to the socket. An ordinary sign-in reads its row and credential
+        generation, as every frame does. A SAML sign-in can end without a new
+        generation (signing out, an IdP change or removal, the revoke
+        command), and the notice for that reached no socket that had not
+        joined yet, so its SAML credential is checked in full here; the check
+        made before the join is not reused for later pushes. ``connecting``:
+        the socket is not accepted yet, so a read that cannot complete closes
+        it with 1011, as a first check does. A scope without a generation (a
+        consumer built directly rather than through ``JWTAuthMiddleware``) has
+        no sign-in to read.
         """
 
         if self._is_inactive():
             return False
-        if CREDENTIAL_GENERATION_SCOPE_KEY not in self.consumer.scope:
+        scope = self.consumer.scope
+        if CREDENTIAL_GENERATION_SCOPE_KEY not in scope:
             return True
-        return await self._sign_in_is_current(connecting=connecting)
+        if scope.get("auth_scope") is None:
+            return await self._sign_in_is_current(connecting=connecting)
+        self.expire()
+        return await self.ensure_live(inbound=True, connecting=connecting)
 
     async def _sign_in_is_current(self, *, connecting: bool = False) -> bool:
         """One read-only query; close the socket if its sign-in has ended."""

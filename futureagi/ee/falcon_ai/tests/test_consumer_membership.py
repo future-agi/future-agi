@@ -29,7 +29,12 @@ from sockets.tests.test_membership_revalidation import (
     outputs,
     remove_member,
 )
-from sockets.tests.test_sign_in_generation import reset_password
+from sockets.tests.test_sign_in_generation import (
+    JoinGate,
+    connect_through_gate,
+    kinds,
+    reset_password,
+)
 from tfc.middleware.jwt_auth import JWTAuthMiddleware
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -210,6 +215,36 @@ def test_open_falcon_socket_closes_and_ends_its_run_after_a_password_reset(
                 task.cancel()
             await own.disconnect()
             await reset.disconnect()
+
+    asyncio.run(run())
+
+
+def test_a_reset_during_the_handshake_closes_the_falcon_socket_before_any_frame(
+    falcon_environment,
+):
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    token = issue_tokens(member)["access"]
+
+    async def run():
+        gate = JoinGate(member)
+        with gate.installed():
+            socket = await connect_through_gate(
+                gate,
+                f"/ws/falcon-ai/?token={token}&workspace_id={workspace.pk}",
+                APPLICATION,
+            )
+            try:
+                # The reset commits before the socket joins the user's group,
+                # so its notice reaches no socket, and the client sends nothing.
+                await sync_to_async(reset_password)(member)
+                gate.release.set()
+                events = await outputs(socket)
+            finally:
+                await socket.disconnect()
+        # Refused at connect: never accepted, and no frame was sent.
+        assert kinds(events) == [("websocket.close", SIGN_IN_ENDED_CLOSE_CODE)]
+        assert falcon_environment == []
 
     asyncio.run(run())
 
