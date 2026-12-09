@@ -1498,7 +1498,7 @@ def _preflight_credential_probe(secret_payload) -> list[dict[str, Any]]:
     }
     config = secret_payload["agent"].get("config") or {}
     livekit_url = config.get("livekit_url") or config.get("LIVEKIT_URL")
-    if livekit_url and not secret_values.get("LIVEKIT_URL"):
+    if livekit_url and not secret_values.get("LIVEKIT_URL", "").strip():
         secret_values["LIVEKIT_URL"] = str(livekit_url)
     results = list(probe_all(secret_values))
     agent = secret_payload["agent"]
@@ -2591,7 +2591,7 @@ class HostedHarnessProvider:
     def create_customization(self, request) -> Response:
         """Build a private copy of a ready environment with the person's change: a hosted job
         whose builder starts from the ready world (`metadata.design.template`). It needs no
-        customer agent, so none of a build's agent, credential, source or egress checks apply."""
+        customer agent. Optional sources use the same scoped review and approval as a new design."""
         from simulate.services.harness_agent_versions import advisory_xact_lock
         from simulate.services.harness_releases import (
             customization_payload,
@@ -2629,18 +2629,33 @@ class HostedHarnessProvider:
                 request_digest=request_digest,
             )
             if replayed is not None:
+                if replayed.payload["metadata"].get(
+                    "design_source_selection"
+                ) and not replayed.payload["metadata"].get("design_source_pin"):
+                    return Response(
+                        serialize_job(replayed), status=status.HTTP_202_ACCEPTED
+                    )
                 return self._dispatch(request, replayed)
+            if data.get("source_selection"):
+                from simulate.services.harness_source_reviews import (
+                    require_source_scope,
+                )
+
+                require_source_scope(request, write=True)
             payload = customization_payload(
                 organization,
                 suite=visible_suite(organization, data["suite_id"]),
                 name=data["name"],
                 change=data["change"],
                 idempotency_key=idempotency_key,
+                source_selection=data.get("source_selection"),
+                workspace_id=getattr(workspace, "id", None),
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         try:
-            require_harness_authoring(str(organization.id))
+            if not data.get("source_selection"):
+                require_harness_authoring(str(organization.id))
         except Exception as exc:
             response = _usage_limit_response(exc)
             if response is not None:
@@ -2650,7 +2665,7 @@ class HostedHarnessProvider:
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job.
                 advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
-                job, _ = create_hosted_job(
+                job, created = create_hosted_job(
                     organization,
                     payload,
                     idempotency_key=idempotency_key,
@@ -2658,6 +2673,23 @@ class HostedHarnessProvider:
                     on_create=None,
                     request_digest=request_digest,
                 )
+                if created and (
+                    selection := payload["metadata"].get("design_source_selection")
+                ):
+                    from simulate.services.harness_designs import AWAITING_REVIEW
+                    from simulate.services.harness_source_reviews import create_review
+
+                    job.current_stage = AWAITING_REVIEW
+                    job.save(update_fields=["current_stage", "updated_at"])
+                    create_review(
+                        request,
+                        scope={"kind": "design", "id": str(job.id)},
+                        idempotency_key="design-selection",
+                        document_ids=selection["document_ids"],
+                        document_purposes=selection["document_purposes"],
+                        knowledge_base=selection["knowledge_base"],
+                    )
+                    job.refresh_from_db()
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         except DatabaseError as exc:
@@ -2673,6 +2705,10 @@ class HostedHarnessProvider:
                 ),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+        if job.payload["metadata"].get("design_source_selection") and not job.payload[
+            "metadata"
+        ].get("design_source_pin"):
+            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
         return self._dispatch(request, job)
 
     def continue_customization(self, request, job_id) -> Response:
@@ -3221,6 +3257,18 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None and source.get("kind") == "bundle":
+                from simulate.services.harness_bundle_upload import prepare_bundle_job
+
+                bundle = prepare_bundle_job(
+                    organization_id=organization.id,
+                    workspace_id=getattr(workspace, "id", None),
+                    bundle_artifact_id=source["bundle_artifact_id"],
+                )
+                payload["metadata"] = {
+                    **(payload.get("metadata") or {}),
+                    **bundle.job_metadata(),
+                }
             if replayed is None and connected_build:
                 from simulate.services.harness_agent_versions import (
                     _require_ready,
@@ -3314,6 +3362,20 @@ class HostedHarnessProvider:
                 source_fingerprint = uploaded_fingerprint(
                     organization.id, payload.get("source") or {}
                 )
+            prepared_job_id = None
+            bundle_authoring_key = None
+            if replayed is None and source.get("kind") == "bundle":
+                from simulate.services.harness_bundle_upload import (
+                    store_bundle_authoring,
+                )
+
+                prepared_job_id = uuid.uuid4()
+                bundle_authoring_key = store_bundle_authoring(
+                    organization.id,
+                    getattr(workspace, "id", None),
+                    source["bundle_artifact_id"],
+                    prepared_job_id,
+                )
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job, so
                 # credentials are checked once; a replay never reads them again.
@@ -3370,12 +3432,19 @@ class HostedHarnessProvider:
                     workspace=workspace,
                     on_create=on_create,
                     request_digest=client_digest,
+                    job_id=prepared_job_id,
                     state=(
                         HostedHarnessJob.State.RECEIVED
                         if review_pending
                         else HostedHarnessJob.State.QUEUED
                     ),
                 )
+                if created and source.get("kind") == "bundle":
+                    job.payload["metadata"]["authoring_object_key"] = (
+                        bundle_authoring_key
+                    )
+                    job.bundle_digest = payload["metadata"]["bundle_digest"]
+                    job.save(update_fields=["payload", "bundle_digest", "updated_at"])
                 if selection and created:
                     from simulate.services.harness_designs import AWAITING_REVIEW
                     from simulate.services.harness_source_reviews import create_review

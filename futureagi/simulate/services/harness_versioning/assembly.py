@@ -1188,11 +1188,17 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
 
 
 def certify_scenario_count(job: HostedHarnessJob) -> int:
-    """The pinned suite's scenarios; a suite without members counts its documents."""
+    """The pinned suite's scenarios; a suite without members counts its documents.
+
+    A job with no pinned suite (an uploaded bundle on a new environment) certifies
+    with its own scenario count.
+    """
+    if job.suite_version_id is None:
+        return job.scenario_count
     members = HarnessSuiteMember.no_workspace_objects.filter(
         suite_version_id=job.suite_version_id
     ).count()
-    if members or job.suite_version_id is None:
+    if members:
         return members
     return (
         HarnessSuiteVersion._base_manager.filter(id=job.suite_version_id)

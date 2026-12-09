@@ -1288,6 +1288,9 @@ export type ${jsonAlias} = JsonValueApi;`,
         ["label", "string"],
         ["created_by", "HarnessVersionPersonApi"],
         ["origin", "string"],
+        ["source_kind?", `${typeName}SourceKind`],
+        ["bundle_digest?", "string"],
+        ["built_at?", "string"],
         ["hash", "string"],
         ["parent_id", "string"],
         ["derived_from_agent_version_id", "string"],
@@ -1857,6 +1860,8 @@ export type ${jsonAlias} = JsonValueApi;`,
     for (const [anchor, label] of [
       ['"label": zod.string().min(1)', "label"],
       ['"origin": zod.string().min(1)', "origin"],
+      ['"bundle_digest": zod.string().min(1)', "bundle_digest"],
+      ['"built_at": zod.string().datetime({"offset":true})', "built_at"],
       ['"hash": zod.string().min(1)', "hash"],
       ['"parent_id": zod.string().uuid()', "parent_id"],
       [
@@ -1941,6 +1946,10 @@ export type ${jsonAlias} = JsonValueApi;`,
         [
           /("candidate_state": zod\.enum\(\[[^\]]*\]\)(?:\.describe\([^)]*\))?)/g,
           "candidate_state",
+        ],
+        [
+          /("source_kind": zod\.enum\(\[[^\]]*\]\)(?:\.describe\([^)]*\))?)/g,
+          "source_kind",
         ],
       ]) {
         zod = assertReplaceRegexInNamedBlock(
