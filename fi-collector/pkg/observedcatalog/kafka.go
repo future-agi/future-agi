@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -136,9 +137,18 @@ type Consumer struct {
 	// and the two-hour retry window.
 	newSource    func(cfg KafkaConfig, onJoined func()) (RecordSource, error)
 	retryCeiling time.Duration
+
+	processedRecords uint64
+	committedBatches uint64
+	committedOffsets map[int32]int64 // last confirmed next offset per partition in this reporting interval
 }
 
-const defaultRetryCeiling = 2 * time.Hour
+const (
+	defaultRetryCeiling      = 2 * time.Hour
+	consumerProgressInterval = 100
+	// A poll holds at most 16 MiB of valid record values before sink batching.
+	maxPollRecords = 32
+)
 
 // errRecoveryPoll means a poll after a rejoin reached the end of the retry
 // window without returning a record or a dependency error.
@@ -176,8 +186,8 @@ func (c *Consumer) openSource() error {
 }
 
 func newRecordSource(cfg KafkaConfig, onJoined func()) (RecordSource, error) {
-	// One record performs at most two 30-second sink requests and a
-	// 30-second commit. Leave another 30 seconds for rebalance headroom.
+	// Writes in a poll share a 60-second deadline. The final commit has its
+	// own 30-second budget, leaving headroom for the rebalance.
 	// Assignment callbacks also run for an empty assignment.
 	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.ClientID(cfg.ClientID), kgo.ConsumeTopics(cfg.Topic), kgo.ConsumerGroup(cfg.Group), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()), kgo.ConsumeResetOffset(kgo.NoResetOffset()), kgo.FetchMaxBytes(4*MaxRecordBytes), kgo.FetchMaxPartitionBytes(MaxRecordBytes+1024), kgo.MaxConcurrentFetches(1), kgo.BrokerMaxReadBytes(8*MaxRecordBytes), kgo.RebalanceTimeout(2*time.Minute),
 		kgo.OnPartitionsAssigned(func(context.Context, *kgo.Client, map[string][]int32) { onJoined() }))
@@ -195,7 +205,7 @@ func (c *Consumer) processOnce(ctx context.Context) error { return c.processWith
 // ctx and the per-request timeouts, so the poll deadline never interrupts it.
 // errRecoveryPoll is returned only when pollCtx ended with nothing fetched.
 func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
-	fetches := c.source.PollRecords(pollCtx, 1)
+	fetches := c.source.PollRecords(pollCtx, maxPollRecords)
 	defer c.source.AllowRebalance()
 	records := fetches.Records()
 	if len(records) == 0 && ctx.Err() == nil && pollCtx.Err() != nil {
@@ -209,43 +219,106 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) error {
 	if len(records) == 0 {
 		return ctx.Err()
 	}
-	if len(records) > 1 {
+	if len(records) > maxPollRecords {
 		return errors.New("observedcatalog: poll exceeded record bound")
 	}
-	// Validate the entire fetched batch before any writes.
-	batches := make([]Batch, 0, len(records))
-	for _, record := range records {
-		if record.Topic != c.cfg.Topic || record.Offset < 0 || record.Partition < 0 {
-			return errors.New("observedcatalog: invalid Kafka coordinates")
-		}
-		batch, err := Decode(record.Value)
-		if err != nil {
-			return fmt.Errorf("observedcatalog: poison record partition=%d offset=%d: %w", record.Partition, record.Offset, err)
-		}
-		batches = append(batches, batch)
-	}
-	// The Kafka timeout is not a shared budget for ClickHouse plus commit.
-	// A decoded record fits one sink chunk (keys then values); each request
-	// is independently bounded by ClickHouseConfig.Timeout <= 30 seconds.
-	work, cancel := context.WithTimeout(ctx, 2*maxClickHouseRequestTimeout)
-	for _, batch := range batches {
-		if err := c.sink.Insert(work, batch); err != nil {
-			cancel()
-			return err
-		}
-	}
-	err := work.Err()
-	cancel()
+	batches, err := decodeConsumerBatches(c.cfg.Topic, records)
 	if err != nil {
 		return err
 	}
-	commit, stop := context.WithTimeout(ctx, c.cfg.Timeout)
-	defer stop()
-	return kafkaFailure(c.source.CommitRecords(commit, records...))
+	work, cancel := context.WithTimeout(ctx, 2*maxClickHouseRequestTimeout)
+	defer cancel()
+	for _, batch := range batches {
+		// If an earlier commit consumed the remaining write budget, rejoin
+		// at the committed prefix rather than holding up a rebalance.
+		if err := work.Err(); err != nil {
+			return transientFailure{err}
+		}
+		if err := c.sink.Insert(work, batch.rows); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := c.commitBatch(ctx, batch); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// Only dependency failures marked at the I/O boundary are retried. Decode,
-// configuration, authorization and offset-reset errors remain terminal.
+type consumerBatch struct {
+	rows    Batch
+	bytes   int
+	records int
+	highest map[int32]*kgo.Record
+}
+
+// Validate the whole poll before any write. Keep records intact and in fetch
+// order; summing canonical envelope sizes conservatively bounds the combined
+// rows, even when Kafka delivers compressed records in a single fetch.
+func decodeConsumerBatches(topic string, records []*kgo.Record) ([]consumerBatch, error) {
+	var batches []consumerBatch
+	var batch *consumerBatch
+	for _, record := range records {
+		if record == nil || record.Topic != topic || record.Offset < 0 || record.Partition < 0 {
+			return nil, errors.New("observedcatalog: invalid Kafka coordinates")
+		}
+		rows, err := Decode(record.Value)
+		if err != nil {
+			return nil, fmt.Errorf("observedcatalog: poison record partition=%d offset=%d: %w", record.Partition, record.Offset, err)
+		}
+		if batch == nil || batch.bytes+len(record.Value) > MaxRecordBytes ||
+			len(batch.rows.Keys)+len(batch.rows.Values)+len(rows.Keys)+len(rows.Values) > MaxRecordRows {
+			batches = append(batches, consumerBatch{highest: make(map[int32]*kgo.Record)})
+			batch = &batches[len(batches)-1]
+		}
+		batch.bytes += len(record.Value)
+		batch.records++
+		batch.rows.Keys = append(batch.rows.Keys, rows.Keys...)
+		batch.rows.Values = append(batch.rows.Values, rows.Values...)
+		if last := batch.highest[record.Partition]; last == nil || record.Offset > last.Offset {
+			batch.highest[record.Partition] = record
+		}
+	}
+	return batches, nil
+}
+
+func (c *Consumer) commitBatch(ctx context.Context, batch consumerBatch) error {
+	records := make([]*kgo.Record, 0, len(batch.highest))
+	for _, record := range batch.highest {
+		records = append(records, record)
+	}
+	commit, stop := context.WithTimeout(ctx, c.cfg.Timeout)
+	defer stop()
+	if err := c.source.CommitRecords(commit, records...); err != nil {
+		return kafkaFailure(err)
+	}
+
+	c.processedRecords += uint64(batch.records)
+	c.committedBatches++
+	if c.committedOffsets == nil {
+		c.committedOffsets = make(map[int32]int64)
+	}
+	for _, record := range records {
+		// CommitRecords stores the next offset to consume in Kafka.
+		c.committedOffsets[record.Partition] = record.Offset + 1
+	}
+	if c.committedBatches%consumerProgressInterval == 0 {
+		offsets := make([]slog.Attr, 0, len(c.committedOffsets))
+		for partition, offset := range c.committedOffsets {
+			offsets = append(offsets, slog.Int64(strconv.FormatInt(int64(partition), 10), offset))
+		}
+		slog.LogAttrs(ctx, slog.LevelInfo, "observed catalog consumer progress",
+			slog.Uint64("records", c.processedRecords), slog.Uint64("batches", c.committedBatches),
+			slog.GroupAttrs("committed_offsets", offsets...))
+		c.committedOffsets = nil
+	}
+	return nil
+}
+
+// Dependency failures and exhausted poll work budgets can recover on rejoin.
+// Decode, configuration, authorization and offset-reset errors remain terminal.
 type transientFailure struct{ error }
 
 func (e transientFailure) Unwrap() error { return e.error }
@@ -277,11 +350,15 @@ func (c *Consumer) Run(ctx context.Context) error {
 		if !since.IsZero() {
 			pollCtx, stopPoll = context.WithDeadline(ctx, since.Add(ceiling))
 		}
+		before := c.committedBatches
 		err := c.processWithin(ctx, pollCtx)
 		stopPoll()
-		if err == nil {
+		// A confirmed prefix is progress even if a later batch needs replay.
+		if err == nil || c.committedBatches != before {
 			since = time.Time{}
 			delay = time.Second
+		}
+		if err == nil {
 			continue
 		}
 		if ctx.Err() != nil {

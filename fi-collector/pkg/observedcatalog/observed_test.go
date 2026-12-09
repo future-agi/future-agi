@@ -241,15 +241,25 @@ func TestSpoolBoundsCorruptionAndFsyncFailure(t *testing.T) {
 type sourceStub struct {
 	records   []*kgo.Record
 	commits   int
+	attempted []*kgo.Record
 	allowed   int
 	commitErr error
 }
 
 func (s *sourceStub) PollRecords(_ context.Context, limit int) kgo.Fetches {
-	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: DefaultTopic, Partitions: []kgo.FetchPartition{{Partition: 0, Records: s.records[:min(limit, len(s.records))]}}}}}}
+	var partitions []kgo.FetchPartition
+	for _, record := range s.records[:min(limit, len(s.records))] {
+		if len(partitions) == 0 || partitions[len(partitions)-1].Partition != record.Partition {
+			partitions = append(partitions, kgo.FetchPartition{Partition: record.Partition})
+		}
+		p := &partitions[len(partitions)-1]
+		p.Records = append(p.Records, record)
+	}
+	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Topic: DefaultTopic, Partitions: partitions}}}}
 }
-func (s *sourceStub) CommitRecords(ctx context.Context, _ ...*kgo.Record) error {
+func (s *sourceStub) CommitRecords(ctx context.Context, records ...*kgo.Record) error {
 	s.commits++
+	s.attempted = records
 	if err := ctx.Err(); err != nil {
 		return err
 	}
