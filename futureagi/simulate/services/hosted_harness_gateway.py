@@ -64,7 +64,11 @@ from simulate.services.agent_contracts import (
     approved_design_ignored,
     store_build_contract,
 )
-from simulate.services.agent_fix_tree_counts import TreeSize
+from simulate.services.agent_fix_tree_counts import (
+    TreeSize,
+    checkout_size_key,
+    keep_size,
+)
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
@@ -2497,6 +2501,7 @@ def acquire_source_archive(
         )
     if ".." in ref or not _SOURCE_REF.fullmatch(ref):
         raise HostedHarnessError("github_ref_invalid", "invalid GitHub ref")
+    installation_id = None
     if source.get("visibility") == "private":
         from integrations.services.github_app import installation_connected
 
@@ -2523,8 +2528,7 @@ def acquire_source_archive(
         if stored is not None:
             return stored, pinned_commit
     credential = nullcontext("")
-    if source.get("visibility") == "private":
-        installation_id = str(source.get("installation_id") or "")
+    if installation_id is not None:
         credential = GitHubAppTokenProvider.from_settings().credential(installation_id)
     with (
         credential as token,
@@ -2562,6 +2566,12 @@ def acquire_source_archive(
                 status_code=413,
             )
         body = archive.getvalue()
+        keep_size(
+            checkout_size_key(
+                organization_id, workspace_id, installation_id, repository, commit_sha
+            ),
+            counts,
+        )
         archived = store_commit_archive(
             organization_id=organization_id,
             workspace_id=workspace_id,

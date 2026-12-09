@@ -48,6 +48,7 @@ from simulate.selectors.agent_fix import (
     engine_brief,
     epoch_environments,
     inventory,
+    launch_options,
 )
 from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
@@ -84,8 +85,12 @@ from simulate.tests.test_agent_fix_services import (
     _check,
     _executions,
     _fix_run,
+    _github_lists,
+    _launch,
     _legacy_objects,
+    _listing,
     _measured_by_the_sandbox,
+    _pin_github,
     _receipt,
     _receipts,
     _run,
@@ -1120,6 +1125,33 @@ class TestUserApi:
 
         assert response.status_code == 402
         assert entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_usage_refuses_both_form_and_launch_before_an_oversized_tree(
+        self, source_run, user, settings
+    ):
+        from ee.usage.exceptions import UsageLimitExceeded
+        from simulate.services.harness_usage import usage_limit_error
+
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        with (
+            patch("simulate.services.harness_usage.is_oss", return_value=False),
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=_out_of_credits().check_result,
+            ),
+            _github_lists(_listing(6)) as github,
+        ):
+            options = launch_options(source_run)
+            with pytest.raises(UsageLimitExceeded) as refused:
+                _launch(source_run, user)
+            direct = usage_limit_error(refused.value)
+
+        assert refused.value.check_result.error_code == "BUDGET_PAUSED"
+        assert options.blocked.code == direct.code == "usage_limit"
+        assert direct.status_code == 402
+        github.listing.assert_not_called()
         assert not AgentFixRun.no_workspace_objects.exists()
 
     def test_out_of_ai_credits_nothing_starts(self, auth_client, source_run, temporal):

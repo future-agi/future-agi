@@ -112,7 +112,13 @@ def _headers(token: str) -> dict[str, str]:
 
 def _json(response: requests.Response, *, code: str, message: str) -> object:
     if response.status_code != 200:
-        raise GitHubAppError(code, message, retryable=response.status_code >= 500)
+        rate_limited = (
+            response.status_code in (403, 429)
+            and _rate_limit_reset(response) is not None
+        )
+        raise GitHubAppError(
+            code, message, retryable=rate_limited or response.status_code >= 500
+        )
     try:
         return response.json()
     except ValueError as exc:

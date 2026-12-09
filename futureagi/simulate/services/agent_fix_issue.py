@@ -35,9 +35,7 @@ from simulate.pydantic_schemas.agent_fix_issue import (
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
-    agent_blocker,
     default_max_minutes,
-    environment_state_blocker,
     environment_variations_blocker,
     fewest_failing_cases,
     scenario_results,
@@ -103,6 +101,7 @@ from simulate.services.harness_usage import (
     usage_limit_error,
 )
 from simulate.services.hosted_harness import (
+    DELETE_CANCEL_REASON,
     HostedHarnessError,
     create_selected_harness_run,
     request_cancellation,
@@ -350,28 +349,33 @@ def _active_epoch_refusal(environment: HostedHarnessJob) -> HostedHarnessError |
     return None
 
 
-def _require_launchable(
+def _launch_cases(
     environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    case_ids: list[str],
     launch: IssueLaunch,
-    *,
-    added: int,
-    scenarios: int,
-    issue_added: int,
-    tree_check: TreeCheck,
-) -> None:
-    """Every refusal of the launch that can be known before the baseline is paid for:
-    ``added`` new scenarios join the suite, ``issue_added`` of them an issue's, and
-    the baseline runs ``scenarios``."""
+) -> tuple[list[EvidenceImportCase], list[str]]:
+    """Check the local launch rules and return the drafts to add and keys to run."""
+    cases = _kept_cases(evidence_import, {str(case_id) for case_id in case_ids})
+    added = [case for case in cases if case.status == EvidenceImportCase.Status.DRAFTED]
+    # A kept repeat runs as the scenario its original was added as.
+    keys = list(
+        dict.fromkeys(
+            case.scenario_key
+            if case.status == EvidenceImportCase.Status.DRAFTED
+            else (case.duplicate_of or case).scenario_key
+            for case in cases
+        )
+    )
     # The epoch's targets are the baseline's scenarios that fail: never more than these.
-    if scenarios < (fewest := fewest_failing_cases()):
+    if len(keys) < (fewest := fewest_failing_cases()):
         raise _refused(
             "fix_targets_too_few",
             f"Keep at least {fewest} scenarios: an epoch starts from that many failing"
             " ones.",
             status_code=422,
         )
-    # In environment_blocker's order, as the plan said it.
-    if blocked := agent_blocker(environment) or environment_state_blocker(environment):
+    if blocked := environment_blocker(environment):
         raise blocked
     kind = agent_kind(environment)
     if refused := sorted(set(launch.surfaces) - kind.surfaces):
@@ -395,6 +399,7 @@ def _require_launchable(
         raise blocked
     held = len(issue_scenarios(environment))
     limit = issue_scenarios_max()
+    issue_added = len(added) if evidence_import.source_issue_id else 0
     if held + issue_added > limit:
         raise _refused(
             "issue_scenarios_limit",
@@ -403,17 +408,33 @@ def _require_launchable(
             held=held,
             limit=limit,
         )
-    if blocked := tree_check.blocker(baseline_tree(environment)):
-        raise blocked
-    organization_id = str(environment.organization_id)
-    require_agent_fix_usage(organization_id)
-    require_harness_call_usage(environment)
-    # Writing the variations is a builder turn, billed as authoring.
-    require_harness_authoring(organization_id)
     suite = HarnessSuiteMember.no_workspace_objects.filter(
         suite_version_id=environment.suite_version_id
     ).count()
-    require_variation_room(suite + added, _variation_cases(scenarios))
+    require_variation_room(suite + len(added), _variation_cases(len(keys)))
+    return added, keys
+
+
+def _launch_environment(environment_id: Any, *, lock: bool) -> HostedHarnessJob:
+    environments = HostedHarnessJob.no_workspace_objects.select_related(
+        "environment_version", "suite_version"
+    )
+    if lock:
+        environments = environments.select_for_update(of=("self",))
+    environment = environments.filter(id=environment_id).first()
+    if environment is None or environment.cancel_reason == DELETE_CANCEL_REASON:
+        raise _refused(
+            "environment_not_found", "Environment not found", status_code=404
+        )
+    return environment
+
+
+def _check_baseline_tree(
+    evidence_import: EvidenceImport, case_ids: list[str], launch: IssueLaunch
+) -> TreeCheck:
+    environment = _launch_environment(evidence_import.environment_id, lock=False)
+    _launch_cases(environment, evidence_import, case_ids, launch)
+    return check_tree(baseline_tree(environment))
 
 
 def _variation_cases(scenarios: int) -> int:
@@ -459,11 +480,10 @@ def run_issue_job(
     """Run Epoch after the review: add the kept drafts to the environment's suite and
     start the current version's run on the kept scenarios. Every refusal leaves the
     suite as it was. One the job cannot get past (its drafts went stale) also ends it."""
-    # Checked again under the lock; first here, so a refusal reads no repository.
+    # Reject a blocked review before reading the repository; recheck under the lock.
     _require_review(job)
-    _kept_cases(job.evidence_import, {str(case_id) for case_id in case_ids})
     try:
-        tree_check = check_tree(baseline_tree(job.environment))
+        tree_check = _check_baseline_tree(job.evidence_import, case_ids, launch)
         return _run(
             job, case_ids=case_ids, launch=launch, user=user, tree_check=tree_check
         )
@@ -541,15 +561,13 @@ def run_import_epoch(
     Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
     can be asked again; drafts made on an environment that changed since wait to
     be drafted again, and every other case stays."""
-    # The checks made under the lock and of the new job, in their order, first here
-    # so a refusal reads no repository.
+    # Reject a blocked import before reading the repository; recheck under the lock.
     if blocked := _import_refusal(evidence_import):
         raise blocked
     # A new job waits for review only while a case can run.
     if not runnable_cases(evidence_import).exists():
         raise _not_in_review()
-    _kept_cases(evidence_import, {str(case_id) for case_id in case_ids})
-    tree_check = check_tree(baseline_tree(evidence_import.environment))
+    tree_check = _check_baseline_tree(evidence_import, case_ids, launch)
     try:
         with transaction.atomic():
             # The environment, then the import, then the job: start_next_batch
@@ -586,7 +604,6 @@ def _run(
     user: Any,
     tree_check: TreeCheck,
 ) -> AgentFixIssueJob:
-    wanted = {str(case_id) for case_id in case_ids}
     with transaction.atomic():
         # The job, then the environment, in the order advance_issue_job takes them
         # when it launches: adding to the suite and starting a run take it too.
@@ -595,34 +612,18 @@ def _run(
             .select_related("evidence_import")
             .get(id=job.id)
         )
-        environment = (
-            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("environment_version", "suite_version")
-            .get(id=job.environment_id)
-        )
+        environment = _launch_environment(locked.environment_id, lock=True)
         _require_review(locked)
-        cases = _kept_cases(locked.evidence_import, wanted)
-        added = [
-            case for case in cases if case.status == EvidenceImportCase.Status.DRAFTED
-        ]
-        # A kept repeat runs as the scenario its original was added as.
-        keys = list(
-            dict.fromkeys(
-                case.scenario_key
-                if case.status == EvidenceImportCase.Status.DRAFTED
-                else (case.duplicate_of or case).scenario_key
-                for case in cases
-            )
+        added, keys = _launch_cases(
+            environment, locked.evidence_import, case_ids, launch
         )
-        _require_launchable(
-            environment,
-            launch,
-            tree_check=tree_check,
-            added=len(added),
-            scenarios=len(keys),
-            # Only an issue's scenarios count against the issue scenarios' limit.
-            issue_added=len(added) if locked.evidence_import.source_issue_id else 0,
-        )
+        if blocked := tree_check.blocker(baseline_tree(environment)):
+            raise blocked
+        organization_id = str(environment.organization_id)
+        require_agent_fix_usage(organization_id)
+        require_harness_call_usage(environment)
+        # Writing the variations is a builder turn, billed as authoring.
+        require_harness_authoring(organization_id)
         if added:
             add_to_suite(
                 locked.evidence_import,

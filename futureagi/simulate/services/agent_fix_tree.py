@@ -22,6 +22,7 @@ from simulate.services.agent_fix_tree_counts import (
     CACHE_ERRORS,
     TreeSize,
     archive_size_key,
+    checkout_size_key,
     keep_size,
     kept_size,
 )
@@ -251,6 +252,17 @@ def check_tree(tree: PinnedTree | None, *, read_archive: bool = True) -> TreeChe
         return TreeCheck(None, None)
     if blocked := _access_blocker(tree):
         return TreeCheck(tree, None, denied=blocked)
+    measured = kept_size(
+        checkout_size_key(
+            tree.organization_id,
+            tree.workspace_id,
+            tree.installation_id if tree.private else None,
+            tree.repository,
+            tree.commit,
+        )
+    )
+    if measured is not None and measured.over():
+        return TreeCheck(tree, True)
     archive = commit_archive_record(
         organization_id=tree.organization_id,
         workspace_id=tree.workspace_id,
@@ -261,6 +273,8 @@ def check_tree(tree: PinnedTree | None, *, read_archive: bool = True) -> TreeChe
         counts = kept_size(archive_size_key(archive.object_key))
         if counts is not None and (over := counts.over()) is not None:
             return TreeCheck(tree, over)
+    elif measured is not None and measured.complete:
+        return TreeCheck(tree, False)
     listed = listed_tree_size(tree)
     if listed is not None and listed.over():
         return TreeCheck(tree, True)

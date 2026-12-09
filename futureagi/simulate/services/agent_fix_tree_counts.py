@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from tarfile import TarInfo
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -48,6 +49,20 @@ class TreeSize:
             if stop_at_limit and over_tree_limits(files, size, entries):
                 return cls(files, size, entries, complete=False)
         return cls(files, size, entries, complete=True)
+
+
+def checkout_size_key(
+    organization_id: UUID,
+    workspace_id: UUID | None,
+    installation_id: str | None,
+    repository: str,
+    commit: str,
+) -> str:
+    reader = f"private:{installation_id}" if installation_id is not None else "public"
+    return (
+        f"agent-fix:checkout-size:{organization_id}:{workspace_id}:{reader}:"
+        f"{repository.lower()}:{commit.lower()}"
+    )
 
 
 def archive_size_key(object_key: str) -> str:

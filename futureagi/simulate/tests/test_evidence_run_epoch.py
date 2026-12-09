@@ -24,7 +24,7 @@ from simulate.selectors.agent_fix import launch_blocker
 from simulate.services import agent_fix_issue as jobs
 from simulate.services.evidence_import import add_to_suite
 from simulate.services.harness_versioning import drafts
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import DELETE_CANCEL_REASON, HostedHarnessError
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_issue import LAUNCH, _drafted, _import
 from simulate.tests.test_agent_fix_issue import boundaries as boundaries
@@ -108,6 +108,37 @@ def test_run_epoch_waits_for_drafting_and_keeps_no_job(
         jobs.run_import_epoch(made, case_ids=[str(case.id)], launch=LAUNCH, user=user)
 
     assert refused.value.code == "evidence_drafting_busy"
+    check.assert_not_called()
+    assert not AgentFixIssueJob.no_workspace_objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "change",
+    [{"deleted": True}, {"cancel_reason": DELETE_CANCEL_REASON}],
+    ids=["deleted", "deleting"],
+)
+def test_environment_deleted_after_import_checks_refuses_without_a_tree_read(
+    environment, project, user, change
+):
+    made, case = _reviewed(environment, project)
+    preflight = jobs._check_baseline_tree
+
+    def delete_before_preflight(*args):
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(**change)
+        return preflight(*args)
+
+    with (
+        patch.object(jobs, "_check_baseline_tree", side_effect=delete_before_preflight),
+        patch.object(jobs, "check_tree") as check,
+        pytest.raises(HostedHarnessError) as refused,
+    ):
+        jobs.run_import_epoch(made, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "environment_not_found",
+        404,
+    )
     check.assert_not_called()
     assert not AgentFixIssueJob.no_workspace_objects.exists()
 

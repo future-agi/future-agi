@@ -23,6 +23,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import Organization, Workspace
+from integrations.services import github_app
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
     AgentFixIssueJob,
@@ -1274,6 +1275,35 @@ class TestRunEpoch:
         assert refused.value.code == "evidence_case_not_drafted"
         check.assert_not_called()
 
+    @pytest.mark.parametrize("from_issue", [True, False], ids=["issue", "import"])
+    def test_another_import_measuring_refuses_launch_without_a_tree_check(
+        self, environment, issue, user, source_run, from_issue
+    ):
+        measuring = _import(environment, None, ["first"], project=issue.project)
+        _job(environment, measuring, baseline_run=source_run)
+        made = _import(
+            environment, issue if from_issue else None, ["next"], project=issue.project
+        )
+        case = _drafted(environment, made.cases.get())
+        if from_issue:
+            review = _job(environment, made, created_by=user)
+            launch = jobs.run_issue_job
+        else:
+            review = made
+            launch = jobs.run_import_epoch
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            launch(review, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "issue_epoch_measuring",
+            409,
+        )
+        check.assert_not_called()
+
     def test_an_import_already_in_an_epoch_is_refused_without_a_tree_check(
         self, environment, issue, user
     ):
@@ -1531,10 +1561,14 @@ class TestRunEpoch:
             state="running", environment_version=None
         )
 
-        with pytest.raises(HostedHarnessError) as refused:
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
             jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
 
         assert refused.value.code == "environment_not_built"
+        check.assert_not_called()
         job.refresh_from_db()
         assert job.baseline_run_id is None
 
@@ -1752,10 +1786,14 @@ class TestRunEpoch:
         job, case = _in_review(environment, issue, user)
         _fix_run(source_run)
 
-        with pytest.raises(HostedHarnessError) as refused:
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
             jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
 
         assert refused.value.code == "fix_run_active"
+        check.assert_not_called()
         job.refresh_from_db()
         assert job.ending is None
 
@@ -1790,6 +1828,56 @@ class TestAdvance:
         job.refresh_from_db()
         assert job.ending["code"] == "fix_tree_too_large"
         assert job.fix_run_id is None
+
+    @pytest.mark.parametrize(
+        ("status", "message", "retryable"),
+        [
+            (429, "Too many requests", True),
+            (403, "You have exceeded a secondary rate limit", True),
+            (403, "Resource not accessible by integration", False),
+        ],
+        ids=["too-many-requests", "secondary-limit", "permission-denied"],
+    )
+    def test_only_a_rate_limited_repository_refusal_leaves_the_job_measuring(
+        self, environment, issue, user, status, message, retryable
+    ):
+        job = self._measuring(
+            environment, issue, user, state="completed", held={"refunded": False}
+        )
+        _pin_github(
+            job.baseline_run, visibility="private", installation_id=str(uuid.uuid4().int)
+        )
+        with (
+            patch.object(github_app, "installation_connected", return_value=True),
+            patch.object(
+                github_app, "installation_credential", return_value=nullcontext("token")
+            ),
+            patch.object(
+                github_app,
+                "_send",
+                return_value=MagicMock(status_code=status, headers={}, text=message),
+            ) as send,
+        ):
+            if retryable:
+                with pytest.raises(HostedHarnessError) as refused:
+                    jobs.advance_issue_job(str(job.id))
+                assert refused.value.code == "source_unreachable"
+                assert refused.value.retryable
+            else:
+                assert jobs.advance_issue_job(str(job.id)) is True
+
+        assert send.call_args.args == (
+            "get",
+            f"{github_app.API_URL}/installation/repositories",
+        )
+        job.refresh_from_db()
+        assert job.fix_run_id is None
+        if retryable:
+            assert job.ending is None
+            assert reads.issue_job_phase(job) == IssueJobPhase.MEASURING
+        else:
+            assert job.ending["code"] == "source_unreachable"
+            assert reads.measuring_job(environment) is None
 
     def test_a_plan_limit_at_launch_ends_the_job_and_frees_the_environment(
         self, environment, issue, user, monkeypatch

@@ -2152,14 +2152,6 @@ def launch_blocker(
             # Its issue's page shows it, as the issue's own refusal links it.
             details={"cluster_id": issue.cluster_id},
         )
-    # The form reads metadata only. Direct launches check the tree once, after
-    # local validation; a job that already checked must still match its source.
-    if tree_check is not None:
-        if blocked := tree_check.blocker(run_tree(source_run)):
-            return blocked
-    elif not defer_tree:
-        if blocked := tree_blocker(source_run):
-            return blocked
     if usage:
         decision = check_harness_action(str(source_run.organization_id), "agent_fix")
         if not decision["allowed"]:
@@ -2168,6 +2160,14 @@ def launch_blocker(
                 decision.get("reason") or "AI credits are used up",
                 status_code=402,
             )
+    # The form reads metadata only. Direct launches check the tree once, after
+    # local validation; a job that already checked must still match its source.
+    if tree_check is not None:
+        if blocked := tree_check.blocker(run_tree(source_run)):
+            return blocked
+    elif not defer_tree:
+        if blocked := tree_blocker(source_run):
+            return blocked
     return None
 
 

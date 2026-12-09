@@ -22,6 +22,7 @@ from django.db import connection, transaction
 from django.test import TestCase
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
+from urllib3.exceptions import HTTPError
 
 from integrations.services import github_app
 from simulate.models import (
@@ -29,6 +30,7 @@ from simulate.models import (
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    CodeArchive,
     HarnessAgentVersionRuntime,
     HarnessLockedVersion,
     HarnessLockedVersionMember,
@@ -114,11 +116,16 @@ from simulate.services.hosted_harness import (
     hash_secret,
     register_attempt,
 )
-from simulate.services.hosted_harness_gateway import _source_object_key
+from simulate.services.hosted_harness_gateway import (
+    HostedSourceAcquirer,
+    _source_object_key,
+)
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.services.run_traces_v3 import CallUsage
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_setup_service import source_agent
+from simulate.tests.test_code_archives import COMMIT
+from simulate.tests.test_code_archives import clones as clones
 from simulate.tests.test_harness_affected_scenarios import _proved_on
 from simulate.tests.test_harness_agent_versions import _environment, _passing
 from simulate.tests.test_harness_amend_archive import NAMES, _key, _read
@@ -1143,7 +1150,7 @@ def _pin_github(source_run, **access):
     """Make ``source_run`` a run of a public GitHub repository at a commit of its own,
     recorded as the gateway records it, or reached as ``access`` says. Its listing's
     counts are kept per commit."""
-    commit = secrets.token_hex(20)
+    commit = access.pop("commit_sha", None) or secrets.token_hex(20)
     payload = {
         **source_run.payload,
         "source": {
@@ -1303,6 +1310,32 @@ class TestLaunchTreeLimits:
 
         github.listing.assert_not_called()
         github.archive.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_failed_upload_keeps_the_byte_limit_for_the_measured_checkout(
+        self, source_run, user, settings, storage, clones
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        settings.AGENT_FIX_MAX_TREE_BYTES = 8
+        _pin_github(source_run, commit_sha=COMMIT)
+        with patch.object(storage, "put_object", side_effect=HTTPError()) as put:
+            _, commit = HostedSourceAcquirer().acquire(source_run)
+
+        assert commit == COMMIT
+        assert len(clones) == 1
+        put.assert_called_once()
+        assert not CodeArchive.no_workspace_objects.filter(
+            organization_id=source_run.organization_id,
+            workspace_id=source_run.workspace_id,
+            repository=source_run.payload["source"]["repository"],
+            commit_sha=commit,
+        ).exists()
+        with (
+            patch.object(agent_fix_tree, "take_workspace_read"),
+            patch.object(agent_fix_tree, "github_get", return_value=_listing(1)),
+        ):
+            assert _refusal(_launch, source_run, user) == ("fix_tree_too_large", 413)
+
         assert not AgentFixRun.no_workspace_objects.exists()
 
     def test_listed_bytes_that_fit_are_no_proof_when_checkout_can_change_them(
@@ -1467,7 +1500,7 @@ class TestLaunchTreeLimits:
         github.archive.assert_called_once_with(github.record.return_value)
 
     def test_a_private_repository_whose_installation_left_is_never_read(
-        self, source_run, settings
+        self, source_run, user, settings, temporal, django_capture_on_commit_callbacks
     ):
         settings.AGENT_FIX_MAX_TREE_FILES = 1
         _pin_github(source_run, visibility="private", installation_id="77")
@@ -1481,10 +1514,15 @@ class TestLaunchTreeLimits:
                 "integrations.services.github_app.installation_connected",
                 return_value=False,
             ) as connected,
+            django_capture_on_commit_callbacks(execute=True),
         ):
             blocked = agent_fix_tree.tree_blocker(source_run)
             check = agent_fix_tree.check_tree(agent_fix_tree.run_tree(source_run))
+            refused = _refusal(_launch, source_run, user)
 
+        assert refused == ("github_installation_not_connected", 422)
+        assert not AgentFixRun.no_workspace_objects.exists()
+        temporal.start.assert_not_called()
         assert blocked.code == "github_installation_not_connected"
         assert check.denied
         github.record.assert_not_called()
