@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Box,
   ButtonBase,
@@ -14,6 +15,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
 import { useDebounce } from "src/hooks/use-debounce";
 import { MONO } from "../world/world.constants";
 import { OVERVIEW_COPY, startingTable } from "./overview.constants";
@@ -23,9 +25,10 @@ const SEARCH_DEBOUNCE_MS = 300;
 // exactly the one the ellipsis cuts. Wide glyphs (CJK, emoji) take two cells.
 const CELL_CHARS = 40;
 const WIDE = /[^\t\n -\u024f\u2000-\u206f]/;
-// shortcut: every row renders inside a capped, scrolling box (dev tops out at a
-// few hundred rows); virtualize if environments start seeding thousands.
 const GRID_MAX_HEIGHT = 360;
+const ROW_HEIGHT = 33;
+// Cell padding on both sides, so a column fits its longest value.
+const CELL_PAD = 40;
 
 const cellText = (value) =>
   value == null
@@ -39,7 +42,29 @@ const fullText = (value) =>
     ? JSON.stringify(value, null, 2)
     : String(value);
 
-function Cell({ column, value, onOpen }) {
+// Keystrokes stay in here: only the debounced query reaches the parent, so the
+// rows don't re-render on every key.
+export function DebouncedSearch({ label, onQuery }) {
+  const [search, setSearch] = useState("");
+  const query = useDebounce(search, SEARCH_DEBOUNCE_MS).trim().toLowerCase();
+  useEffect(() => onQuery(query), [query, onQuery]);
+  return (
+    <FormSearchField
+      placeholder={label}
+      searchQuery={search}
+      onChange={(event) => setSearch(event.target.value)}
+      inputProps={{ "aria-label": label }}
+      sx={{ flex: 1, maxWidth: 280 }}
+    />
+  );
+}
+
+DebouncedSearch.propTypes = {
+  label: PropTypes.string.isRequired,
+  onQuery: PropTypes.func.isRequired,
+};
+
+function Cell({ column, value, query, onOpen }) {
   const text = cellText(value);
   const sx = {
     typography: "s2",
@@ -55,7 +80,8 @@ function Cell({ column, value, onOpen }) {
   const fits =
     text.length <= (WIDE.test(text) ? CELL_CHARS / 2 : CELL_CHARS) &&
     !text.includes("\n");
-  if (fits && !nested) return <Typography sx={sx}>{text}</Typography>;
+  const shown = highlightMatches(text, query);
+  if (fits && !nested) return <Typography sx={sx}>{shown}</Typography>;
   return (
     <ButtonBase
       onClick={(event) => onOpen(event.currentTarget, column, value)}
@@ -68,7 +94,7 @@ function Cell({ column, value, onOpen }) {
         "&:hover": { color: "primary.main" },
       }}
     >
-      {text}
+      {shown}
     </ButtonBase>
   );
 }
@@ -76,6 +102,7 @@ function Cell({ column, value, onOpen }) {
 Cell.propTypes = {
   column: PropTypes.string.isRequired,
   value: PropTypes.any,
+  query: PropTypes.string,
   onOpen: PropTypes.func.isRequired,
 };
 
@@ -85,22 +112,54 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
     () => startingTable(collection, schemaColumns),
     [collection, schemaColumns],
   );
-  const haystacks = useMemo(
-    () =>
-      rows.map((row) =>
-        columns
-          .map((c) => cellText(row[c.name]))
-          .join("\n")
-          .toLowerCase(),
-      ),
-    [rows, columns],
+  // Each row's text once: search reads it, and it sizes the columns. Fixed
+  // widths keep columns still while rows scroll in and out of view.
+  const { haystacks, widths } = useMemo(() => {
+    const longest = columns.map((c) =>
+      Math.max(c.name.length, c.type?.length || 0),
+    );
+    const texts = rows.map((row) =>
+      columns
+        .map((c, i) => {
+          const text = cellText(row[c.name]);
+          longest[i] = Math.max(longest[i], text.length);
+          return text;
+        })
+        .join("\n")
+        .toLowerCase(),
+    );
+    return {
+      haystacks: texts,
+      widths: longest.map((n) => Math.min(n, CELL_CHARS)),
+    };
+  }, [rows, columns]);
+  const [query, setQuery] = useState("");
+  const shown = useMemo(
+    () => (query ? rows.filter((_, i) => haystacks[i].includes(query)) : rows),
+    [rows, haystacks, query],
   );
-  const [search, setSearch] = useState("");
-  const query = useDebounce(search, SEARCH_DEBOUNCE_MS).trim().toLowerCase();
-  const shown = query
-    ? rows.filter((_, i) => haystacks[i].includes(query))
-    : rows;
   const [full, setFull] = useState(null);
+  const box = useRef(null);
+  const virtualizer = useVirtualizer({
+    count: shown.length,
+    getScrollElement: () => box.current,
+    // The box's height before it is measured, so the first paint fills it.
+    initialRect: { width: 0, height: GRID_MAX_HEIGHT },
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+  });
+  // A new search starts from its first match.
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [query]);
+  const items = virtualizer.getVirtualItems();
+  const padTop = items[0]?.start ?? 0;
+  const padBottom = virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0);
+  const spacer = (height) => (
+    <tr aria-hidden>
+      <td colSpan={columns.length} style={{ height, padding: 0, border: 0 }} />
+    </tr>
+  );
 
   return (
     <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
@@ -110,13 +169,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
         spacing={1.5}
         sx={{ px: 2.5, py: 1 }}
       >
-        <FormSearchField
-          placeholder={OVERVIEW_COPY.searchRows}
-          searchQuery={search}
-          onChange={(event) => setSearch(event.target.value)}
-          inputProps={{ "aria-label": OVERVIEW_COPY.searchRows }}
-          sx={{ flex: 1, maxWidth: 280 }}
-        />
+        <DebouncedSearch label={OVERVIEW_COPY.searchRows} onQuery={setQuery} />
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {query
             ? OVERVIEW_COPY.rowMatch(shown.length, rows.length)
@@ -124,6 +177,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
         </Typography>
       </Stack>
       <Box
+        ref={box}
         sx={{
           maxHeight: GRID_MAX_HEIGHT,
           overflow: "auto",
@@ -135,24 +189,41 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
           stickyHeader
           size="small"
           sx={{
-            "& td, & th": { px: 2.5, py: 0.75, borderColor: "divider" },
+            tableLayout: "fixed",
+            width: `calc(${widths.reduce((a, w) => a + w, 0)}ch + ${CELL_PAD * widths.length}px)`,
+            minWidth: 1,
+            "& td, & th": {
+              px: 2.5,
+              py: 0.75,
+              borderColor: "divider",
+              typography: "s2",
+              fontFamily: MONO,
+            },
             "& tbody tr:last-of-type td": { borderBottom: 0 },
           }}
         >
           <TableHead>
             <TableRow>
-              {columns.map((c) => (
+              {columns.map((c, i) => (
                 <TableCell
                   key={c.name}
-                  sx={{ bgcolor: "background.neutral", whiteSpace: "nowrap" }}
+                  sx={{
+                    bgcolor: "background.neutral",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    width: `calc(${widths[i]}ch + ${CELL_PAD}px)`,
+                  }}
                 >
                   <Typography
+                    noWrap
                     sx={{ typography: "s2", fontWeight: 500, fontFamily: MONO }}
                   >
                     {c.name}
                   </Typography>
                   {c.type && (
                     <Typography
+                      noWrap
                       sx={{ typography: "s3", color: "text.tertiary" }}
                     >
                       {c.type}
@@ -163,15 +234,20 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
             </TableRow>
           </TableHead>
           <TableBody>
-            {shown.map((row, i) => (
-              // Seeded rows carry no shared id column to key on.
-              // eslint-disable-next-line react/no-array-index-key
-              <TableRow key={i} hover>
+            {padTop > 0 && spacer(padTop)}
+            {items.map((item) => (
+              <TableRow
+                key={item.key}
+                hover
+                data-index={item.index}
+                ref={virtualizer.measureElement}
+              >
                 {columns.map((c) => (
                   <TableCell key={c.name}>
                     <Cell
                       column={c.name}
-                      value={row[c.name]}
+                      value={shown[item.index][c.name]}
+                      query={query}
                       onOpen={(anchor, column, value) =>
                         setFull({ anchor, column, value })
                       }
@@ -180,6 +256,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
                 ))}
               </TableRow>
             ))}
+            {padBottom > 0 && spacer(padBottom)}
           </TableBody>
         </Table>
         {!shown.length && (
@@ -219,7 +296,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
               m: 0,
             }}
           >
-            {full ? fullText(full.value) : ""}
+            {full ? highlightMatches(fullText(full.value), query) : ""}
           </Typography>
         </Box>
       </Popover>

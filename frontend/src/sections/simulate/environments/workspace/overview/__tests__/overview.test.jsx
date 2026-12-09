@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -225,90 +225,114 @@ describe("OverviewPanel", () => {
     expect(screen.queryByText("What it depends on")).toBeNull();
   });
 
-  it("opens a starting-data table as a typed grid and the whole data as JSON", async () => {
-    const user = userEvent.setup();
-    renderPanel({
-      env: {
-        ...MOCK_WORLD,
-        baseEnvironment: {
-          // Records keyed by id count as a table too.
-          patients: { a: { id: "p1" }, b: { id: "p2", ward: { bed: 4 } } },
-          notes: "free text",
-        },
-        worldTables: [
-          {
-            name: "patients",
-            fields: [
-              { name: "primary_key", type: "['id']" },
-              { name: "id", type: "text PRIMARY KEY" },
-            ],
-          },
-        ],
-      },
-      backedWorld: BACKED_WORLD,
+  describe("starting data", () => {
+    // jsdom lays nothing out; give the scroll boxes a height so rows render.
+    let boxHeight;
+    beforeEach(() => {
+      boxHeight = vi
+        .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+        .mockReturnValue(360);
     });
+    afterEach(() => boxHeight.mockRestore());
 
-    expect(screen.getAllByText("Seeded data")).toHaveLength(1);
-    expect(
-      screen.getByText("2 rows, rebuilt fresh for every task."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("notes")).toBeNull();
-    await user.click(screen.getByRole("button", { name: /patients/ }));
-    const grid = await screen.findByRole("table");
-    // Schema columns the rows carry first, with their type, then the rest.
-    expect(
-      within(grid)
-        .getAllByRole("columnheader")
-        .map((th) => th.textContent),
-    ).toEqual(["idtext PRIMARY KEY", "ward"]);
-    expect(within(grid).getByText("p2")).toBeInTheDocument();
-    // A nested value opens in full even when its preview fits.
-    await user.click(within(grid).getByText('{"bed":4}'));
-    expect(await screen.findByText(/"bed": 4/)).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-
-    await user.click(screen.getByRole("button", { name: "JSON" }));
-    expect(await screen.findByText("base_environment")).toBeInTheDocument();
-    expect(screen.getByText(/"id": "p1"/)).toBeInTheDocument();
-  });
-
-  it("searches a starting-data table's rows across every column", async () => {
-    const user = userEvent.setup();
-    renderPanel({
-      env: {
-        ...MOCK_WORLD,
-        baseEnvironment: {
-          commits: [
-            { sha: "a1", message: "fix login" },
-            { sha: "b2", message: "add search" },
+    it("opens a starting-data table as a typed grid and the whole data as JSON", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        env: {
+          ...MOCK_WORLD,
+          baseEnvironment: {
+            // Records keyed by id count as a table too.
+            patients: { a: { id: "p1" }, b: { id: "p2", ward: { bed: 4 } } },
+            notes: "free text",
+          },
+          worldTables: [
+            {
+              name: "patients",
+              fields: [
+                { name: "primary_key", type: "['id']" },
+                { name: "id", type: "text PRIMARY KEY" },
+              ],
+            },
           ],
         },
-      },
-      backedWorld: BACKED_WORLD,
+        backedWorld: BACKED_WORLD,
+      });
+
+      expect(screen.getAllByText("Seeded data")).toHaveLength(1);
+      expect(
+        screen.getByText("2 rows, rebuilt fresh for every task."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("notes")).toBeNull();
+      await user.click(screen.getByRole("button", { name: /patients/ }));
+      const grid = await screen.findByRole("table");
+      // Schema columns the rows carry first, with their type, then the rest.
+      expect(
+        within(grid)
+          .getAllByRole("columnheader")
+          .map((th) => th.textContent),
+      ).toEqual(["idtext PRIMARY KEY", "ward"]);
+      expect(within(grid).getByText("p2")).toBeInTheDocument();
+      // A nested value opens in full even when its preview fits.
+      await user.click(within(grid).getByText('{"bed":4}'));
+      expect(await screen.findByText(/"bed": 4/)).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+
+      await user.click(screen.getByRole("button", { name: "JSON" }));
+      expect(await screen.findByText("base_environment")).toBeInTheDocument();
+      expect(screen.getByText(/"id": "p1"/)).toBeInTheDocument();
+      // The table list stays above the JSON, and search marks every match.
+      expect(screen.getByRole("button", { name: /patients/ })).toBeDisabled();
+      await user.type(
+        screen.getByRole("textbox", { name: "Search the starting data" }),
+        "P2",
+      );
+      expect(await screen.findByText("1 match")).toBeInTheDocument();
+      expect(screen.getByText("p2", { selector: "mark" })).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: /commits/ }));
-    const search = await screen.findByRole("textbox", { name: "Search rows" });
-    await user.type(search, "LOGIN");
-    expect(await screen.findByText("1 of 2 rows match")).toBeInTheDocument();
-    expect(screen.queryByText("b2")).toBeNull();
-    await user.clear(search);
-    await user.type(search, "nothing");
-    expect(await screen.findByText("No rows match.")).toBeInTheDocument();
-  });
+    it("searches a starting-data table's rows across every column", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        env: {
+          ...MOCK_WORLD,
+          baseEnvironment: {
+            commits: [
+              { sha: "a1", message: "fix login" },
+              { sha: "b2", message: "add search" },
+            ],
+          },
+        },
+        backedWorld: BACKED_WORLD,
+      });
 
-  it("shows starting data that is not a set of tables as JSON on request", async () => {
-    const user = userEvent.setup();
-    renderPanel({
-      env: { ...MOCK_WORLD, baseEnvironment: "seed: free text" },
-      backedWorld: BACKED_WORLD,
+      await user.click(screen.getByRole("button", { name: /commits/ }));
+      const search = await screen.findByRole("textbox", {
+        name: "Search rows",
+      });
+      await user.type(search, "LOGIN");
+      expect(await screen.findByText("1 of 2 rows match")).toBeInTheDocument();
+      expect(screen.queryByText("b2")).toBeNull();
+      expect(
+        screen.getByText("login", { selector: "mark" }),
+      ).toBeInTheDocument();
+      await user.clear(search);
+      await user.type(search, "nothing");
+      expect(await screen.findByText("No rows match.")).toBeInTheDocument();
     });
 
-    expect(screen.queryByText("seed: free text")).toBeNull();
-    await user.click(
-      screen.getByRole("button", { name: "Show the starting data" }),
-    );
-    expect(await screen.findByText("seed: free text")).toBeInTheDocument();
+    it("shows starting data that is not a set of tables as JSON on request", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        env: { ...MOCK_WORLD, baseEnvironment: "seed: free text" },
+        backedWorld: BACKED_WORLD,
+      });
+
+      expect(screen.queryByText("seed: free text")).toBeNull();
+      await user.click(
+        screen.getByRole("button", { name: "Show the starting data" }),
+      );
+      expect(await screen.findByText("seed: free text")).toBeInTheDocument();
+    });
   });
 
   it("shows no starting data for an environment that has none", () => {

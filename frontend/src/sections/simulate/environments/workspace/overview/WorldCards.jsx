@@ -16,7 +16,7 @@ import {
 import Iconify from "src/components/iconify";
 import SectionCard from "../../components/SectionCard";
 import MockBadge from "../../components/MockBadge";
-import CodeBlock from "../world/CodeBlock";
+import StartingDataJson from "./StartingDataJson";
 import StartingDataGrid from "./StartingDataGrid";
 import {
   ENV_SHAPE,
@@ -269,10 +269,7 @@ export function StartingDataCard({
     0,
   );
   const hasGrid = collections.length > 0;
-  const code =
-    typeof baseEnvironment === "string"
-      ? baseEnvironment
-      : JSON.stringify(baseEnvironment, null, 2);
+  const grid = view === "grid";
   return (
     <SectionCard
       dense
@@ -309,14 +306,14 @@ export function StartingDataCard({
         )
       }
     >
-      <Collapse in={hasGrid && view === "grid"} timeout={timeout} unmountOnExit>
+      {hasGrid && (
         <Stack
           divider={
             <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
           }
         >
           {collections.map((c) => {
-            const open = openTable === c.name;
+            const open = grid && openTable === c.name;
             const row = (
               <>
                 <Iconify
@@ -360,6 +357,8 @@ export function StartingDataCard({
                 <ButtonBase
                   onClick={() => setOpenTable(open ? null : c.name)}
                   aria-expanded={open}
+                  // In JSON view the list only names the tables.
+                  disabled={!grid}
                   sx={{
                     ...rowSx,
                     "&:hover": { bgcolor: "action.hover" },
@@ -373,6 +372,7 @@ export function StartingDataCard({
                       color: "text.tertiary",
                       flexShrink: 0,
                       transform: open ? "rotate(180deg)" : "none",
+                      visibility: grid ? "visible" : "hidden",
                       transition: (theme) =>
                         theme.transitions.create("transform"),
                       "@media (prefers-reduced-motion: reduce)": {
@@ -391,18 +391,15 @@ export function StartingDataCard({
             );
           })}
         </Stack>
-      </Collapse>
-      <Collapse
-        in={hasGrid ? view === "json" : showCode}
-        timeout={timeout}
-        unmountOnExit
-      >
-        <Box sx={{ p: 1.5 }}>
-          <CodeBlock
-            label={OVERVIEW_COPY.startingTitle}
-            file={OVERVIEW_COPY.startingFile}
-            code={code}
-          />
+      )}
+      <Collapse in={hasGrid ? !grid : showCode} timeout={timeout} unmountOnExit>
+        <Box
+          sx={{
+            borderTop: hasGrid ? "1px solid" : "none",
+            borderColor: "divider",
+          }}
+        >
+          <StartingDataJson baseEnvironment={baseEnvironment} />
         </Box>
       </Collapse>
     </SectionCard>

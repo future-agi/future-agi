@@ -71,6 +71,11 @@ export const OVERVIEW_COPY = {
   rowMatch: (m, n) =>
     `${m.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "row" : "rows"} match`,
   noRowsMatch: "No rows match.",
+  searchJson: "Search the starting data",
+  jsonMatches: (n) =>
+    n
+      ? `${n.toLocaleString()} ${n === 1 ? "match" : "matches"}`
+      : "No matches.",
 };
 
 // The agent summary (test-subject) card copy.
