@@ -317,4 +317,135 @@ describe("PostHog shared-link token", () => {
     expect(sent.timestamp).toBe(timestamp);
     expect(sent.properties.$pathname).toBe("/shared/[shared-link]");
   });
+
+  it("replaces the token when the path is percent-encoded in a query value", async () => {
+    const send = await beforeSend();
+    const login = "https://app.example.test/auth/jwt/login";
+
+    const sent = send({
+      event: "$pageview",
+      properties: {
+        $current_url: `${login}?returnTo=%2Fshared%2F${TOKEN}%3Fview%3Dtrace`,
+        $referrer: `${login}?next=%2fshared%2f${TOKEN}%2fdetails%26tab%3D1`,
+        $initial_current_url: `${login}?next=%252Fshared%252F${TOKEN}%2526x%253D1`,
+        $pathname: "/auth/jwt/login",
+      },
+    });
+
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+    expect(sent.properties.$current_url).toBe(
+      `${login}?returnTo=%2Fshared%2F[shared-link]%3Fview%3Dtrace`,
+    );
+    expect(sent.properties.$referrer).toBe(
+      `${login}?next=%2fshared%2f[shared-link]%2fdetails%26tab%3D1`,
+    );
+    expect(sent.properties.$initial_current_url).toBe(
+      `${login}?next=%252Fshared%252F[shared-link]%2526x%253D1`,
+    );
+  });
+
+  it("leaves paths that only start with shared as they were", async () => {
+    const send = await beforeSend();
+    const event = {
+      event: "$pageview",
+      properties: {
+        $current_url: "https://app.example.test/shared-files/report?next=%2Fsharedx%2Fone",
+        $pathname: "/dashboard/shared",
+      },
+    };
+
+    expect(send(event)).toEqual(event);
+  });
+
+  it("replaces the token at any depth and cuts a value that contains itself", async () => {
+    const send = await beforeSend();
+    let deep = { url: `/shared/${TOKEN}` };
+    for (let level = 0; level < 10; level += 1) deep = { level, inner: [deep] };
+    const loop = { name: "loop", url: `/shared/${TOKEN}` };
+    loop.self = loop;
+
+    const sent = send({
+      event: "$exception",
+      properties: { deep, loop, [`/shared/${TOKEN}`]: "key" },
+    });
+
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+    let node = sent.properties.deep;
+    while (node.inner) node = node.inner[0];
+    expect(node.url).toBe("/shared/[shared-link]");
+    expect(sent.properties.loop).toEqual({
+      name: "loop",
+      url: "/shared/[shared-link]",
+      self: "[circular]",
+    });
+    expect(sent.properties["/shared/[shared-link]"]).toBe("key");
+  });
+});
+
+describe("PostHog stored values sent with flag requests", () => {
+  const TOKEN = "synthetic-share-token-4b1d";
+  const sharedPage = `https://app.example.test/shared/${TOKEN}`;
+  const storeWith = (props) => {
+    mocks.posthog.persistence = {
+      props,
+      register: vi.fn((values) => Object.assign(props, values)),
+    };
+    return mocks.posthog.persistence;
+  };
+
+  afterEach(() => {
+    // Not a mock function, so the shared reset above must not see it.
+    delete mocks.posthog.persistence;
+  });
+
+  it("replaces the token in values stored on an earlier visit at init", async () => {
+    const store = storeWith({
+      $initial_person_info: { r: sharedPage, u: `${sharedPage}?view=trace` },
+      $stored_person_properties: { $current_url: sharedPage, plan: "team" },
+      distinct_id: "synthetic-distinct-id",
+    });
+    const { initPostHog } = await import("../posthog");
+
+    initPostHog();
+
+    expect(store.register).toHaveBeenCalledOnce();
+    expect(JSON.stringify(store.props)).not.toContain(TOKEN);
+    expect(store.props.$initial_person_info).toEqual({
+      r: "https://app.example.test/shared/[shared-link]",
+      u: "https://app.example.test/shared/[shared-link]?view=trace",
+    });
+    expect(store.props.$stored_person_properties.plan).toBe("team");
+    expect(store.props.distinct_id).toBe("synthetic-distinct-id");
+  });
+
+  it("replaces the token stored by the event being sent before it leaves", async () => {
+    const store = storeWith({});
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const send = mocks.posthog.init.mock.calls[0][1].before_send;
+    // posthog-js stores the first page during capture, before before_send.
+    store.props.$initial_person_info = { r: "$direct", u: sharedPage };
+
+    const sent = send({ event: "$pageview", properties: { $current_url: sharedPage } });
+
+    expect(store.props.$initial_person_info).toEqual({
+      r: "$direct",
+      u: "https://app.example.test/shared/[shared-link]",
+    });
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+  });
+
+  it("saves nothing when the stored values hold no shared-link path", async () => {
+    const store = storeWith({
+      $initial_person_info: { r: "$direct", u: "https://app.example.test/dashboard" },
+      $stored_group_properties: { organization: { name: "Acme" } },
+    });
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const send = mocks.posthog.init.mock.calls[0][1].before_send;
+
+    send({ event: "$pageview", properties: {} });
+
+    expect(store.register).not.toHaveBeenCalled();
+  });
 });

@@ -30,43 +30,91 @@ let replayBlocked = false;
 // A shared-link page's path names its share token (/shared/:token). Events
 // keep the path but never the token: every text value an event carries (page
 // and referrer URLs, person properties, the autocapture element chain) has the
-// segment after /shared/ replaced before it is sent.
-const SHARED_TOKEN_SEGMENT = /(\/shared\/)[^/?#\s"'&]+/gi;
+// segment after /shared/ replaced before it is sent. The path can also sit
+// percent-encoded, once or more, inside another URL's query value (a sign-in
+// return path), so an encoded slash counts as a slash, and an encoded /, ?, #
+// or & ends the segment just as the plain character does.
+const SHARED_TOKEN_SEGMENT =
+  /((?:\/|%(?:25)*2F)shared(?:\/|%(?:25)*2F))(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\s"'&\\])+/gi;
 const SHARED_TOKEN_PLACEHOLDER = "$1[shared-link]";
-// Deep enough for $set and $set_once inside properties, and for lists of them.
-const MAX_REDACTION_DEPTH = 6;
+// Stands in for a value that contains itself, which no event sent as JSON has.
+const CIRCULAR_PLACEHOLDER = "[circular]";
 
-const redactSharedTokens = (value, depth = 0) => {
-  if (typeof value === "string") {
-    return value.replace(SHARED_TOKEN_SEGMENT, SHARED_TOKEN_PLACEHOLDER);
+const redactText = (text) =>
+  text.replace(SHARED_TOKEN_SEGMENT, SHARED_TOKEN_PLACEHOLDER);
+
+// Walks arrays and plain objects at any depth. `ancestors` holds the
+// containers on the current path, so only a value inside itself is cut.
+const redactSharedTokens = (value, ancestors = new WeakSet()) => {
+  if (typeof value === "string") return redactText(value);
+  if (value === null || typeof value !== "object") return value;
+  const isArray = Array.isArray(value);
+  if (!isArray) {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      // A Date (the event's timestamp) or another class instance holds no
+      // page path and is passed on as it is.
+      return value;
+    }
   }
-  if (
-    depth >= MAX_REDACTION_DEPTH ||
-    value === null ||
-    typeof value !== "object"
-  ) {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSharedTokens(item, depth + 1));
-  }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
-    // A Date (the event's timestamp) or another class instance holds no
-    // page path and is passed on as it is.
-    return value;
-  }
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      key,
-      redactSharedTokens(item, depth + 1),
-    ]),
-  );
+  if (ancestors.has(value)) return CIRCULAR_PLACEHOLDER;
+  ancestors.add(value);
+  const redacted = isArray
+    ? value.map((item) => redactSharedTokens(item, ancestors))
+    : Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [
+          redactText(key),
+          redactSharedTokens(item, ancestors),
+        ]),
+      );
+  ancestors.delete(value);
+  return redacted;
 };
 
 export const withoutSharedTokens = (event) => {
   if (!event || typeof event !== "object") return event;
   return redactSharedTokens(event);
+};
+
+// posthog-js 1.360.2 also stores the visitor's first page and referrer
+// ($initial_person_info, written during capture before before_send runs) and
+// the person and group properties it evaluates flags with, and sends them with
+// each feature flag request (posthog-featureflags.js _callFlagsEndpoint),
+// which is not an event and does not pass through before_send. Those stored
+// values get the same replacement, after init and before each event is sent.
+const STORED_PAGE_VALUE_KEYS = [
+  "$initial_person_info",
+  "$initial_referrer_info",
+  "$initial_campaign_params",
+  "$stored_person_properties",
+  "$stored_group_properties",
+];
+
+export const keepSharedTokensOutOfStoredValues = () => {
+  try {
+    const persistence = posthog.persistence;
+    const stored = persistence?.props;
+    if (!stored || typeof persistence.register !== "function") return;
+    const replaced = {};
+    STORED_PAGE_VALUE_KEYS.forEach((key) => {
+      if (stored[key] === undefined) return;
+      const redacted = redactSharedTokens(stored[key]);
+      // Stored values are JSON, so equal text means nothing was replaced.
+      if (JSON.stringify(redacted) !== JSON.stringify(stored[key])) {
+        replaced[key] = redacted;
+      }
+    });
+    // Written only when a value changed, so most events save nothing.
+    if (Object.keys(replaced).length) persistence.register(replaced);
+  } catch (error) {
+    logger.error("Failed to update PostHog stored values:", error);
+  }
+};
+
+// The before_send hook: stored values first, then the event itself.
+const beforeSend = (event) => {
+  keepSharedTokensOutOfStoredValues();
+  return withoutSharedTokens(event);
 };
 
 export const syncPostHogReplay = (pathname) => {
@@ -148,8 +196,11 @@ export const initPostHog = () => {
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
       // Every event leaves with any share token in its values replaced.
-      before_send: withoutSharedTokens,
+      before_send: beforeSend,
     });
+    // Values stored on an earlier visit, before the first flag request,
+    // which is built at least 5 ms after init returns.
+    keepSharedTokensOutOfStoredValues();
     initialized = true;
     logger.debug("PostHog initialized successfully");
   } catch (error) {
