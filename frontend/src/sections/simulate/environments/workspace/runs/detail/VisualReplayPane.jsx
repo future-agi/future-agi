@@ -128,6 +128,14 @@ function stepTimeSec(step) {
   return null;
 }
 
+function formatClock(sec) {
+  if (typeof sec !== "number" || !Number.isFinite(sec) || sec < 0) return "0:00";
+  const total = Math.floor(sec);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
 function inferFrameRole(shot, matchedStep) {
   if (shot?.frame_role === "before" || shot?.frame_role === "after") {
     return shot.frame_role;
@@ -160,6 +168,8 @@ export default function VisualReplayPane({ visualEvidence }) {
   const [speedIdx, setSpeedIdx] = useState(1);
   const [showStepKeyframe, setShowStepKeyframe] = useState(false);
   const [frameDims, setFrameDims] = useState(null);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(null);
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -168,6 +178,8 @@ export default function VisualReplayPane({ visualEvidence }) {
     setShowStepKeyframe(false);
     showStepKeyframeRef.current = false;
     setFrameDims(null);
+    setVideoTime(0);
+    setVideoDuration(null);
   }, [visualEvidence]);
 
   const steps = useMemo(
@@ -359,9 +371,21 @@ export default function VisualReplayPane({ visualEvidence }) {
     }
   };
 
+  const syncVideoClock = (el) => {
+    if (!el) return;
+    if (Number.isFinite(el.currentTime) && el.currentTime >= 0) {
+      setVideoTime(el.currentTime);
+    }
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      setVideoDuration(el.duration);
+    }
+  };
+
   const handleVideoTimeUpdate = () => {
     const el = videoRef.current;
-    if (!el || !steps.length) return;
+    if (!el) return;
+    syncVideoClock(el);
+    if (!steps.length) return;
     if (showStepKeyframeRef.current) return;
     if (Date.now() < ignoreTimeUpdateUntilRef.current) return;
     if (seekingFromStepRef.current) {
@@ -372,10 +396,10 @@ export default function VisualReplayPane({ visualEvidence }) {
     if (!Number.isFinite(current)) return;
     if (tFirst !== null) {
       const hasDuration = Number.isFinite(el.duration) && el.duration > 0;
-      const effectiveElapsed =
-        hasDuration && wallSpan !== null && Math.abs(wallSpan - el.duration) > 1.5
-          ? (Math.max(0, Math.min(el.duration, current)) / el.duration) * wallSpan
-          : current;
+      const isTimeLapsed = hasDuration && wallSpan !== null && wallSpan > el.duration + 1.5;
+      const effectiveElapsed = isTimeLapsed
+        ? (Math.max(0, Math.min(el.duration, current)) / el.duration) * wallSpan
+        : current;
       let matched = 0;
       for (let i = 0; i < steps.length; i += 1) {
         const ti = stepTimeSec(steps[i]);
@@ -400,21 +424,38 @@ export default function VisualReplayPane({ visualEvidence }) {
     let targetTime = null;
     if (tFirst !== null && tCur !== null && tCur >= tFirst) {
       targetTime =
-        wallSpan !== null && Math.abs(wallSpan - el.duration) > 1.5
+        wallSpan !== null && wallSpan > el.duration + 1.5
           ? ((tCur - tFirst) / wallSpan) * el.duration
           : tCur - tFirst;
     } else if (steps.length > 1) {
       targetTime = (idx / (steps.length - 1)) * el.duration;
     }
     if (targetTime !== null && Number.isFinite(targetTime)) {
+      const clamped = Math.min(el.duration, Math.max(0, targetTime));
       seekingFromStepRef.current = true;
       ignoreTimeUpdateUntilRef.current = Date.now() + 500;
+      setVideoTime(clamped);
       try {
-        el.currentTime = Math.min(el.duration, Math.max(0, targetTime));
+        el.currentTime = clamped;
       } catch {
         // Ignore seek errors on unloaded media elements.
       }
     }
+  };
+
+  const handleStepDelta = (delta) => {
+    if (!steps.length) return;
+    const nextIdx = Math.max(0, Math.min(steps.length - 1, selectedIdx + delta));
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause?.();
+      setPlaying(false);
+    }
+    setSelectedIdx(nextIdx);
+    setSelectedShotKey(null);
+    setShowStepKeyframe(true);
+    showStepKeyframeRef.current = true;
+    seekVideoToStep(nextIdx);
   };
 
   const handleSelectStep = (idx) => {
@@ -638,6 +679,9 @@ export default function VisualReplayPane({ visualEvidence }) {
                 poster={posterUrl}
                 preload="metadata"
                 playsInline
+                onLoadedMetadata={(e) => syncVideoClock(e.currentTarget)}
+                onDurationChange={(e) => syncVideoClock(e.currentTarget)}
+                onSeeked={(e) => syncVideoClock(e.currentTarget)}
                 onPlay={() => {
                   setSelectedShotKey(null);
                   setShowStepKeyframe(false);
@@ -645,7 +689,8 @@ export default function VisualReplayPane({ visualEvidence }) {
                   setPlaying(true);
                 }}
                 onPause={() => setPlaying(false)}
-                onEnded={() => {
+                onEnded={(e) => {
+                  syncVideoClock(e.currentTarget);
                   setPlaying(false);
                   if (steps.length > 0) {
                     setSelectedIdx(steps.length - 1);
@@ -755,6 +800,39 @@ export default function VisualReplayPane({ visualEvidence }) {
             }}
           />
 
+          {steps.length > 1 && (
+            <Stack direction="row" spacing={0.25} alignItems="center">
+              <Tooltip title="Previous step">
+                <span>
+                  <IconButton
+                    size="small"
+                    onClick={() => handleStepDelta(-1)}
+                    disabled={selectedIdx <= 0}
+                    aria-label="Previous step"
+                    data-testid="replay-prev-step"
+                    sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
+                  >
+                    <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+              <Tooltip title="Next step">
+                <span>
+                  <IconButton
+                    size="small"
+                    onClick={() => handleStepDelta(1)}
+                    disabled={selectedIdx >= steps.length - 1}
+                    aria-label="Next step"
+                    data-testid="replay-next-step"
+                    sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
+                  >
+                    <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            </Stack>
+          )}
+
           <Stack
             direction="row"
             spacing={0.5}
@@ -796,6 +874,16 @@ export default function VisualReplayPane({ visualEvidence }) {
             })}
           </Stack>
 
+          {videoUrl && videoDuration != null && (
+            <Typography
+              variant="caption"
+              data-testid="replay-video-clock"
+              sx={{ color: "grey.400", fontFamily: "monospace", whiteSpace: "nowrap" }}
+            >
+              {formatClock(videoTime)} / {formatClock(videoDuration)}
+            </Typography>
+          )}
+
           <Typography
             variant="caption"
             sx={{ color: "grey.300", fontFamily: "monospace", minWidth: 72, textAlign: "right" }}
@@ -803,6 +891,50 @@ export default function VisualReplayPane({ visualEvidence }) {
             Step {steps.length ? selectedIdx + 1 : 0} / {steps.length}
           </Typography>
         </Stack>
+
+        {/* Active step action readout + skip-idle-wait jump pill */}
+        {activeStep && (() => {
+          const curT = stepTimeSec(activeStep);
+          const nextStep = selectedIdx + 1 < steps.length ? steps[selectedIdx + 1] : null;
+          const nextT = stepTimeSec(nextStep);
+          const relCur = curT !== null && tFirst !== null ? Math.max(0, curT - tFirst) : null;
+          const idleGapSec = curT !== null && nextT !== null ? nextT - curT : 0;
+          return (
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1}
+              data-testid="replay-active-step-bar"
+              sx={{
+                px: 1.5,
+                py: 0.5,
+                bgcolor: "grey.900",
+                borderTop: "1px solid rgba(148,163,184,0.12)",
+              }}
+            >
+              <Typography
+                variant="caption"
+                noWrap
+                sx={{ color: "grey.300", fontFamily: "monospace", minWidth: 0 }}
+              >
+                {stepLabel(activeStep)}
+                {relCur !== null ? ` · +${relCur.toFixed(1)}s` : ""}
+              </Typography>
+              {nextStep && idleGapSec >= 8 && (
+                <Chip
+                  size="small"
+                  color="warning"
+                  variant="soft"
+                  onClick={() => handleStepDelta(1)}
+                  data-testid="replay-skip-idle-gap"
+                  label={`Agent thinking ${Math.round(idleGapSec)}s · Jump to Step ${selectedIdx + 2} →`}
+                  sx={{ cursor: "pointer", height: 22, fontSize: 11, flexShrink: 0 }}
+                />
+              )}
+            </Stack>
+          );
+        })()}
       </Box>
 
       {/* Screenshots thumbnail strip */}

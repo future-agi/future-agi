@@ -898,4 +898,46 @@ describe("Browser & Computer-Use Platform UI", () => {
       "https://cdn.futureagi.com/a3.png",
     );
   });
+
+  it("VisualReplayPane renders video clock, Prev/Next step arrows, active action bar, and skip-idle-wait chip", () => {
+    wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "desktop",
+          works_by: "screen",
+          viewport: { width: 1280, height: 800 },
+          video_url: "https://cdn.futureagi.com/realtime.webm",
+          steps: [
+            { step: 1, action: "sample", at: 1000.0, after_frame: "frames/f1.png" },
+            { step: 2, action: "navigate", at: 1003.6, after_frame: "frames/f2.png" },
+            { step: 3, action: "Page.navigate", at: 1080.2, after_frame: "frames/f2.png" },
+          ],
+          screenshots: [
+            { step: 1, frame_role: "after", frame_ref: "frames/f1.png", url: "https://cdn.futureagi.com/f1.png" },
+            { step: 2, frame_role: "after", frame_ref: "frames/f2.png", url: "https://cdn.futureagi.com/f2.png" },
+          ],
+        }}
+      />,
+    );
+
+    const video = screen.getByTestId("visual-replay-video");
+    Object.defineProperty(video, "duration", { value: 136.25, configurable: true });
+    Object.defineProperty(video, "currentTime", { value: 3.6, configurable: true, writable: true });
+    fireEvent.loadedMetadata(video);
+    fireEvent.timeUpdate(video);
+
+    expect(screen.getByTestId("replay-video-clock")).toHaveTextContent("0:03 / 2:16");
+    expect(screen.getByText("Step 2 / 3")).toBeTruthy();
+    expect(screen.getByTestId("replay-active-step-bar")).toHaveTextContent("navigate · +3.6s");
+    expect(screen.getByTestId("replay-skip-idle-gap")).toHaveTextContent("Agent thinking 77s · Jump to Step 3");
+
+    // Clicking the skip-idle-gap chip jumps directly to Step 3
+    fireEvent.click(screen.getByTestId("replay-skip-idle-gap"));
+    expect(screen.getByText("Step 3 / 3")).toBeTruthy();
+    expect(screen.getByTestId("replay-active-step-bar")).toHaveTextContent("Page.navigate · +80.2s");
+
+    // Clicking Prev step moves back to Step 2
+    fireEvent.click(screen.getByTestId("replay-prev-step"));
+    expect(screen.getByText("Step 2 / 3")).toBeTruthy();
+  });
 });
