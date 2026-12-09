@@ -466,6 +466,9 @@ export default function ChatCallDrawer({
                   projectId={callTraces.projectId}
                   testExecutionId={executionId}
                   isError={callTraces.isError}
+                  isLoading={callTraces.isLoading}
+                  isFetching={callTraces.isFetching}
+                  onRetry={callTraces.refetch}
                   onMountedChange={onTracePanelMountedChange}
                   openTrace={openStep}
                 />

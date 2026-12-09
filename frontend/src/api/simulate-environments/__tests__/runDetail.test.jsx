@@ -1988,6 +1988,52 @@ describe("useCallTraces", () => {
     expect(result.current.isError).toBe(false);
   });
 
+  it("retries only the selected call and shows its returned rows", async () => {
+    axios.get.mockImplementation(async (_url, { params }) => {
+      if (params.call_execution_id === "call-1") {
+        throw new Error("Service unavailable");
+      }
+      return { data: { project_id: "hidden-project", traces: [] } };
+    });
+    const { result } = renderHook(
+      () => ({
+        selected: useCallTraces("exec-1", "call-1"),
+        other: useCallTraces("exec-1", "call-2"),
+      }),
+      { wrapper: makeWrapper() },
+    );
+    await waitFor(() => {
+      expect(result.current.selected.isError).toBe(true);
+      expect(result.current.other.projectId).toBe("hidden-project");
+    });
+    const request = (id) => [
+      endpoints.runResultsV3.traces("exec-1"),
+      { params: { call_execution_id: id } },
+    ];
+    const initialRequests = axios.get.mock.calls.slice();
+    expect(initialRequests).toHaveLength(2);
+    expect(initialRequests).toContainEqual(request("call-1"));
+    expect(initialRequests).toContainEqual(request("call-2"));
+
+    axios.get.mockResolvedValueOnce({
+      data: {
+        project_id: "hidden-project",
+        traces: [{ trace_id: "trace-1", name: "book_ride" }],
+      },
+    });
+    await act(async () => {
+      await result.current.selected.refetch();
+    });
+
+    await waitFor(() =>
+      expect(result.current.selected.traces).toMatchObject([
+        { traceId: "trace-1", name: "book_ride" },
+      ]),
+    );
+    expect(result.current.selected.isError).toBe(false);
+    expect(axios.get.mock.calls.slice(2)).toEqual([request("call-1")]);
+  });
+
   it("answers no project and no rows when the run has nothing to read", async () => {
     axios.get.mockResolvedValue({ data: { project_id: null, traces: [] } });
 
@@ -1998,6 +2044,44 @@ describe("useCallTraces", () => {
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
     expect(result.current.projectId).toBeNull();
     expect(result.current.traces).toEqual([]);
+  });
+
+  it("loads only on the first read and keeps its result while it refreshes", async () => {
+    axios.get.mockResolvedValueOnce({ data: { project_id: null, traces: [] } });
+    const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+      wrapper: makeWrapper(),
+    });
+    expect(result.current.isLoading).toBe(true);
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(result.current.isLoading).toBe(false);
+
+    let finish;
+    axios.get.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    act(() => {
+      result.current.refetch();
+    });
+    await waitFor(() => expect(result.current.isFetching).toBe(true));
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.traces).toEqual([]);
+
+    const rows = {
+      data: {
+        project_id: "hidden-project",
+        traces: [{ trace_id: "trace-1", name: "book_ride" }],
+      },
+    };
+    await act(async () => finish(rows));
+    await waitFor(() =>
+      expect(result.current.traces).toMatchObject([
+        { traceId: "trace-1", name: "book_ride" },
+      ]),
+    );
+    expect(result.current.isLoading).toBe(false);
+    expect(axios.get).toHaveBeenCalledTimes(2);
   });
 
   it("reads again for the next call of the run rather than showing the last call's traces", async () => {

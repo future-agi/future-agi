@@ -207,6 +207,9 @@ export default function VoiceCallDrawer({
             projectId={callTraces.projectId}
             testExecutionId={executionId}
             isError={callTraces.isError}
+            isLoading={callTraces.isLoading}
+            isFetching={callTraces.isFetching}
+            onRetry={callTraces.refetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -304,6 +307,9 @@ export default function VoiceCallDrawer({
     trialState,
     callTraces.projectId,
     callTraces.isError,
+    callTraces.isLoading,
+    callTraces.isFetching,
+    callTraces.refetch,
     callTraces.traces,
     executionId,
     onTracePanelMountedChange,

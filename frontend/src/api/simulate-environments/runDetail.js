@@ -943,6 +943,8 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
+    // A failed read shows in the Traces panel with a Retry, not as a toast.
+    meta: { errorHandled: true },
   });
   const traces = useMemo(
     () => (query.data?.traces ?? []).map(traceRow),
@@ -952,6 +954,10 @@ export function useCallTraces(executionId, callExecutionId) {
     projectId: query.data?.project_id ?? null,
     traces,
     isError: query.isError,
+    // Nothing read yet and a read in flight; a refresh only fetches.
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
   };
 }
 

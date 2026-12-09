@@ -178,6 +178,40 @@ describe("CallTracesPanel", () => {
       screen.getByText("Couldn't load this call's traces."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("trace-drawer")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("reads the call's traces again from Retry, with no arguments", () => {
+    const onRetry = vi.fn();
+    renderPanel({ traces: [], projectId: null, isError: true, onRetry });
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(onRetry.mock.calls).toEqual([[]]);
+  });
+
+  it("shows the loader in place of Retry while a retry reads", () => {
+    renderPanel({
+      traces: [],
+      projectId: null,
+      isError: true,
+      isFetching: true,
+      onRetry: vi.fn(),
+    });
+
+    expect(
+      screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText(CALL_TRACES_COPY.error)).not.toBeInTheDocument();
+  });
+
+  it("keeps the rows it has while a refresh after a failed one reads", () => {
+    renderPanel({ isError: true, isFetching: true, onRetry: vi.fn() });
+
+    expect(screen.getByText("book_ride")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("keeps the rows it has when a background refetch fails", () => {
@@ -191,5 +225,21 @@ describe("CallTracesPanel", () => {
     renderPanel({ isError: true, traces: [] });
 
     expect(screen.getByText(CALL_TRACES_COPY.error)).toBeInTheDocument();
+  });
+
+  it("shows a loader while the call's traces are first read", () => {
+    renderPanel({ traces: [], isLoading: true, isFetching: true });
+
+    expect(
+      screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CALL_TRACES_COPY.empty)).not.toBeInTheDocument();
+  });
+
+  it("keeps saying there is no trace while that result refreshes", () => {
+    renderPanel({ traces: [], isFetching: true });
+
+    expect(screen.getByText(CALL_TRACES_COPY.empty)).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 });

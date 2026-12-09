@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Typography } from "@mui/material";
 import { fDateTime } from "src/utils/format-time";
+import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { formatLatency } from "src/sections/projects/LLMTracing/formatters";
 import { useLLMTracingStoreShallow } from "src/sections/projects/LLMTracing/states";
@@ -22,6 +24,9 @@ export default function CallTracesPanel({
   projectId,
   testExecutionId,
   isError = false,
+  isLoading = false,
+  isFetching = false,
+  onRetry,
   onMountedChange,
   openTrace = null,
 }) {
@@ -62,11 +67,18 @@ export default function CallTracesPanel({
     });
   }, [opening, projectId, testExecutionId, setTraceDetailDrawerOpen]);
 
+  // Before anything is read, and while a Retry reads again, so Retry is offered
+  // once per read. Any other refresh keeps the last result on screen.
+  if (isLoading || (isError && isFetching && traces.length === 0)) {
+    return <ContentSkeleton variant="panel" label={CALL_TRACES_COPY.loading} />;
+  }
+
+  // Retry calls onRetry with no arguments: the click event is not a refetch option.
   if (isError && traces.length === 0) {
     return (
-      <EmptyState
-        icon="solar:danger-triangle-linear"
+      <ErrorState
         title={CALL_TRACES_COPY.error}
+        onRetry={onRetry ? () => onRetry() : undefined}
       />
     );
   }
@@ -116,6 +128,9 @@ CallTracesPanel.propTypes = {
   projectId: PropTypes.string,
   testExecutionId: PropTypes.string,
   isError: PropTypes.bool,
+  isLoading: PropTypes.bool,
+  isFetching: PropTypes.bool,
+  onRetry: PropTypes.func,
   onMountedChange: PropTypes.func,
   openTrace: PropTypes.shape({
     traceId: PropTypes.string.isRequired,
