@@ -597,12 +597,16 @@ def _publish(job, body):
 
 @transaction.atomic
 def complete(attempt, body):
+    """Settle the build from its packed archive. ``body`` is None when the archive was
+    over the size it may be read at, which fails the build as an archive too large."""
     job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
         pk=attempt.job_id
     )
     if job.current_attempt_number != attempt.attempt_number or job.terminal_at:
         return job
     try:
+        if body is None:
+            raise archives._too_large()
         check_archive(job, body)
         with transaction.atomic():
             _publish(job, body)

@@ -18,6 +18,7 @@ from simulate.services.hosted_sandbox import (
     SandboxFileNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.sandbox_reads import reading_exec
 
 SHA = "a" * 40
 CHUNK = 64 * 1024
@@ -52,24 +53,24 @@ REFUSAL = {
 def _sandbox(files, read=None):
     read = read if read is not None else []
 
-    def download_file(path, _timeout=None):
+    def download_file_stream(path, _timeout=None):
+        assert path in {AGENTS_FILE, CONTRACT_FILE, AGENT_FILE}
         if path not in files:
             raise SandboxFileNotFoundError(path)
         body = files[path]
         if isinstance(body, Exception):
             raise body
-        return body if isinstance(body, bytes) else json.dumps(body).encode()
-
-    def download_file_stream(path, _timeout=None):
-        body = download_file(path)
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
         for start in range(0, len(body), CHUNK):
             read.append(path)
             yield body[start : start + CHUNK]
 
+    # The failure record alone is served by the capped shell read, not the stream.
+    failures = {path: body for path, body in files.items() if path == FAILURE_FILE}
     return SimpleNamespace(
-        fs=SimpleNamespace(
-            download_file=download_file, download_file_stream=download_file_stream
-        )
+        fs=SimpleNamespace(download_file_stream=download_file_stream),
+        process=SimpleNamespace(exec=reading_exec(failures)),
     )
 
 
