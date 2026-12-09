@@ -114,12 +114,35 @@ func (h *Handlers) scheduledGroupDenies(k *auth.APIKey, model string) bool {
 	return !allowed
 }
 
+func scheduledAccessGroupModel(rc *models.RequestContext) string {
+	if rc.Flags.AccessGroupModel != "" {
+		return rc.Flags.AccessGroupModel
+	}
+	return rc.Model
+}
+
+type scheduledGroupCheck func(*auth.APIKey) bool
+
+func (h *Handlers) scheduledGroupsFor(logical string) scheduledGroupCheck {
+	return func(k *auth.APIKey) bool { return h.scheduledGroupDenies(k, logical) }
+}
+
+type scheduledTargetGroupKey struct{}
+
+// Routing targets serve the same logical request. Carry its pre-complexity
+// model check into target admission, but read the key anew for each target.
+func (h *Handlers) withScheduledTargetGroups(ctx context.Context, rc *models.RequestContext) context.Context {
+	if auth.ScheduledKey(ctx) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, scheduledTargetGroupKey{}, h.scheduledGroupsFor(scheduledAccessGroupModel(rc)))
+}
+
 // scheduledDispatchRefusal is checked before every provider call of a
 // scheduled replay, the retry of a target included: scheduledScopeRefusal,
-// and the submitting key's model access groups as they are now for the model
-// the handler checked them for (rc.Flags.AccessGroupModel). A group change
-// made while an earlier call was in flight is therefore refused here too. It
-// is nil for ordinary requests.
+// and the submitting key's current model access groups for both the model
+// checked before complexity routing and any selected model fallback. It is
+// nil for ordinary requests.
 func (h *Handlers) scheduledDispatchRefusal(ctx context.Context, rc *models.RequestContext) *models.APIError {
 	k, refusal := scheduledCurrentKey(ctx)
 	if refusal != nil {
@@ -128,11 +151,8 @@ func (h *Handlers) scheduledDispatchRefusal(ctx context.Context, rc *models.Requ
 	if k == nil {
 		return nil
 	}
-	model := rc.Flags.AccessGroupModel
-	if model == "" {
-		model = rc.Model
-	}
-	if h.scheduledGroupDenies(k, model) {
+	fallback := rc.Flags.FallbackAccessGroupModel
+	if h.scheduledGroupDenies(k, scheduledAccessGroupModel(rc)) || (fallback != "" && h.scheduledGroupDenies(k, fallback)) {
 		return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
 	}
 	return scheduledScopeRefusal(ctx, rc)
@@ -155,42 +175,45 @@ func scheduledUpstreamError(ctx context.Context, err error) error {
 	return &marked
 }
 
-// scheduledCandidateRefusal checks a resolved model-fallback candidate or a
-// provider-failover target before it is chosen or dispatched, against the
-// submitting key as it is now: the key must grant its provider and either the
-// candidate's logical model or the name that would be sent. It is nil when the
-// candidate may be tried, or when the request is not a scheduled replay.
+// scheduledCandidateRefusal checks a resolved model-fallback candidate before
+// selection or dispatch. The current key must grant the provider and either
+// the logical or upstream model name, and its groups must grant the logical
+// model. It is nil for a granted candidate or an ordinary request.
 //
 // A refused candidate is skipped, not the job, unless the second result (stop)
 // is true: then the key itself is gone, changed or inactive, no candidate may
 // be sent, and the caller ends the run with the refusal.
-func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider string) (*models.APIError, bool) {
+func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider string, groupDenies scheduledGroupCheck) (*models.APIError, bool) {
 	k, refusal := scheduledCurrentKey(ctx)
 	if refusal != nil {
 		return refusal, true
 	}
-	if k == nil || ((k.CanAccessModel(logical) || k.CanAccessModel(sent)) && k.CanAccessProvider(provider)) {
+	if k == nil {
+		return nil, false
+	}
+	if groupDenies != nil && !groupDenies(k) && (k.CanAccessModel(logical) || k.CanAccessModel(sent)) && k.CanAccessProvider(provider) {
 		return nil, false
 	}
 	return models.ErrForbidden(scheduled.ErrNotAuthorized.Error()), false
 }
 
-// scheduledTargetAdmission is scheduledCandidateRefusal for a routing target
-// of model whose provider is id, as an admission decision: nil when the target
-// may be tried; ExcludeTarget of the refusal when the key does not grant it,
-// so the target is skipped; and the bare refusal, which ends the run, when the
-// key itself is gone, changed or inactive. Provider failover applies it to
-// each target it selects, and there the refusal is the answer only when every
-// target was skipped for it. resolveProviderForOrg applies it to every target
-// before its routing pick, and there whether the job is refused is decided by
-// scheduledResolutionRefused. It is nil for ordinary requests.
+// scheduledTargetAdmission rejects the request if its key is no longer valid
+// or its groups deny the requested model: switching providers cannot restore
+// that grant. A target outside the key's model or provider list is skipped.
 func scheduledTargetAdmission(ctx context.Context, model, id string) error {
-	refusal, stop := scheduledCandidateRefusal(ctx, model, model, id)
-	if stop {
+	k, refusal := scheduledCurrentKey(ctx)
+	if refusal != nil {
 		return routing.RejectDispatch(refusal)
 	}
-	if refusal != nil {
-		return routing.ExcludeTarget(routing.RejectDispatch(refusal))
+	if k == nil {
+		return nil
+	}
+	groupDenies, _ := ctx.Value(scheduledTargetGroupKey{}).(scheduledGroupCheck)
+	if groupDenies == nil || groupDenies(k) {
+		return routing.RejectDispatch(models.ErrForbidden(scheduled.ErrNotAuthorized.Error()))
+	}
+	if !k.CanAccessModel(model) || !k.CanAccessProvider(id) {
+		return routing.ExcludeTarget(routing.RejectDispatch(models.ErrForbidden(scheduled.ErrNotAuthorized.Error())))
 	}
 	return nil
 }
@@ -198,10 +221,10 @@ func scheduledTargetAdmission(ctx context.Context, model, id string) error {
 // scheduledExcludedTargets returns, for a scheduled replay, the providers of
 // model's routing targets that scheduledTargetAdmission excludes because the
 // key, as it is now, does not grant them, so that the routing strategy picks
-// only among targets the key grants. The error is the refusal when the key
-// itself is gone, changed or inactive; an excluded target is never an error
-// here (see scheduledResolutionRefused). Both are nil for ordinary requests and
-// when registry has no router.
+// only among targets the key grants. An invalid key or loss of the requested
+// model's group grant stops the walk with a refusal; an excluded target is never
+// an error here (see scheduledResolutionRefused). Both are nil for ordinary
+// requests and when registry has no router.
 func scheduledExcludedTargets(ctx context.Context, registry *providers.Registry, model string) (map[string]bool, error) {
 	if registry == nil || auth.ScheduledKey(ctx) == nil {
 		return nil, nil

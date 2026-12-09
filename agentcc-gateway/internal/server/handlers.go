@@ -1617,7 +1617,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 	// or put in cooldown in between cannot turn a refusal into a retryable
 	// error or a fallback, or the reverse. The check is not made after a
 	// routed pick.
-	excluded, err := scheduledExcludedTargets(ctx, h.registry, model)
+	excluded, err := scheduledExcludedTargets(h.withScheduledTargetGroups(ctx, rc), h.registry, model)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1687,7 +1687,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 				if !ok || excluded[id] {
 					break
 				}
-				refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id)
+				refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id, h.scheduledGroupsFor(fbModel))
 				if stop {
 					return nil, "", refusal
 				}
@@ -1697,6 +1697,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 				}
 				rc.Provider = id
 				rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
+				rc.Flags.FallbackAccessGroupModel = fbModel
 				rc.FallbackModel = fbModel
 				rc.FallbackRefusal = primaryErr
 				rc.Flags.FallbackUsed = true
@@ -1806,6 +1807,7 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig) {
 	originalModel := rc.Request.Model
 	originalOverride := rc.Flags.UpstreamOverride
+	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	boundFallback := rc.FallbackModel
 	registry := fo.CircuitBreakers()
 	var servingProvider providers.Provider
@@ -1830,7 +1832,7 @@ func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.Respo
 				return h.callProvider(ctx, registry, rc, p, func() error { return call(ctx, p) })
 			})
 		}
-		foResult, err := h.executeProviderFailover(ctx, rc, fo, orgCfg, func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error {
+		foResult, err := h.executeProviderFailover(h.withScheduledTargetGroups(ctx, rc), rc, fo, orgCfg, func(ctx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 			// Reset for this attempt.
 			rc.Provider = providerID
 			rc.Response = nil
@@ -1839,9 +1841,11 @@ func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.Respo
 				rc.Request.Model = modelOverride
 				// A routing target's override serves the same logical model.
 				rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: modelOverride}
+				rc.Flags.FallbackAccessGroupModel = ""
 			} else {
 				rc.Request.Model = originalModel
 				rc.Flags.UpstreamOverride = originalOverride
+				rc.Flags.FallbackAccessGroupModel = originalGroupModel
 			}
 
 			return call(ctx, p)
@@ -1988,6 +1992,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		originalModel := rc.Request.Model
+		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		tryModelFallbacks := func(firstErr error) error {
 			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr) && !isGatewayToolRequestError(firstErr), func(p providers.Provider) error {
 				return openAdmittedStream(ctx, p)
@@ -2002,12 +2007,14 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		}
 
 		if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
-			result, err := h.executeProviderFailover(ctx, rc, effectiveFailover, orgCfg, func(callCtx context.Context, id string, p providers.Provider, modelOverride string) error {
+			result, err := h.executeProviderFailover(h.withScheduledTargetGroups(ctx, rc), rc, effectiveFailover, orgCfg, func(callCtx context.Context, id string, p providers.Provider, modelOverride string) error {
 				rc.Provider = id
 				if modelOverride != "" {
 					rc.Request.Model = modelOverride
+					rc.Flags.FallbackAccessGroupModel = ""
 				} else {
 					rc.Request.Model = originalModel
+					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
 				return openStream(callCtx, p)
 			}, &lease)

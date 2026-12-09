@@ -176,6 +176,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	originalProvider := rc.Provider
 	originalMatch := rc.Metadata["org_provider_model_match"]
 	originalOverride := rc.Flags.UpstreamOverride
+	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
 	for _, model := range h.modelFallbackChain(rc) {
 		if !h.fallbackModelAllowed(ctx, rc, model) {
@@ -196,7 +197,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			// is put on the request or sent; an ungranted one is skipped and the
 			// next provider or model tried. A key that is gone, changed or
 			// inactive ends the run with nothing sent.
-			refusal, stop := scheduledCandidateRefusal(ctx, model, resolvedModel, id)
+			refusal, stop := scheduledCandidateRefusal(ctx, model, resolvedModel, id, h.scheduledGroupsFor(model))
 			if stop {
 				return refusal // as a dispatch rejection of the primary is returned above
 			}
@@ -214,6 +215,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			// The upstream name serves the candidate's own logical model, which
 			// the key was just checked against.
 			rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: resolvedModel}
+			rc.Flags.FallbackAccessGroupModel = model
 			err := call(p)
 			if err == nil {
 				rc.Flags.FallbackUsed = true
@@ -238,6 +240,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	rc.Request.Model, rc.Provider = originalModel, originalProvider
 	rc.Metadata["org_provider_model_match"] = originalMatch
 	rc.Flags.UpstreamOverride = originalOverride
+	rc.Flags.FallbackAccessGroupModel = originalGroupModel
 	rc.FallbackModel = originalFallback
 	return firstErr
 }

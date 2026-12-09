@@ -269,6 +269,11 @@ type RequestFlags struct {
 	// rc.Model. A scheduled job's dispatch checks the same model against the
 	// key's groups as they are then. Callers cannot set it.
 	AccessGroupModel string
+
+	// FallbackAccessGroupModel is the logical model of a selected model fallback.
+	// Before dispatch, a scheduled job checks it against the key's current
+	// groups in addition to AccessGroupModel. Callers cannot set it.
+	FallbackAccessGroupModel string
 }
 
 // UpstreamOverride pairs the upstream model name sent with the logical model
