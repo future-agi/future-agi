@@ -854,9 +854,6 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                 data-testid="replay-mode-screen"
                 label="Screen"
                 sx={{
-                  height: 22,
-                  fontSize: 11,
-                  fontWeight: 600,
                   bgcolor: viewMode === "screen" ? "info.main" : "transparent",
                   color: viewMode === "screen" ? "common.white" : "grey.400",
                   "&:hover": {
@@ -877,9 +874,6 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                 data-testid="replay-mode-terminal"
                 label={`Terminal & Files (${headlessActions.length})`}
                 sx={{
-                  height: 22,
-                  fontSize: 11,
-                  fontWeight: 600,
                   bgcolor: viewMode === "terminal" ? "secondary.main" : "transparent",
                   color: viewMode === "terminal" ? "common.white" : "grey.300",
                   "&:hover": {
@@ -917,7 +911,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
             position: "relative",
             width: "100%",
             aspectRatio: `${coordSpace.width} / ${coordSpace.height}`,
-            bgcolor: effectiveViewMode === "terminal" ? "#0b1120" : "common.black",
+            bgcolor: effectiveViewMode === "terminal" ? "grey.900" : "common.black",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -932,7 +926,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                 position: "absolute",
                 inset: 0,
                 zIndex: 5,
-                bgcolor: "#0b1120",
+                bgcolor: "grey.900",
                 overflowY: "auto",
                 p: 2,
                 color: "grey.100",
@@ -948,7 +942,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                   borderBottom: "1px solid rgba(148,163,184,0.2)",
                 }}
               >
-                <Typography variant="caption" sx={{ color: "grey.300", fontWeight: 700, fontFamily: "inherit" }}>
+                <Typography variant="caption" sx={{ color: "grey.300", fontWeight: 600, fontFamily: "inherit" }}>
                   Background terminal &amp; file commands ({headlessActions.length})
                 </Typography>
                 <Chip
@@ -958,8 +952,6 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                   data-testid="replay-back-to-screen"
                   label="← Back to Screen"
                   sx={{
-                    height: 22,
-                    fontSize: 11,
                     color: "grey.200",
                     bgcolor: "rgba(148,163,184,0.18)",
                   }}
@@ -990,9 +982,6 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                       size="small"
                       label={act.badge}
                       sx={{
-                        height: 18,
-                        fontSize: 10,
-                        fontWeight: 700,
                         bgcolor:
                           act.kind === "bash"
                             ? "rgba(16,185,129,0.2)"
@@ -1001,16 +990,16 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                               : "rgba(148,163,184,0.2)",
                         color:
                           act.kind === "bash"
-                            ? "#6ee7b7"
+                            ? "success.light"
                             : act.kind === "file"
-                              ? "#7dd3fc"
+                              ? "info.light"
                               : "grey.200",
                       }}
                     />
                     <Typography
                       variant="caption"
                       sx={{
-                        color: act.kind === "bash" ? "#a7f3d0" : "grey.100",
+                        color: act.kind === "bash" ? "success.light" : "grey.100",
                         fontFamily: "inherit",
                         wordBreak: "break-word",
                       }}
@@ -1026,7 +1015,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         p: 1,
                         borderRadius: 0.75,
                         bgcolor: "rgba(2,6,23,0.85)",
-                        color: "#e2e8f0",
+                        color: "grey.200",
                         fontSize: 11,
                         lineHeight: 1.45,
                         overflowX: "auto",
@@ -1046,7 +1035,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         p: 0.75,
                         borderRadius: 0.75,
                         bgcolor: "rgba(244,63,94,0.12)",
-                        color: "#fda4af",
+                        color: "error.light",
                         fontSize: 11,
                         lineHeight: 1.4,
                         overflowX: "auto",
@@ -1065,7 +1054,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         p: 0.75,
                         borderRadius: 0.75,
                         bgcolor: "rgba(16,185,129,0.12)",
-                        color: "#86efac",
+                        color: "success.light",
                         fontSize: 11,
                         lineHeight: 1.4,
                         overflowX: "auto",
@@ -1443,7 +1432,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                     aria-label={`View ${headlessActions.length} terminal and file commands in this run`}
                     data-testid="replay-view-headless-chip"
                     label={`Terminal & Files (${headlessActions.length} in run) · View →`}
-                    sx={{ cursor: "pointer", height: 22, fontSize: 11, flexShrink: 0 }}
+                    sx={{ cursor: "pointer", flexShrink: 0 }}
                   />
                 )}
                 {nextStep && playbackGapSec >= 8 && (
@@ -1459,7 +1448,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         ? `Jump to Step ${selectedIdx + 2} →`
                         : `Agent thinking ${Math.round(playbackGapSec)}s · Jump to Step ${selectedIdx + 2} →`
                     }
-                    sx={{ cursor: "pointer", height: 22, fontSize: 11, flexShrink: 0 }}
+                    sx={{ cursor: "pointer", flexShrink: 0 }}
                   />
                 )}
               </Stack>
