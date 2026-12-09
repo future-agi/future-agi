@@ -1193,8 +1193,15 @@ def _promotion_candidates(duplicates):
         yield preferred, group
 
 
-def _promote_duplicates(evidence_import: EvidenceImport, leaving) -> set[str]:
-    """Relink repeats or promote a copy, returning the original ids it replaced."""
+def _promote_duplicates(
+    evidence_import: EvidenceImport, leaving, *, relink_own_repeats: bool = False
+) -> set[str]:
+    """Relink repeats or promote a copy, returning the original ids it replaced.
+
+    With ``relink_own_repeats`` (a rejection, which keeps the import), the import's
+    own repeats of a case another import's copy replaced repeat that copy from then
+    on, so adding it records their sources too. A discard takes them away with the
+    import. An own repeat is never promoted: its import rejected that conversation."""
     duplicates = (
         EvidenceImportCase.objects.select_for_update(of=("self",))
         .filter(duplicate_of__in=leaving)
@@ -1239,6 +1246,19 @@ def _promote_duplicates(evidence_import: EvidenceImport, leaving) -> set[str]:
                 case.duplicate_of_id = first.id
             case.updated_at = now
             case.save(update_fields=["status", "duplicate_of", "updated_at"])
+    if relink_own_repeats and by_departing:
+        own_repeats = (
+            EvidenceImportCase.objects.select_for_update(of=("self",))
+            .filter(
+                evidence_import=evidence_import,
+                duplicate_of__in=list(by_departing),
+            )
+            .exclude(id__in=leaving)
+        )
+        for case in own_repeats:
+            case.duplicate_of_id = by_departing[case.duplicate_of_id].id
+            case.updated_at = now
+            case.save(update_fields=["duplicate_of", "updated_at"])
     return replaced
 
 
@@ -1629,7 +1649,9 @@ def reject_cases(
         )
         rejected = [case.id for case in cases]
         # As a discard does: "Already imported" never points at a rejected case.
-        if replaced := _promote_duplicates(evidence_import, rejected):
+        if replaced := _promote_duplicates(
+            evidence_import, rejected, relink_own_repeats=True
+        ):
             previous = _replaced_on_reject(evidence_import)
             evidence_import.selection = {
                 **(evidence_import.selection or {}),

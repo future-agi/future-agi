@@ -710,6 +710,49 @@ class TestReview:
         assert (promoted.status, promoted.duplicate_of_id) == ("pending", None)
         assert (still.status, still.duplicate_of_id) == ("duplicate", promoted.id)
 
+    @pytest.mark.parametrize("copied_later", [True, False])
+    def test_rejecting_a_case_relinks_its_repeats_in_the_same_import(
+        self, client, environment, project, copied_later
+    ):
+        # Two sessions of one import hold the same conversation: one case, one repeat.
+        found = {SESSION: _evidence(), OTHER: _evidence(OTHER)}
+        made = _sessions(client, environment, project, found, [SESSION, OTHER])
+        original, repeat = _stored(made)
+        assert (repeat.status, repeat.duplicate_of_id) == ("duplicate", original.id)
+        if copied_later:
+            again = _sessions(
+                client, environment, project, {SESSION: found[SESSION]}, [SESSION]
+            )
+            [copy] = _stored(again)
+            assert (copy.status, copy.duplicate_of_id) == ("duplicate", original.id)
+        EvidenceImportCase.objects.filter(id=original.id).update(
+            status=EvidenceImportCase.Status.DRAFTED
+        )
+        evidence_import = EvidenceImport.no_workspace_objects.get(id=made["id"])
+
+        reject_cases(evidence_import, [str(original.id)], reason="Not a real failure")
+
+        repeat.refresh_from_db()
+        if not copied_later:
+            # No copy replaces the rejected case, so its repeat is left as it was.
+            assert (repeat.status, repeat.duplicate_of_id) == (
+                "duplicate",
+                original.id,
+            )
+            return
+        copy.refresh_from_db()
+        assert (copy.status, copy.duplicate_of_id) == ("pending", None)
+        assert (repeat.status, repeat.duplicate_of_id) == ("duplicate", copy.id)
+        # As adding the copy to the suite leaves it: the repeated session counts too.
+        EvidenceImportCase.objects.filter(id=copy.id).update(
+            status=EvidenceImportCase.Status.ADDED, scenario_key="parcel"
+        )
+        origins = evidence_origins(environment, ["parcel"])
+        assert [(one.import_id, one.source_ids) for one in origins] == [
+            (made["id"], [OTHER]),
+            (again["id"], [SESSION]),
+        ]
+
     @pytest.mark.parametrize("selection", ["single", "batch", "stale_batch"])
     def test_undo_with_a_promoted_copy_changes_no_case(
         self, client, environment, user, selection
