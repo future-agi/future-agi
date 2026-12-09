@@ -3947,11 +3947,32 @@ class TestCheckRunsStayOutOfTheUsersRuns:
             assert response.status_code == 200, response.content
             return response.json()["execution"]
 
-        assert execution_of(runs.check)["fix_run"] == {
+        check_execution = execution_of(runs.check)
+        assert check_execution["fix_run"] == {
             "id": str(runs.check.fix_run_id),
             "label": "c2-target",
+            "source_execution_id": str(runs.first.test_execution_id),
         }
+        assert check_execution["ordinal"] is None
         assert execution_of(runs.latest)["fix_run"] is None
+
+    def test_a_check_run_has_no_run_number(self, runs):
+        check_execution = Execution.objects.get(id=runs.check.test_execution_id)
+
+        assert _execution_payload(check_execution, {})["ordinal"] is None
+        assert _execution_payload(check_execution, {}, ordinal=5)["ordinal"] is None
+
+        AgentFixRun.no_workspace_objects.filter(id=runs.check.fix_run_id).update(
+            source_run=None
+        )
+        refreshed = Execution.objects.select_related(
+            "hosted_harness_job__fix_run__source_run"
+        ).get(id=runs.check.test_execution_id)
+        assert _execution_payload(refreshed, {})["fix_run"] == {
+            "id": str(runs.check.fix_run_id),
+            "label": "",
+            "source_execution_id": None,
+        }
 
     def test_the_run_preview(self, auth_client, environment, runs):
         with (

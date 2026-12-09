@@ -57,7 +57,7 @@ from simulate.selectors.held_back import (
     verify_result,
     verify_run,
 )
-from simulate.selectors.runs import user_executions
+from simulate.selectors.runs import comparable_executions, user_executions
 from simulate.serializers.compare_runs import (
     HarnessCompareRunsQuerySerializer,
     HarnessCompareRunsSerializer,
@@ -2891,7 +2891,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         found = (
             {
                 one.id: one
-                for one in user_executions()
+                for one in comparable_executions()
                 .filter(id__in=wanted, run_test_id=job.run_test_id)
                 .select_related(
                     "run_test",
@@ -2899,6 +2899,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     "agent_version",
                     "run_test__agent_version",
                     "hosted_harness_job",
+                    "hosted_harness_job__fix_run__source_run",
                 )
             }
             if job.run_test_id

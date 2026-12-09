@@ -643,6 +643,23 @@ export default function RunDetail({
               </Button>
             </ViewerLock>
           )}
+        {fixRun?.source_execution_id && executionStatus === "completed" && (
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() =>
+              navigate(
+                paths.dashboard.simulate.environments.compare(env.id, [
+                  fixRun.source_execution_id,
+                  executionId,
+                ]),
+              )
+            }
+            startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
+          >
+            Compare with original run
+          </Button>
+        )}
         {onStartRun && !fixRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <RunAgainMenu

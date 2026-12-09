@@ -885,6 +885,77 @@ describe("RunDetail", () => {
     stubTickable = true;
   });
 
+  it("offers Compare with original run on a completed check run with a source execution", async () => {
+    const user = userEvent.setup();
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: null,
+        executionStatus: "completed",
+        fixRun: {
+          id: "fix-1",
+          label: "c2-target",
+          source_execution_id: "src-exec-1",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+
+    const compareButton = screen.getByRole("button", {
+      name: "Compare with original run",
+    });
+    expect(compareButton).toBeInTheDocument();
+
+    await user.click(compareButton);
+    expect(screen.getByTestId("pathname").textContent).toBe(
+      "/dashboard/simulate/environments/env-1/compare",
+    );
+    expect(locationText()).toBe("?runs=src-exec-1,ex1|PUSH");
+  });
+
+  it.each([
+    ["a normal run", { executionStatus: "completed", fixRun: null }],
+    [
+      "a check run with no source execution",
+      {
+        ordinal: null,
+        executionStatus: "completed",
+        fixRun: {
+          id: "fix-1",
+          label: "c2-target",
+          source_execution_id: null,
+        },
+      },
+    ],
+    [
+      "an unfinished check run",
+      {
+        ordinal: null,
+        status: "running",
+        runState: "running",
+        executionStatus: "running",
+        fixRun: {
+          id: "fix-1",
+          label: "c2-target",
+          source_execution_id: "src-exec-1",
+        },
+      },
+    ],
+  ])("hides Compare with original run for %s", (_, overrides) => {
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, ...overrides },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+
+    expect(
+      screen.queryByRole("button", { name: "Compare with original run" }),
+    ).toBeNull();
+  });
+
   it("shows Cancelling in the header while a stopped run winds down", () => {
     useRunDetail.mockReturnValue({
       identity: {

@@ -211832,6 +211832,12 @@
                 "label": {
                     "title": "Label",
                     "type": "string"
+                },
+                "source_execution_id": {
+                    "title": "Source execution id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -212045,7 +212051,8 @@
                 },
                 "ordinal": {
                     "title": "Ordinal",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "agent_version": {
                     "title": "Agent version",
