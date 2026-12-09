@@ -19,7 +19,7 @@ from accounts.serializers.contracts import (
 )
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.utils import process_post_registration
-from tfc.constants.email import FREE_EMAIL_DOMAINS
+from tfc.constants.email import default_organization_name
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
@@ -59,13 +59,7 @@ class OrganizationCreateAPIView(APIView):
 
         org_name = (request.validated_data.get("organization_name") or "").strip()
         if not org_name:
-            # Derive from email domain (same logic as first_signup in accounts/utils.py)
-            email_parts = user.email.split("@")
-            domain = email_parts[1] if len(email_parts) > 1 else ""
-            if domain in FREE_EMAIL_DOMAINS:
-                org_name = ""
-            else:
-                org_name = domain.split(".")[0]
+            org_name = default_organization_name(user.email)
 
         with transaction.atomic():
             # 1. Create Organization

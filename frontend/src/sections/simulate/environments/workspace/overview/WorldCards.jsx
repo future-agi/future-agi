@@ -1,9 +1,16 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useState } from "react";
-import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  Fade,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import SectionCard from "../../components/SectionCard";
 import MockBadge from "../../components/MockBadge";
 import CodeBlock from "../world/CodeBlock";
@@ -13,6 +20,7 @@ import {
   startingCollections,
   worldTables,
 } from "./overview.constants";
+import { MoreToggle } from "./OverviewPrimitives";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
@@ -99,6 +107,8 @@ SeededDataCard.propTypes = { env: ENV_SHAPE.isRequired };
 const USED_BY_SHOWN = 6;
 
 function UsedBy({ names }) {
+  const [open, setOpen] = useState(false);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const list = Array.isArray(names) ? names : [names];
   const shown = list.slice(0, USED_BY_SHOWN);
   const rest = list.slice(USED_BY_SHOWN);
@@ -106,21 +116,17 @@ function UsedBy({ names }) {
     <>
       {OVERVIEW_COPY.usedBy(shown)}
       {rest.length > 0 && (
-        <CustomTooltip show arrow size="small" title={rest.join(", ")}>
-          <Box
-            component="span"
-            tabIndex={0}
-            sx={{
-              ml: 0.5,
-              color: "text.secondary",
-              textDecoration: "underline",
-              textDecorationStyle: "dotted",
-              cursor: "default",
-            }}
-          >
-            {OVERVIEW_COPY.moreNames(rest.length)}
-          </Box>
-        </CustomTooltip>
+        <>
+          <Fade in={open} timeout={reduceMotion ? 0 : undefined} unmountOnExit>
+            <Box component="span">{`, ${rest.join(", ")}`}</Box>
+          </Fade>
+          <MoreToggle
+            open={open}
+            count={rest.length}
+            onToggle={() => setOpen((was) => !was)}
+            sx={{ ml: 0.5 }}
+          />
+        </>
       )}
     </>
   );

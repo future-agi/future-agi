@@ -23,10 +23,13 @@ runs:
         SERVICES: ${{ inputs.services }}
       run: bash "$GITHUB_ACTION_PATH/setup.sh"
     - uses: ./.github/actions/backend-test-packages/lock-wheels
+      with:
+        # setup.sh skipped hdbscan: the plan job built its wheel once.
+        built: "true"
 inputs:
   profile:
     description: Baseline (copy/eager, serial health), overlap, or tuned (hardlink/lazy, overlapped health).
-    default: baseline
+    default: tuned
   uv-cache:
     # Off-pool merge-queue shards pass "false": no uv cache restore or save.
     description: Whether setup-uv restores and saves its cache ("true" or "false").

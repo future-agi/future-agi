@@ -65,6 +65,7 @@ from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
     CURSOR_REQUIRED_MESSAGE,
+    MAX_NUMBERED_PAGE_WORK_ROWS,
     PAGE_DEPTH_EXCEEDED_CODE,
     PAGE_DEPTH_EXCEEDED_MESSAGE,
     bounded_filter_floor_order,
@@ -1203,10 +1204,22 @@ def _voice_call_export_projection(
     return export_rows, fieldnames
 
 
+def _has_verified_organization_wide_access(request) -> bool:
+    """Whether a request without a workspace may still read every workspace."""
+    organization = _get_request_organization(request)
+    check = getattr(getattr(request, "user", None), "has_global_workspace_access", None)
+    return organization is not None and callable(check) and check(organization) is True
+
+
 def _project_version_queryset_for_request(request):
     project_version_manager = getattr(
         ProjectVersion, "no_workspace_objects", ProjectVersion.objects
     )
+    workspace = getattr(request, "workspace", None)
+    if not workspace and not _has_verified_organization_wide_access(request):
+        # Without a workspace the scope below is organization-wide. Grant
+        # that only to a caller whose role reaches every workspace.
+        return project_version_manager.none()
     return project_version_manager.filter(
         _project_workspace_scope_q(request),
         deleted=False,
@@ -7518,22 +7531,61 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 code="service_unavailable",
             )
         else:
-            query, params = builder.build()
-            result = analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=read_deadline.remaining_ms(1_200),
-                settings=TRACE_LIST_READ_SETTINGS,
+            # The content replay below needs each page row's root identity.
+            # Page and count read each physical root's latest version only.
+            # Root-only metric leaves are compared on that row, so the row,
+            # its project version and every such leaf are one root; other
+            # span leaves match spans of the same project version. The count
+            # uses the same predicates and counts traces exactly.
+            query, params = builder.build(
+                include_root_identity=True,
+                root_row_metrics=True,
             )
 
             # Prefix-dedup pagination (Phase 1 fetches the sorted prefix
             # [0, offset + 2*page_size); dedup by trace id + slice — see
-            # TraceListQueryBuilder.build and page_dedup.py).
+            # TraceListQueryBuilder.build and page_dedup.py). Several matching
+            # roots of one trace fill several prefix rows, so widen the prefix
+            # until it holds the requested distinct traces or the source is
+            # exhausted. A short prefix is never published as a full page.
+            required_traces = (page_number + 1) * page_size
+            prefix_limit = int(params["limit"])
+            while True:
+                result = analytics.execute_ch_query(
+                    query,
+                    {**params, "limit": prefix_limit},
+                    timeout_ms=read_deadline.remaining_ms(1_200),
+                    settings=TRACE_LIST_READ_SETTINGS,
+                )
+                prefix_traces = {str(row.get("trace_id", "")) for row in result.data}
+                if (
+                    len(prefix_traces) >= required_traces
+                    or len(result.data) < prefix_limit
+                ):
+                    break
+                if prefix_limit >= MAX_NUMBERED_PAGE_WORK_ROWS:
+                    logger.warning(
+                        "non_observe_trace_list_prefix_incomplete",
+                        project_id=project_id,
+                        project_version_id=str(project_version_id),
+                        page_number=page_number,
+                        prefix_rows=prefix_limit,
+                    )
+                    return self._gm.custom_error_response(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "Trace data is temporarily unavailable. Please retry.",
+                        code="service_unavailable",
+                    )
+                prefix_limit = min(prefix_limit * 2, MAX_NUMBERED_PAGE_WORK_ROWS)
+
             result.data, _has_more = paginate_deduped(
                 result.data, "trace_id", page_number, page_size
             )
 
-            count_query, count_params = builder.build_count_query()
+            count_query, count_params = builder.build_count_query(
+                root_row_metrics=True,
+                exact=True,
+            )
             count_result = analytics.execute_ch_query(
                 count_query,
                 count_params,
