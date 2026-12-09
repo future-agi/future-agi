@@ -77,6 +77,43 @@ describe("RuntimePreflight", () => {
     expect(screen.getByText("LiveKit agent: not checked")).toBeInTheDocument();
   });
 
+  it("names a check the server failed when the credentials are fine", () => {
+    render(
+      <RuntimePreflight
+        status="done"
+        result={{
+          ...preflight([
+            {
+              provider: "openai",
+              label: "OpenAI",
+              aliases: ["OPENAI_API_KEY"],
+              ok: true,
+              message: "OpenAI accepted the key",
+            },
+          ]),
+          checks: [
+            {
+              id: "packaging",
+              label: "Source is buildable",
+              status: "failed",
+              detail: "No start command found",
+              fix: "Add a start command, then run preflight again",
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByText("Needs attention: Source is buildable"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Source is buildable: failed")).toBeInTheDocument();
+    expect(
+      screen.getByText("Add a start command, then run preflight again"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Credentials need attention")).toBeNull();
+  });
+
   it("names purposes, statuses and connectors in plain words", () => {
     render(
       <RuntimePreflight

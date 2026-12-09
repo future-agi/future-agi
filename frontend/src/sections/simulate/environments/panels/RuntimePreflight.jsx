@@ -13,6 +13,7 @@ import {
   connectorLabel,
   humanizeId,
 } from "src/sections/agent-playground/connect/frameworkLabels";
+import { failedServerChecks } from "./preflightChecks";
 
 const PURPOSE_LABELS = {
   target_provider: "Key for the agent's provider",
@@ -121,17 +122,24 @@ export default function RuntimePreflight({
     (choice) => !choice.satisfied,
   );
   const failedProbes = probes.filter((probe) => !probe.ok);
+  const missing = requirements.some((item) => item.status === "missing");
+  const credentialFailed =
+    !credentials || missing || choices.length > 0 || failedProbes.length > 0;
+  const failedChecks = failedServerChecks(result, credentialFailed);
   const onlyUnreached =
     !ready &&
     failedProbes.length > 0 &&
     failedProbes.every((probe) => probe.retryable) &&
     !choices.length &&
-    !requirements.some((item) => item.status === "missing");
+    !missing &&
+    !failedChecks.length;
   const headline = ready
     ? "Ready to build"
     : onlyUnreached
       ? "Couldn't finish the credential check, try again"
-      : "Credentials need attention";
+      : !credentialFailed && failedChecks.length
+        ? `Needs attention: ${failedChecks.map((check) => check.label).join(", ")}`
+        : "Credentials need attention";
 
   return (
     <Box
@@ -258,6 +266,21 @@ export default function RuntimePreflight({
             </Typography>
           </Box>
         ))}
+        {failedChecks.map((check) => (
+          <Box key={check.id}>
+            <Typography sx={{ typography: "s1", color: "status.danger.fg" }}>
+              {check.label}: failed
+            </Typography>
+            {check.detail && (
+              <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+                {check.detail}
+              </Typography>
+            )}
+            {check.fix && (
+              <Typography sx={{ typography: "s3" }}>{check.fix}</Typography>
+            )}
+          </Box>
+        ))}
         {!credentials && (
           <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
             Preflight did not return a credential report. Re-run before
@@ -276,6 +299,7 @@ RuntimePreflight.propTypes = {
   onRun: PropTypes.func,
   result: PropTypes.shape({
     ready_to_submit: PropTypes.bool,
+    checks: PropTypes.array,
     credentials: PropTypes.object,
   }),
   error: PropTypes.object,

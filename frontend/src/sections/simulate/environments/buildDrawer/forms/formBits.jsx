@@ -33,6 +33,7 @@ import ParallelismLimitError from "../../panels/ParallelismLimitError";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
+import { failedServerChecks } from "../../panels/preflightChecks";
 import {
   BTN_SX,
   INPUT_SX,
@@ -539,7 +540,23 @@ const IDLE_TEXT =
   "Preflight checks the source and credentials before building.";
 
 // The rows a finished preflight lists, from the hosted preflight report.
+// The credential rows, then every check the server failed that they don't already show.
 function checksOf(result) {
+  const rows = credentialRowsOf(result);
+  const failedChecks = failedServerChecks(
+    result,
+    rows.some((row) => !row.ok),
+  ).map((check) => ({
+    key: `check:${check.id}`,
+    label: check.label,
+    detail: check.detail,
+    fix: check.fix,
+    ok: false,
+  }));
+  return [...rows, ...failedChecks];
+}
+
+function credentialRowsOf(result) {
   const credentials = result?.credentials;
   if (!credentials) {
     return [
@@ -730,6 +747,11 @@ export function PreflightRow({
                 }}
               >
                 {c.detail}
+              </Typography>
+            )}
+            {c.fix && (
+              <Typography sx={{ ...T12, overflowWrap: "anywhere" }}>
+                {c.fix}
               </Typography>
             )}
           </Box>
