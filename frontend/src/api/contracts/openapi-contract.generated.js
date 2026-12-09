@@ -81511,6 +81511,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_sample: {
           title: "Is sample",
           type: "boolean",
+          readOnly: true,
         },
       },
     },

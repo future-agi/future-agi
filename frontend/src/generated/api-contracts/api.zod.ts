@@ -23814,7 +23814,6 @@ export const modelHubEvalGroupsCreateBodyNameMax = 255;
 export const ModelHubEvalGroupsCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubEvalGroupsCreateBodyNameMax),
   description: zod.string().optional(),
-  is_sample: zod.boolean().optional(),
 });
 
 /**
@@ -23826,7 +23825,6 @@ export const modelHubEvalGroupsApplyEvalGroupBodyNameMax = 255;
 export const ModelHubEvalGroupsApplyEvalGroupBody = zod.object({
   name: zod.string().min(1).max(modelHubEvalGroupsApplyEvalGroupBodyNameMax),
   description: zod.string().optional(),
-  is_sample: zod.boolean().optional(),
 });
 
 /**
@@ -23838,7 +23836,6 @@ export const modelHubEvalGroupsEditEvalListBodyNameMax = 255;
 export const ModelHubEvalGroupsEditEvalListBody = zod.object({
   name: zod.string().min(1).max(modelHubEvalGroupsEditEvalListBodyNameMax),
   description: zod.string().optional(),
-  is_sample: zod.boolean().optional(),
 });
 
 /**
@@ -23878,7 +23875,6 @@ export const modelHubEvalGroupsUpdateBodyNameMax = 255;
 export const ModelHubEvalGroupsUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubEvalGroupsUpdateBodyNameMax),
   description: zod.string().optional(),
-  is_sample: zod.boolean().optional(),
 });
 
 export const modelHubEvalGroupsUpdateResponseNameMax = 255;
@@ -23907,7 +23903,6 @@ export const modelHubEvalGroupsPartialUpdateBodyNameMax = 255;
 export const ModelHubEvalGroupsPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubEvalGroupsPartialUpdateBodyNameMax),
   description: zod.string().optional(),
-  is_sample: zod.boolean().optional(),
 });
 
 export const modelHubEvalGroupsPartialUpdateResponseNameMax = 255;
