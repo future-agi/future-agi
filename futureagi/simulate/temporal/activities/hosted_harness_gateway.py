@@ -134,10 +134,7 @@ async def record_hosted_harness_launch_failure(
             job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=input.job_id
             )
-            if (
-                input.cycle_start is not None
-                and launch_cycle(job) != input.cycle_start
-            ):
+            if input.cycle_start is not None and launch_cycle(job) != input.cycle_start:
                 return HostedHarnessLaunchRecoveryOutput(state="superseded")
             if job.state in {
                 HostedHarnessJob.State.COMPLETED,
