@@ -499,6 +499,8 @@ jobs:
       db_forward: ${{ steps.seeded-db.outputs.forward == 'true' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
+      # Bundled price map: no fetch from raw.githubusercontent.com at import.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       CH25_DATABASE: test_tfc
       CH_DATABASE: test_tfc
       OBSERVED_CATALOG_TEST_CH_HOST: 127.0.0.1
