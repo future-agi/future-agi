@@ -405,6 +405,13 @@ services:
       retries: 30
     restart: "no"
 
+  frontend:
+    # Runtime UI feature flags written to /config.js by docker-entrypoint.sh so
+    # ordinary, Skills and Error Feed E2E legs share one frontend image.
+    environment:
+      VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+
 networks:
   link-public:
     internal: true
