@@ -59,6 +59,16 @@ const FILES = {
 
 const sandboxes = new Map();
 const calls = [];
+const journal = [];
+const sessions = new Map();
+// The gateway reads back the entrypoint's command id to poll it (hosted_harness_gateway.py);
+// keep only that small file, never uploaded bundles.
+const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
+const uploads = new Map();
+// Sandboxes whose /work/job.json is an uploaded-bundle job. Every other launch, except the
+// pinned benchmark job below, keeps failing at create_session (404), which SIM-E2E-067's
+// parity check relies on.
+const bundleSandboxes = new Set();
 
 function reply(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -79,25 +89,23 @@ function sandbox(id, labels = {}, state = 'started') {
   };
 }
 
-// Only this pinned, two-task subset has guest output fixtures. A different job
+// Only this pinned, two-task subset has guest output fixtures. A different benchmark job
 // (including a different subset of the same benchmark) still has no session routes.
 const BENCHMARK = { benchmark_id: 'bfcl-v3-simple', upstream_revision: 'bfcl-v3.0' };
 const TASKS = ['bfcl-simple-1', 'bfcl-simple-kf'];
 const SESSION = 'alk-harness';
-const COMMAND_FILE = '/run/futureagi/entrypoint-command-id';
 const OUTPUT_FILE = '/tmp/benchmark-output.tar.gz';
 
+// Recognizes the pinned benchmark job from its /work/job.json and retains no part of it.
+// The command id read-back and uploaded-bundle jobs are kept by the bulk-upload route itself.
 async function receiveUpload(box, body, contentType) {
-  // Ignore archives and secret uploads; retain neither the job document nor command input.
-  if (!contentType?.startsWith('multipart/form-data') ||
-      !(body.includes('job.json') || (box.cmdId && body.includes('entrypoint-command-id')))) return;
+  // Ignore archives and secret uploads.
+  if (!contentType?.startsWith('multipart/form-data') || !body.includes('job.json')) return;
   try {
     const form = await new Response(body, { headers: { 'content-type': contentType } }).formData();
     for (const [field, file] of form) {
       if (typeof file === 'string') continue;
-      if (box.cmdId && (field === COMMAND_FILE || [COMMAND_FILE, 'entrypoint-command-id'].includes(file.name))) {
-        if (await file.text() === box.cmdId) box.files.set(COMMAND_FILE, Buffer.from(box.cmdId));
-      } else if (field === '/work/job.json' || ['/work/job.json', 'job.json'].includes(file.name)) {
+      if (field === '/work/job.json' || ['/work/job.json', 'job.json'].includes(file.name)) {
         const job = JSON.parse(await file.text()).metadata?.benchmark_job;
         if (job?.schema_version === 'futureagi.benchmark-job.v1'
             && job.benchmark_id === BENCHMARK.benchmark_id && job.upstream_revision === BENCHMARK.upstream_revision
@@ -106,7 +114,7 @@ async function receiveUpload(box, body, contentType) {
       }
     }
   } catch {
-    // Uploads not recognized as this fixture are accepted and discarded as before.
+    // Not this fixture's job document.
   }
 }
 
@@ -168,11 +176,16 @@ function benchmarkOutput(action) {
   });
 }
 
-function multipart(paths, files) {
+// Bytes, not strings: the benchmark fixture output is a binary archive.
+function multipart(sandboxId, paths) {
+  const files = sandboxes.get(sandboxId)?.files;
   const boundary = `e2e-${randomUUID()}`;
   const parts = [];
   for (const path of paths) {
-    const content = files?.get(path) ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
+    // The benchmark fixture's own files, then a kept command id, then the reading files.
+    const kept = uploads.get(`${sandboxId}:${path}`);
+    const content = files?.get(path) ?? (kept === undefined ? undefined : Buffer.from(kept))
+      ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
     const type = content === undefined ? 'error' : 'file';
     const mime = content === undefined ? 'application/json' : 'application/octet-stream';
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${type}"; filename="${path}"\r\n`
@@ -189,6 +202,8 @@ const server = http.createServer(async (req, res) => {
   const path = url.pathname;
   calls.push(`${req.method} ${path}`);
   if (path === '/health') return reply(res, 200, { ok: true });
+  // Published only on loopback by docker-compose.e2e.yml.
+  if (path === '/journal' && req.method === 'GET') return reply(res, 200, { journal });
   if (path === '/calls' && req.method === 'GET') return reply(res, 200, { calls });
 
   if (path === '/api/sandbox' && req.method === 'POST') {
@@ -211,43 +226,91 @@ const server = http.createServer(async (req, res) => {
 
   const toolbox = path.match(/^\/toolbox\/([^/]+)(\/.*)$/);
   if (toolbox) {
-    const [, id, route] = toolbox;
-    const box = sandboxes.get(id);
-    if (route === '/files/bulk-upload' && req.method === 'POST') {
-      const body = await readBody(req);
-      if (box?.labels['futureagi.job']) await receiveUpload(box, body, req.headers['content-type']);
+    const [, sandboxId, route] = toolbox;
+    const box = sandboxes.get(sandboxId);
+    const record = (body) => journal.push({
+      sandboxId, jobId: box?.labels['futureagi.job'] ?? null,
+      command: body.command, sequence: journal.length,
+    });
+    if (route === '/process/session' && req.method === 'POST') {
+      if (!bundleSandboxes.has(sandboxId) && !box?.action) return reply(res, 404, { message: 'process sessions are not mocked' });
+      const body = JSON.parse((await readBody(req)).toString());
+      // The pinned benchmark job gets only its entrypoint session.
+      if (!bundleSandboxes.has(sandboxId) && body.sessionId !== SESSION) {
+        return reply(res, 404, { message: 'process sessions are not mocked' });
+      }
+      sessions.set(`${sandboxId}:${body.sessionId}`, []);
+      return reply(res, 200, { sessionId: body.sessionId });
+    }
+    const session = route.match(/^\/process\/session\/([^/]+)(?:\/(.*))?$/);
+    if (session) {
+      const [, sessionId, action] = session;
+      const key = `${sandboxId}:${sessionId}`;
+      if (!sessions.has(key)) return reply(res, 404, { message: 'session not found' });
+      if (action === 'exec' && req.method === 'POST') {
+        const body = JSON.parse((await readBody(req)).toString());
+        record(body);
+        const cmdId = randomUUID();
+        sessions.get(key).push({ id: cmdId, command: body.command });
+        // No guest runs in this mock: leave the command pending, never invent certification success.
+        // Only the pinned benchmark job's entrypoint ends, with its constant fixture output (command/ below).
+        if (box?.action && sessionId === SESSION
+            && body.command?.includes('python -m fi.alk.bench.hosted_benchmark_entrypoint ')) box.cmdId = cmdId;
+        return reply(res, 200, { cmdId, output: '' });
+      }
+      if (req.method === 'GET') {
+        if (action?.endsWith('/logs')) return reply(res, 200, { output: '' });
+        if (action?.startsWith('command/')) {
+          const command = sessions.get(key).find((one) => one.id === action.split('/')[1]);
+          if (command && box?.cmdId && command.id === box.cmdId) {
+            // The benchmark guest has exited. Its packed output is now readable by the gateway.
+            try {
+              if (!box.files.has(OUTPUT_FILE)) box.files.set(OUTPUT_FILE, benchmarkOutput(box.action));
+            } catch {
+              return reply(res, 500, { message: 'could not pack benchmark fixture', statusCode: 500 });
+            }
+            return reply(res, 200, { id: box.cmdId, command: 'benchmark', exitCode: 0 });
+          }
+          return command ? reply(res, 200, command) : reply(res, 404, { message: 'command not found' });
+        }
+        return reply(res, 200, { sessionId, commands: sessions.get(key) });
+      }
+      if (req.method === 'DELETE') { sessions.delete(key); return reply(res, 200, {}); }
+    }
+    if (route === '/files/upload' && req.method === 'POST') {
+      await readBody(req);
       return reply(res, 200, {});
     }
-    if (box?.action && route === '/process/session' && req.method === 'POST') {
-      const { sessionId } = JSON.parse((await readBody(req)).toString());
-      if (sessionId === SESSION) {
-        box.session = sessionId;
-        return reply(res, 200, { sessionId, commands: [] });
-      }
-    }
-    if (box?.session && route === `/process/session/${SESSION}/exec` && req.method === 'POST') {
-      const { command } = JSON.parse((await readBody(req)).toString());
-      if (command?.includes('python -m fi.alk.bench.hosted_benchmark_entrypoint ')) {
-        box.cmdId = randomUUID();
-        return reply(res, 200, { cmdId: box.cmdId, output: '' });
-      }
-    }
-    if (box?.cmdId && route === `/process/session/${SESSION}/command/${box.cmdId}` && req.method === 'GET') {
-      // The guest has exited. Its packed output is now readable by the gateway.
+    if (route === '/files/bulk-upload' && req.method === 'POST') {
+      // The body is read once: the benchmark fixture and the bundle-job reading below both parse it.
+      const body = await readBody(req);
+      if (box?.labels['futureagi.job']) await receiveUpload(box, body, req.headers['content-type']);
       try {
-        if (!box.files.has(OUTPUT_FILE)) box.files.set(OUTPUT_FILE, benchmarkOutput(box.action));
+        const form = await new Response(body, { headers: { 'content-type': req.headers['content-type'] } }).formData();
+        for (const [key, value] of form) {
+          const index = key.match(/^files\[(\d+)\]\.path$/)?.[1];
+          if (index !== undefined && value === COMMAND_ID_FILE) {
+            uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
+          }
+          if (index !== undefined && value === '/work/job.json') {
+            try {
+              if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
+            } catch { /* not a job document */ }
+          }
+        }
       } catch {
-        return reply(res, 500, { message: 'could not pack benchmark fixture', statusCode: 500 });
+        // An upload that is not a readable form is accepted and kept nowhere; a throw here would stop the mock.
       }
-      return reply(res, 200, { id: box.cmdId, command: 'benchmark', exitCode: 0 });
+      return reply(res, 200, {});
     }
     if (route === '/process/execute' && req.method === 'POST') {
-      await readBody(req);
+      const body = JSON.parse((await readBody(req)).toString());
+      record(body);
       return reply(res, 200, { exitCode: 0, result: '' });
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {
       const { paths = [] } = JSON.parse((await readBody(req)).toString() || '{}');
-      const { boundary, body } = multipart(paths, box?.files);
+      const { boundary, body } = multipart(sandboxId, paths);
       res.writeHead(200, { 'content-type': `multipart/form-data; boundary=${boundary}` });
       return res.end(body);
     }

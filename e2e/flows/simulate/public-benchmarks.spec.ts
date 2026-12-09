@@ -20,8 +20,9 @@ import { POLL } from '../../lib/state-probe';
 //   against mock-daytona (e2e/stack/docker-compose.e2e.yml:186-215). The
 //   parity workflow starts on that queue (futureagi/simulate/temporal/client.py:653,
 //   futureagi/simulate/temporal/constants.py:36). mock-daytona serves process/session only for
-//   bfcl-v3-simple@bfcl-v3.0 with [bfcl-simple-1, bfcl-simple-kf]
-//   (e2e/stack/mock-daytona/server.mjs:82-105, 221-243). For this Retail import, the
+//   uploaded-bundle jobs and for bfcl-v3-simple@bfcl-v3.0 with
+//   [bfcl-simple-1, bfcl-simple-kf] (e2e/stack/mock-daytona/server.mjs:94-122,
+//   235-240). For this Retail import, the
 //   launch calls process.create_session (futureagi/simulate/services/
 //   hosted_harness_gateway.py:3802), which 404s, so the job fails with
 //   sandbox_launch_failed / "sandbox failed before the guest entrypoint
