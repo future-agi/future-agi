@@ -2069,6 +2069,34 @@ def _serve_trace_rows_without_attachments(rows) -> None:
                 row[field] = without_attachment_references(row[field])
 
 
+# The content of a served span entry that may hold attachment references.
+_SPAN_ENTRY_CONTENT_FIELDS = ("input", "output", "metadata", "span_events")
+
+
+def _serve_span_tree_without_attachments(nodes) -> None:
+    """Span entries, ``{"observation_span": ..., "children": [...]}`` at any
+    depth, with no attachment reference in their content
+    (``without_attachment_references``). The descendants of a root span are
+    built from the rows read for them, not by the span serializer, so every
+    entry is filtered here. Walked with an explicit stack; changes the
+    entries in place."""
+    from simulate.utils.recording_visibility import without_attachment_references
+
+    stack = list(nodes or ())
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        span = node.get("observation_span")
+        if isinstance(span, dict):
+            for field in _SPAN_ENTRY_CONTENT_FIELDS:
+                if field in span:
+                    span[field] = without_attachment_references(span[field])
+        children = node.get("children")
+        if isinstance(children, list):
+            stack.extend(children)
+
+
 class TraceView(BaseModelViewSetMixin, ModelViewSet):
     # Re-authorizes every attachment for the viewer's live application session.
     # With FI_ATTACHMENTS_ENABLED off it does no I/O and changes no response.
@@ -3580,6 +3608,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # to a simulation call whose run keeps none, its spans and eval
             # metrics included.
             self._withhold_trace_rows(request, list(comparison.values()))
+            # A comparison is a generic read, as the trace row list is: its
+            # trace headers and every span entry under them are served with
+            # no attachment reference.
+            compared_rows = list(comparison.values())
+            _serve_trace_rows_without_attachments(compared_rows)
+            for row in compared_rows:
+                _serve_span_tree_without_attachments(row.get("observation_spans"))
 
             response = {
                 "trace_comparison": comparison,

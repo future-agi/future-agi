@@ -5,9 +5,10 @@ never served by a generic attribute output: the list and export row
 builders, the span serializer behind the raw span reads, the session list
 and the attribute value reads. A reference held in span content
 (``fi-attachment:``) is left out of every list, export and raw read, on
-every trace. Attachments reach a client only through the authorized
-projection of the detail reads and the attachment routes; the detail reads
-of an allowed trace keep their references
+every trace, and of the trace comparison, its trace headers and every span
+entry under them included. Attachments reach a client only through the
+authorized projection of the detail reads and the attachment routes; the
+detail reads of an allowed trace keep their references
 (``test_simulation_call_recordings``: trace and voice detail, kept levels).
 """
 
@@ -15,6 +16,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from rest_framework import status
 
 from simulate.utils.recording_visibility import (
     names_attachment,
@@ -31,6 +33,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     flatten_span_attributes_into_entry,
 )
 from tracer.views.trace import (
+    _serve_span_tree_without_attachments,
     _serve_trace_rows_without_attachments,
     _voice_call_export_projection,
 )
@@ -268,6 +271,94 @@ def test_session_rows_serve_no_content_reference():
     assert json.loads(row["first_message"]) == SERVED_MESSAGES
     assert "last_message" not in row
     assert_kept(row)
+
+
+# --- Trace comparison --------------------------------------------------------------
+
+
+def test_the_trace_comparison_serves_no_content_reference_in_its_header(
+    auth_client, project, project_version, monkeypatch
+):
+    from tracer.models.trace import Trace
+
+    class _NoSpans:
+        """The trace store the comparison's recording gate reads: no span."""
+
+        def execute_ch_query(self, query, params, **kwargs):
+            return SimpleNamespace(data=[])
+
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", _NoSpans)
+    Trace.objects.create(
+        project=project,
+        project_version=project_version,
+        name="call",
+        input=MESSAGES,
+        output=CONTENT_REF,
+        metadata={"fi.attachment.refs": ATTACHMENT_REFS, "turn": 1},
+    )
+
+    response = auth_client.post(
+        "/tracer/trace/compare_traces/",
+        {"project_version_ids": [str(project_version.id)]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["total_traces"] == 1
+    assert_no_attachment_reference(result)
+    header = result["trace_comparison"][str(project_version.id)]
+    assert json.loads(header["input"]) == SERVED_MESSAGES
+    assert header["output"] is None
+    assert header["metadata"] == {"turn": 1}
+    assert header["name"] == "call"
+
+
+def test_every_span_entry_of_a_comparison_serves_no_content_reference():
+    # The descendants of a root span are built from the rows read for them,
+    # not by the span serializer: their content is filtered as a root's is.
+    events = [{"name": "played", "attributes": {"uri": CONTENT_REF}}]
+    grandchild = {
+        "observation_span": {
+            "id": "grandchild",
+            "output": {"audio": CONTENT_REF, "text": "done"},
+            "span_events": events,
+        },
+        "children": [],
+    }
+    child = {
+        "observation_span": {
+            "id": "child",
+            "name": "tts",
+            "span_events": json.dumps(events),
+        },
+        "children": [grandchild],
+    }
+    root = {
+        "observation_span": {
+            "id": "root",
+            "input": MESSAGES,
+            "metadata": {"fi.attachment.refs": ATTACHMENT_REFS, "turn": 1},
+        },
+        "children": [child],
+    }
+    # A root whose descendants could not be read.
+    unread = {
+        "observation_span": {"id": "unread", "output": CONTENT_REF},
+        "children": None,
+    }
+
+    _serve_span_tree_without_attachments([root, unread, "not an entry"])
+
+    assert_no_attachment_reference([root, unread])
+    assert json.loads(root["observation_span"]["input"]) == SERVED_MESSAGES
+    assert root["observation_span"]["metadata"] == {"turn": 1}
+    assert child["observation_span"]["name"] == "tts"
+    # An object whose ``uri`` is a reference is left out whole.
+    assert json.loads(child["observation_span"]["span_events"]) == [{"name": "played"}]
+    assert grandchild["observation_span"]["output"] == {"text": "done"}
+    assert grandchild["observation_span"]["span_events"] == [{"name": "played"}]
+    assert unread["observation_span"]["output"] is None
 
 
 # --- Attribute value reads ---------------------------------------------------------
