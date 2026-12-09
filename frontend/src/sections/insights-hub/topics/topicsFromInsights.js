@@ -8,9 +8,24 @@ import {
 // report in the shape of GET /tracer/topics/overview/, labelled a sample.
 
 export const TOPIC_LENSES = [
-  { id: "want", name: "What users want", insightsLens: "usage" },
-  { id: "short", name: "Where it falls short", insightsLens: "failures" },
-  { id: "feel", name: "How it feels", insightsLens: "experience" },
+  {
+    id: "want",
+    name: "What users want",
+    insightsLens: "usage",
+    description: "Groups sessions by what the user came to do",
+  },
+  {
+    id: "short",
+    name: "Where it falls short",
+    insightsLens: "failures",
+    description: "Groups sessions by the way the AI fell short",
+  },
+  {
+    id: "feel",
+    name: "How it feels",
+    insightsLens: "experience",
+    description: "Groups sessions by how the user felt at the end",
+  },
 ];
 
 export const topicLens = (id) => TOPIC_LENSES.find((l) => l.id === id) ?? null;
@@ -56,6 +71,22 @@ export function pickSources(configs = []) {
       return [lens.id, best];
     }),
   );
+}
+
+/**
+ * How many topics a lens's newest finished report lists, as the overview
+ * would (no "Other" or unmatched); null with no finished report.
+ */
+export function lensTopicCount(source) {
+  const run = source?.run;
+  if (!run) return null;
+  if (run.distribution) {
+    return run.distribution.filter((d) => !isMutedCategory(d)).length;
+  }
+  const categories = run.result?.categories;
+  if (!categories) return null;
+  const tops = categories.filter((c) => c.level === 1);
+  return tops.filter((c) => !isMutedCategory(c)).length;
 }
 
 function outcomesOf(stats) {
