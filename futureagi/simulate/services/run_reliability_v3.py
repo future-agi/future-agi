@@ -425,37 +425,26 @@ def trial_outcomes(queryset: QuerySet) -> tuple[dict[str, int], int]:
 
 
 def trial_passes(
-    executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
+    executions: Sequence[Any],
+    specs: Mapping[Any, LiveEvals] | None = None,
+    *,
+    key_inputs: tuple[dict[Any, list[tuple[Any, ...]]], dict[Any, int]] | None = None,
 ) -> dict[Any, TrialPass]:
-    """Count all listed runs' trial verdicts in one grouped read across suites."""
-    from django.db.models import Count
-
-    from simulate.services.run_results_v3_queries import trial_calls_queryset
+    """Count all listed runs' trial verdicts in one fixed-size scan, caching completed runs."""
+    from simulate.services.run_results_v3_page import cached_run_values
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
 
     if not executions:
         return {}
-    run_ids_by_test: dict[Any, list[Any]] = defaultdict(list)
-    for execution in executions:
-        run_ids_by_test[execution.run_test_id].append(execution.id)
-    calls = trial_calls_queryset(run_ids_by_test, specs)
-    outcomes: dict[Any, dict[str, int]] = defaultdict(dict)
-    excluded: dict[Any, int] = defaultdict(int)
-    rows = (
-        calls.order_by()
-        .values_list("test_execution_id", "result_outcome")
-        .annotate(
-            comparable=Count("id", filter=~NOT_COMPARABLE),
-            left_out=Count("id", filter=NOT_COMPARABLE),
-        )
-        .values_list("test_execution_id", "result_outcome", "comparable", "left_out")
+    return cached_run_values(
+        list(executions),
+        lambda missed: {
+            run_id: rollup["trial_pass"]
+            for run_id, rollup in scan_run_verdicts(missed, specs).items()
+        },
+        shape="trials:v1",
+        key_inputs=key_inputs,
     )
-    for run_id, outcome, comparable, left_out in rows:
-        outcomes[run_id][outcome] = comparable
-        excluded[run_id] += left_out
-    return {
-        execution.id: trial_pass_from(outcomes[execution.id], excluded[execution.id])
-        for execution in executions
-    }
 
 
 def trial_pass(execution: Any) -> TrialPass:
@@ -602,41 +591,25 @@ class ScenarioSummary(ScenarioCounts):
 def scenario_outcomes(
     executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
 ) -> dict[Any, dict[str, list[str]]]:
-    """Each run's trial outcomes by scenario, from one grouped read of its calls."""
-    from django.db.models import Count
+    """Each run's trial outcomes by scenario, from one fixed-size scan of its calls."""
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
 
-    from simulate.services.run_results_v3_queries import trial_calls_queryset
-
-    run_ids_by_test: dict[Any, list[Any]] = defaultdict(list)
-    for execution in executions:
-        run_ids_by_test[execution.run_test_id].append(execution.id)
-    outcomes: dict[Any, dict[str, list[str]]] = {
-        execution.id: defaultdict(list) for execution in executions
-    }
     if not executions:
-        return outcomes
-    rows = (
-        trial_calls_queryset(run_ids_by_test, specs)
-        .order_by()
-        .annotate(ref=scenario_ref())
-        .values_list("test_execution_id", "ref", "result_outcome")
-        .annotate(count=Count("id"))
-        .values_list("test_execution_id", "ref", "result_outcome", "count")
-    )
-    for run_id, ref, outcome, count in rows:
-        outcomes[run_id][ref].extend([outcome] * count)
-    return outcomes
+        return {}
+    return {
+        run_id: rollup["scenario_outcomes"]
+        for run_id, rollup in scan_run_verdicts(executions, specs).items()
+    }
 
 
 def _scenario_counts_of(
     executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
 ) -> dict[Any, ScenarioCounts]:
-    ended = {execution.id: run_ended(execution) for execution in executions}
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
     return {
-        run_id: scenario_counts(
-            scenario_result(one, ended=ended[run_id]) for one in by_scenario.values()
-        )
-        for run_id, by_scenario in scenario_outcomes(executions, specs).items()
+        run_id: rollup["scenario_counts"]
+        for run_id, rollup in scan_run_verdicts(executions, specs).items()
     }
 
 
@@ -650,6 +623,8 @@ def scenario_summaries(
     executions: Sequence[Any],
     trials: Mapping[Any, TrialPass],
     specs: Mapping[Any, LiveEvals] | None = None,
+    *,
+    key_inputs: tuple[dict[Any, list[tuple[Any, ...]]], dict[Any, int]] | None = None,
 ) -> dict[Any, ScenarioSummary]:
     """Each run's scenario results and their change since the previous completed run
     of its run test, wherever that run is listed. ``trials`` is ``trial_passes`` of
@@ -659,14 +634,10 @@ def scenario_summaries(
 
     from simulate.models import TestExecution
     from simulate.selectors.runs import user_executions
-    from simulate.services.run_results_v3_page import cached_run_values
-    from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
+    from simulate.services.run_results_v3_page import _run_key_inputs, cached_run_values
 
     if not executions:
         return {}
-    if specs is None:
-        # A previous run shares its listed run's run test, so these specs cover it.
-        specs = live_eval_specs_by_run_test({one.run_test_id for one in executions})
     previous_ids = dict(
         TestExecution.objects.filter(id__in=[one.id for one in executions])
         .annotate(
@@ -690,17 +661,21 @@ def scenario_summaries(
         )
     )
     everyone = [*executions, *previous]
+    shared_keys = key_inputs or _run_key_inputs(everyone)
     counts = cached_run_values(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
         # v4: a trial that never finished in an ended run is not scored.
         shape="scenarios:v4",
+        key_inputs=shared_keys,
     )
     trial_rates = {
         **{run_id: one["trial_pass_rate"] for run_id, one in trials.items()},
         **{
             run_id: one["trial_pass_rate"]
-            for run_id, one in trial_passes(previous, specs).items()
+            for run_id, one in trial_passes(
+                previous, specs, key_inputs=shared_keys
+            ).items()
         },
     }
     summaries: dict[Any, ScenarioSummary] = {}
@@ -732,3 +707,140 @@ def scenario_summaries(
             ),
         }
     return summaries
+
+
+def run_verdict_summaries(
+    executions: Sequence[Any],
+    *,
+    include_run_numbers: bool = False,
+) -> tuple[
+    dict[Any, TrialPass],
+    dict[Any, ScenarioSummary],
+    dict[Any, dict[str, Any]],
+    dict[Any, int | None],
+]:
+    """Compute ``trial_passes``, ``scenario_summaries`` and ``graded_passes`` (plus optional
+    ``run_numbers``) for ``executions`` in one shared cache lookup and at most one fixed-size
+    call scan for all missed runs."""
+    from django.db.models import Count, OuterRef, Subquery
+
+    from simulate.models import TestExecution
+    from simulate.selectors.runs import user_executions
+    from simulate.services.run_results_v3_page import _run_key_inputs, cached_run_values
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    if not executions:
+        return {}, {}, {}, {}
+
+    ids = [one.id for one in executions]
+    meta_qs = TestExecution.no_workspace_objects.filter(id__in=ids).annotate(
+        previous=Subquery(
+            user_executions()
+            .filter(
+                run_test_id=OuterRef("run_test_id"),
+                created_at__lt=OuterRef("created_at"),
+                status=TestExecution.ExecutionStatus.COMPLETED,
+            )
+            .order_by("-created_at", "-id")
+            .values("id")[:1]
+        )
+    )
+    if include_run_numbers:
+        meta_qs = meta_qs.annotate(
+            run_number=Subquery(
+                user_executions()
+                .filter(
+                    run_test=OuterRef("run_test"),
+                    created_at__lte=OuterRef("created_at"),
+                )
+                .values("run_test")
+                .annotate(total=Count("id"))
+                .values("total")
+            )
+        )
+        previous_ids: dict[Any, Any] = {}
+        run_numbers: dict[Any, int | None] = {}
+        for run_id, prev_id, run_no in meta_qs.values_list(
+            "id", "previous", "run_number"
+        ):
+            previous_ids[run_id] = prev_id
+            run_numbers[run_id] = run_no
+    else:
+        previous_ids = dict(meta_qs.values_list("id", "previous"))
+        run_numbers = {}
+
+    listed = set(ids)
+    missing_prev_ids = {one for one in previous_ids.values() if one} - listed
+    previous = (
+        list(TestExecution.objects.filter(id__in=missing_prev_ids))
+        if missing_prev_ids
+        else []
+    )
+    everyone = [*executions, *previous]
+    shared_keys = _run_key_inputs(everyone)
+
+    def _read_missed(missed: list[Any]) -> dict[Any, dict[str, Any]]:
+        rolled = scan_run_verdicts(missed)
+        return {
+            run_id: {
+                "trial_pass": one["trial_pass"],
+                "scenario_counts": one["scenario_counts"],
+                "graded_pass": {
+                    "graded_passed": one["graded_passed"],
+                    "graded_measured": one["graded_measured"],
+                    "graded_pass_rate": one["graded_pass_rate"],
+                },
+            }
+            for run_id, one in rolled.items()
+        }
+
+    cached = cached_run_values(
+        everyone,
+        _read_missed,
+        shape="run-verdicts:v1",
+        key_inputs=shared_keys,
+    )
+
+    trials: dict[Any, TrialPass] = {}
+    scenario_rollups: dict[Any, ScenarioSummary] = {}
+    graded: dict[Any, dict[str, Any]] = {}
+    for execution in executions:
+        entry = cached[execution.id]
+        own_counts = entry["scenario_counts"]
+        own_trial = entry["trial_pass"]
+        trials[execution.id] = own_trial
+        graded[execution.id] = entry["graded_pass"]
+        before = previous_ids.get(execution.id)
+        before_entry = cached[before] if before else None
+        scenario_rollups[execution.id] = {
+            "scenarios_passed": own_counts["scenarios_passed"],
+            "scenarios_flaky": own_counts["scenarios_flaky"],
+            "scenarios_failed": own_counts["scenarios_failed"],
+            "scenarios_running": own_counts["scenarios_running"],
+            "scenarios_not_scored": own_counts["scenarios_not_scored"],
+            "scenario_pass_rate": own_counts["scenario_pass_rate"],
+            "previous_run_id": str(before) if before else None,
+            "delta_scenario_pass_rate": (
+                _delta(
+                    own_counts["scenario_pass_rate"],
+                    before_entry["scenario_counts"]["scenario_pass_rate"],
+                )
+                if before_entry
+                else None
+            ),
+            "delta_trial_pass_rate": (
+                _delta(
+                    own_trial["trial_pass_rate"],
+                    before_entry["trial_pass"]["trial_pass_rate"],
+                )
+                if before_entry
+                else None
+            ),
+            "delta_flaky": (
+                own_counts["scenarios_flaky"]
+                - before_entry["scenario_counts"]["scenarios_flaky"]
+                if before_entry
+                else None
+            ),
+        }
+    return trials, scenario_rollups, graded, run_numbers
