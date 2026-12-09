@@ -8,6 +8,8 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from tracer.queries.projects import projects_for_config_request
+
 logger = structlog.get_logger(__name__)
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
@@ -19,7 +21,6 @@ from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project_version import ProjectVersion
-from tracer.queries.projects import projects_for_config_request
 from tracer.serializers.custom_eval_config import (
     CustomEvalConfigListQuerySerializer,
     CustomEvalConfigSerializer,
