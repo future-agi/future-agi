@@ -579,6 +579,72 @@ def test_a_root_span_with_a_nonfinite_double_is_kept_with_null(
     assert span.eval_attributes["measurement"] is None
 
 
+@pytest.mark.parametrize("repeat", [False, True], ids=["copy", "orm"])
+def test_a_nonfinite_double_input_and_output_are_stored_as_json_null(
+    organization, workspace, send_id_batch, repeat
+):
+    """A root span whose input and output are doubles that are not finite
+    stores JSON null in both columns, not SQL NULL, and so does its trace,
+    through COPY and through the ORM."""
+    project = _project(organization, workspace, redaction=False)
+    earlier, sent = "00f067aa0ba902b7", "00f067aa0ba902b8"
+
+    def amend(span):
+        attributes = span.attributes
+        attributes.add(key="input.value").value.double_value = float("nan")
+        attributes.add(key="output.value").value.double_value = float("-inf")
+
+    if repeat:
+        send_id_batch((project, earlier))
+    with capture_logs() as logs:
+        send_id_batch((project, earlier), (project, sent), amend=amend)
+
+    fallback = "observation_span_copy_pk_violation_falling_back"
+    assert any(entry["event"] == fallback for entry in logs) is repeat
+    stored = (
+        ObservationSpan.all_objects.filter(project=project, pk=sent),
+        Trace.all_objects.filter(pk=uuid.uuid5(project.pk, sent)),
+    )
+    for rows in stored:
+        for column in ("input", "output"):
+            # SQL NULL matches isnull; JSON null does not, and reads as None.
+            assert rows.filter(**{f"{column}__isnull": False}).exists(), column
+            assert getattr(rows.get(), column) is None, column
+
+
+@pytest.mark.parametrize("repeat", [False, True], ids=["copy", "orm"])
+def test_a_langfuse_object_with_a_nonfinite_double_is_stored_as_an_object(
+    organization, workspace, send_id_batch, repeat
+):
+    """A Langfuse root span whose input and output are objects with a double
+    that is not finite in them stores each as that object with null there, and
+    so does its trace, through COPY and through the ORM."""
+    project = _project(organization, workspace, redaction=False)
+    earlier, sent = "00f067aa0ba902b7", "00f067aa0ba902b8"
+
+    def amend(span):
+        attributes = span.attributes
+        attributes.add(key="langfuse.observation.type").value.string_value = "span"
+        for direction in ("input", "output"):
+            key = f"langfuse.observation.{direction}"
+            entries = attributes.add(key=key).value.kvlist_value.values
+            entries.add(key="a").value.double_value = 1.0
+            entries.add(key="b").value.double_value = float("nan")
+
+    if repeat:
+        send_id_batch((project, earlier))
+    with capture_logs() as logs:
+        send_id_batch((project, earlier), (project, sent), amend=amend)
+
+    fallback = "observation_span_copy_pk_violation_falling_back"
+    assert any(entry["event"] == fallback for entry in logs) is repeat
+    span = ObservationSpan.all_objects.get(project=project, pk=sent)
+    trace = Trace.all_objects.get(pk=uuid.uuid5(project.pk, sent))
+    for row in (span, trace):
+        assert row.input == {"a": 1.0, "b": None}
+        assert row.output == {"a": 1.0, "b": None}
+
+
 def test_the_end_user_row_gets_null_for_nonfinite_doubles(organization, workspace):
     """The end user row written to the analytics store has null for a double
     that is not finite in the span's user metadata. The user id hash is an
@@ -605,27 +671,30 @@ def test_the_end_user_row_gets_null_for_nonfinite_doubles(organization, workspac
 
 
 def test_a_nonfinite_double_user_id_derives_the_end_user_from_its_text(
-    organization, workspace
+    organization, workspace, send_id_batch
 ):
-    """A user id sent as the double NaN keeps its text "NaN", so the end user's
-    id is the one derived from that text."""
+    """A user id sent as the double NaN keeps its text "NaN", so the stored
+    span links the end user whose id is derived from that text, and the end
+    user row is written with that text."""
     project = _project(organization, workspace, redaction=False)
-    span = _batch_span(project)
-    span["attributes"].update(
-        trace_ingestion._convert_span_attributes(
-            [{"key": "user.id", "value": {"double_value": "NaN"}}]
-        )
-    )
+    sent = "abcdef0000000001"
 
-    parsed = _converted([span], organization, workspace)
+    def amend(span):
+        span.attributes.add(key="user.id").value.double_value = float("nan")
+
+    with mock.patch.object(
+        trace_ingestion, "CuratedEndUser", wraps=trace_ingestion.CuratedEndUser
+    ) as curated:
+        send_id_batch((project, sent), amend=amend)
+
     org_id = str(organization.id)
-    ids, rows = trace_ingestion._resolve_end_user_ids(parsed, org_id)
-
     expected = deterministic_end_user_id(project.id, org_id, "NaN", None)
-    (row,) = rows
-    assert row.user_id == "NaN"
-    assert row.end_user_id == expected
-    assert ids == {("NaN", org_id, str(project.id), None): expected}
+    stored = ObservationSpan.all_objects.get(project=project, pk=sent)
+    assert stored.span_attributes["user.id"] == "NaN"
+    assert stored.end_user_id == expected
+    row = curated.call_args.kwargs
+    assert row["user_id"] == "NaN"
+    assert row["end_user_id"] == expected
 
 
 # The spans of one batch, by span id, each with the attributes named sent as

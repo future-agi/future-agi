@@ -5,6 +5,7 @@ import re
 import traceback
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -35,6 +36,9 @@ from tracer.utils.create_otel_span import (
     log_span_id_collision,
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
+)
+from tracer.utils.nonfinite_floats import (
+    sanitize_nonfinite_floats as _sanitize_nonfinite_floats,
 )
 from tracer.utils.otel import (
     SpanAttributes,
@@ -213,24 +217,16 @@ def _format_span_id(raw: str) -> str | None:
 # --- Helper Functions for Database Interaction ---
 
 
-def _sanitize_nonfinite_floats(value: Any) -> Any:
-    """Recursively replace NaN/+-Infinity floats with ``None``.
+def _is_nonfinite_float(value: Any) -> bool:
+    """Whether *value* is a float that is not finite (NaN or +-Infinity)."""
+    return isinstance(value, float) and not math.isfinite(value)
 
-    Python's ``json.dumps`` emits the bare tokens ``NaN``/``Infinity``/
-    ``-Infinity`` for non-finite floats, which PostgreSQL's json/jsonb type
-    rejects during COPY (``invalid input syntax for type json``). User-supplied
-    span attributes can carry these values, so scrub them before serialization.
-    Mirrors ``tracer.views.trace._sanitize_nonfinite_floats`` on the read path.
-    """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, dict):
-        return {k: _sanitize_nonfinite_floats(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_sanitize_nonfinite_floats(v) for v in value]
-    if isinstance(value, tuple):
-        return tuple(_sanitize_nonfinite_floats(v) for v in value)
-    return value
+
+def _json_null() -> models.Value:
+    """JSON null, for an ORM write. The ORM stores a JSON field set to None as
+    SQL NULL, while COPY (``_serialize_json_field_value``) stores a float that
+    is not finite as JSON null."""
+    return models.Value(None, output_field=models.JSONField())
 
 
 def _strip_null_chars(value: Any) -> Any:
@@ -378,18 +374,28 @@ def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
                 copy.write_row(row)
 
 
-def _clear_nonfinite_floats(objects: list[models.Model]) -> None:
+def _clear_nonfinite_floats(
+    objects: Sequence[models.Model],
+) -> list[tuple[models.Model, str]]:
     """Set each float that is not finite in the fields of *objects* to None.
 
     Run before an ORM write, so it stores null there as
     ``_bulk_create_with_copy`` does. The ORM writes a JSON field with
     ``json.dumps``, whose bare ``NaN``/``Infinity`` tokens PostgreSQL's
     json/jsonb type rejects.
+
+    Returns each object and attname of a JSON field whose whole value was such
+    a float. COPY stores JSON null there, so the ORM write gives those fields
+    ``_json_null()``.
     """
+    json_nulls = []
     for obj in objects:
         for field in obj._meta.concrete_fields:
             value = getattr(obj, field.attname)
+            if isinstance(field, models.JSONField) and _is_nonfinite_float(value):
+                json_nulls.append((obj, field.attname))
             setattr(obj, field.attname, _sanitize_nonfinite_floats(value))
+    return json_nulls
 
 
 def _traces_by_id(trace_ids) -> dict[uuid.UUID, Trace]:
@@ -923,12 +929,19 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
         "observation_span_copy_pk_violation_falling_back",
         batch_size=len(spans_to_create),
     )
-    _clear_nonfinite_floats(spans_to_create)
-    ObservationSpan.objects.bulk_create(
-        spans_to_create,
-        ignore_conflicts=True,
-        batch_size=500,
-    )
+    json_nulls = _clear_nonfinite_floats(spans_to_create)
+    # The insert stores JSON null where COPY does; the spans keep None after it.
+    for span, attname in json_nulls:
+        setattr(span, attname, _json_null())
+    try:
+        ObservationSpan.objects.bulk_create(
+            spans_to_create,
+            ignore_conflicts=True,
+            batch_size=500,
+        )
+    finally:
+        for span, attname in json_nulls:
+            setattr(span, attname, None)
 
 
 def _insert_admitted_spans(spans, parsed) -> set[int]:
@@ -978,12 +991,17 @@ def _bulk_update_traces(
     for a span it refuses or skips.
 
     A float that is not finite in a staged value is written as null
-    (``_sanitize_nonfinite_floats``), as COPY writes it in the span's row.
+    (``_sanitize_nonfinite_floats``), as COPY writes it in the span's row. A
+    staged value that is such a float as a whole is JSON null, as COPY stores
+    it: ``bulk_update`` is given None there, and those fields are then set to
+    ``_json_null()``.
     """
     # attname (used for setattr) → model field name (used by bulk_update).
     _UPDATE_FIELD_NAMES = {"session_id": "session"}
     traces_to_bulk_update = []
     update_fields = set()
+    # By field: the traces whose staged value is a float that is not finite.
+    json_null_ids: dict[str, list[uuid.UUID]] = defaultdict(list)
 
     for trace_id_str, updates in traces_to_update.items():
         try:
@@ -991,6 +1009,11 @@ def _bulk_update_traces(
             trace = all_traces.get(trace_id)
             if trace:
                 for field, value in updates.items():
+                    if _is_nonfinite_float(value) and isinstance(
+                        Trace._meta.get_field(_UPDATE_FIELD_NAMES.get(field, field)),
+                        models.JSONField,
+                    ):
+                        json_null_ids[field].append(trace_id)
                     setattr(trace, field, _sanitize_nonfinite_floats(value))
                     update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
                 traces_to_bulk_update.append(trace)
@@ -999,6 +1022,8 @@ def _bulk_update_traces(
 
     if traces_to_bulk_update:
         Trace.objects.bulk_update(traces_to_bulk_update, list(update_fields))
+    for field, trace_ids in json_null_ids.items():
+        Trace.objects.filter(pk__in=trace_ids).update(**{field: _json_null()})
 
 
 def _record_inline_omega_roots(spans: list[ObservationSpan], organization_id: str):
