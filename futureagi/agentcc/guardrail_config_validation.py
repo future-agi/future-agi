@@ -231,7 +231,7 @@ def colliding_check_names(names):
     catalog name and an accepted alias, or two aliases. The same name twice
     collides too, as it can in a list. Empty and non-string names are skipped.
     """
-    first_seen = {}
+    first_seen: dict[str, str] = {}
     pairs = []
     for name in names:
         if not isinstance(name, str) or not name:
@@ -253,7 +253,7 @@ def guardrail_check_collisions(guardrails):
     """
     if not isinstance(guardrails, dict):
         return []
-    found = []
+    found: list[tuple[str, str, str]] = []
     for section in ("checks", "rules"):
         entries = guardrails.get(section)
         if isinstance(entries, dict):
@@ -313,6 +313,7 @@ def runtime_check_actions(guardrails):
             for name, entry in checks.items()
             if isinstance(name, str) and isinstance(entry, dict)
         }
+    entries: object
     if isinstance(checks, list) and checks:
         entries = checks
     else:
