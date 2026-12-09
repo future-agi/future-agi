@@ -49016,6 +49016,224 @@ export const ModelHubSkillsVersionSafetyUpdateResponse = zod.object({
   }),
 });
 
+export const modelHubSkillsWebhooksListQueryPageDefault = 1;
+
+export const modelHubSkillsWebhooksListQueryPageSizeDefault = 25;
+export const modelHubSkillsWebhooksListQueryPageSizeMax = 100;
+
+export const ModelHubSkillsWebhooksListQueryParams = zod.object({
+  page: zod.number().min(1).default(modelHubSkillsWebhooksListQueryPageDefault),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubSkillsWebhooksListQueryPageSizeMax)
+    .default(modelHubSkillsWebhooksListQueryPageSizeDefault),
+});
+
+export const ModelHubSkillsWebhooksListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    results: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        url_display: zod
+          .string()
+          .min(1)
+          .describe(
+            "Scheme, host and port only; never a path, query or credentials.",
+          ),
+        url_redacted: zod
+          .boolean()
+          .describe(
+            "True when the destination has a path or query that is not shown.",
+          ),
+        description: zod.string(),
+        event_types: zod.array(zod.string().min(1)),
+        enabled: zod.boolean(),
+        disabled_at: zod.string().datetime({ offset: true }).nullable(),
+        revision: zod.number().min(1),
+        secret_hint: zod.string().min(1),
+        created_at: zod.string().datetime({ offset: true }),
+        updated_at: zod.string().datetime({ offset: true }),
+      }),
+    ),
+    count: zod.number(),
+    page: zod.number(),
+    page_size: zod.number(),
+    total_pages: zod.number(),
+  }),
+});
+
+export const modelHubSkillsWebhooksCreateBodyUrlMax = 2048;
+
+export const modelHubSkillsWebhooksCreateBodyDescriptionDefault = ``;
+export const modelHubSkillsWebhooksCreateBodyDescriptionMax = 200;
+
+export const modelHubSkillsWebhooksCreateBodyEventTypesItemMax = 64;
+
+export const modelHubSkillsWebhooksCreateBodyEventTypesMax = 5;
+
+export const ModelHubSkillsWebhooksCreateBody = zod.object({
+  url: zod
+    .string()
+    .min(1)
+    .max(modelHubSkillsWebhooksCreateBodyUrlMax)
+    .describe(
+      "A public HTTPS URL. Stored encrypted; only its origin is shown.",
+    ),
+  description: zod
+    .string()
+    .max(modelHubSkillsWebhooksCreateBodyDescriptionMax)
+    .default(modelHubSkillsWebhooksCreateBodyDescriptionDefault),
+  event_types: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(modelHubSkillsWebhooksCreateBodyEventTypesItemMax),
+    )
+    .max(modelHubSkillsWebhooksCreateBodyEventTypesMax)
+    .optional()
+    .describe("Defaults to every supported type: skill.label.moved"),
+});
+
+export const ModelHubSkillsWebhooksCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    endpoint: zod.object({
+      id: zod.string().uuid(),
+      url_display: zod
+        .string()
+        .min(1)
+        .describe(
+          "Scheme, host and port only; never a path, query or credentials.",
+        ),
+      url_redacted: zod
+        .boolean()
+        .describe(
+          "True when the destination has a path or query that is not shown.",
+        ),
+      description: zod.string(),
+      event_types: zod.array(zod.string().min(1)),
+      enabled: zod.boolean(),
+      disabled_at: zod.string().datetime({ offset: true }).nullable(),
+      revision: zod.number().min(1),
+      secret_hint: zod.string().min(1),
+      created_at: zod.string().datetime({ offset: true }),
+      updated_at: zod.string().datetime({ offset: true }),
+    }),
+    secret: zod
+      .string()
+      .min(1)
+      .nullable()
+      .describe("Returned once; never available on replay or list."),
+    secret_available: zod.boolean(),
+  }),
+});
+
+export const ModelHubSkillsWebhooksPartialUpdateParams = zod.object({
+  endpoint_id: zod.string().uuid(),
+});
+
+export const ModelHubSkillsWebhooksPartialUpdateBody = zod.object({
+  enabled: zod.boolean(),
+  revision: zod.number().min(1),
+});
+
+export const ModelHubSkillsWebhooksPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.string().uuid(),
+    url_display: zod
+      .string()
+      .min(1)
+      .describe(
+        "Scheme, host and port only; never a path, query or credentials.",
+      ),
+    url_redacted: zod
+      .boolean()
+      .describe(
+        "True when the destination has a path or query that is not shown.",
+      ),
+    description: zod.string(),
+    event_types: zod.array(zod.string().min(1)),
+    enabled: zod.boolean(),
+    disabled_at: zod.string().datetime({ offset: true }).nullable(),
+    revision: zod.number().min(1),
+    secret_hint: zod.string().min(1),
+    created_at: zod.string().datetime({ offset: true }),
+    updated_at: zod.string().datetime({ offset: true }),
+  }),
+});
+
+export const ModelHubSkillsWebhooksDeliveriesListParams = zod.object({
+  endpoint_id: zod.string().uuid(),
+});
+
+export const modelHubSkillsWebhooksDeliveriesListQueryPageDefault = 1;
+
+export const modelHubSkillsWebhooksDeliveriesListQueryPageSizeDefault = 25;
+export const modelHubSkillsWebhooksDeliveriesListQueryPageSizeMax = 100;
+
+export const ModelHubSkillsWebhooksDeliveriesListQueryParams = zod.object({
+  page: zod
+    .number()
+    .min(1)
+    .default(modelHubSkillsWebhooksDeliveriesListQueryPageDefault),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubSkillsWebhooksDeliveriesListQueryPageSizeMax)
+    .default(modelHubSkillsWebhooksDeliveriesListQueryPageSizeDefault),
+});
+
+export const modelHubSkillsWebhooksDeliveriesListResponseResultResultsItemAttemptsMin = 0;
+
+export const ModelHubSkillsWebhooksDeliveriesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    results: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        event_id: zod.string().uuid(),
+        event_type: zod.string().min(1),
+        skill_id: zod.string().uuid().nullable(),
+        label: zod.string().min(1).nullable(),
+        status: zod.enum([
+          "pending",
+          "in_flight",
+          "succeeded",
+          "failed",
+          "cancelled",
+        ]),
+        attempts: zod
+          .number()
+          .min(
+            modelHubSkillsWebhooksDeliveriesListResponseResultResultsItemAttemptsMin,
+          ),
+        last_status_code: zod.number().nullable(),
+        last_error_code: zod.enum([
+          "",
+          "destination_blocked",
+          "http_error",
+          "timeout",
+          "network_error",
+          "secret_unavailable",
+          "interrupted",
+        ]),
+        next_attempt_at: zod.string().datetime({ offset: true }),
+        last_attempt_at: zod.string().datetime({ offset: true }).nullable(),
+        delivered_at: zod.string().datetime({ offset: true }).nullable(),
+        created_at: zod.string().datetime({ offset: true }),
+      }),
+    ),
+    count: zod.number(),
+    page: zod.number(),
+    page_size: zod.number(),
+    total_pages: zod.number(),
+  }),
+});
+
 export const ModelHubSkillsVersionsInspectionListParams = zod.object({
   context_id: zod.string().uuid(),
   number: zod.number().min(1),
