@@ -1001,6 +1001,8 @@ jobs:
           retry=$RUNNER_TEMP/shard-retry
           mkdir -p "$retry"
           # A worker that dies (the hang watchdog) ends the session, as one process does.
+          # worksteal: an idle worker takes queued tests from a busy one
+          # (--dist load pre-assigns them and leaves workers idle at the end).
           xdist=
           if (( ${WORKERS:-0} > 1 )); then
             xdist=$WORKERS
@@ -1010,7 +1012,7 @@ jobs:
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
           status=0
-          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0} \
+          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal} \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
             --ci-failed-ids="$retry/failed-ids.txt" \

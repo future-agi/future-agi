@@ -2677,6 +2677,8 @@ class PluginProtocolTest(unittest.TestCase):
                     "-n",
                     workers,
                     "--max-worker-restart=0",
+                    "--dist",
+                    "worksteal",
                     f"--ci-collected-ids={collected}",
                     f"--ci-terminal-ids={terminal}",
                     f"--ci-failed-ids={failed}",
@@ -2793,7 +2795,7 @@ class PluginProtocolTest(unittest.TestCase):
                         log(f"b{{value}}-end")
                     """)
             )
-            self.pytest_run(root, "-p", "xdist", "-n", "3")
+            self.pytest_run(root, "-p", "xdist", "-n", "3", "--dist", "worksteal")
             events = log.read_text().split()
             alone = events.index("x-start")
             self.assertEqual(events[alone + 1], "x-end")
