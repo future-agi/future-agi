@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Alert, Button, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
 import {
@@ -12,8 +13,18 @@ import {
 } from "../useInstantEval";
 import { unitMeta } from "../instantEvalUnits";
 
-// Turns a trace (or span) run's questions into a live task: every new trace
-// that matches the run's filters is answered as it arrives. `billed` says
+// A paused session task answers nothing, so finding one isn't a start: it is
+// shown as paused, with Resume, rather than as saved.
+const PAUSED = "paused";
+const DONE = {
+  saved: "Task saved. Check its status on the task page.",
+  existed:
+    "A matching task is already saved. Check its status on the task page.",
+  resumed: "Task resumed. Check its status on the task page.",
+};
+
+// Turns a trace (span or session) run's questions into a live task: every new
+// row that matches the run's filters is answered as it arrives. `billed` says
 // whether each answer costs credits here (on Cloud).
 export default function KeepAnswering({
   projectId,
@@ -26,6 +37,7 @@ export default function KeepAnswering({
   const noun = unitMeta(unit);
   const { user } = useSafeAuthContext();
   const [state, setState] = useState({ step: "idle" });
+  const paused = (status) => unit === "sessions" && status === PAUSED;
   const start = async () => {
     setState({ step: "working" });
     let createAttempted = false;
@@ -40,21 +52,36 @@ export default function KeepAnswering({
         userId: user?.id,
       });
       if (existing) {
-        setState({ step: "done", taskId: existing.id, existed: true });
+        setState(
+          paused(existing.status)
+            ? { step: "paused", taskId: existing.id }
+            : { step: "done", taskId: existing.id, outcome: "existed" },
+        );
         return;
       }
       createAttempted = true;
-      const taskId = await createContinuousTask({
+      const created = await createContinuousTask({
         projectId,
         items: run.items,
         scopeFilters: run.scopeFilters || [],
         unit,
+        userId: user?.id,
       });
+      const taskId = created?.id;
       if (typeof taskId !== "string" || !isUUID(taskId)) {
         setState({ step: "error", error: creationUnconfirmed });
         return;
       }
-      setState({ step: "done", taskId });
+      // The server handed back a matching task instead of saving one.
+      if (paused(created.matchedStatus)) {
+        setState({ step: "paused", taskId });
+        return;
+      }
+      setState({
+        step: "done",
+        taskId,
+        outcome: created.matchedStatus === undefined ? "saved" : "existed",
+      });
     } catch (error) {
       setState({
         step: "error",
@@ -72,22 +99,57 @@ export default function KeepAnswering({
       });
     }
   };
-  if (state.step === "done")
+  // Only on an explicit click: a paused task is never resumed by Start.
+  const resume = async () => {
+    const { taskId } = state;
+    setState({ step: "resuming", taskId });
+    try {
+      await axios.post(endpoints.project.resumeEvalTask(taskId), {});
+      setState({ step: "done", taskId, outcome: "resumed" });
+    } catch (error) {
+      setState({
+        step: "error",
+        error: getSafeActionErrorMessage(
+          error,
+          "Could not resume the task. Check it on the task page.",
+        ),
+      });
+    }
+  };
+  const viewTask = (
+    <Button
+      size="small"
+      onClick={() => navigate(`/dashboard/tasks/${state.taskId}`)}
+    >
+      View task
+    </Button>
+  );
+  if (state.step === "paused" || state.step === "resuming")
     return (
       <Alert
-        severity="success"
+        severity="warning"
         action={
-          <Button
-            size="small"
-            onClick={() => navigate(`/dashboard/tasks/${state.taskId}`)}
-          >
-            View task
-          </Button>
+          <Stack direction="row" spacing={0.5}>
+            {viewTask}
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={state.step === "resuming"}
+              onClick={resume}
+            >
+              Resume
+            </Button>
+          </Stack>
         }
       >
-        {state.existed
-          ? "A matching task is already saved. Check its status on the task page."
-          : "Task saved. Check its status on the task page."}
+        A matching task is saved but paused. Resume it to keep answering.
+      </Alert>
+    );
+  if (state.step === "done")
+    return (
+      <Alert severity="success" action={viewTask}>
+        {DONE[state.outcome]}
       </Alert>
     );
   if (state.step === "confirm" || state.step === "working")
@@ -119,7 +181,9 @@ export default function KeepAnswering({
         {run.items.length > 1
           ? `these ${run.items.length} questions`
           : "this question"}{" "}
-        for every new {noun.noun} that matches this view&apos;s filters.
+        {unit === "sessions"
+          ? "for each session that matches this view's filters the next time it has activity, including sessions that started earlier. Each session is answered once; later turns don't change its answer."
+          : `for every new ${noun.noun} that matches this view's filters.`}
         {billed ? " Every answer is billed as one eval run;" : ""} TypeSafe
         bills its tokens to your own key.
       </Alert>
@@ -152,7 +216,7 @@ KeepAnswering.propTypes = {
   projectId: PropTypes.string.isRequired,
   run: PropTypes.object.isRequired,
   navigate: PropTypes.func.isRequired,
-  unit: PropTypes.oneOf(["traces", "spans"]),
+  unit: PropTypes.oneOf(["traces", "spans", "sessions"]),
   billed: PropTypes.bool,
   // A Viewer reads the run; the server refuses them a live task.
   disabled: PropTypes.bool,
