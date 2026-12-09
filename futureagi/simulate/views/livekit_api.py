@@ -14,6 +14,7 @@ Two authentication modes:
 from __future__ import annotations
 
 import inspect
+import json
 import re
 import secrets
 import time
@@ -21,7 +22,6 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-import requests
 import structlog
 from django.conf import settings
 from drf_yasg import openapi
@@ -60,6 +60,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.base_viewset import without_workspace
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
@@ -151,7 +152,7 @@ class LiveKitListenerTokenResponseSerializer(serializers.Serializer):
 
 
 class ValidateLiveKitCredentialsRequestSerializer(serializers.Serializer):
-    livekit_url = serializers.CharField()
+    livekit_url = serializers.CharField(trim_whitespace=False)
     api_key = serializers.CharField()
     api_secret = serializers.CharField()
     agent_name = serializers.CharField(required=False, allow_blank=True)
@@ -1093,8 +1094,8 @@ class LiveCallListenerTokenView(APIView):
             )
 
 
-LIVEKIT_URL_REFUSED_MESSAGE = "Use the https or wss URL of a public LiveKit server."
-LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
+LIVEKIT_VALIDATION_SECONDS = 12
+LIVEKIT_CLEANUP_RESERVE_SECONDS = 2
 # Twirp answers not_found with HTTP 404 and unavailable with HTTP 503.
 LIVEKIT_AGENT_MISSING_STATUSES = frozenset({404, 503})
 
@@ -1136,10 +1137,32 @@ class ValidateLiveKitCredentialsView(APIView):
 
         from tfc.utils.lazy_extras import load_extra
 
+        deadline = time.monotonic() + LIVEKIT_VALIDATION_SECONDS
+        check_deadline = deadline - LIVEKIT_CLEANUP_RESERVE_SECONDS
         _lk_api = load_extra("livekit.api", "voice")
 
+        from simulate.services.harness_credential_probes import (
+            LIVEKIT_CHECK_FAILED_MESSAGE,
+            LIVEKIT_MAX_RESPONSE_BYTES,
+            LIVEKIT_TOKEN_TTL,
+            LIVEKIT_URL_REFUSED_MESSAGE,
+            PROBE_TIMEOUT_SECONDS,
+            livekit_https_origin,
+        )
+
+        def url_refusal() -> Response:
+            logger.info("livekit_validate_credentials_url_refused")
+            response: Response = self.gm.success_response(
+                {"valid": False, "error": LIVEKIT_URL_REFUSED_MESSAGE}
+            )
+            return response
+
         data = request.validated_data
-        livekit_url = (data.get("livekit_url") or "").strip()
+        livekit_url = data["livekit_url"]
+        try:
+            http_url = livekit_https_origin(livekit_url)
+        except SsrfBlocked:
+            return url_refusal()
         api_key = (data.get("api_key") or "").strip()
         api_secret = (data.get("api_secret") or "").strip()
         agent_name = (data.get("agent_name") or "").strip()
@@ -1169,14 +1192,18 @@ class ValidateLiveKitCredentialsView(APIView):
             except AgentVersion.credentials.RelatedObjectDoesNotExist:
                 creds = None
             if creds is not None:
-                stored_url = (creds.server_url or "").strip()
+                stored_url = creds.server_url or ""
                 try:
                     refuse_moved_secrets(
-                        stored_url=stored_url,
-                        new_url=livekit_url,
+                        stored_url=stored_url.strip(),
+                        new_url=livekit_url.strip(),
                         api_key=api_key,
                         api_secret=api_secret,
                     )
+                    if stored_url:
+                        http_url = livekit_https_origin(stored_url)
+                except SsrfBlocked:
+                    return url_refusal()
                 except CredentialsNeedReentry as error:
                     refused: Response = self.gm.bad_request(error.message)
                     return refused
@@ -1189,28 +1216,7 @@ class ValidateLiveKitCredentialsView(APIView):
         if not all([livekit_url, api_key, api_secret]):
             return self.gm.bad_request("All credential fields are required.")
 
-        from simulate.services.harness_credential_probes import (
-            LIVEKIT_PROBE_BUDGET_SECONDS,
-            LIVEKIT_TOKEN_TTL,
-            PROBE_TIMEOUT_SECONDS,
-            _livekit_base_url,
-            _livekit_call,
-        )
-
-        # Only https:// or wss:// hosts that resolve to public addresses are
-        # contacted; the API is called over https:// at that host and port.
         try:
-            http_url = _livekit_base_url(livekit_url)
-        except ValueError:
-            logger.info("livekit_validate_credentials_url_refused")
-            url_refused: Response = self.gm.success_response(
-                {"valid": False, "error": LIVEKIT_URL_REFUSED_MESSAGE}
-            )
-            return url_refused
-
-        def _validate() -> None:
-            # Each call goes to the checked host only: a redirect is not
-            # followed and counts as a failed check.
             room_name = f"_validate_creds_{uuid.uuid4().hex[:8]}"
             token = (
                 _lk_api.AccessToken(api_key, api_secret)
@@ -1226,54 +1232,61 @@ class ValidateLiveKitCredentialsView(APIView):
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
             }
-            deadline = time.perf_counter() + LIVEKIT_PROBE_BUDGET_SECONDS
-            _livekit_call(
-                http_url,
-                headers,
-                "RoomService",
-                "CreateRoom",
+
+            def call(method: str, body: dict[str, str | int], until: float) -> int:
+                answer = safe_fetch(
+                    f"{http_url}/twirp/livekit.{method}",
+                    method="POST",
+                    headers=headers,
+                    body=json.dumps(body).encode(),
+                    deadline=until,
+                    timeout=PROBE_TIMEOUT_SECONDS,
+                    max_bytes=LIVEKIT_MAX_RESPONSE_BYTES,
+                    follow_redirects=False,
+                )
+                code: int = answer.status_code
+                if 200 <= code < 300 and not isinstance(
+                    json.loads(answer.content or b"{}"), dict
+                ):
+                    raise ValueError("Expected a LiveKit response object.")
+                return code
+
+            created = call(
+                "RoomService/CreateRoom",
                 {"name": room_name, "empty_timeout": 5},
-                deadline,
+                check_deadline,
             )
+            if not 200 <= created < 300:
+                raise ValueError(LIVEKIT_CHECK_FAILED_MESSAGE)
             try:
-                # If an agent name is given, check that it can be dispatched.
                 if agent_name:
                     try:
-                        _livekit_call(
-                            http_url,
-                            headers,
-                            "AgentDispatchService",
-                            "CreateDispatch",
+                        dispatched = call(
+                            "AgentDispatchService/CreateDispatch",
                             {"agent_name": agent_name, "room": room_name},
-                            deadline,
+                            check_deadline,
                         )
-                    except requests.HTTPError as dispatch_error:
-                        answer = dispatch_error.response
-                        status_code = answer.status_code if answer is not None else 0
-                        if 300 <= status_code < 400:
-                            raise
-                        if status_code in LIVEKIT_AGENT_MISSING_STATUSES:
-                            raise LiveKitAgentMissing() from dispatch_error
-                    except (requests.RequestException, ValueError):
-                        # Other dispatch errors: the agent may still be valid,
-                        # just not available right now.
+                    except SsrfBlocked:
+                        raise
+                    except (ValueError, TimeoutError):
+                        # An unavailable worker does not invalidate the credentials.
                         pass
+                    else:
+                        if 300 <= dispatched < 400:
+                            raise ValueError(LIVEKIT_CHECK_FAILED_MESSAGE)
+                        if dispatched in LIVEKIT_AGENT_MISSING_STATUSES:
+                            raise LiveKitAgentMissing()
             finally:
-                # Delete the room so no dispatched agent session is left behind.
                 try:
-                    _livekit_call(
-                        http_url,
-                        headers,
-                        "RoomService",
-                        "DeleteRoom",
-                        {"room": room_name},
-                        time.perf_counter() + PROBE_TIMEOUT_SECONDS,
+                    deleted = call(
+                        "RoomService/DeleteRoom", {"room": room_name}, deadline
                     )
-                except (requests.RequestException, ValueError):
+                    if not 200 <= deleted < 300:
+                        raise ValueError(LIVEKIT_CHECK_FAILED_MESSAGE)
+                except (ValueError, TimeoutError):
                     logger.info("livekit_validate_credentials_cleanup_failed")
-
-        try:
-            _validate()
+        except SsrfBlocked:
+            return url_refusal()
         except LiveKitAgentMissing:
             message = (
                 f"agent_not_found:No agent worker with name '{agent_name}' "
@@ -1286,8 +1299,7 @@ class ValidateLiveKitCredentialsView(APIView):
         except Exception as exc:
             logger.warning(
                 "livekit_validate_credentials_failed",
-                error=str(exc),
-                url=http_url,
+                error=type(exc).__name__,
             )
             return self.gm.success_response(
                 {"valid": False, "error": LIVEKIT_CHECK_FAILED_MESSAGE}

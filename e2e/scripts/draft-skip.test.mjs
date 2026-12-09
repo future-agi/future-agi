@@ -204,6 +204,8 @@ const WORKFLOWS = {
       // The GCE shard run exists for merge groups only; its results and reruns wait on it.
       "gce-result": ["gce", "needs.gce.result == 'success'"],
       "gce-rerun": ["gce", "needs.gce.result == 'success'"],
+      // Log only (BACKEND_IMPACT_MODE=log): it reads the shards' results.
+      "impact-log": ["test", "needs.test.result == 'success'"],
     },
     elsewhere: {
       timings: "github.event_name == 'push'",

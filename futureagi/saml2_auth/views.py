@@ -23,6 +23,9 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import generate_encrypted_message
+from accounts.gcp_marketplace_utils import (
+    onboarding_open as marketplace_onboarding_open,
+)
 from accounts.gcp_marketplace_utils import process_signup as marketplace_signup
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -106,6 +109,7 @@ from tfc.settings.settings import (
     get_assertion_url,
     get_entity_id,
     get_started_url,
+    marketplace_signup_next_url,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -239,13 +243,17 @@ OAUTH_SIGN_IN_UNAVAILABLE_MESSAGE = (
     "This sign-in is no longer available. "
     "Restart from your original sign-in or Marketplace setup page."
 )
+OAUTH_MARKETPLACE_SIGNUP_EXPIRED = "marketplace_signup_expired"
+OAUTH_MARKETPLACE_SIGNUP_EXPIRED_MESSAGE = (
+    "This Google Cloud Marketplace sign-up link has expired or was already used."
+)
 
 
 class OAuthDenied(Exception):
     """A sign-in refused because of the user's own action or account state.
 
     Logged at warning, not error: it is not a server fault. ``reason`` is a
-    code-owned constant and ``message`` the text the login page shows; neither
+    code-owned constant and ``message`` the text the sign-in page shows; neither
     carries provider data, the email address or a token.
     """
 
@@ -301,7 +309,10 @@ class OAuthStageFailed(Exception):
         self.fields = fields
 
 
-def _oauth_error_redirect(message, reason_code=None):
+def _oauth_error_redirect(message, reason_code=None, login=None):
+    marketplace = _marketplace_signup_redirect(login, message, reason_code)
+    if marketplace is not None:
+        return marketplace
     encoded = urlsafe_base64_encode(message.encode())
     url = f"{default_error_next_url}&reason={encoded}"
     if reason_code:
@@ -309,9 +320,66 @@ def _oauth_error_redirect(message, reason_code=None):
     return HttpResponseRedirect(url)
 
 
-def _oauth_denied_redirect(provider, exc):
+def _marketplace_signup_redirect(login, message, reason_code):
+    """Where a refused sign-in that carried a Marketplace onboarding token goes.
+
+    While the onboarding can still finish, the buyer returns to the sign-up
+    page with its token, as the Marketplace link delivers it, so Google, GitHub
+    and the email form there all still finish the Marketplace sign-up. Only a
+    callback whose state check passed has a login, so the token goes back only
+    to the browser that started this sign-in with it. Once the onboarding can
+    no longer finish, the login page sends the buyer back to their Marketplace
+    link. Either way the sign-in stays refused.
+
+    Returns None for a sign-in without an onboarding token.
+    """
+    onboarding_token = login.onboarding_token if login is not None else None
+    if not onboarding_token:
+        return None
+    # Runs inside the callbacks' refusal handlers, so it must not raise.
+    try:
+        resumable = marketplace_onboarding_open(onboarding_token)
+    except Exception as exc:  # noqa: BLE001 - picks the refusal page; must not raise
+        logger.error(
+            "oauth_marketplace_onboarding_check_failed",
+            error_class=type(exc).__name__,
+        )
+        resumable = False
+    if not resumable:
+        return _oauth_error_redirect(
+            OAUTH_MARKETPLACE_SIGNUP_EXPIRED_MESSAGE,
+            reason_code=OAUTH_MARKETPLACE_SIGNUP_EXPIRED,
+        )
+    query = urlencode(
+        {
+            "onboarding_gcp_token": onboarding_token,
+            "denied": "true",
+            "reason": urlsafe_base64_encode(message.encode()),
+            "reason_code": reason_code or "oauth_callback_failed",
+        }
+    )
+    return HttpResponseRedirect(f"{marketplace_signup_next_url}?{query}")
+
+
+def _oauth_denied_redirect(provider, exc, login=None):
     logger.warning("oauth_callback_denied", provider=provider, reason=exc.reason)
-    return _oauth_error_redirect(exc.message, reason_code=exc.reason)
+    return _oauth_error_redirect(exc.message, reason_code=exc.reason, login=login)
+
+
+def _ended_oauth_login(request, provider):
+    """The sign-in a callback without a code ends, if this browser started it.
+
+    Read only to tell whether it carried a Marketplace onboarding token, so the
+    refusal can return the buyer to that onboarding. The refusal does not
+    change, and a state this browser did not start gives None.
+    """
+    state = request.validated_query_data.get("state")
+    if not state:
+        return None
+    try:
+        return consume_oauth_login(request, provider, state)
+    except OAuthStateRefused:
+        return None
 
 
 def _code_refused(response):
@@ -970,9 +1038,17 @@ class Auth0CallbackView(APIView):
         # The step the callback is on. An unexpected exception is logged with
         # this step and its class, never with its own text.
         fault_reason = "callback_failed"
+        # Set once the state check passes; a refusal after that returns a
+        # Marketplace sign-up to its onboarding.
+        login = None
         try:
             new_org = "false"
             query = request.validated_query_data
+            if query.get("error") or not query.get("code"):
+                # This callback ends the sign-in without exchanging a code; its
+                # login is read only so a Marketplace sign-up can return to its
+                # onboarding.
+                login = _ended_oauth_login(request, "google")
             # An authorize error ends the sign-in before any code is exchanged,
             # even when a code came with it. A user who cancels Google's
             # consent screen comes back with error=access_denied (RFC 6749
@@ -1125,16 +1201,16 @@ class Auth0CallbackView(APIView):
             # here with no log line at all.
             logger.error("oauth_id_token_missing", provider="auth0")
             return _oauth_error_redirect(
-                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed", login=login
             )
         except WorkEmailRequired:
             return _work_email_required_redirect("auth0")
         except OAuthDenied as exc:
-            return _oauth_denied_redirect("auth0", exc)
+            return _oauth_denied_redirect("auth0", exc, login)
         except OAuthStageFailed as exc:
             logger.error(exc.event, provider="auth0", **exc.fields)
             return _oauth_error_redirect(
-                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed", login=login
             )
         except Exception as exc:  # noqa: BLE001 - fixed redirect, no exception text
             # Provider and account exceptions can carry private data, so only
@@ -1146,7 +1222,7 @@ class Auth0CallbackView(APIView):
                 error_class=type(exc).__name__,
             )
             return _oauth_error_redirect(
-                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed", login=login
             )
 
 
@@ -1160,10 +1236,15 @@ class GithubCallbackView(APIView):
         responses=SAML_REDIRECT_RESPONSES,
     )
     def get(self, request, *args, **kwargs):
+        # Set once the state check passes; a refusal after that returns a
+        # Marketplace sign-up to its onboarding.
+        login = None
         try:
             new_org = "false"
             code = request.validated_query_data.get("code")
             if not code:
+                # No code ends this sign-in, a cancelled one included.
+                login = _ended_oauth_login(request, "github")
                 logger.error("No code provided in callback.")
                 # return self._gm.error_response("Authorization code not provided.", status=400)
                 raise Exception("Authorization code not provided.")
@@ -1280,16 +1361,16 @@ class GithubCallbackView(APIView):
             return _work_email_required_redirect("github")
         except OAuthDenied as exc:
             # Raised by resolve_sso_user, which GitHub shares with Google.
-            return _oauth_denied_redirect("github", exc)
+            return _oauth_denied_redirect("github", exc, login)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
                 provider="github",
                 error_class=type(exc).__name__,
             )
-            encoded = urlsafe_base64_encode(b"Unable to process OAuth callback")
-            redirect_url = f"{default_error_next_url}&reason={encoded}"
-            return HttpResponseRedirect(redirect_url)
+            # The login page gets the refusal text without a reason code; a
+            # Marketplace sign-up goes back to its onboarding.
+            return _oauth_error_redirect(OAUTH_FAILED_MESSAGE, login=login)
 
 
 MICROSOFT_SIGNIN_REFUSED_MESSAGE = (
