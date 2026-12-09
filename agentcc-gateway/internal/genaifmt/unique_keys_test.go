@@ -85,3 +85,25 @@ func TestCheckUniqueKeysRefuses(t *testing.T) {
 		}
 	}
 }
+
+// The error names where the key repeats, as a path of keys and array indexes,
+// and never a value. Keys differing only in case repeat inside free-form
+// objects such as function arguments too.
+func TestRepeatedKeyErrorNamesThePath(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"top level", `{"contents":[],"Contents":[]}`, "request repeats the JSON key Contents"},
+		{"inside a part", `{"contents":[{"parts":[{"text":"a"},{"text":"b","TEXT":"c"}]}]}`, "request repeats the JSON key contents[0].parts[1].TEXT"},
+		{"case-only twins in function arguments", `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"f","args":{"id":1,"ID":2}}}]}]}`, "request repeats the JSON key contents[0].parts[0].functionCall.args.ID"},
+		{"key that is not a plain name", `{"a b":1,"A B":2}`, `request repeats the JSON key ["A B"]`},
+		{"long key cut short", `{"` + strings.Repeat("k", 100) + `":1,"` + strings.Repeat("K", 100) + `":2}`, `request repeats the JSON key ["` + strings.Repeat("K", 64) + `…"]`},
+	} {
+		err := CheckUniqueKeys([]byte(tc.body))
+		if !errors.Is(err, errRepeatedKey) || err.Error() != tc.want {
+			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
+		}
+	}
+	err := CheckUniqueKeys([]byte(`{"q":"value-one-not-reported","q":"value-two-not-reported"}`))
+	if !errors.Is(err, errRepeatedKey) || strings.Contains(err.Error(), "not-reported") {
+		t.Errorf("repeated key error = %v; want the key path only, no value", err)
+	}
+}

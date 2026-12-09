@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxJSONDepth bounds how many objects and arrays CheckUniqueKeys follows
@@ -14,7 +16,7 @@ import (
 const maxJSONDepth = 128
 
 var (
-	errRepeatedKey   = errors.New("request has a repeated JSON key")
+	errRepeatedKey   = errors.New("request repeats a JSON key")
 	errInvalidJSON   = errors.New("request body is not valid JSON")
 	errTrailingData  = errors.New("request body has data after its JSON value")
 	errNestedTooDeep = errors.New("request JSON is nested too deeply")
@@ -34,7 +36,7 @@ func CheckUniqueKeys(body []byte) error {
 	// Numbers are kept as written: a literal outside float64's range is still
 	// valid JSON, and must not fail here when it passes everywhere else.
 	dec.UseNumber()
-	if err := checkUniqueKeysValue(dec, 0); err != nil {
+	if err := checkUniqueKeysValue(dec, 0, nil); err != nil {
 		return err
 	}
 	// A Decoder reads a stream of values, so a second value is a token here,
@@ -53,9 +55,62 @@ func foldKey(key string) string {
 	return strings.ToLower(strings.ToUpper(key))
 }
 
+// repeatedKeyError names where a key repeats as a path of keys and array
+// indexes, such as contents[0].parts[0].text. It never carries a value.
+type repeatedKeyError struct{ path string }
+
+func (e repeatedKeyError) Error() string {
+	return "request repeats the JSON key " + e.path
+}
+
+func (e repeatedKeyError) Is(target error) bool { return target == errRepeatedKey }
+
+// Bounds on the path a repeated-key error reports: one key and the whole path.
+const (
+	maxPathKeyBytes = 64
+	maxPathBytes    = 512
+)
+
+// pathKey is one key of a reported path: .name for a plain name, else the key
+// quoted in brackets, cut to maxPathKeyBytes.
+func pathKey(key string) string {
+	plain := key != ""
+	for i, r := range key {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9') {
+			plain = false
+			break
+		}
+	}
+	if len(key) > maxPathKeyBytes {
+		cut := maxPathKeyBytes
+		for cut > 0 && !utf8.RuneStart(key[cut]) {
+			cut--
+		}
+		key, plain = key[:cut]+"…", false
+	}
+	if plain {
+		return "." + key
+	}
+	return "[" + strconv.Quote(key) + "]"
+}
+
+// formatPath joins path segments, without a leading dot, keeping the end of a
+// path longer than maxPathBytes.
+func formatPath(path []string) string {
+	s := strings.TrimPrefix(strings.Join(path, ""), ".")
+	if len(s) > maxPathBytes {
+		cut := len(s) - maxPathBytes
+		for cut < len(s) && !utf8.RuneStart(s[cut]) {
+			cut++
+		}
+		s = "…" + s[cut:]
+	}
+	return s
+}
+
 // checkUniqueKeysValue reads one value that sits inside depth objects and
-// arrays.
-func checkUniqueKeysValue(dec *json.Decoder, depth int) error {
+// arrays, at path.
+func checkUniqueKeysValue(dec *json.Decoder, depth int, path []string) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return errInvalidJSON
@@ -81,19 +136,20 @@ func checkUniqueKeysValue(dec *json.Decoder, depth int) error {
 			if !ok {
 				return errInvalidJSON
 			}
+			keyPath := append(path, pathKey(key))
 			folded := foldKey(key)
 			if _, repeated := seen[folded]; repeated {
-				return errRepeatedKey
+				return repeatedKeyError{path: formatPath(keyPath)}
 			}
 			seen[folded] = struct{}{}
-			if err := checkUniqueKeysValue(dec, depth+1); err != nil {
+			if err := checkUniqueKeysValue(dec, depth+1, keyPath); err != nil {
 				return err
 			}
 		}
 	case '[':
 		end = ']'
-		for dec.More() {
-			if err := checkUniqueKeysValue(dec, depth+1); err != nil {
+		for i := 0; dec.More(); i++ {
+			if err := checkUniqueKeysValue(dec, depth+1, append(path, "["+strconv.Itoa(i)+"]")); err != nil {
 				return err
 			}
 		}

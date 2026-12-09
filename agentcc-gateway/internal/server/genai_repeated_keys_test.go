@@ -89,6 +89,8 @@ func TestGenAIRefusesRepeatedKeys(t *testing.T) {
 			`{"contents":[` + clean + `],"generationConfig":{"temperature":0.1,"temperature":0.2}}`},
 		{"translated/contents twice", "gpt-5.5",
 			`{"contents":[{"role":"user","parts":[{"text":"` + secret + `"}]}],"contents":[` + clean + `]}`},
+		{"native/function call arguments differing only in case", "gemini-3.8-flash",
+			`{"contents":[{"role":"user","parts":[{"text":"look it up"}]},{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{"q":"` + secret + `","Q":"first"}}}]},{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{"r":"sunny"}}}]}]}`},
 		{"translated/function call argument twice", "gpt-5.5",
 			`{"contents":[{"role":"user","parts":[{"text":"look it up"}]},{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{"q":"first","q":"second"}}}]},{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{"r":"sunny"}}}]}]}`},
 	}
@@ -97,7 +99,7 @@ func TestGenAIRefusesRepeatedKeys(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(action+"/"+tc.name, func(t *testing.T) {
 				w := postGenAI(srv, tc.model, action, tc.body)
-				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_ARGUMENT") || !strings.Contains(w.Body.String(), "repeated JSON key") {
+				if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_ARGUMENT") || !strings.Contains(w.Body.String(), "repeats the JSON key") {
 					t.Fatalf("status %d; want 400 INVALID_ARGUMENT for a repeated key: %s", w.Code, w.Body.String())
 				}
 				if n := up.served(); n != 0 || forwarded() != nil {
@@ -116,7 +118,7 @@ func TestGenAINativeOnlyActionsRefuseRepeatedKeys(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			srv, _, forwarded := repeatedKeyServer(t)
 			w := postGenAI(srv, "gemini-3.8-flash", action, body)
-			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "repeated JSON key") {
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "repeats the JSON key") {
 				t.Fatalf("status %d; want 400 for a repeated key: %s", w.Code, w.Body.String())
 			}
 			if got := forwarded(); got != nil {
