@@ -34,6 +34,7 @@ import json
 import uuid
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from clickhouse_driver.errors import NetworkError
@@ -703,6 +704,114 @@ def test_trace_detail_serves_a_withheld_trace_with_no_url_at_all(
     assert STEREO_URL in kept_served
     kept_root = kept_result["observation_spans"][0]
     assert kept_root["eval_scores"][0]["explanation"] == EXPLANATION
+
+
+def _unknown_organization(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hand the gate no organization; the request's project scope is still
+    read with the request's own."""
+    monkeypatch.setattr(
+        simulation_recordings, "request_organization", lambda _request: None
+    )
+
+
+def _provider_id_attributes() -> dict[str, Any]:
+    """``_with_docs`` of a pulled voice call's attributes whose raw provider
+    log names a provider call id that no call holds: no link and no mark."""
+    attributes = linked_attributes(None)
+    raw_log = json.loads(attributes["raw_log"])
+    raw_log["id"] = f"provider-{uuid.uuid4().hex}"
+    attributes["raw_log"] = json.dumps(raw_log)
+    links, provider_call_id = span_call_links(attributes)
+    assert not links
+    assert provider_call_id
+    return _with_docs(attributes)
+
+
+def _recording_keys_holding_a_url(value: Any) -> list[str]:
+    """The keys anywhere in ``value`` that name a recording and hold a URL;
+    an empty value holds none."""
+    found: list[str] = []
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            for key, child in item.items():
+                held = json.dumps(child, default=str)
+                if "record" in str(key).lower() and "://" in held:
+                    found.append(str(key))
+                stack.append(child)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
+def _assert_served_as_read(result: Any) -> None:
+    """The trace detail served as it is read: the header of ``_docs_row``,
+    the root span's recordings and other URL, its score and annotation."""
+    docs_row = _docs_row()
+    assert result["trace"]["metadata"] == docs_row["metadata"]
+    assert result["trace"]["input"] == docs_row["input"]
+    assert result["trace"]["output"] == docs_row["output"]
+    served = json.dumps(result, default=str)
+    assert STEREO_URL in served
+    assert RECORDING_URL in served
+    assert f"See {DOCS_URL} now" in served
+    root = result["observation_spans"][0]
+    assert root["eval_scores"][0]["explanation"] == EXPLANATION
+    assert root["annotations"][0]["value"] == ANNOTATION_VALUE
+
+
+@pytest.mark.parametrize("row", [_docs_row(), None], ids=["trace-row", "no-row"])
+def test_trace_detail_serves_a_provider_id_trace_in_strict_mode_if_org_unknown(
+    scored_trace_detail: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    row: dict[str, Any] | None,
+) -> None:
+    # The organization is unknown, so the provider call id cannot be matched
+    # to a call: the trace is withheld, in strict mode.
+    _unknown_organization(monkeypatch)
+
+    response = scored_trace_detail(_provider_id_attributes(), row=row)
+
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json()["result"]
+    _assert_no_url(result)
+    assert _recording_keys_holding_a_url(result) == []
+    # Only the URLs are left out: the rest is served.
+    served = json.dumps(result, default=str)
+    assert "customer-ended-call" in served
+    assert "alloy" in served
+    root = result["observation_spans"][0]
+    assert "then silence" in root["eval_scores"][0]["explanation"]
+    if row is not None:
+        assert result["trace"]["metadata"]["note"] == "kept"
+        assert result["trace"]["input"]["transcript"] == "hello"
+
+
+def test_trace_detail_keeps_the_urls_of_an_unlinked_trace_if_org_unknown(
+    scored_trace_detail: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The twin: no link, no mark and no provider call id, so the trace is
+    # served as it is read where the organization is unknown.
+    _unknown_organization(monkeypatch)
+    attributes = _with_docs(linked_attributes(None))
+    assert span_call_links(attributes) == (frozenset(), None)
+
+    response = scored_trace_detail(attributes, row=_docs_row())
+
+    assert response.status_code == status.HTTP_200_OK
+    _assert_served_as_read(response.json()["result"])
+
+
+def test_trace_detail_keeps_a_provider_id_trace_matching_no_call_if_org_known(
+    scored_trace_detail: Any,
+) -> None:
+    # The organization is known: the provider call id is looked up there and
+    # matches no call, so the trace is served as it is read.
+    response = scored_trace_detail(_provider_id_attributes(), row=_docs_row())
+
+    assert response.status_code == status.HTTP_200_OK
+    _assert_served_as_read(response.json()["result"])
 
 
 # --- Span detail -----------------------------------------------------------------
