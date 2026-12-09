@@ -38,7 +38,7 @@ export default function ActorAdvancedFields({
             }}
           />
         }
-        sx={{ ml: -1, color: "text.secondary", fontWeight: 500 }}
+        sx={{ ml: -1, color: "text.secondary" }}
       >
         {F.advanced}
       </Button>

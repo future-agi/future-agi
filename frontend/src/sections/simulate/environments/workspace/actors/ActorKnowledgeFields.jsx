@@ -74,7 +74,7 @@ function AddButton({ icon = "solar:add-circle-linear", children, ...rest }) {
     <Button
       size="small"
       startIcon={<Iconify icon={icon} width={14} />}
-      sx={{ color: "text.secondary", fontWeight: 500 }}
+      sx={{ color: "text.secondary" }}
       {...rest}
     >
       {children}
