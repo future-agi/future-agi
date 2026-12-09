@@ -26,13 +26,20 @@
 #   \" \\ \$ \a \b \f \n \r \t \v are decoded, \0 and three octal digits up to
 #   0377 give that code point, \0 and other digits lose the 0, and any other
 #   \x stays as written.
+# - After the closing quote of a value, Compose reads on: another assignment
+#   may follow on the same line (`A="x" B=1` defines both), and a quote that
+#   second one opens and does not close continues on the next lines. Only the
+#   text after the closing quote is read that way; an unquoted value runs to
+#   the end of its line.
+# - A quoted value that continues on later lines is returned whole, lines
+#   joined with LF. One never closed (Compose refuses that file) is read as an
+#   unquoted value of its first line.
 # Not done here: `$VAR`/`${VAR}`/`$$` in unquoted and double-quoted values,
 # which Compose interpolates, are returned as written by env_value
-# (compose_env_interpolated resolves `$$` and refuses the rest); a quoted
-# value that continues on the next line, or one never closed (Compose refuses
-# that file), is read as an unquoted value of its first line; text after a
-# closing quote is ignored; a bare `KEY` line assigns nothing here. set_env_var
-# refuses to replace a value that continues on another line.
+# (compose_env_interpolated resolves `$$` and refuses the rest); a bare `KEY`
+# line assigns nothing here. set_env_var replaces only the assignment of the
+# key it sets, keeps the rest of its line, and refuses to replace a value
+# that continues on another line.
 
 # Compose's isSpace, which it skips after `export` and before a value: these
 # blanks, then U+0085 and U+00A0 as UTF-8 bytes.
@@ -102,28 +109,73 @@ _env_split_line() { # LINE
 
 # Succeeds when TEXT, inside a quoted value, holds the QUOTE that ends it, as
 # _env_parse_value and Compose find it: a backslash takes the character
-# after it, so neither a quote nor a backslash right after one ends it.
-_env_closes_quote() { # QUOTE TEXT
-  local quote="$1" rest="$2" slash='\' before_quote before_slash
+# after it, so neither a quote nor a backslash right after one ends it. Sets
+# _ENV_CLOSE_AT to the number of characters of TEXT up to and including that
+# QUOTE.
+_env_close_offset() { # QUOTE TEXT
+  local quote="$1" rest="$2" slash='\' before_quote before_slash used=0 step
+  _ENV_CLOSE_AT=0
   while :; do
     before_quote="${rest%%"$quote"*}"
     if [[ "$before_quote" == "$rest" ]]; then return 1; fi
     before_slash="${rest%%"$slash"*}"
-    if (( ${#before_slash} >= ${#before_quote} )); then return 0; fi
-    rest="${rest:${#before_slash}+2}"
+    if (( ${#before_slash} >= ${#before_quote} )); then
+      _ENV_CLOSE_AT=$(( used + ${#before_quote} + 1 ))
+      return 0
+    fi
+    step=$(( ${#before_slash} + 2 ))
+    used=$(( used + step ))
+    rest="${rest:step}"
   done
 }
 
-# When REST, the text after `=`, starts a quoted value that its line does
-# not close, sets _ENV_OPEN_QUOTE to that quote: Compose reads the value on
-# from the next line. Returns 1 otherwise.
-_env_opens_quote() { # REST
-  local quote
-  _env_trim s "$1"
-  quote="${_ENV_TRIMMED:0:1}"
-  if [[ "$quote" != "'" && "$quote" != '"' ]]; then return 1; fi
-  if _env_closes_quote "$quote" "${_ENV_TRIMMED:1}"; then return 1; fi
-  _ENV_OPEN_QUOTE="$quote"
+# Reads the assignments Compose takes from LINE (a BOM already removed): after
+# a quoted value that closes on the line, whatever follows is read as the next
+# assignment (`A="x" B=1` defines both). Sets, one entry per assignment in
+# order:
+#   _ENV_STMT_KEYS   its key
+#   _ENV_STMT_BEGIN  the offset in LINE where its text starts (`export` too)
+#   _ENV_STMT_END    the offset just past its value
+#   _ENV_STMT_RAW    the text after its `=` or `:`, up to that end
+# and _ENV_LINE_QUOTE to the quote the last assignment leaves open at the end
+# of LINE (empty when none): its value continues on the next lines. An
+# unquoted value, or a quote the line does not close, runs to the end of the
+# line. Text that is no assignment ends the scan.
+_env_scan_line() { # LINE
+  local line="$1" pos=0 rest begin start end value quote key closed
+  _ENV_STMT_KEYS=() _ENV_STMT_BEGIN=() _ENV_STMT_END=() _ENV_STMT_RAW=()
+  _ENV_LINE_QUOTE=""
+  while :; do
+    rest="${line:pos}"
+    _env_trim l "$rest"
+    if [[ -z "$_ENV_TRIMMED" ]]; then break; fi
+    begin=$(( pos + ${#rest} - ${#_ENV_TRIMMED} ))
+    if ! _env_split_line "$rest"; then break; fi
+    key="$_ENV_KEY"
+    # Compose rejects a key with a space in it; so does this, after the first
+    # assignment of a line.
+    if (( ${#_ENV_STMT_KEYS[@]} > 0 )) && [[ "$key" == *" "* ]]; then break; fi
+    start=$(( ${#line} - ${#_ENV_REST} ))
+    _env_trim s "$_ENV_REST"
+    value="$_ENV_TRIMMED"
+    end=${#line}
+    closed=0
+    quote="${value:0:1}"
+    if [[ "$quote" == "'" || "$quote" == '"' ]]; then
+      if _env_close_offset "$quote" "${value:1}"; then
+        end=$(( ${#line} - ${#value} + 1 + _ENV_CLOSE_AT ))
+        closed=1
+      else
+        _ENV_LINE_QUOTE="$quote"
+      fi
+    fi
+    _ENV_STMT_KEYS+=("$key")
+    _ENV_STMT_BEGIN+=("$begin")
+    _ENV_STMT_END+=("$end")
+    _ENV_STMT_RAW+=("${line:start:end-start}")
+    if (( closed == 0 )); then break; fi
+    pos=$end
+  done
   return 0
 }
 
@@ -233,12 +285,15 @@ _env_parse_value() { # RAW [DOLLAR]
   return 0
 }
 
-# Sets _ENV_RAW to the text after `=` on the last line of .env that assigns
-# VAR. Returns 1 when no line does. Lines inside a quoted value that
-# continues from an earlier line assign nothing; when that quote is never
-# closed, the last of them assigning VAR is read instead (HELD).
+# Sets _ENV_RAW to the text after `=` of the last assignment of VAR in .env,
+# through the quote that closes it when it is quoted, with the lines a quoted
+# value continues on joined by LF. Returns 1 when none assigns VAR. Lines
+# inside a quoted value that continues from an earlier line assign nothing,
+# and the text after the quote that closes it is read as assignments again;
+# when that quote is never closed, VAR's value is its first line, or the last
+# of the later lines assigning it (HELD).
 _env_raw() { # VAR
-  local line first=1 found=1 quote="" held="" holding=1
+  local line first=1 found=1 quote="" held="" holding=1 acc="" accumulating=0 i last
   _ENV_RAW=""
   if [[ -f .env && -r .env ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -247,19 +302,40 @@ _env_raw() { # VAR
         line="${line#"$_ENV_BOM"}"
       fi
       if [[ -n "$quote" ]]; then
-        if _env_closes_quote "$quote" "$line"; then
+        if _env_close_offset "$quote" "$line"; then
+          if (( accumulating == 1 )); then
+            _ENV_RAW="$acc$_ENV_LF${line:0:_ENV_CLOSE_AT}"
+            accumulating=0
+          fi
+          line="${line:_ENV_CLOSE_AT}"
           quote="" held="" holding=1
-        elif [[ "$line" == *"$1"* ]] && _env_split_line "$line" && [[ "$_ENV_KEY" == "$1" ]]; then
-          held="$_ENV_REST" holding=0
+        else
+          if (( accumulating == 1 )); then acc+="$_ENV_LF${line%"$_ENV_CR"}"; fi
+          if [[ "$line" == *"$1"* ]] && _env_split_line "$line" && [[ "$_ENV_KEY" == "$1" ]]; then
+            held="$_ENV_REST" holding=0
+          fi
+          continue
         fi
-        continue
       fi
-      if [[ "$line" == *"$1"* || "$line" == *\"* || "$line" == *\'* ]] && _env_split_line "$line"; then
-        if [[ "$_ENV_KEY" == "$1" ]]; then
-          _ENV_RAW="$_ENV_REST"
-          found=0
+      if [[ "$line" == *"$1"* || "$line" == *\"* || "$line" == *\'* ]]; then
+        _env_scan_line "$line"
+        last=$(( ${#_ENV_STMT_KEYS[@]} - 1 ))
+        i=0
+        while (( i <= last )); do
+          if [[ "${_ENV_STMT_KEYS[i]}" == "$1" ]]; then
+            _ENV_RAW="${_ENV_STMT_RAW[i]}"
+            found=0
+            accumulating=0
+          fi
+          i=$(( i + 1 ))
+        done
+        if [[ -n "$_ENV_LINE_QUOTE" ]]; then
+          quote="$_ENV_LINE_QUOTE"
+          if (( last >= 0 )) && [[ "${_ENV_STMT_KEYS[last]}" == "$1" ]]; then
+            accumulating=1
+            acc="${_ENV_STMT_RAW[last]%"$_ENV_CR"}"
+          fi
         fi
-        if _env_opens_quote "$_ENV_REST"; then quote="$_ENV_OPEN_QUOTE"; fi
       fi
     done < .env
   fi
@@ -410,18 +486,24 @@ _env_format_value() { # VALUE
   return 0
 }
 
-# Sets _ENV_WITH_ENTRY to .env with ENTRY (`VAR=...`) where its first line
-# assigning VAR was, and no other line assigning VAR; ENTRY is appended when
-# none does. Lines inside a quoted value that continues from an earlier line
-# are part of that value and kept as they are. A BOM before the first line is
-# kept. Built with shell builtins only. Returns 1 when .env exists but cannot
-# be read, 3 when a quoted value is never closed (VAR's own, or any other,
-# whether or not VAR's value continues on another line), and else 2 when VAR's
-# value continues on another line, the order Set-EnvValue in bin/lib/env.ps1
-# checks them in. With 3, _ENV_SPANS holds the number of the line that value
-# starts on (never its key, which a malformed line can take from a value).
+# Sets _ENV_WITH_ENTRY to .env with ENTRY (`VAR=...`) where the first
+# assignment of VAR was, and no other assignment of VAR; ENTRY is appended
+# when none exists. Only the assignment is replaced: what else the line holds
+# (`A="x" VAR=1 B=2` has three assignments) stays, and ENTRY is then written
+# in quotes, so that Compose ends its value where the rest of the line starts.
+# A line left with nothing is dropped. Lines inside a quoted value that
+# continues from an earlier line are part of that value and kept as they are,
+# apart from what follows the quote that closes it. A BOM before the first line
+# is kept. Built with shell builtins only. Returns 1 when .env exists but
+# cannot be read, 3 when a quoted value is never closed (VAR's own, any other,
+# or one a later assignment on a line opens, whether or not VAR's value
+# continues on another line), and else 2 when VAR's value continues on another
+# line, the order Set-EnvValue in bin/lib/env.ps1 checks them in. With 3,
+# _ENV_SPANS holds the number of the line that value starts on (never its key,
+# which a malformed line can take from a value).
 _env_with_entry() { # VAR ENTRY
   local line bom first=1 written=0 out="" quote="" n=0 spans=0
+  local prefix i last cursor begin end rebuilt matched suffix entry value
   _ENV_WITH_ENTRY=""
   _ENV_SPANS=""
   if [[ -f .env ]]; then
@@ -435,26 +517,65 @@ _env_with_entry() { # VAR ENTRY
           line="${line#"$_ENV_BOM"}"
         fi
       fi
+      # The text of a closing line up to and including its closing quote is
+      # kept as it is; what follows is read as assignments again.
+      prefix=""
       if [[ -n "$quote" ]]; then
-        if _env_closes_quote "$quote" "$line"; then quote=""; fi
-        out+="$line$_ENV_LF"
-        continue
-      fi
-      if [[ "$line" == *"$1"* || "$line" == *\"* || "$line" == *\'* ]] && _env_split_line "$line"; then
-        if _env_opens_quote "$_ENV_REST"; then
-          quote="$_ENV_OPEN_QUOTE"
-          _ENV_SPANS="$n"
-          if [[ "$_ENV_KEY" == "$1" ]]; then spans=1; fi
-        fi
-        if [[ "$_ENV_KEY" == "$1" ]]; then
-          if (( written == 0 )); then
-            out+="$bom$2$_ENV_LF"
-            written=1
-          fi
+        if _env_close_offset "$quote" "$line"; then
+          quote=""
+          prefix="${line:0:_ENV_CLOSE_AT}"
+          line="${line:_ENV_CLOSE_AT}"
+        else
+          out+="$line$_ENV_LF"
           continue
         fi
       fi
-      out+="$bom$line$_ENV_LF"
+      matched=0
+      if [[ "$line" == *"$1"* || "$line" == *\"* || "$line" == *\'* ]]; then
+        _env_scan_line "$line"
+        last=$(( ${#_ENV_STMT_KEYS[@]} - 1 ))
+        if [[ -n "$_ENV_LINE_QUOTE" ]]; then
+          quote="$_ENV_LINE_QUOTE"
+          _ENV_SPANS="$n"
+          if (( last >= 0 )) && [[ "${_ENV_STMT_KEYS[last]}" == "$1" ]]; then spans=1; fi
+        fi
+        cursor=0 rebuilt="" i=0
+        while (( i <= last )); do
+          if [[ "${_ENV_STMT_KEYS[i]}" == "$1" ]]; then
+            matched=1
+            begin="${_ENV_STMT_BEGIN[i]}"
+            end="${_ENV_STMT_END[i]}"
+            # Indentation before a line's first assignment is not kept.
+            if (( i > 0 )) || [[ -n "$prefix" ]]; then
+              rebuilt+="${line:cursor:begin-cursor}"
+            fi
+            if (( written == 0 )); then
+              entry="$2"
+              suffix="${line:end}"
+              _env_trim l "$suffix"
+              if [[ -n "$_ENV_TRIMMED" ]]; then
+                value="${2#"$1="}"
+                case "${value:0:1}" in
+                  "'" | '"') ;;
+                  *) entry="$1='$value'" ;;
+                esac
+              fi
+              rebuilt+="$entry"
+              written=1
+            fi
+            cursor=$end
+          fi
+          i=$(( i + 1 ))
+        done
+        if (( matched == 1 )); then rebuilt+="${line:cursor}"; fi
+      fi
+      if (( matched == 1 )); then
+        _env_trim l "$rebuilt"
+        if [[ -z "$_ENV_TRIMMED" && -z "$prefix" ]]; then continue; fi
+        out+="$bom$prefix$rebuilt$_ENV_LF"
+      else
+        out+="$bom$prefix$line$_ENV_LF"
+      fi
     done < .env || return 1
   fi
   if [[ -n "$quote" ]]; then return 3; fi
@@ -490,13 +611,8 @@ set_env_var() { # VAR VALUE
   fi
   _env_format_value "$2"
   _env_with_entry "$var" "$var=$_ENV_FORMATTED" || status=$?
-  if (( status == 2 )); then
-    printf '%s in .env spans more than one line; edit it by hand (.env unchanged)\n' "$var" >&2
-    return 1
-  elif (( status == 3 )); then
-    _env_unclosed_quote_message "$_ENV_SPANS"
-    return 1
-  elif (( status != 0 )); then
+  if (( status != 0 )); then
+    _env_say_refusal "$var" "$status"
     return 1
   fi
   # Write and rename in a subshell with its own trap, so an interrupt between
@@ -524,14 +640,44 @@ _env_unclosed_quote_message() { # LINE
   printf 'The quoted value that starts on line %s of .env is never closed, so Docker Compose cannot read .env; close it by hand (.env unchanged)\n' "$1" >&2
 }
 
+# Says, on stderr, why _env_with_entry returned STATUS for VAR (_ENV_SPANS as
+# it left it): nothing for a .env that cannot be read.
+_env_say_refusal() { # VAR STATUS
+  if (( $2 == 2 )); then
+    printf '%s in .env spans more than one line; edit it by hand (.env unchanged)\n' "$1" >&2
+  elif (( $2 == 3 )); then
+    _env_unclosed_quote_message "$_ENV_SPANS"
+  fi
+  return 0
+}
+
+# Succeeds when set_env_var VAR would write; else says why on stderr, as
+# set_env_var does, and returns 1. Writes nothing, so a caller can check
+# before it changes .env in another way.
+env_can_set_var() { # VAR
+  local var="$1" _ENV_WITH_ENTRY="" _ENV_SPANS="" status=0
+  if [[ ! "$var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf 'set_env_var: invalid variable name: %s\n' "$var" >&2
+    return 1
+  fi
+  _env_with_entry "$var" "$var=x" || status=$?
+  if (( status != 0 )); then
+    _env_say_refusal "$var" "$status"
+    return 1
+  fi
+  return 0
+}
+
 # .env, then each line of .env.example that starts with an upper-case letter
 # and whose key no line of .env assigns (read as above, so an indented,
 # `export KEY=` or `KEY: value` line counts, and a line inside a quoted value
 # that continues across lines does not). Returns 1 after saying so when a
-# quoted value in .env is never closed: a line added after it would be part
-# of that value.
+# quoted value in .env is never closed (including one that an assignment
+# after a closing quote on a line opens): a line added after it would be part
+# of that value. Sets ENV_EXAMPLE_ADDED to the number of lines it added.
 env_with_example_keys() {
-  local line first=1 seen="$_ENV_LF" quote="" opener="" n=0
+  local line first=1 seen="$_ENV_LF" quote="" opener="" n=0 i count
+  ENV_EXAMPLE_ADDED=0
   if [[ -f .env ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       n=$((n + 1))
@@ -541,13 +687,23 @@ env_with_example_keys() {
         line="${line#"$_ENV_BOM"}"
       fi
       if [[ -n "$quote" ]]; then
-        if _env_closes_quote "$quote" "$line"; then quote=""; fi
-      elif _env_split_line "$line"; then
-        seen+="$_ENV_KEY$_ENV_LF"
-        if _env_opens_quote "$_ENV_REST"; then
-          quote="$_ENV_OPEN_QUOTE"
-          opener="$n"
+        if _env_close_offset "$quote" "$line"; then
+          quote=""
+          line="${line:_ENV_CLOSE_AT}"
+        else
+          continue
         fi
+      fi
+      _env_scan_line "$line"
+      count=${#_ENV_STMT_KEYS[@]}
+      i=0
+      while (( i < count )); do
+        seen+="${_ENV_STMT_KEYS[i]}$_ENV_LF"
+        i=$(( i + 1 ))
+      done
+      if [[ -n "$_ENV_LINE_QUOTE" ]]; then
+        quote="$_ENV_LINE_QUOTE"
+        opener="$n"
       fi
     done < .env
   fi
@@ -558,6 +714,7 @@ env_with_example_keys() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" == [[:upper:]]* && "$seen" != *"$_ENV_LF${line%%=*}$_ENV_LF"* ]]; then
       printf '%s\n' "$line" || return 1
+      ENV_EXAMPLE_ADDED=$((ENV_EXAMPLE_ADDED + 1))
     fi
   done < .env.example
   return 0

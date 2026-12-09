@@ -352,7 +352,14 @@ else
   # without overwriting existing values. A key counts as present when Compose
   # would read it from .env (an indented, `export KEY=` or `KEY: value` line
   # too), so the example's line never lands after it and wins.
-  before=$(wc -l <.env | tr -d ' ')
+  #
+  # --no-telemetry writes FUTURE_AGI_TELEMETRY_DISABLED below. When that write
+  # would be refused, say so now, before the merge changes .env, so the
+  # refusal's "(.env unchanged)" is true.
+  if (( ${NO_TELEMETRY:-0} == 1 )); then
+    env_can_set_var FUTURE_AGI_TELEMETRY_DISABLED \
+      || die "FUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env (the line above says why)."
+  fi
   # Keep secrets private during merging and after atomic replacement. mktemp
   # also avoids following a pre-existing .env.tmp symlink.
   env_tmp=$(mktemp .env.tmp.XXXXXX)
@@ -360,12 +367,16 @@ else
     rm -f -- "$env_tmp"
     die "Could not merge .env.example; existing .env preserved"
   fi
-  mv -- "$env_tmp" .env
-  after=$(wc -l <.env | tr -d ' ')
-  if [[ "$after" -gt "$before" ]]; then
-    ok ".env exists — added $((after - before)) new key(s) from .env.example"
-  else
+  if cmp -s -- "$env_tmp" .env; then
+    rm -f -- "$env_tmp"
     ok ".env already exists (existing values preserved)"
+  else
+    mv -- "$env_tmp" .env
+    if (( ENV_EXAMPLE_ADDED > 0 )); then
+      ok ".env exists — added ${ENV_EXAMPLE_ADDED} new key(s) from .env.example"
+    else
+      ok ".env exists — existing values preserved; a missing final line break was added"
+    fi
   fi
 fi
 
@@ -402,6 +413,20 @@ install_retry_command() {
 # The telemetry state of the configuration Compose will use, as the
 # telemetry notice found it: on, off or unknown.
 TELEMETRY_RENDER_STATE=unknown
+# The services the configuration Compose will use defines, space-separated,
+# as the telemetry notice found them (empty when it could not read them).
+TELEMETRY_RENDER_SERVICES=""
+
+# Stops, before anything starts, when the configuration Compose would use now
+# (COMPOSE_RENDER_PROJECT, from compose_state_render) names another project
+# than project_name, whose volumes and secrets were checked. A later write to
+# .env, or a render that failed before, can change what a compose override
+# computes its name from. REASON, when given, says what changed.
+require_render_project() { # [REASON]
+  if [[ "$COMPOSE_RENDER_PROJECT" != "$project_name" ]]; then
+    die "Docker Compose would now run this install as project ${COMPOSE_RENDER_PROJECT}, but the installer checked project ${project_name} for existing volumes and secrets${1:-}. Nothing was started. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(install_retry_command)"
+  fi
+}
 
 # What deployment telemetry sends, before any account (and so any admin
 # email) exists, judged from the configuration Docker Compose will use (any
@@ -416,9 +441,17 @@ telemetry_notice() {
   hours=$(env_value FUTURE_AGI_TELEMETRY_INTERVAL_HOURS 6)
   step "Telemetry"
   TELEMETRY_RENDER_STATE=unknown
+  TELEMETRY_RENDER_SERVICES=""
   if compose_state_render; then
+    # Read again here, after the secrets and the stack were written to .env:
+    # a render that failed before may succeed now, and then names its project.
+    require_render_project
     compose_state_classify "$COMPOSE_RENDER"
     TELEMETRY_RENDER_STATE="$COMPOSE_STATE"
+    local kind service rest
+    while read -r kind service rest; do
+      if [[ "$kind" == S ]]; then _compose_add TELEMETRY_RENDER_SERVICES "$service"; fi
+    done <<<"$COMPOSE_RENDER"
   else
     COMPOSE_STATE_CAUSE="$COMPOSE_RENDER_CAUSE"
     COMPOSE_STATE_NOT_CHECKED=""
@@ -434,8 +467,8 @@ telemetry_notice() {
     say "  instance id, version, deployment type, and the emails and domains of owners,"
     say "  admins and staff/superuser accounts. Then it"
     say "  sends usage counts every ${hours} h; never traces, prompts or other content."
-    say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. One minimal"
-    say "  registration remains: instance id, version, deployment type, timestamp."
+    say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
+    say "  With telemetry off, this install sends nothing, no registration included."
   fi
   if [[ -n "$COMPOSE_STATE_NOT_CHECKED" ]]; then
     say "  Not checked (services the installer does not know, with no telemetry setting): ${COMPOSE_STATE_NOT_CHECKED// /, }"
@@ -460,9 +493,23 @@ telemetry_containers_notice() { # PROJECT
   if [[ "$COMPOSE_STATE" == off && "$TELEMETRY_RENDER_STATE" == off && -z "$COMPOSE_STATE_NOT_CHECKED" ]]; then
     ok "Telemetry: off in every container of project $1."
   elif [[ -n "$COMPOSE_STATE_ON$COMPOSE_STATE_UNRESOLVED" ]]; then
-    local services="$COMPOSE_STATE_ON" service
+    local services="$COMPOSE_STATE_ON" service orphans="" kind rest container removal=""
     for service in $COMPOSE_STATE_UNRESOLVED; do _compose_add services "$service"; done
-    warn "Containers with telemetry on or not confirmed off: ${services// /, } (project $1). They keep their settings until recreated with the same files and environment ($DC up -d), or removed if this configuration no longer has them (docker rm -f ${COMPOSE_STATE_CONTAINERS})."
+    # Containers of services this configuration no longer defines are the
+    # ones to remove; `up` recreates the others, which the stack still needs.
+    # Without a render that lists the services, none is named for removal.
+    if [[ -n "$TELEMETRY_RENDER_SERVICES" ]]; then
+      while read -r kind service rest; do
+        if [[ "$kind" != S || " $services " != *" $service "* ]]; then continue; fi
+        if [[ " $TELEMETRY_RENDER_SERVICES " == *" $service "* ]]; then continue; fi
+        container="${rest##* }"
+        if [[ -n "$container" && "$container" != - ]]; then _compose_add orphans "$container"; fi
+      done <<<"$COMPOSE_INVENTORY"
+    fi
+    if [[ -n "$orphans" ]]; then
+      removal=" Containers of services this configuration no longer has stay until removed: docker rm -f ${orphans}."
+    fi
+    warn "Containers with telemetry on or not confirmed off: ${services// /, } (project $1). They keep their settings until recreated with the same files and environment ($DC up -d).${removal}"
   elif [[ "$COMPOSE_STATE" == unknown ]]; then
     warn "Telemetry: could not confirm it is off in the containers of project $1 (${COMPOSE_STATE_CAUSE})."
   fi
@@ -800,10 +847,18 @@ fi
 if (( WIPE_VOLS == 1 )); then
   step "Wiping existing volumes"
   # The flag or interactive confirmation is the deletion boundary. Stop only
-  # this Compose project (--remove-orphans also takes the other stack's
-  # containers), then remove the exact inventoried volumes rather than using
-  # a broad `down -v` target.
-  if ! $DC down --remove-orphans; then
+  # the Compose project the check above verified (--remove-orphans also takes
+  # the other stack's containers), named with -p and with the same compose
+  # files that check rendered, so the ambient selection (another project's
+  # name in a compose.yaml, say) cannot decide what goes down. Then remove
+  # the exact inventoried volumes rather than using a broad `down -v` target.
+  down_status=0
+  if [[ -n "$render_compose_file" ]]; then
+    COMPOSE_FILE="$render_compose_file" $DC -p "$project_name" down --remove-orphans || down_status=$?
+  else
+    $DC -p "$project_name" down --remove-orphans || down_status=$?
+  fi
+  if (( down_status != 0 )); then
     die "Could not stop the existing Compose project before the requested volume wipe."
   fi
   docker volume rm "${STALE_VOLS[@]}" 2>&1 | sed 's|^|  |'
@@ -1039,6 +1094,12 @@ if (( FROM_SOURCE == 1 )); then
     set_env_var FI_COLLECTOR_VERSION local
   fi
   ok "FUTURE_AGI_VERSION=local written to .env"
+  # The tag can change the name a compose override computes (name:
+  # ${FUTURE_AGI_VERSION:-futureagi}), so read the project again before
+  # anything is pulled or started.
+  if compose_state_render; then
+    require_render_project " (the FUTURE_AGI_VERSION=local that --from-source writes changes it)"
+  fi
 fi
 
 # ---------------- pull images ----------------
