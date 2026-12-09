@@ -94,6 +94,18 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Guardrails inspect, and billing counts, a parse of this body that keeps
+	// the last value of a repeated key, while the provider gets bytes of it as
+	// sent: the whole body on the native path, and function arguments, function
+	// responses and schemas when translated. A provider that keeps the first
+	// value would act on content that was never inspected or billed, so such a
+	// body is refused, for every action, before it is read for anything else,
+	// before the model is looked up, and before anything is sent.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		genaifmt.WriteAPIError(w, genaiBodyRefusal(err))
+		return
+	}
+
 	// Caller dimensions from the body's own non-spec fields. Read from the raw
 	// bytes: the native pass-through below never unmarshals this body.
 	applyCallerExtrasFromBody(rc, body, geminitrans.KnownRequestFields())
@@ -131,13 +143,10 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		model = providers.ResolveModelName(upstreamModel)
 	}
 
-	// Collect Google-specific headers to forward (only used on native path).
-	googleHeaders := make(map[string]string)
-	for key := range r.Header {
-		if len(key) > 6 && key[:7] == "X-Goog-" || len(key) > 6 && key[:7] == "x-goog-" {
-			googleHeaders[key] = r.Header.Get(key)
-		}
-	}
+	// Caller headers passed upstream on the native path. Only the allowlisted
+	// ones go: the caller's x-goog-api-key authenticated it to this gateway,
+	// and Google gets the provider's credential instead.
+	googleHeaders := genaifmt.ForwardedHeaders(r.Header)
 
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
@@ -180,7 +189,12 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Fast path: provider natively speaks GenAI.
 	if gp, ok := provider.(providers.GenAINativeProvider); ok {
-		rc.GuardrailRequest = guardrailRequest("google", body)
+		rc.GuardrailRequest, err = geminitrans.NativeInspectionRequest(body)
+		if err != nil {
+			// Never dispatch the original body with a partial inspection view.
+			genaifmt.WriteError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Cannot inspect GenAI request")
+			return
+		}
 		switch action {
 		case "generateContent":
 			h.handleGenAINonStream(ctx, w, rc, gp, model, body, googleHeaders)
@@ -438,7 +452,7 @@ func genaiStreamError(raw []byte) *models.APIError {
 // applyGenAIUsage lifts usageMetadata onto rc. rc.Response is populated because
 // that is what the cost plugin prices from; it carries usage only.
 func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
-	promptTokens, completionTokens, _ := genaifmt.ExtractUsageMetadata(respBody)
+	promptTokens, completionTokens, _, cached := genaifmt.ExtractUsageMetadata(respBody)
 	if model := genaifmt.ExtractModelVersion(respBody); model != "" {
 		rc.ResolvedModel = model
 	}
@@ -452,6 +466,7 @@ func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
 		return
 	}
 	setUsageResponse(rc, promptTokens, completionTokens)
+	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(cached)
 }
 
 // applyGenAIStreamUsage moves collected counts onto rc. Left nil when the
@@ -460,7 +475,7 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	promptTokens, completionTokens, ok := usage.Usage()
+	promptTokens, completionTokens, cached, ok := usage.Usage()
 	if !ok {
 		return
 	}
@@ -471,6 +486,7 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 		rc.Metadata["output_tokens"] = strconv.Itoa(completionTokens)
 	}
 	setUsageResponse(rc, promptTokens, completionTokens)
+	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(cached)
 }
 
 // writeGenAIShortCircuit renders a plugin-produced response in GenAI format.
@@ -641,13 +657,26 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	var rawChunkCh <-chan models.StreamChunk
 	var errCh <-chan error
+	var first *models.StreamChunk
 
 	if err := h.processTextInspection(ctx, rc, "genai.generate", func(ctx context.Context, rc *models.RequestContext) error {
 		noteRouteDrops(w, rc, provider, canonicalReq)
 		rawChunkCh, errCh = provider.StreamChatCompletion(ctx, canonicalReq)
-		if rawChunkCh != nil {
-			recordServedBy(rc, provider)
+		if rawChunkCh == nil {
+			return models.ErrInternal("no stream from provider")
 		}
+		// An adapter can return channels before validating the tool policy.
+		// Do not record success or commit SSE headers until a chunk arrives.
+		var err error
+		first, err = waitForFirstStreamChunk(ctx, rawChunkCh, errCh)
+		if err != nil {
+			var apiErr *models.APIError
+			if errors.As(err, &apiErr) {
+				return apiErr
+			}
+			return deadlineAsTimeout(ctx, models.ErrUpstreamProvider(0, "provider stream could not start"))
+		}
+		recordServedBy(rc, provider)
 		return nil
 	}); err != nil {
 		writeGenAIErrorFromError(w, err)
@@ -658,13 +687,13 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		h.writeGenAIShortCircuit(w, rc)
 		return
 	}
-	if rawChunkCh == nil {
+	if first == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
 
-	// Tee for usage from the final chunk.
-	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh)
+	// Forward the already-read chunk to both the translator and usage tracker.
+	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, *first)
 
 	finalize := func(detach bool) {
 		applyCanonicalStreamUsage(rc, usageCh)
@@ -748,7 +777,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				release()
 				writeGenAIStreamError(w, flusher, rc, models.ErrUpstreamProvider(0, "translating the stream: "+err.Error()))
 				finalize(false)
@@ -788,6 +817,23 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			}
 			return
 		}
+	}
+}
+
+// genaiBodyRefusal is the 400 for a body genaifmt.CheckUniqueKeys refuses. Only
+// a repeated key's own text is passed on: it names the key's path and never a
+// value. Every other refusal gets a fixed message. Built by the gateway's body
+// refusal constructor, so a release boundary keeps the message as written.
+func genaiBodyRefusal(err error) *models.APIError {
+	switch {
+	case errors.Is(err, genaifmt.ErrRepeatedKey):
+		return models.ErrJSONBodyRefusal("repeated_json_key", err.Error())
+	case errors.Is(err, genaifmt.ErrTrailingData):
+		return models.ErrJSONBodyRefusal("trailing_json_data", genaifmt.ErrTrailingData.Error())
+	case errors.Is(err, genaifmt.ErrNestedTooDeep):
+		return models.ErrJSONBodyRefusal("json_too_deep", genaifmt.ErrNestedTooDeep.Error())
+	default:
+		return models.ErrJSONBodyRefusal("malformed_json", genaifmt.ErrInvalidJSON.Error())
 	}
 }
 

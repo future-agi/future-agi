@@ -2,6 +2,11 @@
 
 from tracer.models.trace_error_analysis import TraceErrorGroup
 
+# Merges a redirect follows, from a retired issue to the live one it was merged into.
+# Reads that walk merges back, from a live issue to the issues merged into it, stop at
+# the same count, so both directions name the same issue.
+MAX_ISSUE_REDIRECT_EDGES = 100
+
 
 def resolve_issue_redirect(cluster_id: str, project_ids: list[str]) -> dict | None:
     original = (
@@ -18,20 +23,24 @@ def resolve_issue_redirect(cluster_id: str, project_ids: list[str]) -> dict | No
 
     current = original
     visited = {original.pk}
-    for _ in range(100):
+    for _ in range(MAX_ISSUE_REDIRECT_EDGES):
         if not current.deleted:
-            return {
-                "requested_cluster_id": original.cluster_id,
-                "resolved_cluster_id": current.cluster_id,
-            }
+            break
         if current.redirect_to_id is None:
             return None
-        current = TraceErrorGroup.all_objects.filter(
+        following = TraceErrorGroup.all_objects.filter(
             pk=current.redirect_to_id,
             project_id=original.project_id,
             target_type="error_feed",
         ).first()
-        if current is None or current.pk in visited:
+        if following is None or following.pk in visited:
             return None
-        visited.add(current.pk)
-    return None
+        visited.add(following.pk)
+        current = following
+    # Still retired after the last merge it may follow: never read one more.
+    if current.deleted:
+        return None
+    return {
+        "requested_cluster_id": original.cluster_id,
+        "resolved_cluster_id": current.cluster_id,
+    }

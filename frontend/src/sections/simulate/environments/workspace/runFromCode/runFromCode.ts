@@ -19,11 +19,19 @@ export interface RunFromCodeBlock {
   code: string;
 }
 
+// useSdkUrls(): this install's API and trace collector, off Future AGI Cloud.
+export interface SdkUrls {
+  apiUrl: string;
+  tracesUrl: string;
+}
+
 export interface RunFromCodeInput {
   envId: string;
   envName?: string;
   trials: number;
   epochs: boolean;
+  // Null on Future AGI Cloud, where the SDKs' default API is right.
+  sdkUrls?: SdkUrls | null;
   maxCredits?: number | null;
 }
 
@@ -81,14 +89,19 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   mcpLink: "Settings → MCP Server",
 });
 
-const PY_SETUP = `# pip install --upgrade futureagi
-# export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
+// The SDKs default to Future AGI Cloud: off it, the setup also names this
+// install's API.
+const baseUrlExport = (comment: string, sdkUrls?: SdkUrls | null) =>
+  sdkUrls ? `\n${comment} export FI_BASE_URL="${sdkUrls.apiUrl}"` : "";
+
+const pySetup = (sdkUrls?: SdkUrls | null) => `# pip install --upgrade futureagi
+# export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("#", sdkUrls)}
 from fi import Client
 
 client = Client()`;
 
-const JS_SETUP = `// npm install @future-agi/sdk
-// export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
+const jsSetup = (sdkUrls?: SdkUrls | null) => `// npm install @future-agi/sdk
+// export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("//", sdkUrls)}
 import { Client } from "@future-agi/sdk";
 
 const client = new Client();`;
@@ -136,10 +149,11 @@ export function pythonBlocks({
   envId,
   trials,
   epochs,
+  sdkUrls,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
   const maxCreditsArg = maxCredits != null ? `, max_credits=${maxCredits}` : "";
-  const run = `${PY_SETUP}
+  const run = `${pySetup(sdkUrls)}
 
 env_id = "${envId}"
 
@@ -181,11 +195,12 @@ export function nodeBlocks({
   envId,
   trials,
   epochs,
+  sdkUrls,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
   const maxCreditsLine =
     maxCredits != null ? `\n  max_credits: ${maxCredits},` : "";
-  const run = `${JS_SETUP}
+  const run = `${jsSetup(sdkUrls)}
 
 const envId = "${envId}";
 

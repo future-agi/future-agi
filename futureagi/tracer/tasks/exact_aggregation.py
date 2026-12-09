@@ -27,6 +27,7 @@ from tracer.services.exact_aggregation_cache import (
     finish_exact_refresh,
     publish_exact_snapshot_for_refresh,
     refresh_claim_is_current,
+    start_exact_refresh,
 )
 
 logger = structlog.get_logger(__name__)
@@ -342,6 +343,7 @@ def refresh_exact_aggregation_snapshot(
     """Compute then atomically publish one exact snapshot."""
 
     succeeded = False
+    deferred = False
     renewal_stop: Event | None = None
     renewal_thread: Thread | None = None
     renewal_started = False
@@ -350,11 +352,9 @@ def refresh_exact_aggregation_snapshot(
         # this function is called.  Claims therefore begin as dispatch
         # leases and are promoted here, before ClickHouse is touched.  A late
         # delivery after lease expiry is fenced out by a newer poll's token.
-        if not activate_exact_refresh(
-            namespace,
-            identity,
-            refresh_token,
-        ):
+        outcome = start_exact_refresh(namespace, identity, refresh_token)
+        deferred = outcome == "deferred"
+        if outcome != "started":
             return
         renewal_stop = Event()
         renewal_thread = Thread(
@@ -414,7 +414,7 @@ def refresh_exact_aggregation_snapshot(
             namespace,
             identity,
             refresh_token,
-            succeeded=succeeded,
+            succeeded=succeeded or deferred,
         )
 
 
