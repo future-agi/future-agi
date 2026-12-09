@@ -47,6 +47,7 @@ test('SIM-E2E-038: a reviewed draft saves only the accepted change, and only thr
   test.setTimeout(120_000);
   const environment = seedHarnessEnvironment({
     organizationId: actor.organizationId, workspaceId: actor.workspaceId, refunds: 1, lookups: 0,
+    refuseSourceAtLaunch: true, // proveCandidates supplies the validation result, not a sandbox.
   });
   const draft = seedReviewDraft({ environmentId: environment.environmentId, userEmail: actor.email });
   await testInfo.attach('seed', { contentType: 'application/json', body: JSON.stringify({ environment, draft }) });

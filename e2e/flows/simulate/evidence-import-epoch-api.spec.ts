@@ -56,10 +56,8 @@ import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '..
 // 11. send the third Run Epoch with no case_ids: the serializer refuses it (400), not the next step.
 // 12. (product side) the running backend's nothing-to-run message replaced by its code: the review's
 //     blocker no longer reads in product words.
-// 13. Distributed: seed without refuseSourceAtLaunch: the launch fetches the ref from github.com instead.
-//     Where that fetch fails fast (repository or ref not found), the baseline's failure is not
-//     github_ref_invalid; where it hangs or is retried (300 s per git command, two attempts), the job
-//     does not end within JOB_ENDS and the wait fails first: the network dependence this option removes.
+// 13. Seed without refuseSourceAtLaunch: the baseline points at a readable stored commit instead
+//     of the refused ref, so check 6 fails; a Distributed launch would pass source acquisition.
 
 // Routes, pinned from simulate/views/harness_environment.py.
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
@@ -156,8 +154,8 @@ test(
     const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const environment = seedEnvironment({
       organizationId: actor.organizationId, workspaceId: actor.workspaceId, name: `e2e-sim52-env-${suffix}`,
-      // Distributed's runner launches the baseline: refused at once, with no fetch (see the header).
-      agentVersion: true, refuseSourceAtLaunch: !STANDALONE,
+      // Neither the drafting sandbox nor a Distributed baseline should fetch source.
+      agentVersion: true, refuseSourceAtLaunch: true,
     });
     const env = environment.environmentId;
     const names = Array.from({ length: 7 }, (_, n) => `e2e-sim52-${suffix}-${n}`);
@@ -222,12 +220,13 @@ test(
     const keys = (await probe.pg<{ scenario_key: string }>(
       'SELECT scenario_key FROM simulate_evidence_import_case WHERE id = ANY($1::uuid[]) ORDER BY scenario_key',
       [kept])).map((row) => row.scenario_key);
-    const [baselineRow] = await probe.pg<{ id: string; environment_id: string; selected: string; run_test_id: string }>(
+    const [baselineRow] = await probe.pg<{ id: string; environment_id: string; selected: string; run_test_id: string; ref: string }>(
       `SELECT r.id::text, r.environment_id::text, r.payload->'metadata'->>'selected_scenario_keys' AS selected,
-              r.run_test_id::text
+              r.run_test_id::text, r.payload->'source'->>'ref' AS ref
          FROM simulate_agent_fix_issue_job j JOIN simulate_hosted_harness_job r ON r.id = j.baseline_run_id
         WHERE j.id = $1`, [jobId]);
     expect(baselineRow.environment_id).toBe(env);
+    expect(baselineRow.ref).toBe('e2e..invalid');
     expect([...JSON.parse(baselineRow.selected)].sort()).toEqual(keys);
 
     // Check 7: dispatch_run started the run's gateway workflow.

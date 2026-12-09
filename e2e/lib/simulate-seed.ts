@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { runDocker } from './docker-command';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { zipSync } from 'fflate';
 import { E2E } from './env';
 
 /**
@@ -125,7 +126,7 @@ type DockerRow = [name: string, ports: string, project: string, service: string]
 const CONTAINER_FORMAT = '{{.Names}}\t{{.Ports}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}';
 
 function runningContainers(): string {
-  return execFileSync('docker', ['ps', '--format', CONTAINER_FORMAT], { encoding: 'utf-8' });
+  return runDocker('Find running seed containers', ['ps', '--format', CONTAINER_FORMAT], { timeout: 30_000 });
 }
 
 /**
@@ -172,14 +173,30 @@ export function resolveBackendContainer(
 
 /** Copies a seed script into the backend container, runs it there with `env`, and
  *  parses the JSON line it prints last. */
-export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>): unknown {
-  execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/${name}`]);
-  const stdout = execFileSync('docker', ['exec',
+export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>, timeout?: number): unknown {
+  runDocker(`Copy ${name} to ${container}`, ['cp', scriptPath, `${container}:/tmp/${name}`], { timeout: 30_000 });
+  const operation = env.SEED_OPERATION ? `${name} (${env.SEED_OPERATION})` : name;
+  const stdout = runDocker(`Run ${operation} in ${container}`, ['exec',
     ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
     container, 'sh', '-c',
     `cd /app/backend && PYTHONPATH=/app/backend python /tmp/${name}`,
-  ], { encoding: 'utf-8' });
+  ], { timeout });
   return JSON.parse(stdout.trim().split('\n').pop() ?? '');
+}
+
+/** Ship the entry point and its source fixture together as one executable Python zip. */
+export function runEnvironmentScript(container: string, main: string, name: string, env: Record<string, string>): unknown {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-environment-'));
+  try {
+    const path = join(dir, name);
+    writeFileSync(path, zipSync({
+      '__main__.py': Buffer.from(main),
+      'fixture_github_source.py': readFileSync(new URL('./fixture_github_source.py', import.meta.url)),
+    }, { level: 0 }));
+    return runSeedScript(container, path, name, env);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function seedSuffix(): string {
@@ -280,6 +297,8 @@ export interface HarnessEnvironmentSeedOptions {
   refunds?: number;
   lookups?: number;
   certified?: boolean;
+  /** Refuse source acquisition before a sandbox can settle a validation. */
+  refuseSourceAtLaunch?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
   pendingCheck?: boolean;
@@ -323,6 +342,7 @@ export function buildHarnessEnvironmentSeedOptions(
     refunds: opts.refunds ?? 1,
     lookups: opts.lookups ?? 1,
     certified: opts.certified ?? true,
+    refuse_source_at_launch: opts.refuseSourceAtLaunch ?? false,
     production_only: opts.productionOnly ?? null,
     failed_check: opts.failedCheck ?? null,
     pending_check: opts.pendingCheck ?? false,
@@ -356,10 +376,10 @@ export function buildHarnessEnvironmentSeedOptions(
 
 export function seedHarnessEnvironment(opts: HarnessEnvironmentSeedOptions): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
-  return runSeedScript(
+  return runEnvironmentScript(
     resolveBackendContainer(),
-    fileURLToPath(new URL('./harness_environment_seed.py', import.meta.url)),
-    `harness-seed-${suffix}.py`,
+    readFileSync(new URL('./harness_environment_seed.py', import.meta.url), 'utf8'),
+    `harness-seed-${suffix}.pyz`,
     {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
@@ -432,6 +452,7 @@ function runEpochSeed<T>(operation: string, importId: string): T {
     fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
     `epoch-seed-${suffix}.py`,
     { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+    240_000, // Landing the drafting batch alone can take 150 seconds.
   ) as T;
 }
 
@@ -918,16 +939,11 @@ function runInlineSeed<T>(prefix: string, script: string, opts: { organizationId
   const scriptPath = join(dir, `seed-${suffix}.py`);
   writeFileSync(scriptPath, script);
   try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as T;
+    return runSeedScript(container, scriptPath, `${prefix}${suffix}.py`, {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+    }) as T;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

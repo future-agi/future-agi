@@ -157,11 +157,15 @@ test('SIM-E2E-051: a person reviews a read design, removes and restores items, r
   });
 
   await test.step('storage: the review is approved with both changes and its own stored design', async () => {
-    const rows = await probe.pg<{ review: StoredReview }>(
-      `SELECT payload->'metadata'->'design_review' AS review FROM ${JOBS_TABLE} WHERE id = $1`,
+    const rows = await probe.pg<{ review: StoredReview; stored: boolean }>(
+      `SELECT j.payload->'metadata'->'design_review' AS review, a.id IS NOT NULL AS stored FROM ${JOBS_TABLE} j
+         LEFT JOIN simulate_code_archive a ON a.organization_id = j.organization_id AND a.workspace_id = j.workspace_id
+          AND NOT a.deleted AND a.repository = j.payload->'source'->>'repository' AND a.commit_sha = j.payload->'source'->>'commit_sha'
+        WHERE j.id = $1`,
       [seed.environmentId],
     );
     expect(rows).toHaveLength(1);
+    expect(rows[0].stored, 'the approved build pins a stored source in its workspace').toBe(true);
     const { review } = rows[0];
     expect(review.status).toBe('approved');
     expect(review.edits.map(({ op, kind, id, text }) => ({ op, kind, id, text })))

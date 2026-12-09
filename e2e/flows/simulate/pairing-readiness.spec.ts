@@ -70,9 +70,8 @@ test('SIM-E2E-030: a pairing reads its readiness, a re-check validates it, and a
   test.setTimeout(150_000);
   const scope = { organizationId: actor.organizationId, workspaceId: actor.workspaceId };
   const certified = seedHarnessEnvironment({ ...scope, productionOnly: 'issue_refund' });
-  const unchecked = seedHarnessEnvironment({ ...scope, certified: false });
-  // The stack's worker launches a re-check, which fails at once here (the seeded source is not
-  // on GitHub), so a flow that waits on one must use a check that never launches.
+  const unchecked = seedHarnessEnvironment({ ...scope, certified: false, refuseSourceAtLaunch: true });
+  // A dispatched re-check can end on the worker; only an undispatched check stays validating.
   const validating = seedHarnessEnvironment({ ...scope, certified: false, pendingCheck: true });
   await testInfo.attach('seeded', {
     contentType: 'application/json',
@@ -117,10 +116,10 @@ test('SIM-E2E-030: a pairing reads its readiness, a re-check validates it, and a
   await test.step('storage: the re-check is a certify-only job of this Environment; the default did not move', async () => {
     // Its state and its bundle's are not read: the stack's worker may already have launched and
     // ended it. The bundle's identifiers never change.
-    const [job] = await probe.pg<{ environment_id: string; agent_version_id: string; certify_only: string;
+    const [job] = await probe.pg<{ environment_id: string; agent_version_id: string; source_ref: string; certify_only: string;
                                    purpose: string; bundle_job_id: string; bundle_environment_version_id: string;
                                    bundle_suite_version_id: string }>(
-      `SELECT j.environment_id::text, j.agent_version_id::text,
+      `SELECT j.environment_id::text, j.agent_version_id::text, j.payload->'source'->>'ref' AS source_ref,
               j.payload->'metadata'->>'certify_only' AS certify_only,
               j.payload->'metadata'->>'validation_purpose' AS purpose,
               b.job_id::text AS bundle_job_id,
@@ -130,7 +129,7 @@ test('SIM-E2E-030: a pairing reads its readiness, a re-check validates it, and a
          JOIN simulate_harness_assembled_bundle b ON b.id = j.assembled_bundle_id
         WHERE j.id = $1`, [recheck.job_id]);
     expect(job).toEqual({ environment_id: unchecked.environmentId,
-      agent_version_id: unchecked.agentVersionId, certify_only: 'true', purpose: 'recheck',
+      agent_version_id: unchecked.agentVersionId, source_ref: 'e2e..invalid', certify_only: 'true', purpose: 'recheck',
       bundle_job_id: unchecked.environmentId, bundle_environment_version_id: unchecked.environmentVersionId,
       bundle_suite_version_id: unchecked.suiteVersionId });
     const [environment] = await probe.pg<{ agent_version_id: string }>(
@@ -196,7 +195,7 @@ test('SIM-E2E-032: a pairing whose check failed refuses runs with a plain reason
   // One seed through the backend container (Django start-up) and three API calls.
   test.setTimeout(90_000);
   const scope = { organizationId: actor.organizationId, workspaceId: actor.workspaceId };
-  const failed = seedHarnessEnvironment({ ...scope, certified: false, failedCheck: 'issue_refund' });
+  const failed = seedHarnessEnvironment({ ...scope, certified: false, failedCheck: 'issue_refund', refuseSourceAtLaunch: true });
   await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({ ...scope, failed }) });
   const capabilities = `${ENVIRONMENTS}/${failed.environmentId}/capabilities/`;
 

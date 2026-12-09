@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { runDocker } from '../../lib/docker-command';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { test, expect, measuredConfiguration } from '../../lib/skills-native-fixtures';
@@ -279,10 +279,10 @@ test('SKILLS-E2E-022: verify a context repair on the real application and hold f
       labels: [], version_ids: [v7.version.id] }], binding_ids: [], expires_at: new Date(Date.now() + 3600000).toISOString() });
     try {
       // Pass the secret through the environment, never in argv or an attachment.
-      execFileSync('docker', ['exec', '-e', 'CTXHUB_CONTEXT_CREDENTIAL', '-e', 'CTXHUB_REGISTRY_URL=http://app:8000', RUNTIME_CONTAINER,
+      runDocker(`Run retained pipeline in ${RUNTIME_CONTAINER}`, ['exec', '-e', 'CTXHUB_CONTEXT_CREDENTIAL', '-e', 'CTXHUB_REGISTRY_URL=http://app:8000', RUNTIME_CONTAINER,
         'python', '/opt/ctxhub/retained_ci.py', '--binding-id', binding.id, '--context-id', contextId, '--label', prefix],
-      { env: { ...process.env, CTXHUB_CONTEXT_CREDENTIAL: access.secret }, timeout: 280000, stdio: 'pipe' });
-      const retained = JSON.parse(execFileSync('docker', ['exec', RUNTIME_CONTAINER, 'cat', `/fi_output/ci/${prefix}.json`], { encoding: 'utf8' }));
+      { env: { ...process.env, CTXHUB_CONTEXT_CREDENTIAL: access.secret }, timeout: 280_000, stdio: 'pipe', privateDiagnostics: true });
+      const retained = JSON.parse(runDocker(`Read retained report in ${RUNTIME_CONTAINER}`, ['exec', RUNTIME_CONTAINER, 'cat', `/fi_output/ci/${prefix}.json`], { timeout: 30_000 }));
       expect(retained).toMatchObject({ label: prefix, context_id: contextId, binding_id: binding.id, pipeline: 'synthetic-support-regression', passed: true });
       expect(retained.cases.map((c: {case:string}) => c.case).sort()).toEqual(['chargeback', 'refund', 'shipping']);
       for (const row of retained.cases) expect(row).toMatchObject({ status: 'completed', passed: true, version_id: v7.version.id });

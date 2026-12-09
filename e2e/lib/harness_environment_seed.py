@@ -1,8 +1,8 @@
 """Seed one built, versioned Environment the way production gets one, with no sandbox.
 
-``e2e/lib/simulate-seed.ts`` copies this file into the stack's backend container and
-runs it there. The stack starts no simulation runner, so an Environment cannot be
-built for real. Instead this does what a finished build leaves behind and what the
+``e2e/lib/simulate-seed.ts`` packages this entry point and its source fixture for
+execution in the stack's backend container. Instead of waiting for a build, this
+creates what a finished build leaves behind and what the
 versions backfill reads, as the backend tests build one
 (``simulate/tests/test_harness_versioning_backfill.py::_legacy``):
 
@@ -27,6 +27,8 @@ Every row belongs to the given organization and workspace. Prints one JSON line.
 import json
 import os
 import sys
+
+from fixture_github_source import fixture_github_source
 
 TOOLS = ("lookup_order", "issue_refund")
 SUB_GOALS = [
@@ -224,15 +226,10 @@ TRIAL_STATES = {
 }
 
 
-def _payload(count):
+def _payload(count, source):
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {
-            "kind": "github",
-            "repository": "acme/agent",
-            "ref": "main",
-            "visibility": "public",
-        },
+        "source": source,
         "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
         "scenario_count": count,
         "seed": 42,
@@ -493,6 +490,7 @@ def seed_environment(
     refunds=1,
     lookups=1,
     certified=True,
+    refuse_source_at_launch=False,
     production_only=None,
     failed_check=None,
     pending_check=False,
@@ -553,9 +551,12 @@ def seed_environment(
         for document in documents:
             if document["scenario_key"] in resolved_must_pass:
                 document["must_pass"] = True
+    source = fixture_github_source(
+        organization, workspace, suffix, refuse_at_launch=refuse_source_at_launch
+    )
     environment, _ = create_hosted_job(
         organization,
-        _payload(len(documents)),
+        _payload(len(documents), source),
         idempotency_key=f"e2e-harness-seed-{suffix}",
         workspace=workspace,
     )
