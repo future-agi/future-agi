@@ -847,13 +847,18 @@ def test_the_official_openai_base_set_explicitly_is_checked_as_when_unset(
         ) as direct,
         patch(FETCH) as fetch,
     ):
+        unset = probe("openai", {"OPENAI_API_KEY": "k"})
+        direct.reset_mock()
         result = probe("openai", {"OPENAI_API_KEY": "k", alias: base})
 
     # Sent to the provider's own address the way an unset base is, so a
     # scope-only refusal keeps the body that says so.
     fetch.assert_not_called()
     assert direct.call_args.args[:2] == ("GET", "https://api.openai.com/v1/models")
-    assert (result.ok, result.rejected) == (ok, not ok)
+    assert (result.ok, result.rejected) == (unset.ok, unset.rejected)
+    assert result.ok is ok
+    # Only a 401 refuses the key: a restricted key also gets 403 on the list.
+    assert result.rejected is (not ok and status == 401)
     if ok:
         assert f"lacks permission for this check (HTTP {status})" in result.message
 

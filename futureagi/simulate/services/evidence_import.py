@@ -1301,7 +1301,7 @@ def _same_conversation(replacement, case, promoted) -> bool:
     conversation, or, with no fingerprint to compare, the copy this promotion
     made the case to draft."""
     if replacement.content_digest and case.content_digest:
-        return replacement.content_digest == case.content_digest
+        return bool(replacement.content_digest == case.content_digest)
     return replacement.id in promoted
 
 
