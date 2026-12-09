@@ -393,7 +393,8 @@ test(
 );
 
 // Observed-order edges for the crossing fixture below: A→D ×2, D→A ×1, D→B ×1, B→C ×2, C→B ×1.
-// The nested C under A1 and D under B1 are each alone in their sibling group, so they add none.
+// C0 is still running when A1 starts, so it gives no C→A edge. The nested C under A1 and D under
+// B1 are each alone in their sibling group, so they add none.
 const CROSSING_OBSERVED_EDGES = 5;
 
 type ScreenRect = { left: number; right: number; top: number; bottom: number };
@@ -413,7 +414,7 @@ test(
       area: 'observe',
       userGoal: 'A developer can read both repeat counts where two repeated transitions cross in the trace graph',
       steps: [
-        'seed one trace whose agent span runs tool children A, D, A, D, B, C, B, C, with a C nested under the first A and a D nested under the first B, B named short and the others long',
+        'seed one trace whose agent span runs tool children C, A, D, A, D, B, C, B, C (the first C still running when the first A starts), with a C nested under the first A and a D nested under the first B, B named short and the others long',
         'open the trace from the Observe traces grid into the trace drawer',
         'switch the Agent Graph to "As it ran"',
         'see the A to D and B to C edges each labelled ×2, where the two chips would overlap at their default spots, with the chips drawn apart once the nodes are measured',
@@ -452,6 +453,7 @@ test(
       const ids = {
         root: hexSpanId(),
         agent: hexSpanId(),
+        c0: hexSpanId(),
         a1: hexSpanId(),
         cInA1: hexSpanId(),
         d1: hexSpanId(),
@@ -463,11 +465,60 @@ test(
         b2: hexSpanId(),
         c2: hexSpanId(),
       };
+      // The agent pattern this stands for: a tool-calling agent starts parsing the request (C)
+      // and starts planning (A) before that parse returns, runs a plan → write loop twice
+      // (A, D), then a fetch → parse loop twice (B, C), and two of its tools call another tool
+      // themselves (the planner parses a sub-step, fetch writes what it downloads). One tool is
+      // then reached both from the agent and from inside another tool.
+      //
       // Whole-millisecond offsets inside the agent's window [0, 300]:
-      //   A1 [10, 20] holding C [12, 18]   D1 [30, 40]   A2 [50, 60]    D2 [70, 80]
-      //   B1 [90, 100] holding D [92, 98]  C1 [110, 120] B2 [130, 140]  C2 [150, 160]
+      //   C0 [10, 35]   A1 [30, 40] holding C [32, 38]   D1 [50, 60]   A2 [70, 80]   D2 [90, 100]
+      //   B1 [110, 120] holding D [112, 118]   C1 [130, 140]   B2 [150, 160]   C2 [170, 180]
       // The nested spans give the topology edges A→C and B→D, so C and D sit one row below
-      // A and B; the agent's children in order give A→D ×2 and B→C ×2, which cross.
+      // A and B; the agent's children in order give A→D ×2 and B→C ×2, which cross. C0 ends
+      // after A1 starts, so the observed order has no C→A edge.
+      //
+      // Why C0 leads, worked by hand through AgentGraph's dagre layout (@dagrejs/dagre, TB,
+      // 140 x 44 boxes, nodesep 60, edgesep 20, ranksep 50, Stop left out, positions are
+      // centres). The detail API lists children by start time, so buildTraceGraph adds nodes
+      // Start, root, agent, C, A, D, B and edges root→agent, agent→C, agent→A, A→C, agent→D,
+      // agent→B, B→D, Start→root. Ranks (dagre doubles minlen): agent 4, A and B 6, C and D 8,
+      // so agent→C and agent→D take zero-width dummies c5 c6 c7 and d5 d6 d7, and every
+      // one-row edge one dummy (a5, ac7, b5, bd7).
+      //  - Order. initOrder walks agent's successors in edge order (c5, a5, d5, b5): rank 8 is
+      //    [C, D], rank 7 [c7, ac7, d7, bd7]. The first (upward) sweep ties c7/ac7 (both over C)
+      //    and d7/bd7 (over D); either tie rule (dummy creation order, or current order) keeps
+      //    c7 then d7 first, since agent→C precedes A→C and agent→D precedes B→D. So rank 6 is
+      //    [c6, A, d6, B]: no crossings, kept as best (a later sweep replaces it only with
+      //    strictly fewer). Exactly one long-edge dummy lies between A and B, and that is what
+      //    the overlap rests on: if dagre kept the last order on equal crossings instead, the
+      //    fourth sweep's full reverse [B, d6, A, c6] / [D, C] gives A 275, B 55, C 330, D 110,
+      //    both midpoints again 192.5. (Without C0 the agent's successors
+      //    run a5, d5, b5, c5, rank 6 is [A, c6, d6, B] with both dummies between, and A 0,
+      //    B 310, C 55, D 255 put the midpoints at 127.5 and 182.5, 55 px apart, more than a
+      //    chip's width.)
+      //  - Spacing: node to node 70 + 30 + 30 + 70 = 200, node to dummy 70 + 30 + 10 = 110.
+      //    Brandes-Köpf up-left: blocks {c*, C}, {a5, A, ac7}, {d*, D}, {b5, B, bd7} at 0, 110,
+      //    220, 330 (C→D 200 <= 220), so C 0, A 110, D 220, B 330; down-left the same.
+      //    Up-right and down-right (mirrored, narrowest at 400 px, the others 470) give B and D
+      //    0, A and C -220; aligned to their max, B 330, D 330, A 110, C 110 on the left scale.
+      //    Mean of the middle two: A 110, B 330, C (0 + 110) / 2 = 55, D (220 + 330) / 2 = 275.
+      //    (Aligning to an up-left pass instead gives the same four values.)
+      //  - Default chip spots: centre x of A→D is (110 + 275) / 2 = 192.5, of B→C
+      //    (330 + 55) / 2 = 192.5, the same point; y is the middle of the same row gap for both.
+      //    Each "×2" chip is 10 + 2 x 8 = 26 x 20 flow px, so they overlap 26 x 20, on screen
+      //    26z x 20z at zoom z (>= 7.8 x 6 px at React Flow's minZoom 0.3).
+      //  - Drawn widths do not move these: React Flow centres every node on its position, so a
+      //    node's drawn centre is its dagre x whatever its label's width.
+      //  - Repaired spot. A→D is the earlier labelled edge, keeps its default (x 179.5..205.5,
+      //    clear of nodes and of the topology labels, which sit on or above the A/B row) and
+      //    B→C moves. B→C runs from x 330 to 55, x(t) = 330 - 275 (3t^2 - 2t^3). t = 1/2,
+      //    15/32 (x 205.4) and 17/32 (x 179.6) leave every touching spot on A→D's chip by at
+      //    least 0.1 px; at t = 14/32 x = 330 - 275 x 0.4067 = 218.1, and the chip pushed half
+      //    its width right, x 218.1..244.1, y within 13 px of the gap's middle, is 12.6 px
+      //    clear of A→D's chip and 15 px clear of each row of nodes (a 56 px gap for 38 px tall
+      //    nodes). In the reversed order B→C runs 55 to 330: x(14/32) =
+      //    55 + 275 x 0.4067 = 166.9, pushed half a chip left to 140.9..166.9, 12.6 px clear.
       const base = BigInt(Date.now() - 60_000) * MS;
       const at = (ms: number) => base + BigInt(ms) * MS;
       const tool = (spanId: string, parentSpanId: string, name: string, startMs: number, endMs: number) => ({
@@ -494,16 +545,17 @@ test(
         startTimeUnixNano: at(0),
         endTimeUnixNano: at(300),
         additionalSpans: [
-          tool(ids.a1, ids.agent, names.toolA, 10, 20),
-          tool(ids.cInA1, ids.a1, names.toolC, 12, 18),
-          tool(ids.d1, ids.agent, names.toolD, 30, 40),
-          tool(ids.a2, ids.agent, names.toolA, 50, 60),
-          tool(ids.d2, ids.agent, names.toolD, 70, 80),
-          tool(ids.b1, ids.agent, names.toolB, 90, 100),
-          tool(ids.dInB1, ids.b1, names.toolD, 92, 98),
-          tool(ids.c1, ids.agent, names.toolC, 110, 120),
-          tool(ids.b2, ids.agent, names.toolB, 130, 140),
-          tool(ids.c2, ids.agent, names.toolC, 150, 160),
+          tool(ids.c0, ids.agent, names.toolC, 10, 35),
+          tool(ids.a1, ids.agent, names.toolA, 30, 40),
+          tool(ids.cInA1, ids.a1, names.toolC, 32, 38),
+          tool(ids.d1, ids.agent, names.toolD, 50, 60),
+          tool(ids.a2, ids.agent, names.toolA, 70, 80),
+          tool(ids.d2, ids.agent, names.toolD, 90, 100),
+          tool(ids.b1, ids.agent, names.toolB, 110, 120),
+          tool(ids.dInB1, ids.b1, names.toolD, 112, 118),
+          tool(ids.c1, ids.agent, names.toolC, 130, 140),
+          tool(ids.b2, ids.agent, names.toolB, 150, 160),
+          tool(ids.c2, ids.agent, names.toolC, 170, 180),
         ],
       });
       await testInfo.attach('seeded-trace', {
