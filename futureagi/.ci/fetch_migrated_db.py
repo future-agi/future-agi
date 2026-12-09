@@ -38,10 +38,12 @@ the run instead of guessed.
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -67,6 +69,7 @@ ANY_BRANCH_EVENTS = {WORKFLOW: frozenset({"push", "pull_request"})}
 # Pages of 100 jobs read per run: a run of either workflow has well under 100.
 JOB_PAGES = 2
 TOOL = Path(__file__).with_name("db_dump.py")
+ROOT_DIR = Path(__file__).resolve().parents[2]
 
 # The miss report repeats no API text: a fork controls its branch name and the
 # summary and annotations are public. Known values pass, anything else is
@@ -505,12 +508,147 @@ def main(destination, workflow=WORKFLOW, name=None):
     return 0
 
 
+# On a miss, the plan job may restore an ancestor's dump and migrate it
+# forward (database/seed.sh) instead of migrating from zero. Only when this
+# checkout's migrate inputs equal the ancestor's plus added migration files,
+# and changed settings modules that build the same schema settings
+# (schema_settings.py): then a forward migrate applies the same files a fresh
+# one does, after the ones the dump already holds. The control job compares
+# the result with a fresh migrate. First-parent commits read, and distinct
+# keys fetched, at most: a queue entry's first parents start with entries
+# ahead of it, whose keys no run saved, before they reach dev's.
+ANCESTOR_REVS = 20
+ANCESTOR_KEYS = 5
+# The plan's migrate runs under pytest (database/seed.sh), so under the
+# DJANGO_SETTINGS_MODULE in pytest.ini: tfc.settings.test. That module sets
+# the environment and calls isolate_xdist_worker() before it star-imports
+# tfc.settings.settings, and changes objects the two share; the part that
+# builds the schema settings cannot show those, so it counts whole.
+MIGRATE_SETTINGS = "test"
+WHOLE_SETTINGS = frozenset({"test"})
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, TOOL.with_name(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _key_tool():
+    return _load("db_dump")
+
+
+def key_entries(root, rev, tool):
+    """A commit's migrate inputs: path -> its ls-tree entry, in ls-tree order.
+
+    The same entries, in the same order, db_dump.inputs_key hashes at HEAD.
+    """
+    listing = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", rev]
+        + ["--", tool.BACKEND],
+        capture_output=True,
+        check=True,
+        timeout=120,
+    ).stdout
+    entries = {}
+    for entry in listing.split(b"\0"):
+        path = entry.partition(b"\t")[2].decode("utf-8", "surrogateescape")
+        if path.startswith(tool.BACKEND) and tool.key_input(path[len(tool.BACKEND) :]):
+            entries[path] = entry
+    return entries
+
+
+def entries_name(entries, tool):
+    """The name a dump of these migrate inputs is saved under."""
+    digest = hashlib.sha256(f"{tool.VERSION}\0".encode())
+    for entry in entries.values():
+        digest.update(entry + b"\0")
+    return f"migrated-db-v{tool.VERSION}-{digest.hexdigest()[:40]}"
+
+
+def ancestor_names(root, base, tool):
+    """([(commit, name) of each ancestor key head migrates forward from], why no more).
+
+    Newest first along base's first parents, at most ANCESTOR_KEYS; stops at
+    the first commit whose inputs head changes in any other way
+    (schema_settings.forward_only), and says why. Skips head's own name: that
+    one already missed.
+    """
+    settings = _load("schema_settings")
+    head = key_entries(root, "HEAD", tool)
+    seen = {entries_name(head, tool)}
+    revs = subprocess.run(
+        ["git", "-C", str(root), "rev-list", "--first-parent"]
+        + [f"--max-count={ANCESTOR_REVS}", base],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=60,
+    ).stdout.split()
+    found = []
+    why = f"{len(revs)} commits read"
+    for rev in revs:
+        # Older settings blobs are fetched on demand: one that cannot be read
+        # ends the walk, and keeps the newer keys already found.
+        try:
+            entries = key_entries(root, rev, tool)
+            changed = settings.forward_only(
+                root, entries, head, MIGRATE_SETTINGS, WHOLE_SETTINGS
+            )
+        except (subprocess.SubprocessError, OSError) as exc:
+            why = f"could not read commit {rev[:12]} ({type(exc).__name__})"
+            break
+        if changed:
+            why = f"stopped at commit {rev[:12]}: {changed}"
+            break
+        name = entries_name(entries, tool)
+        if name not in seen:
+            seen.add(name)
+            found.append((rev, name))
+            if len(found) == ANCESTOR_KEYS:
+                why = f"the newest {ANCESTOR_KEYS} only"
+                break
+    return found, why
+
+
+def fetch_ancestor(destination, base, root=None):
+    """The newest saved dump of an ancestor head migrates forward from."""
+    names, why = ancestor_names(root or ROOT_DIR, base, _key_tool())
+    for rev, name in names:
+        try:
+            recipe, source = fetch(destination, name=name)
+        except FetchError:
+            shutil.rmtree(destination, ignore_errors=True)
+            continue
+        return recipe, f"commit `{rev[:12]}`, {source}"
+    raise FetchError(f"no saved dump of an ancestor among {len(names)} keys ({why})")
+
+
+def main_ancestor(destination, base):
+    try:
+        recipe, source = fetch_ancestor(Path(destination), base)
+    except Exception as exc:  # noqa: BLE001 - a miss migrates from zero
+        reason = str(exc) if isinstance(exc, FetchError) else type(exc).__name__
+        sys.stdout.write(f"dump-fallback: {reason}; migrating from zero\n")
+        return 1
+    sys.stdout.write(f"Ancestor database dump from {source}: {recipe}\n")
+    return 0
+
+
 def cli(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("destination")
     parser.add_argument("--workflow", default=WORKFLOW)
     parser.add_argument("--name")
+    parser.add_argument(
+        "--ancestor-of",
+        metavar="COMMIT",
+        help="fetch an ancestor's dump this checkout can migrate forward",
+    )
     args = parser.parse_args(argv)
+    if args.ancestor_of:
+        return main_ancestor(args.destination, args.ancestor_of)
     return main(args.destination, args.workflow, args.name)
 
 
