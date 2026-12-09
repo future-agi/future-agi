@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0158_harness_catalogue_entries_and_interest"),
+        ("simulate", "0159_rl_evaluation"),
     ]
 
     operations = [

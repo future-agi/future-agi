@@ -132,6 +132,14 @@ from simulate.services.scoring_status import (
 )
 from simulate.services.test_executor import build_eval_configs_map
 from simulate.types import SubjectKind
+from simulate.utils.recording_visibility import (
+    RECORDINGS_KEPT_CONTEXT_KEY,
+    call_recording_source,
+    call_recordings_kept,
+    withhold_call_recordings,
+    withhold_every_url,
+    without_urls,
+)
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -1402,13 +1410,19 @@ class RunCallsV3View(APIView):
 
 
 def build_call_execution_detail(
-    call: CallExecution, request=None, workspace=None
+    call: CallExecution, request=None, workspace=None, *, every_url: bool = False
 ) -> dict[str, Any]:
     """Build the v3 call-detail payload; shared-link resolve reuses it.
 
     ``workspace`` scopes the error-localizer lookups when there is no request
-    workspace (a shared link passes its own).
+    workspace (a shared link passes its own). Where the call's run keeps no
+    recordings, the payload is served without them (``_withhold_call_detail``).
+    With ``every_url`` it is served without them and with no URL at all,
+    whatever the run keeps, for a caller that cannot check the call (a shared
+    link whose organization is unknown).
     """
+    # Shared with the serializer, so the run's level is asked once.
+    recordings_memo: dict = {}
     row, _ = build_call_rows(call.test_execution, [call])
     data = dict(
         CallExecutionDetailSerializer(
@@ -1418,6 +1432,7 @@ def build_call_execution_detail(
                 "workspace": workspace,
                 "eval_configs": build_eval_configs_map(call),
                 "detail_mode": True,
+                RECORDINGS_KEPT_CONTEXT_KEY: recordings_memo,
             },
         ).data
     )
@@ -1437,8 +1452,9 @@ def build_call_execution_detail(
                 "sub_goal" if metric.get("name") in sub_goal_names else "evaluation"
             )
     calls = tagged_function_calls(function_calls(call))
+    # ``added``: the fields the detail builds beyond the serializer's own.
     data.update(
-        {
+        added := {
             "goal": normalized["goal"],
             "scenario_details": normalized["scenario_details"],
             "ideal_outcome": normalized["ideal_outcome"],
@@ -1469,7 +1485,61 @@ def build_call_execution_detail(
             "csat_reason": normalized["csat_reason"],
         }
     )
+    if every_url or not _call_detail_recordings_kept(call, recordings_memo):
+        _withhold_call_detail(call, data, added, every_url=every_url)
     return data
+
+
+def _call_detail_recordings_kept(call: CallExecution, memo: dict) -> bool:
+    """Whether the call's v3 detail serves its recordings: its run keeps them
+    (``call_recordings_kept``, answered from ``memo`` once the serializer has
+    asked). A lookup that fails reads as not kept."""
+    try:
+        return call_recordings_kept(call, memo)
+    except Exception as error:  # noqa: BLE001 - any failure reads as not kept
+        logger.warning(
+            "call_detail_recordings_unresolved",
+            call_execution_id=str(call.id),
+            error_type=type(error).__name__,
+        )
+        return False
+
+
+def _withhold_call_detail(
+    call: CallExecution,
+    data: dict[str, Any],
+    added: dict[str, Any],
+    *,
+    every_url: bool = False,
+) -> None:
+    """Serve ``data``, a call's v3 detail, without its recordings.
+
+    Every field passes through ``withhold_call_recordings``, which also leaves
+    out, under any key, the recording URLs the call and its rerun snapshots
+    hold themselves. The fields the detail builds beyond the serializer's own
+    (``added``: read from the call's metadata, provider data, eval results and
+    earlier attempts) and the merged eval metrics are served with no URL at
+    all (``without_urls``), as is every field with ``every_url``. Changes
+    ``data`` in place.
+    """
+    source = {
+        **call_recording_source(call),
+        # Read from the prefetch both callers make.
+        "snapshots": [
+            {
+                "recording_url": snapshot.recording_url,
+                "stereo_recording_url": snapshot.stereo_recording_url,
+                "provider_call_data": snapshot.provider_call_data,
+            }
+            for snapshot in call.snapshots.all()
+        ],
+    }
+    withhold_call_recordings(data, source)
+    for key in (*added, "eval_metrics"):
+        if key in data:
+            data[key] = without_urls(data[key])
+    if every_url:
+        withhold_every_url(data)
 
 
 class CallExecutionV3DetailView(APIView):
