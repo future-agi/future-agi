@@ -26,6 +26,7 @@ from simulate.services.evidence_import import (
     reject_cases,
     unreject_cases,
 )
+from simulate.services.hosted_harness import HostedHarnessError
 from tracer.models.project import Project
 from tracer.selectors.observe_evidence import Label, Turn
 
@@ -759,6 +760,33 @@ class TestReview:
         assert response.data["message"] == (
             "A copy of this case is now the one to draft, "
             "so this rejection can't be undone."
+        )
+        assert list(rows.order_by("id").values()) == before
+
+    def test_undo_read_before_the_reject_still_sees_the_promoted_copy(
+        self, environment, user
+    ):
+        first = _transcript_import(environment, user, "original")
+        second = _transcript_import(environment, user, "copy")
+        original = first.cases.get()
+        copy = second.cases.get()
+        assert copy.duplicate_of_id == original.id
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+        # The Undo request read its import before the Reject committed.
+        stale = EvidenceImport.no_workspace_objects.get(id=first.id)
+        rejecting = EvidenceImport.no_workspace_objects.get(id=first.id)
+        reject_cases(rejecting, [str(original.id)], reason="Not a real failure")
+        copy.refresh_from_db()
+        assert (copy.status, copy.duplicate_of_id) == ("pending", None)
+        rows = EvidenceImportCase.objects.filter(id__in=[original.id, copy.id])
+        before = list(rows.order_by("id").values())
+
+        with pytest.raises(HostedHarnessError) as refused:
+            unreject_cases(stale, [str(original.id)])
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "case_copy_promoted",
+            409,
         )
         assert list(rows.order_by("id").values()) == before
 
