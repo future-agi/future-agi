@@ -283,8 +283,8 @@ class SkillLibraryQuery(SkillLibraryFilters):
     """
 
     # DRF drops an inherited field that a subclass sets to None.
-    search = (  # type: ignore[assignment]
-        s.CharField(
+    search = (
+        s.CharField(  # type: ignore[assignment]
             required=False,
             allow_blank=True,
             help_text=(
