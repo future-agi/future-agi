@@ -8,6 +8,7 @@ package gemini
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -16,13 +17,14 @@ import (
 // ── Inbound request types ───────────────────────────────────────────────────
 
 type geminiRequest struct {
-	Contents          []geminiContent          `json:"contents"`
-	SystemInstruction *geminiContent           `json:"systemInstruction,omitempty"`
-	GenerationConfig  *geminiGenerationConfig  `json:"generationConfig,omitempty"`
-	Tools             []geminiToolDeclarations `json:"tools,omitempty"`
-	ToolConfig        *geminiToolConfig        `json:"toolConfig,omitempty"`
-	SafetySettings    []json.RawMessage        `json:"safetySettings,omitempty"`
-	CachedContent     string                   `json:"cachedContent,omitempty"`
+	Contents          []geminiContent              `json:"contents"`
+	SystemInstruction *geminiContent               `json:"systemInstruction,omitempty"`
+	GenerationConfig  *geminiGenerationConfig      `json:"generationConfig,omitempty"`
+	Tools             []map[string]json.RawMessage `json:"tools,omitempty"`
+	ToolConfig        *geminiToolConfig            `json:"toolConfig,omitempty"`
+	ProtoToolConfig   *geminiToolConfig            `json:"tool_config,omitempty"`
+	SafetySettings    []json.RawMessage            `json:"safetySettings,omitempty"`
+	CachedContent     string                       `json:"cachedContent,omitempty"`
 }
 
 type geminiContent struct {
@@ -70,23 +72,51 @@ type geminiGenerationConfig struct {
 	ResponseModalities []string        `json:"responseModalities,omitempty"`
 }
 
-type geminiToolDeclarations struct {
-	FunctionDeclarations []geminiFuncDecl `json:"functionDeclarations,omitempty"`
-}
-
 type geminiFuncDecl struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
+	Name                      string          `json:"name"`
+	Description               string          `json:"description,omitempty"`
+	Parameters                json.RawMessage `json:"parameters,omitempty"`
+	ParametersJSONSchema      json.RawMessage `json:"parametersJsonSchema,omitempty"`
+	ProtoParametersJSONSchema json.RawMessage `json:"parameters_json_schema,omitempty"`
 }
 
 type geminiToolConfig struct {
-	FunctionCallingConfig *geminiFunctionCallingConfig `json:"functionCallingConfig,omitempty"`
+	FunctionCallingConfig      *geminiFunctionCallingConfig `json:"functionCallingConfig,omitempty"`
+	ProtoFunctionCallingConfig *geminiFunctionCallingConfig `json:"function_calling_config,omitempty"`
 }
 
 type geminiFunctionCallingConfig struct {
-	Mode                 string   `json:"mode"`
-	AllowedFunctionNames []string `json:"allowedFunctionNames,omitempty"`
+	Mode                      string   `json:"mode"`
+	AllowedFunctionNames      []string `json:"allowedFunctionNames,omitempty"`
+	ProtoAllowedFunctionNames []string `json:"allowed_function_names,omitempty"`
+}
+
+// ProtoJSON accepts either field-name spelling, but not both for one field.
+func (r *geminiRequest) functionCallingConfig() (*geminiFunctionCallingConfig, error) {
+	cfg := r.ToolConfig
+	if r.ProtoToolConfig != nil {
+		if cfg != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate toolConfig")
+		}
+		cfg = r.ProtoToolConfig
+	}
+	if cfg == nil {
+		return nil, nil
+	}
+	fc := cfg.FunctionCallingConfig
+	if cfg.ProtoFunctionCallingConfig != nil {
+		if fc != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate functionCallingConfig")
+		}
+		fc = cfg.ProtoFunctionCallingConfig
+	}
+	if fc != nil && fc.ProtoAllowedFunctionNames != nil {
+		if fc.AllowedFunctionNames != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate allowedFunctionNames")
+		}
+		fc.AllowedFunctionNames = fc.ProtoAllowedFunctionNames
+	}
+	return fc, nil
 }
 
 // ── Outbound response types ─────────────────────────────────────────────────

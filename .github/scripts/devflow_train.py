@@ -22,23 +22,30 @@ One tick reads GitHub, plans, and (live mode only) acts:
    an approval on its head by a person with write access who authored no
    member, or by the approver App (DEVFLOW_TRAIN_AUTO_APPROVE asks it, in a
    separate job). Once approved and every check is green, the train enqueues
-   it with enqueuePullRequest(expectedHeadOid). With no merge queue on dev
-   it pauses: no new rollup and no enqueue. A person's removal from the
+   it with enqueuePullRequest(expectedHeadOid). One the train enqueued that
+   left the queue with no removal event (pausing the queue ruleset wipes the
+   queue silently) is enqueued again the same way, and the log says so:
+   "missing from the queue with no removal event: re-enqueued". With no
+   merge queue on dev it pauses: no new rollup and no enqueue. A person's removal from the
    queue closes the rollup and labels its members train:hold. Only a
    required check can blame members. A red check that is not required
    never holds a rollup: once its required checks are green and the other
    runs finished, it enqueues with one alert comment that names the red
    check. The train's own plan run never holds a rollup. A rollup whose
-   required checks failed has its failed jobs re-run once on the same head
-   (a pass is recorded as passed on retry), unless a failed job's log shows
-   the backend's in-job retry of its failed tests ran and failed too: that
-   red is a test's, and a re-run repeats it, so it splits at once. One the
-   queue removed red is enqueued again once. After that it
+   required checks failed has its failed jobs re-run once on the same head,
+   infra or not (the CI infra signatures label the re-run `infra` or
+   `flake`; a pass is recorded as passed on retry), unless a failed job's
+   log shows the backend's in-job retry of its failed tests ran and failed
+   too: that red is a test's, and a re-run repeats it, so it splits at
+   once. One the queue removed red is enqueued again once. After that it
    splits in halves of any size (bisection must reach the red member), and
    a red single member leaves with train:red. A red single
    member whose failed job also fails on dev's newest finished push run is
    held instead (the breaker may not have tripped yet): no train:red, and
-   its rollup is rebuilt once dev passes that job. A rollup removed for a
+   its rollup is rebuilt once dev passes that job. A red rollup whose failed
+   job dev also failed when its run started (dev's finished push runs just
+   before and after that start), and that dev passes now, is rebuilt on the
+   new dev with nothing dropped: no re-run, split or eviction. A rollup removed for a
    conflict is rebuilt on the new dev. While an open issue carries the
    base-red label, no rollup starts, and a red one is closed without a
    split. Closing a rollup cancels the unfinished workflow runs on its
@@ -64,14 +71,20 @@ One tick reads GitHub, plans, and (live mode only) acts:
    comment asking for a renumber). Forks, reverts, high-risk or code-owned
    paths and a high verdict go to the queue alone: the train App turns on
    auto-merge (merge commit) once per head.
-3. Batches. As many rollups as the free slots allow (DEVFLOW_TRAIN_MAX_ROLLUPS
-   minus the rollups still building or waiting for an approval; a rollup in
-   the queue holds no slot, and DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS caps all
-   open rollups) while each keeps MIN_BATCH members; size B =
-   min(MAX_BATCH, ceil(eligible / rollups)). A remainder too small for a
-   free slot waits up to DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its
-   approval and its last check, then goes to the queue alone; with every
-   slot taken it waits for one. Two members
+3. Batches. Each rollup fills up to MAX_BATCH, in order, before the next
+   opens (a rollup costs one full run whatever its size), as many as the
+   free slots allow (DEVFLOW_TRAIN_MAX_ROLLUPS minus the rollups still
+   building or waiting for an approval; a rollup in the queue holds no slot,
+   and DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS caps all open rollups; unset, that
+   cap is MAX_ROLLUPS plus the queue's build width, or plus 16 if the width
+   is not read). Every tick logs both limits, and with no free slot the one
+   that binds. The last rollup opens if it keeps MIN_BATCH members. A
+   remainder below that waits for more. Once one of its members has waited
+   DEVFLOW_TRAIN_MAX_WAIT_MIN from the later of its approval and its last
+   check, the rollup before it gives it members if it can keep MIN_BATCH,
+   and the remainder opens as one more rollup; else, with a slot free, each
+   waited member goes to the queue alone. With every slot taken it waits
+   for one. Two members
    that each add a migration to the same app never share a tick's batches:
    together they would leave two migration leaves.
 4. Adoption (DEVFLOW_TRAIN_ADOPT_QUEUED=true). A pull request its author
@@ -86,6 +99,22 @@ One tick reads GitHub, plans, and (live mode only) acts:
    with no label. A failed dequeue pauses adoption for ADOPT_PAUSE_SECONDS,
    gives back the batch's dequeued ones and closes the rollup (it stays
    open if one cannot be enqueued again).
+5. Conflict check (DEVFLOW_TRAIN_CONFLICT_CHECK: off, log or on). Before a
+   rollup is built, git merge-tree in a bare, blobless clone of dev replays
+   the queue: the last merge group GitHub built (else dev's tip), the QUEUED
+   heads behind it, the open rollups not yet queued, this tick's splits and
+   solos, then each batch member in order. A member that conflicts leaves
+   its batch and waits until dev or its head moves; a batch left below
+   MIN_BATCH waits a tick. An own rollup UNMERGEABLE in the queue for
+   UNMERGEABLE_SECONDS is rebuilt. "log" only prints what it would do. Any
+   git failure leaves the plan as it was. Nothing is pushed: rollups are
+   still built by GitHub's merges API.
+
+6. Stale queue runs (live only). After its actions a tick reads the
+   queue's group commits again and cancels up to STALE_RUNS_PER_TICK
+   unfinished merge_group runs, each over STALE_RUN_MINUTES old, whose head
+   is none of them: a wipe or a removal left them running ahead of live
+   groups. An unread queue or run listing cancels nothing.
 
 Dark mode (the default) only prints the plan. Live mode needs the train App
 (TRAIN_APP_ID, TRAIN_APP_PRIVATE_KEY: branch, merges, pull request, labels,
@@ -96,12 +125,37 @@ script mints the App's installation token itself and again before it
 expires, so one live run can keep ticking for hours. No pull request code
 runs here: the checkout is dev's.
 
+Culprit prediction (DEVFLOW_TRAIN_CULPRIT_MODE: off, the default, log or
+on). A rollup that splits on a test red (classify_failure "test") gets a
+predicted red member (rank_suspects): the files of the tests that failed
+their in-job retry, and the frames of their tracebacks, matched against
+each member's changed files. In log mode the split goes ahead unchanged.
+In on mode a prediction whose confidence is in
+DEVFLOW_TRAIN_CULPRIT_ON_CONFIDENCE (default "high") splits the rollup
+into the predicted member alone and the rest instead of halves: the
+member leaves with train:red only if its own rollup is red, and a red
+rest is bisected as before, so a wrong call costs one round and never
+evicts a green member. The halves, and their halves, carry the prediction
+in their manifest ("culprit"); only the first red of a lineage predicts.
+When bisection isolates a member on a test red, its train:red comment
+gets a devflow-train:culprit marker with the prediction and that member,
+and culprit-report counts the markers. It reads nothing more: the tick
+already has the logs and the files. culprit-backtest runs the same rule
+over the rollups that split since a date, from their kept logs.
+
     python3 -I .github/scripts/devflow_train.py tick [--mode dark|live] [--loop-minutes N]
     python3 -I .github/scripts/devflow_train.py approve-rollup --pr N
     python3 -I .github/scripts/devflow_train.py parity --candidate SHA --landed SHA
+    python3 -I .github/scripts/devflow_train.py culprit-report [--days N]
+    python3 -I .github/scripts/devflow_train.py culprit-backtest --since ISO [--budget N]
 
 State lives only in GitHub (labels, the rollup's merge commits, counters in
-the rollup body, marker comments), so every tick rebuilds it and a crash loses nothing. A live run
+the rollup body, marker comments), so every tick rebuilds it and a crash loses nothing.
+A live loop's job log is not readable until the run ends, so after each tick
+it rewrites one status record: the body of the issue labelled
+devflow:train-status (filed once), with the tick's time, when the next tick
+is due, the queue entries, the free slots and why, and each rollup's action
+and reason. One write a tick; a failed write only warns. A live run
 that exits on an error posts one Slack line when DEVFLOW_HEARTBEAT=live.
 """
 
@@ -112,7 +166,6 @@ import base64
 import calendar
 import http.client
 import json
-import math
 import os
 import re
 import subprocess
@@ -161,6 +214,12 @@ ADOPT_MARKER = re.compile(r"<!--\s*devflow-train:adopted\s+pr=(\d+)\s+sha=([0-9a
 CLASH_MARKER = re.compile(
     r"<!--\s*devflow-train:migration-clash\s+pr=(\d+)\s+sha=([0-9a-f]{40})\s*-->"
 )
+# The outcome of a culprit prediction (culprit_step), on the train:red
+# comment of the member that bisection isolated.
+CULPRIT_MARKER = re.compile(
+    r"<!--\s*devflow-train:culprit\s+origin=(\S+)\s+predicted=(\d+|none)"
+    r"\s+confidence=(\w+)\s+actual=(\d+)\s*-->"
+)
 
 ROLLUP_LABEL = devflow_approval.ROLLUP_LABEL
 RED_LABEL = "train:red"
@@ -193,9 +252,13 @@ CODEOWNERS_FILE = ".github/CODEOWNERS"
 # request that edits one (test_devflow_train.py pins the two lists equal).
 # The guard is not required, so the train holds such a pull request itself.
 RELEASE_PLEASE_FILES = ("CHANGELOG.md",)
-# Failures a retry can fix, shared with registry-retry.sh. Every failed job
-# of a red rollup must match one, or the rollup splits. Without the file on
-# dev, nothing counts as infra.
+# Failures a retry can fix, shared with registry-retry.sh. on_red re-runs the
+# failed jobs of a red rollup once, infra or not, unless classify_failure
+# calls it a test red (a failed job's in-job test retry failed too and its
+# log tail matches no infra signature): that rollup splits at once, and a
+# single member leaves. A match also labels the re-run: `infra` when every
+# failed job matches, else `flake` (the manifest's `retried`, and the
+# passed-on-retry note). Without the file on dev, nothing counts as infra.
 SIGNATURES_FILE = ".github/ci-infra-signatures.json"
 INFRA_CLASSES = {"rate_limit", "transient", "apt"}
 POSIX_CLASSES = {
@@ -207,6 +270,9 @@ POSIX_CLASSES = {
     "[:lower:]": "a-z",
 }
 LOG_TAIL_LINES = 400
+# Failed job logs kept in memory (GitHub.job_logs): a red rollup fails a few
+# shards, and a tick rarely sees more than three red rollups.
+LOG_CACHE_JOBS = 32
 # backend-ci.yml's shard step re-runs its 1 to 10 failed tests once in the
 # same job and opens this group; a pass there warns PASSED_ON_RETRY and the
 # shard passes. A failed job with the group and no such warning failed its
@@ -282,6 +348,29 @@ REFUSED_MERGE = (403, 422)
 # What a GitHub call raises: an error answer, a network failure or timeout
 # (OSError), or a broken HTTP answer.
 WRITE_ERRORS = (RuntimeError, OSError, http.client.HTTPException)
+# A merge_group run is stale when its head is no queue entry's group commit:
+# a wipe (a paused queue ruleset) or a removal left it running, ahead of live
+# groups on the runners (8 Dec 2026: 59 of 93 such runs were stale). The
+# loop cancels at most STALE_RUNS_PER_TICK a tick, each older than
+# STALE_RUN_MINUTES (a group built after the queue was read is younger).
+# The CI workflows' own cancel-in-progress (one queue ref, a newer commit)
+# covers a group the queue rebuilds; a wipe re-enqueues on new refs.
+STALE_RUN_MINUTES = 5
+STALE_RUNS_PER_TICK = 30
+STALE_RUN_STATES = ("queued", "in_progress", "waiting", "pending", "requested")
+# Pages of 100 unfinished runs read per status: a 16-wide queue keeps 200 or
+# more live merge_group runs, newest first, ahead of the stale ones.
+STALE_RUN_PAGES = 5
+# Pages of the fresh queue read; more entries than this reads as unknown.
+QUEUE_OID_PAGES = 5
+
+# The live loop's status record: the body of ONE issue with this label,
+# edited once a tick (Live.publish_status). The job log is not readable while
+# the loop runs, so this is where "slow or stuck?" is answered.
+STATUS_LABEL = "devflow:train-status"
+STATUS_TITLE = "Batch train: live status"
+# An issue body holds 65,536 characters.
+STATUS_LIMIT = 60_000
 
 
 def env_int(name: str, default: int) -> int:
@@ -302,8 +391,11 @@ class Config:
         # A rollup in the merge queue holds no slot: with a queue days deep,
         # queued rollups would hold every slot and nothing else would move.
         self.max_rollups = env_int("DEVFLOW_TRAIN_MAX_ROLLUPS", 4)
-        # A safety cap on open rollups, building and queued together.
-        self.max_queued_rollups = env_int("DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS", 12)
+        # A safety cap on open rollups, building and queued together. Unset
+        # (None), it is max_rollups plus the queue's build width (queued_cap):
+        # a fixed default of 12 under 12 slots and a 16-wide queue let no new
+        # rollup start with 15 open (8 Dec 2026).
+        self.max_queued_rollups = env_int("DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS", None)
         # APPROVAL_MODE_TIGHT=1: the minimum final tier is medium.
         self.tight = os.environ.get("APPROVAL_MODE_TIGHT", "") == "1"
         self.train_login = bot_login(
@@ -322,6 +414,23 @@ class Config:
         # until the pilot.
         self.adopt_queued = os.environ.get("DEVFLOW_TRAIN_ADOPT_QUEUED", "") == "true"
         self.max_adopt = env_int("DEVFLOW_TRAIN_MAX_ADOPT_PER_TICK", 12)
+        # Test each batch with git merge-tree against the queue and the open
+        # rollups (defer_conflicts): "log" only prints what it would defer,
+        # "on" defers. Anything else is off.
+        mode = os.environ.get("DEVFLOW_TRAIN_CONFLICT_CHECK", "").strip()
+        self.conflict_check = mode if mode in ("log", "on") else "off"
+        # The bare, blobless clone of dev that the workflow makes for it.
+        self.git_dir = os.environ.get("DEVFLOW_TRAIN_GIT_DIR", "")
+        # Predict the red member of a rollup that splits on a test red
+        # (culprit_step). "log" only records it; "on" also tests the
+        # predicted member alone first when its confidence is one of
+        # culprit_on_confidence (comma separated). Anything else is off.
+        mode = os.environ.get("DEVFLOW_TRAIN_CULPRIT_MODE", "").strip()
+        self.culprit_mode = mode if mode in ("log", "on") else "off"
+        levels = os.environ.get("DEVFLOW_TRAIN_CULPRIT_ON_CONFIDENCE", "").strip() or "high"
+        self.culprit_on_confidence = frozenset(
+            level.strip() for level in levels.split(",")
+        ) & {"high", "medium", "low"}
         self.high_globs = tuple(high_globs or ())
         self.signatures: list = []
         self.codeowners = ""  # CODEOWNERS text on dev
@@ -946,22 +1055,65 @@ def round_robin(members: list) -> list:
     return out
 
 
-def train_slots(cfg: Config, building: int, queued: int = 0) -> int:
+# The queue's build width when the rules API gives none: max_entries_to_build
+# of dev's queue ruleset on 8 Dec 2026.
+QUEUE_WIDTH_DEFAULT = 16
+
+
+def queued_cap(cfg: Config, width: int | None = None) -> tuple:
+    """(cap on all open rollups, where it comes from). An explicit
+    DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS wins. Else max_rollups plus the queue's
+    build width (maximumEntriesToBuild from the rules API), or plus
+    QUEUE_WIDTH_DEFAULT when that is not read: every building slot can fill
+    while the queue builds a full round of rollups."""
+    if cfg.max_queued_rollups is not None:
+        return cfg.max_queued_rollups, "DEVFLOW_TRAIN_MAX_QUEUED_ROLLUPS"
+    if isinstance(width, int) and width > 0:
+        return cfg.max_rollups + width, f"default: max_rollups {cfg.max_rollups} + queue build width {width}"
+    return (
+        cfg.max_rollups + QUEUE_WIDTH_DEFAULT,
+        f"default: max_rollups {cfg.max_rollups} + {QUEUE_WIDTH_DEFAULT}"
+        " (the queue build width was not read)",
+    )
+
+
+def train_slots(cfg: Config, building: int, queued: int = 0, cap: int | None = None) -> int:
     """New rollups this tick: building ones count against max_rollups, and
-    every open one, queued or not, against max_queued_rollups."""
-    return max(0, min(cfg.max_rollups - building, cfg.max_queued_rollups - queued - building))
+    every open one, queued or not, against the open-rollup cap (queued_cap)."""
+    cap = queued_cap(cfg)[0] if cap is None else cap
+    return max(0, min(cfg.max_rollups - building, cap - queued - building))
 
 
-def plan_batches(eligible: list, slots: int, max_batch: int, min_batch: int = 1) -> list:
-    """Fill batches of size B in order: as many as the free slots allow while
-    each keeps `min_batch` members, none above `max_batch`. A member whose
-    migration app is already in this tick's batches waits for a later tick,
-    and so does a remainder too small for a batch."""
+def slots_reason(cfg: Config, building: int, queued: int, cap: tuple) -> str:
+    """Why train_slots is what it is: both limits with their numbers, and the
+    one that binds when no slot is free."""
+    by_rollups = cfg.max_rollups - building
+    by_cap = cap[0] - queued - building
+    text = (
+        f"DEVFLOW_TRAIN_MAX_ROLLUPS {cfg.max_rollups} - {building} building = {by_rollups};"
+        f" open-rollup cap {cap[0]} ({cap[1]}) - {queued} queued - {building} building = {by_cap}"
+    )
+    if min(by_rollups, by_cap) > 0:
+        return text
+    binding = (
+        "the open-rollup cap" if by_cap < by_rollups else "DEVFLOW_TRAIN_MAX_ROLLUPS"
+    )
+    return f"no free slot, {binding} binds: {text}"
+
+
+def plan_batches(
+    eligible: list, slots: int, max_batch: int, min_batch: int = 1, overdue: frozenset = frozenset()
+) -> list:
+    """Fill each rollup in order up to `max_batch` before opening the next,
+    as many as the free slots allow: a rollup costs one full run whatever its
+    size, so 24 ready pull requests make 3 rollups of 8, never 8 of 3. The
+    last one opens if it keeps `min_batch` members. A member whose migration
+    app is already in this tick's batches waits for a later tick. A
+    remainder below `min_batch` waits for more, unless a member of it is in
+    `overdue` (it waited max_wait_min) and the rollup before it can give it
+    members and keep `min_batch`: then it opens as one more rollup, and
+    nobody goes to the queue alone."""
     min_batch = max(1, min(min_batch, max_batch))
-    count = min(slots, len(eligible) // min_batch)
-    if count <= 0:
-        return []
-    size = min(max_batch, math.ceil(len(eligible) / count))
     batches: list = []
     taken: set = set()
     waiting = list(eligible)
@@ -969,13 +1121,20 @@ def plan_batches(eligible: list, slots: int, max_batch: int, min_batch: int = 1)
         batch, rest = [], []
         for m in waiting:
             mine = m.get("migration_apps") or set()
-            if len(batch) < size and not (taken & mine):
+            if len(batch) < max_batch and not (taken & mine):
                 batch.append(m)
                 taken |= mine
             else:
                 rest.append(m)
         if len(batch) < min_batch:
-            break
+            need = min_batch - len(batch)
+            late = any(m["number"] in overdue for m in batch)
+            if not (batch and late and batches and len(batches[-1]) - need >= min_batch):
+                break
+            # Moving members between this tick's batches keeps the one
+            # migration leaf per app: `taken` spans them all.
+            donor = batches[-1]
+            batches[-1], batch = donor[: len(donor) - need], donor[len(donor) - need:] + batch
         batches.append(batch)
         waiting = rest
     return batches
@@ -1227,6 +1386,569 @@ def red_signal(rollup: dict, now: float | None = None) -> str | None:
     return "checks"
 
 
+# --- Culprit prediction (DEVFLOW_TRAIN_CULPRIT_MODE=log) -----------------------
+
+# Backend CI runs pytest in futureagi/: its test ids and traceback frames are
+# relative to that directory, a pull request's files to the repository root.
+BACKEND_ROOT = "futureagi/"
+# pytest -ra's summary: "FAILED <file>::<test> - <why>", or ERROR for a
+# fixture or collection error. A captured log line ("ERROR    logger:...")
+# has more than one space after the word.
+FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) ([\w-][\w./-]*\.py)(?:::|\s|$)")
+# A --tb=short frame: "<file>:<line>: in <function>". A file outside the
+# checkout starts with "/" (site-packages) or "." (.venv).
+FRAME_LINE = re.compile(r"^([\w-][\w./-]*\.py):\d+: ")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# How a member's changed file meets a failing test, weakest first: in its
+# app, in its package, on a failing traceback, the test file itself.
+MATCH_LEVELS = ("app", "package", "traceback", "test")
+CONFIDENCE = {"test": "high", "traceback": "medium", "package": "medium", "app": "low"}
+
+
+def failing_tests(logs: list) -> tuple:
+    """(test files, other files on their tracebacks), as repository paths,
+    of the tests that failed their in-job retry (retry_failed). Only what
+    the retry printed counts, up to its group's end: a test that passed on
+    retry is no suspect."""
+    tests, frames = set(), set()
+    for log in logs:
+        if not retry_failed(log):
+            continue
+        start = list(TEST_RETRY.finditer(log))[-1].end()
+        end = log.find("##[endgroup]", start)
+        for line in log[start : end if end >= 0 else len(log)].splitlines():
+            body = ANSI.sub("", LOG_LINE_PREFIX.sub("", line, count=1))
+            found = FAILED_LINE.match(body)
+            if found:
+                tests.add(BACKEND_ROOT + found.group(1))
+                continue
+            found = FRAME_LINE.match(body)
+            if found:
+                frames.add(BACKEND_ROOT + found.group(1))
+    return sorted(tests), sorted(frames - tests)
+
+
+def test_scope(test: str) -> tuple:
+    """(packages, app) of a failing test file. Its packages are its own
+    directory and the source directory it mirrors (its path without the
+    tests/ segment), each only if it is inside the app and not the app
+    itself. Its app is the Django app: futureagi/<app>/, or two levels
+    under ee/."""
+    parts = test.split("/")
+    app = "/".join(parts[: 3 if parts[1:2] == ["ee"] else 2]) + "/"
+    own = "/".join(parts[:-1]) + "/"
+    mirror = "/".join(p for p in parts[:-1] if p != "tests") + "/"
+    return {d for d in (own, mirror) if d.startswith(app) and d != app}, app
+
+
+def culprit_key(suspect: dict) -> tuple:
+    level = suspect["level"]
+    return (MATCH_LEVELS.index(level) + 1 if level else 0, suspect["hits"])
+
+
+def rank_suspects(tests: list, frames: list, members: list) -> list:
+    """Each member as {"pr", "level", "hits"}, the likeliest red member
+    first (ties keep the rollup's order). `members` is [(pr, changed
+    files)]. A member's level is its strongest match to a failing test:
+    "test" (it changed the test file), "traceback" (a file on a failing
+    traceback), "package" (a file in the test's packages, test_scope, that
+    is not another test module: a helper, a conftest or the source), "app"
+    (a file in its app), or None. `hits` counts the failing tests it
+    matches at that level, and `per_test` holds its level (4 to 0) for each
+    failing test."""
+    frames = set(frames)
+    scopes = [(test, *test_scope(test)) for test in tests]
+    ranked = []
+    for pr, files in members:
+        files = set(files)
+        support = {f for f in files if not f.rsplit("/", 1)[-1].startswith("test_")}
+        levels = []
+        for test, packages, app in scopes:
+            if test in files:
+                levels.append(4)
+            elif files & frames:
+                levels.append(3)
+            elif any(f.startswith(d) for f in support for d in packages):
+                levels.append(2)
+            else:
+                levels.append(1 if any(f.startswith(app) for f in files) else 0)
+        best = max(levels, default=0)
+        ranked.append(
+            {
+                "pr": pr,
+                "level": MATCH_LEVELS[best - 1] if best else None,
+                "hits": levels.count(best) if best else 0,
+                "per_test": levels,
+            }
+        )
+    return sorted(ranked, key=culprit_key, reverse=True)
+
+
+def predict_culprit(rollup: dict, members: dict, logs: list) -> dict | None:
+    """The prediction a red rollup's halves carry, or None when no test
+    failed its in-job retry. It names a member only when one ranks above
+    every other (rank_suspects). Confidence: "high" when that member alone
+    changed a failing test file and no other member matches above the app
+    level, "medium" for a traceback or package match (or a shared one),
+    "low" for an app match, when another member matches some failing test
+    better than it does (two tests, two suspects: rollup 7225 on 7 Dec), or
+    when another member's file list was cut at GitHub's 100
+    (files_complete), "none" when it names nobody."""
+    tests, frames = failing_tests(logs)
+    if not tests:
+        return None
+    pairs = [
+        (m["pr"], (members.get(m["pr"]) or {}).get("files") or [])
+        for m in rollup["manifest"]["members"]
+    ]
+    ranked = rank_suspects(tests, frames, pairs)
+    top = ranked[0]
+    named = top["level"] is not None and (
+        len(ranked) == 1 or culprit_key(ranked[1]) < culprit_key(top)
+    )
+    confidence = CONFIDENCE[top["level"]] if named else "none"
+    if confidence == "high" and any(r["level"] not in (None, "app") for r in ranked[1:]):
+        confidence = "medium"
+    beaten = any(
+        other["per_test"][i] > level for other in ranked[1:] for i, level in enumerate(top["per_test"])
+    )
+    cut = {pr for pr, _ in pairs if not (members.get(pr) or {}).get("files_complete")}
+    if named and (beaten or cut - {top["pr"]}):
+        confidence = "low"
+    return {
+        "origin": rollup["manifest"]["id"],
+        "rollup": rollup["number"],
+        "predicted": top["pr"] if named else None,
+        "confidence": confidence,
+        "ranked": [[r["pr"], r["level"], r["hits"]] for r in ranked],
+        "tests": tests[:5],
+    }
+
+
+CULPRIT_ORIGIN = re.compile(r"[\w.-]+")
+
+
+def carried_culprit(manifest: dict) -> dict | None:
+    """The prediction a rollup's manifest carries, if it has the shape
+    culprit_step writes; a body edited by hand carries none."""
+    record = manifest.get("culprit")
+    if not isinstance(record, dict):
+        return None
+    predicted = record.get("predicted")
+    if (
+        not isinstance(record.get("origin"), str)
+        or not CULPRIT_ORIGIN.fullmatch(record["origin"])
+        or not (predicted is None or type(predicted) is int)
+        or record.get("confidence") not in ("high", "medium", "low", "none")
+        or type(record.get("rollup")) is not int
+    ):
+        return None
+    return record
+
+
+def named(record: dict) -> str:
+    return "nobody" if record["predicted"] is None else f"#{record['predicted']}"
+
+
+def culprit_first(halves: list, record: dict, cfg: Config) -> list | None:
+    """On mode: the split that tests the predicted member alone, the rest
+    together, when the prediction's confidence is allowed; else None."""
+    pr = record["predicted"]
+    if cfg.culprit_mode != "on" or pr is None or record["confidence"] not in cfg.culprit_on_confidence:
+        return None
+    members = [m for half in halves for m in half]
+    if pr not in members:
+        return None
+    return [[pr], [m for m in members if m != pr]]
+
+
+def culprit_step(result: dict, failures: dict, red_jobs: dict, reader, live, cfg: Config) -> dict:
+    """After plan(), in log or on mode: rollup number -> what this tick
+    predicts or learns. A rollup that splits on a test red of its own
+    checks gets a prediction (predict_culprit): a queue red may be an entry
+    ahead's. A splitting rollup that already carries one passes it on, so
+    only the first red of a lineage predicts. Its halves carry it
+    (Live.open_rollup). In on mode an allowed prediction changes that first
+    split to the member alone and the rest (culprit_first), applied only
+    once every rollup's step went through; nothing else changes. A single
+    member evicted on a test red of its own checks, from a rollup that
+    carries one, gets the outcome marker (Live.evict): an infra or queue
+    red is not the predicted test's. Nothing new is read: the failed jobs'
+    logs are the ones the tick just read (GitHub.job_logs keeps them). An
+    error only warns, and every split stays as plan() made it."""
+    out, halves, outcomes, rewrites = {}, {}, {}, []
+    try:
+        for act in result["rollup_actions"]:
+            rollup = result["_rollups"][act["rollup"]]
+            number, record = rollup["number"], carried_culprit(rollup["manifest"])
+            if act["action"] == "split" and record is not None:
+                # Passed on as it is; "first" belongs to the split that did it.
+                halves[rollup["manifest"]["id"]] = record
+                out[number] = {k: v for k, v in record.items() if k != "first"}
+            elif (
+                act["action"] == "split"
+                and failures.get(number) == "test"
+                and act.get("signal") == "checks"
+                and number in red_jobs
+            ):
+                record = predict_culprit(rollup, result["_members"], reader.job_logs(red_jobs[number]))
+                if record is None:
+                    continue
+                first = culprit_first(act["halves"], record, cfg)
+                print(
+                    f"train culprit: rollup #{number} red on {record['tests']}:"
+                    f" predicts {named(record)} ({record['confidence']}),"
+                    f" ranked {record['ranked']}; {cfg.culprit_mode} mode: "
+                    + (f"it tests {named(record)} alone first" if first else "it splits as before"),
+                    flush=True,
+                )
+                if first:
+                    record = {**record, "first": True}
+                    rewrites.append((act, first))
+                halves[rollup["manifest"]["id"]] = out[number] = record
+            elif (
+                act["action"] == "evict"
+                and record
+                and failures.get(number) == "test"
+                and act.get("signal") == "checks"
+            ):
+                hit = record["predicted"] == act["pr"]
+                outcomes[number] = out[number] = {**record, "actual": act["pr"], "hit": hit}
+                verdict = "right" if hit else "wrong"
+                print(
+                    f"train culprit: rollup #{number} isolates #{act['pr']}; rollup"
+                    f" #{record['rollup']} predicted {named(record)}"
+                    f" ({record['confidence']}):"
+                    f" {'named nobody' if record['predicted'] is None else verdict}",
+                    flush=True,
+                )
+    except Exception as err:  # noqa: BLE001 - fail open: a prediction never stops a tick
+        print(f"::warning title=train culprit::prediction skipped: {err!r}", flush=True)
+        out, halves, outcomes, rewrites = {}, {}, {}, []
+    for act, first in rewrites:
+        act["halves"] = first
+    if live:
+        live.culprit_halves, live.culprit_outcomes = halves, outcomes
+    return out
+
+
+def culprit_marker(outcome: dict) -> str:
+    return (
+        f"<!-- devflow-train:culprit origin={outcome['origin']}"
+        f" predicted={outcome['predicted'] or 'none'}"
+        f" confidence={outcome['confidence']} actual={outcome['actual']} -->"
+    )
+
+
+def culprit_tally(rollups: list, comments: dict, train_login: str) -> dict:
+    """Predictions against what bisection found. `rollups` are rollup pull
+    request nodes (author, body); `comments` maps a member to its comment
+    nodes. Only the train App's own writes count: anyone can comment. A
+    prediction counts once, by its origin rollup, however many halves carry
+    it. Right: the predicted member is one that bisection isolated (a split
+    can isolate two). Wrong: it named another. Named nobody: it named no
+    member, and bisection isolated one. Unresolved: nothing isolated yet
+    (both halves passed, a rebuild, still running)."""
+    train = bot_login(train_login)
+    predictions: dict = {}
+    for node in rollups:
+        if not by_train(node, train):
+            continue
+        try:
+            record = carried_culprit(parse_manifest(node.get("body") or ""))
+        except ValueError:
+            continue
+        if record:
+            predictions.setdefault(record["origin"], record)
+    isolated: dict = {}
+    for nodes in comments.values():
+        for node in nodes:
+            if not by_train(node, train):
+                continue
+            for origin, predicted, confidence, actual in CULPRIT_MARKER.findall(node.get("body") or ""):
+                predictions.setdefault(
+                    origin,
+                    {
+                        "origin": origin,
+                        "predicted": None if predicted == "none" else int(predicted),
+                        "confidence": confidence,
+                    },
+                )
+                isolated.setdefault(origin, set()).add(int(actual))
+    counts = {"right": 0, "wrong": 0, "named nobody": 0, "unresolved": 0}
+    by_confidence: dict = {}
+    wrong = []
+    for origin, record in sorted(predictions.items()):
+        found = isolated.get(origin)
+        if not found:
+            kind = "unresolved"
+        elif record.get("predicted") is None:
+            kind = "named nobody"
+        elif record["predicted"] in found:
+            kind = "right"
+        else:
+            kind = "wrong"
+            wrong.append(
+                {
+                    "origin": origin,
+                    "rollup": record.get("rollup"),
+                    "predicted": record["predicted"],
+                    "isolated": sorted(found),
+                }
+            )
+        counts[kind] += 1
+        tier = by_confidence.setdefault(record.get("confidence") or "none", dict.fromkeys(counts, 0))
+        tier[kind] += 1
+    resolved = counts["right"] + counts["wrong"] + counts["named nobody"]
+    share = round(counts["right"] / resolved, 3) if resolved else None
+    return {
+        "predictions": len(predictions),
+        **counts,
+        "resolved": resolved,
+        "share_right": share,
+        "by_confidence": by_confidence,
+        "wrong_calls": wrong,
+        # The design's gate for building "on": the rule names the member
+        # that bisection isolates in 80% or more of red rollups, with no
+        # wrong call.
+        "gate_met": bool(resolved) and share >= 0.8 and not counts["wrong"],
+    }
+
+
+def culprit_report(reader, train_login: str, days: float, now: float | None = None) -> dict:
+    """culprit_tally over the rollups opened in the last `days` days: their
+    manifests (one search), then the comments of the member of each closed,
+    unmerged single-member rollup that carries a prediction (bisection's
+    leaves, PAGE_SIZE a query)."""
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((now or time.time()) - days * 86400))
+    owner, name = reader.repo.split("/")
+    query = (
+        "query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 100, after: $after) "
+        + PAGE.format("... on PullRequest { number state merged body author { __typename login } }")
+        + " }"
+    )
+    rollups = reader.pages(
+        query,
+        lambda d: d["search"],
+        q=f'repo:{reader.repo} is:pr label:"{ROLLUP_LABEL}" created:>={since}',
+    )
+    leaves = set()
+    for node in rollups:
+        if not by_train(node, bot_login(train_login)):
+            continue
+        if node.get("state") != "CLOSED" or node.get("merged"):
+            continue
+        try:
+            manifest = parse_manifest(node.get("body") or "")
+        except ValueError:
+            continue
+        pr = manifest["members"][0].get("pr")
+        if carried_culprit(manifest) and len(manifest["members"]) == 1 and type(pr) is int:
+            leaves.add(pr)
+    comments: dict = {}
+    leaves = sorted(leaves)
+    for i in range(0, len(leaves), PAGE_SIZE):
+        fields = " ".join(
+            f"pr{n}: pullRequest(number: {n}) {{ number comments(last: 100) {{ nodes {{ body author {{ __typename login }} }} }} }}"
+            for n in leaves[i : i + PAGE_SIZE]
+        )
+        out = reader.graphql(REPO_VARS.format("", fields), owner=owner, name=name)
+        for node in (out.get("repository") or {}).values():
+            if node:
+                comments[node["number"]] = (node.get("comments") or {}).get("nodes") or []
+    return {
+        "since": since,
+        "rollups_read": len(rollups),
+        "members_read": len(comments),
+        **culprit_tally(rollups, comments, train_login),
+    }
+
+
+# The train's close comments (execute): a split of a red of the rollup's own
+# checks, and a single member that leaves red.
+SPLIT_CLOSE = "Closed by the batch train: red (checks), split into "
+EVICT_CLOSE = re.compile(r"Closed by the batch train: #(\d+) is red on its own\.")
+
+
+def backtest_verdict(record: dict | None, isolated: set, landed: set) -> str:
+    """right, wrong, named nobody or unresolved, from the train's own
+    record below the split: `isolated` members left alone on a test red,
+    `landed` members whose same head merged later. Wrong needs proof that
+    the predicted member was green: another member isolated red does not
+    clear it (two can be red)."""
+    if record is None:
+        return "unresolved"
+    predicted = record["predicted"]
+    if predicted is None:
+        return "named nobody" if isolated else "unresolved"
+    if predicted in isolated:
+        return "right"
+    return "wrong" if predicted in landed else "unresolved"
+
+
+def culprit_backtest(reader, train_login: str, since: str, required: list, signatures: list,
+                     budget: int = 600) -> dict:
+    """culprit_step's rule over history: each rollup created since `since`
+    that the train split on a red of its own checks, the first split of its
+    lineage. The inputs are rebuilt: the red run's kept job logs (the same
+    failing_tests and classify_failure) and the members' changed files
+    (GraphQL now, the same 100-file cap). The truth is the train's own
+    record (manifest parents, its close comments): a member that left alone
+    ("is red on its own") on a test red below the split was red; a member
+    whose same head landed in a later merged rollup was green. REST reads
+    stop at `budget`."""
+    owner, name = reader.repo.split("/")
+    query = (
+        "query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 100, after: $after) "
+        + PAGE.format(
+            "... on PullRequest { number state merged createdAt body author { __typename login } "
+            "comments(last: 10) { nodes { body author { __typename login } } } }"
+        )
+        + " }"
+    )
+    nodes = reader.pages(
+        query, lambda d: d["search"], q=f'repo:{reader.repo} is:pr label:"{ROLLUP_LABEL}" created:>={since}'
+    )
+    train = bot_login(train_login)
+    rollups, children = {}, {}
+    for node in nodes:
+        if not by_train(node, train):
+            continue
+        try:
+            manifest = parse_manifest(node.get("body") or "")
+        except ValueError:
+            continue
+        closes = [c.get("body") or "" for c in (node.get("comments") or {}).get("nodes") or [] if by_train(c, train)]
+        rollups[manifest["id"]] = {"number": node["number"], "merged": bool(node.get("merged")),
+                                   "manifest": manifest, "closed": "\n".join(closes)}
+        if manifest.get("parent"):
+            children.setdefault(manifest["parent"], []).append(manifest["id"])
+
+    def split(rollup: dict) -> bool:
+        return SPLIT_CLOSE in rollup["closed"] and len(rollup["manifest"]["members"]) > 1
+
+    def below(ident: str) -> list:
+        out = []
+        for child in children.get(ident, []):
+            out += [rollups[child], *below(child)]
+        return out
+
+    start = reader.calls
+
+    class OverBudget(Exception):
+        pass
+
+    def red_logs(rollup: dict) -> list:
+        if reader.calls - start >= budget:
+            raise OverBudget
+        runs = reader.failed_runs({"head_sha": rollup["manifest"]["head_sha"]}, "checks")
+        try:
+            jobs = reader.failed_jobs(runs, required)
+        except RuntimeError:  # the jobs listing answers 502 now and then: once more
+            jobs = reader.failed_jobs(runs, required)
+        return reader.job_logs(jobs)
+
+    def ancestors(rollup: dict) -> list:
+        out, seen = [], set()
+        parent = rollup["manifest"].get("parent")
+        while parent in rollups and parent not in seen:
+            seen.add(parent)
+            out.append(parent)
+            parent = rollups[parent]["manifest"].get("parent")
+        return out
+
+    def backtest_row(ident: str, rollup: dict) -> dict:
+        logs = red_logs(rollup)
+        row = {"class": classify_failure(logs, signatures)}
+        if row["class"] != "test":
+            return {**row, "verdict": "not a test red"}
+        members = [m["pr"] for m in rollup["manifest"]["members"]]
+        fields = " ".join(
+            f"pr{n}: pullRequest(number: {n}) {{ number changedFiles files(first: 100) {{ nodes {{ path }} }} }}"
+            for n in members
+        )
+        files = {}
+        for node in (reader.graphql(REPO_VARS.format("", fields), owner=owner, name=name).get("repository") or {}).values():
+            if node:
+                paths = [f["path"] for f in (node.get("files") or {}).get("nodes") or []]
+                files[node["number"]] = {"files": paths, "files_complete": len(paths) >= (node.get("changedFiles") or 0)}
+        record = predict_culprit(rollup, files, logs)
+        # Green: the same member head landed later in any merged rollup.
+        landed = {
+            m["pr"]
+            for m in rollup["manifest"]["members"]
+            if any(
+                later["merged"]
+                and later["number"] > rollup["number"]
+                and (m["pr"], m["head_sha"]) in {(x["pr"], x["head_sha"]) for x in later["manifest"]["members"]}
+                for later in rollups.values()
+            )
+        }
+        isolated = set()
+        for child in below(ident):
+            left = EVICT_CLOSE.search(child["closed"])
+            if left and classify_failure(red_logs(child), signatures) == "test":
+                isolated.add(int(left.group(1)))
+        return {
+            **row,
+            "tests": record["tests"] if record else [],
+            "predicted": record["predicted"] if record else None,
+            "confidence": record["confidence"] if record else "none",
+            "ranked": record["ranked"] if record else [],
+            "isolated": sorted(isolated),
+            "landed": sorted(landed),
+            "verdict": backtest_verdict(record, isolated, landed),
+            # Weaker than a verdict: members that rode with the prediction's
+            # rest landed green, and the predicted member did not land.
+            "rest_landed": bool(
+                record and record["predicted"] is not None
+                and landed - {record["predicted"]} and record["predicted"] not in landed
+            ),
+        }
+
+    rows, predicted_ids = [], set()
+    for ident, rollup in sorted(rollups.items(), key=lambda kv: kv[1]["number"]):
+        # As the live train: a split below one that predicted carries that
+        # prediction; one below a split on another red predicts itself.
+        if not split(rollup) or set(ancestors(rollup)) & predicted_ids:
+            continue
+        row = {"rollup": rollup["number"], "members": [m["pr"] for m in rollup["manifest"]["members"]]}
+        rows.append(row)
+        try:
+            row.update(backtest_row(ident, rollup))
+        except OverBudget:
+            row["verdict"] = "skipped: REST budget"
+        except WRITE_ERRORS as err:
+            row["verdict"] = f"not read: {err}"[:200]
+        if row.get("class") == "test":
+            predicted_ids.add(ident)
+    counted = [r for r in rows if r.get("verdict") in ("right", "wrong", "named nobody")]
+    by_confidence: dict = {}
+    for row in counted:
+        tier = by_confidence.setdefault(row["confidence"], {"right": 0, "wrong": 0, "named nobody": 0})
+        tier[row["verdict"]] += 1
+    return {
+        "since": since,
+        "rollups_read": len(rollups),
+        # GitHub's search stops at 1,000 results: an earlier --since is cut.
+        "search_capped": len(nodes) >= 1000,
+        "splits": len(rows),
+        "rest_calls": reader.calls - start,
+        "resolved": len(counted),
+        **{v: sum(r.get("verdict") == v for r in rows) for v in ("right", "wrong", "named nobody", "unresolved")},
+        "by_confidence": by_confidence,
+        # A level may turn on with 80% or more of its named calls right and
+        # no wrong call over its resolved sample (n is in by_confidence).
+        "qualifying_levels": sorted(
+            level
+            for level, t in by_confidence.items()
+            if level != "none" and t["right"] + t["wrong"]
+            and t["right"] / (t["right"] + t["wrong"]) >= 0.8 and not t["wrong"]
+        ),
+        "rows": rows,
+    }
+
+
 def stale_members(manifest: dict, live: dict, cfg: Config, in_queue: bool = False) -> list:
     """Members that moved since the rollup was built, or that no longer pass
     every admission rule (a red check, a lost approval or verdict, a hold
@@ -1317,6 +2039,7 @@ def rollup_action(
     no_queue: bool = False,
     now: float | None = None,
     nonrequired: dict | None = None,
+    dev_red_then: list | None = None,
 ) -> dict:
     """What one tick does with one open rollup pull request.
 
@@ -1326,7 +2049,12 @@ def rollup_action(
     dev's newest finished push run also fails: a red single member is held,
     not evicted, until dev passes them, and then its rollup is rebuilt.
     `now` is the tick's time in epoch seconds (default: now). `nonrequired`
-    is its head's red that no required check explains (nonrequired_step)."""
+    is its head's red that no required check explains (nonrequired_step).
+    `dev_red_then` is its failed jobs that dev also failed when its red run
+    started (GitHub.dev_red_jobs_at). With none of them red on dev now
+    (`dev_red`), the red is the base's: the rollup is rebuilt on the new dev,
+    nothing dropped, instead of a re-run (it repeats the same merge commit),
+    a split or an eviction."""
     now = now or time.time()
     manifest = rollup["manifest"]
     if not rollup["chain_ok"] or rollup["head_sha"] != manifest.get("head_sha"):
@@ -1340,6 +2068,15 @@ def rollup_action(
     if stale:
         return {"action": "rebuild", "drop": stale}
     if rollup["in_queue"]:
+        # GitHub could not merge it onto the entries ahead (a pull request
+        # that entered after it was built): rebuild now, and the conflict
+        # check keeps the clashing member out of the new rollup.
+        since = rollup.get("unmergeable_since")
+        if cfg.conflict_check != "off" and since is not None and now - since >= UNMERGEABLE_SECONDS:
+            why = f"unmergeable in the merge queue for {int(now - since) // 60} min"
+            if cfg.conflict_check == "on":
+                return {"action": "rebuild", "drop": [], "why": why}
+            return {"action": "wait", "why": f"would rebuild (conflict check in log mode): {why}"}
         if manifest.get("nonrequired_red"):
             return {
                 "action": "wait",
@@ -1371,6 +2108,14 @@ def rollup_action(
         act = on_red(manifest, failure or "red", signal)
         if act["action"] == "evict" and dev_red:
             return {"action": "hold", "signal": signal, "jobs": dev_red, "new": True}
+        if dev_red_then and not dev_red and act["action"] in ("retry", "split", "evict"):
+            names = ", ".join(sorted({j["job"] for j in dev_red_then}))
+            return {
+                "action": "rebuild",
+                "drop": [],
+                "signal": signal,
+                "why": f"red on {names}, which dev also failed when it ran; dev passes it now",
+            }
         act["signal"] = signal
         return act
     required_green = all(v == "success" for v in rollup["checks"].values())
@@ -1397,6 +2142,12 @@ def rollup_action(
             act["why"] = f"a check that is not required is red: {step['alert']}"
             if not manifest.get("nonrequired_alerted"):
                 act["nonrequired_alert"] = step["alert"]
+    if rollup.get("missing_from_queue") and act["action"] in ("wait", "enqueue"):
+        missing = "missing from the queue with no removal event"
+        if act["action"] == "enqueue":
+            act["why"] = f"{missing}: re-enqueued" + (f"; {act['why']}" if act.get("why") else "")
+        else:
+            act["why"] = f"{missing}: waits for {act.get('why') or 'its checks'}"
     if green and manifest.get("retried") and not manifest.get("passed_on_retry"):
         act["passed_on_retry"] = manifest["retried"]
     return act
@@ -1455,6 +2206,12 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         "failed_at": failed_at(head_contexts(node), required),
         "rollup_state": rollup_state(node),
         "removals": len(removals),
+        # Wiped: its newest queue event is an entry and it is not in the
+        # queue. Pausing the queue ruleset empties the queue and writes no
+        # removal event (7 and 8 Dec 2026).
+        "missing_from_queue": not node.get("isInMergeQueue")
+        and bool(events)
+        and events[-1].get("__typename") == "AddedToMergeQueueEvent",
         "last_removal_reason": removals[-1].get("reason") if removals else None,
         # GitHub's own queue also removes entries with reason "manual"
         # (github-merge-queue, a Bot): only a person's removal releases.
@@ -1518,13 +2275,15 @@ def plan(
     cfg: Config,
     failures: dict | None = None,
     dev_red: dict | None = None,
+    dev_red_then: dict | None = None,
 ) -> dict:
     """The whole tick as data. Pure: tests feed it built payloads.
 
     `failures` maps a red rollup's number to 'infra' or 'red' (from its
     failed job logs); a red rollup missing from it counts as 'red'.
     `dev_red` maps a rollup's number to its jobs that dev's newest finished
-    push run also fails (see rollup_action). `data["now"]` is the tick's
+    push run also fails, and `dev_red_then` those dev failed when the
+    rollup's red run started (see rollup_action). `data["now"]` is the tick's
     time in epoch seconds (default: now).
     """
     failures, dev_red = failures or {}, dev_red or {}
@@ -1552,6 +2311,9 @@ def plan(
         for r in (rollup_view(n, cfg, required) for n in repo["rollups"]["nodes"])
         if r
     ]
+    for rollup in rollups:
+        # The loop's memory (track_unmergeable): read only with the check on.
+        rollup["unmergeable_since"] = (data.get("unmergeable_since") or {}).get(rollup["number"])
 
     actions, reserved, evicted, held, solo = [], {}, {}, {}, []
     on_dev = dev_claims(data)
@@ -1560,6 +2322,7 @@ def plan(
         act = rollup_action(
             rollup, live, failures.get(number), cfg, bool(paused), dev_red.get(number),
             no_queue or wrong_method, now, (data.get("nonrequired_red") or {}).get(number),
+            (dev_red_then or {}).get(number),
         )
         if act["action"] == "enqueue":
             # Dev may have landed a migration with a member's number since the
@@ -1625,6 +2388,9 @@ def plan(
                     "comment": m["clash_sha"] != m["head_sha"],
                 }
             )
+        unit = deferred_conflict(data, m, dev_sha)
+        if reason is None and unit:
+            reason = f"conflicts with {unit} (git merge-tree): waits until dev or its head moves"
         if reason is None:
             eligible.append(m)
             continue
@@ -1632,7 +2398,8 @@ def plan(
         if isinstance(reason, Alone):
             solo.append(solo_entry(m, reason))
     ordered = round_robin(eligible)
-    slots = train_slots(cfg, building, queued)
+    cap = queued_cap(cfg, ((repo.get("mergeQueue") or {}).get("configuration") or {}).get("maximumEntriesToBuild"))
+    slots = train_slots(cfg, building, queued, cap[0])
     stopped = bool(paused) or no_queue or wrong_method
     # Adoption: pull requests waiting in the queue that would ride if they
     # were not queued, back of the queue first, once per head. They fill the
@@ -1648,12 +2415,17 @@ def plan(
             break
         if m is None or m["adopted_sha"] == m["head_sha"] or number in held:
             continue
-        if adopt_conflicted(data, number, m["head_sha"], dev_sha):
+        if adopt_conflicted(data, number, m["head_sha"], dev_sha) or deferred_conflict(data, m, dev_sha):
             continue
         if exclusion(m, cfg, reserved, dev_sha, adopt=True) is None and not migration_clash(m, claims):
             adopted.append(m)
             positions[number] = position
-    batches = [] if stopped else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch)
+    overdue = frozenset(
+        m["number"]
+        for m in ordered
+        if (iso_seconds(ready_since(m, cfg)) or now) <= now - cfg.max_wait_min * 60
+    )
+    batches = [] if stopped else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch, overdue)
     batched = {m["number"] for b in batches for m in b}
     adopt = [
         {**solo_entry(m, "adopted"), "position": positions[m["number"]], "queue": len(queue)}
@@ -1690,11 +2462,13 @@ def plan(
         "queue_method": method,
         "dev_sha": dev_sha,
         "queue_entries": len(queue),
+        "queue_states": queue_states(repo),
         "rollup_actions": actions,
         "label_changes": labels,
         "excluded": excluded,
         "eligible": [m["number"] for m in ordered],
         "train_slots": slots,
+        "slots_why": slots_reason(cfg, building, queued, cap),
         "rollups_building": building,
         "rollups_queued": queued,
         "batches": [[m["number"] for m in b] for b in batches],
@@ -1736,6 +2510,41 @@ def stuck_entries(repo: dict, now: float, ci_started: dict | None = None) -> lis
     return out
 
 
+def queue_states(repo: dict) -> list:
+    """[[position, pull request, state]] of every queue entry, in order."""
+    entries = ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+    return [
+        [e.get("position"), (e.get("pullRequest") or {}).get("number"), e.get("state")]
+        for e in sorted(entries, key=lambda e: e.get("position") or 0)
+    ]
+
+
+def stale_queue_runs(runs: list, groups: set, now: float, limit: int = STALE_RUNS_PER_TICK) -> list:
+    """The unfinished merge_group runs of dev's queue whose head is no
+    current entry's group commit (`groups`) and that started over
+    STALE_RUN_MINUTES ago, oldest first, at most `limit`. The branch only
+    scopes them to dev's queue: an old gh-readonly-queue/dev/* branch stays,
+    so it never shows a run is live. A run of a group that just landed may
+    still be running a check the queue no longer reads: cancelling it is
+    harmless."""
+    out, seen = [], set()
+    for r in runs:
+        made = iso_seconds(r.get("created_at"))
+        if r.get("id") in seen:
+            continue
+        seen.add(r.get("id"))
+        if (
+            r.get("event") == "merge_group"
+            and (r.get("head_branch") or "").startswith(f"gh-readonly-queue/{BASE}/")
+            and r.get("status") in STALE_RUN_STATES
+            and r.get("head_sha") not in groups
+            and made is not None
+            and now - made >= STALE_RUN_MINUTES * 60
+        ):
+            out.append(r)
+    return sorted(out, key=lambda r: r["created_at"])[:limit]
+
+
 def solo_entry(m: dict, why: str) -> dict:
     return {"pr": m["number"], "id": m["id"], "head_sha": m["head_sha"], "why": str(why)}
 
@@ -1744,6 +2553,247 @@ def tree_parity(candidate: dict, landed: dict) -> bool:
     """A landing is valid only if dev got exactly the tree the queue tested."""
     tree = (candidate.get("tree") or {}).get("sha")
     return bool(tree) and tree == (landed.get("tree") or {}).get("sha")
+
+
+# --- Conflict check (DEVFLOW_TRAIN_CONFLICT_CHECK) ------------------------------
+
+# An own rollup UNMERGEABLE in the queue this long is rebuilt: GitHub skips
+# it and removes it with merge_conflict only later.
+UNMERGEABLE_SECONDS = 180
+# Rollups that stay open after this tick's actions.
+OPEN_ACTIONS = ("wait", "enqueue", "retry", "requeue", "hold")
+
+
+def track_unmergeable(prev: dict, entries: list, now: float) -> dict:
+    """pr -> when the loop first saw its queue entry UNMERGEABLE, for the
+    entries that still are."""
+    return {
+        e["pullRequest"]["number"]: prev.get(e["pullRequest"]["number"], now)
+        for e in entries
+        if e.get("state") == "UNMERGEABLE"
+    }
+
+
+def units_key(repo: dict) -> tuple:
+    """The queue's entries and the open rollups, by number and head: a
+    deferral made against other units is tested again (tick)."""
+    entries = ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+    return (
+        tuple(sorted((e["pullRequest"]["number"], e["pullRequest"].get("headRefOid") or "") for e in entries)),
+        tuple(sorted((n["number"], n.get("headRefOid") or "") for n in repo["rollups"]["nodes"])),
+    )
+
+
+def deferred_conflict(data: dict, m: dict, dev_sha: str | None) -> str | None:
+    """The unit a pull request conflicted with when the loop last deferred
+    it, while its head and dev are the ones it was deferred on (tick also
+    forgets it once the queue or the open rollups change)."""
+    seen = (data.get("conflict_deferred") or {}).get(m["number"])
+    if seen and seen[:2] == (m["head_sha"], dev_sha):
+        return seen[2]
+    return None
+
+
+def queue_units(repo: dict, result: dict) -> tuple:
+    """What a new rollup lands behind, as git sees it: (tip, ahead).
+
+    tip is (label, commit): the merge group commit of the last entry GitHub
+    built (it holds dev and every built entry before it), else dev's tip.
+    ahead is [(label, commit)] in landing order: the heads of the QUEUED
+    entries behind it, then the open rollups not in the queue, then the
+    members of this tick's split halves and this tick's solos. This tick's
+    batch members are left out (an adoptee is also a QUEUED entry), and so
+    are rollups this tick closes. An entry with no head read raises: the
+    check then fails open instead of testing against less than the queue."""
+    batched = {pr for batch in result["batches"] for pr in batch}
+    closing = {a["rollup"] for a in result["rollup_actions"] if a["action"] not in OPEN_ACTIONS}
+    entries = sorted(
+        ((repo.get("mergeQueue") or {}).get("entries") or {}).get("nodes", []),
+        key=lambda e: e.get("position") or 0,
+    )
+    built = [e for e in entries if (e.get("headCommit") or {}).get("oid")]
+    if built:
+        last = built[-1]
+        tip = (f"the queue's built groups (through #{last['pullRequest']['number']})",
+               last["headCommit"]["oid"])
+        floor = last.get("position") or 0
+    else:
+        tip, floor = ("dev", result["dev_sha"]), 0
+    ahead = [
+        (f"queued #{e['pullRequest']['number']}", e["pullRequest"]["headRefOid"])
+        for e in entries
+        if e.get("state") == "QUEUED"
+        and (e.get("position") or 0) > floor
+        and e["pullRequest"]["number"] not in batched | closing
+    ]
+    rollups = result["_rollups"]
+    for act in result["rollup_actions"]:
+        rollup = rollups[act["rollup"]]
+        if act["action"] in OPEN_ACTIONS and not rollup["in_queue"]:
+            ahead.append((f"open rollup #{rollup['number']}", rollup["head_sha"]))
+    for act in result["rollup_actions"]:
+        if act["action"] == "split":
+            heads = {m["pr"]: m["head_sha"] for m in rollups[act["rollup"]]["manifest"]["members"]}
+            ahead += [
+                (f"#{pr} (split from rollup #{act['rollup']})", heads[pr])
+                for half in act["halves"]
+                for pr in half
+                if pr in heads
+            ]
+    ahead += [(f"solo #{e['pr']}", e["head_sha"]) for e in result["solo"]]
+    return tip, ahead
+
+
+def defer_conflicts(tip: tuple, ahead: list, batches: list, merge, min_batch: int = 1) -> dict:
+    """Simulate the queue with `merge` and take out each batch member that
+    would conflict. Pure: `merge(base, head)` returns the merged commit, or
+    None for a conflict, and raises on any other failure.
+
+    Start from `tip`, merge each unit `ahead` in order (one that conflicts
+    is skipped, as the queue skips it), then each batch member in order. A
+    member that conflicts leaves its batch and is charged to the first unit
+    whose merged state it conflicts with. A batch left with fewer than
+    `min_batch` members is dropped and its members wait a tick (they would
+    not pay for a rollup's run: Live.open_rollup). Returns {"batches": [[pr]],
+    "deferred": {pr: unit}, "dropped": [pr]}."""
+    sim = tip[1]
+    steps = [(tip[0], sim)]  # (unit, the simulated state after it)
+    for label, head in ahead:
+        merged = merge(sim, head)
+        if merged is not None:
+            sim = merged
+            steps.append((label, sim))
+
+    def culprit(head: str, trail: list) -> str:
+        for label, state in trail:
+            if merge(state, head) is None:
+                return label
+        return trail[-1][0]
+
+    kept, deferred, dropped = [], {}, []
+    for batch in batches:
+        trial, chosen, trail = sim, [], list(steps)
+        for pr, head in batch:
+            merged = merge(trial, head)
+            if merged is None:
+                deferred[pr] = culprit(head, trail)
+                continue
+            trial = merged
+            chosen.append(pr)
+            trail.append((f"#{pr} (this tick's batch)", trial))
+        if chosen and len(chosen) >= min_batch:
+            kept.append(chosen)
+            sim, steps = trial, trail
+        else:
+            dropped += chosen
+    return {"batches": kept, "deferred": deferred, "dropped": dropped}
+
+
+class GitError(RuntimeError):
+    pass
+
+
+class GitMerger:
+    """git merge-tree in the workflow's bare, blobless clone of dev. Nothing
+    is pushed: a merged state is a local commit only, so the next merge can
+    build on it. git runs with an environment of its own: no token, no App
+    key, no prompt, no user or system config. Blobs come on demand from the
+    public repository, without credentials."""
+
+    # One tick's check, all git calls together: past it the check fails open.
+    BUDGET_SECONDS = 60
+
+    def __init__(self, git_dir: str, budget: float = BUDGET_SECONDS):
+        if not git_dir or not os.path.isdir(git_dir):
+            raise GitError(f"no clone at {git_dir or '(DEVFLOW_TRAIN_GIT_DIR unset)'}")
+        self.git_dir = git_dir
+        self.deadline = time.monotonic() + budget
+
+    def env(self) -> dict:
+        who = "devflow-train-probe"
+        return {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": self.git_dir,
+            "LC_ALL": "C",
+            "GIT_DIR": self.git_dir,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": who,
+            "GIT_AUTHOR_EMAIL": f"{who}@invalid",
+            "GIT_COMMITTER_NAME": who,
+            "GIT_COMMITTER_EMAIL": f"{who}@invalid",
+        }
+
+    def git(self, *args: str, ok=(0,)) -> subprocess.CompletedProcess:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise GitError(f"over the {self.BUDGET_SECONDS} s budget before git {args[0]}")
+        try:
+            out = subprocess.run(
+                ["git", *args], env=self.env(), capture_output=True, text=True,
+                timeout=left, check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as err:
+            raise GitError(f"git {args[0]}: {err}") from err
+        if out.returncode not in ok:
+            raise GitError(f"git {args[0]} exited {out.returncode}: {out.stderr.strip()[:300]}")
+        return out
+
+    def fetch(self, commits: list):
+        """The commits by id, without blobs; one that is already here costs
+        nothing."""
+        want = sorted({c for c in commits if c})
+        if want:
+            self.git("fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin", *want)
+
+    def merge(self, base: str, head: str) -> str | None:
+        """The commit merging `head` into `base`, or None on a conflict.
+        merge-tree exits 1 on a conflict, but also on an object it cannot
+        find; only a conflict prints the tree it wrote. Any other failure
+        raises."""
+        out = self.git("merge-tree", "--write-tree", "--no-messages", base, head, ok=(0, 1))
+        tree = out.stdout.split("\n", 1)[0].strip()
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree):
+            raise GitError(f"git merge-tree exited {out.returncode}: {out.stderr.strip()[:300]}")
+        if out.returncode == 1:
+            return None
+        commit = self.git("commit-tree", tree, "-p", base, "-p", head, "-m", "devflow-train probe")
+        return commit.stdout.strip()
+
+
+def check_conflicts(result: dict, repo: dict, cfg: Config, merger=None) -> dict | None:
+    """Run defer_conflicts on this tick's batches (DEVFLOW_TRAIN_CONFLICT_CHECK
+    is log or on). In "on" the batches lose the deferred members, and they
+    and the members of a dropped batch go to `excluded`; "log" only prints.
+    Any git failure logs a warning and changes nothing (fail open). Returns
+    what was found, or None if nothing ran."""
+    members = result["_members"]
+    try:
+        merger = merger or GitMerger(cfg.git_dir)
+        tip, ahead = queue_units(repo, result)
+        batches = [[(pr, members[pr]["head_sha"]) for pr in batch] for batch in result["batches"]]
+        merger.fetch([tip[1]] + [c for _, c in ahead] + [c for b in batches for _, c in b])
+        # plan_batches and Live.open_rollup clamp the minimum the same way.
+        least = max(1, min(cfg.min_batch, cfg.max_batch))
+        found = defer_conflicts(tip, ahead, batches, merger.merge, least)
+    except Exception as err:  # noqa: BLE001 - fail open: the plan stays as it was
+        print(f"::warning title=train conflict check::not run, batches unchanged: {err}", flush=True)
+        return None
+    verb = "would defer" if cfg.conflict_check == "log" else "deferred"
+    for pr, unit in found["deferred"].items():
+        print(f"train conflict check: {verb} #{pr}: conflicts with {unit}", flush=True)
+    for pr in found["dropped"]:
+        print(f"train conflict check: {verb} #{pr}: its batch fell below {least}", flush=True)
+    if cfg.conflict_check == "on":
+        result["batches"] = found["batches"]
+        batched = {pr for batch in found["batches"] for pr in batch}
+        result["adopt"] = [e for e in result.get("adopt") or () if e["pr"] in batched]
+        for pr, unit in found["deferred"].items():
+            result["excluded"][pr] = f"conflicts with {unit} (git merge-tree): waits until dev or its head moves"
+        for pr in found["dropped"]:
+            result["excluded"][pr] = f"its batch fell below {least} after a conflict: waits a tick"
+    return {"mode": cfg.conflict_check, **found}
 
 
 # --- GitHub ------------------------------------------------------------------
@@ -1864,6 +2914,8 @@ class GitHub:
         self.rest_check_heads = 0
         self.chains: dict = {}  # rollup head sha -> [(pr, member head)] or None
         self.listings: dict = {}  # (dev sha, app) -> migration file names
+        # Job id -> its log, the newest LOG_CACHE_JOBS (job_logs).
+        self.log_cache: dict = {}
         # Paths the last graphql() call could not read (its `optional`).
         self.unreadable: list = []
 
@@ -2461,13 +3513,22 @@ class GitHub:
     def job_logs(self, jobs: list) -> list:
         """Each job's whole log, without the echoed step scripts: the in-job
         retry can be far from the end (classify_failure reads only the tail
-        for the infra signatures)."""
+        for the infra signatures). A finished job's log never changes, so
+        the newest LOG_CACHE_JOBS are kept until the tick ends (tick clears
+        them): culprit_step reads the same logs again in the same tick."""
         logs = []
         for job in jobs:
-            status, text = self.request(
-                "GET", f"repos/{self.repo}/actions/jobs/{job['id']}/logs", raw=True
-            )
-            logs.append(step_output(text) if status == 200 else "")
+            if job["id"] not in self.log_cache:
+                status, text = self.request(
+                    "GET", f"repos/{self.repo}/actions/jobs/{job['id']}/logs", raw=True
+                )
+                if status != 200:
+                    logs.append("")
+                    continue
+                self.log_cache[job["id"]] = step_output(text)
+                while len(self.log_cache) > LOG_CACHE_JOBS:
+                    del self.log_cache[next(iter(self.log_cache))]
+            logs.append(self.log_cache[job["id"]])
         return logs
 
     def failed_job_logs(self, runs: list, required: list) -> list:
@@ -2501,6 +3562,43 @@ class GitHub:
         return set()
 
 
+    def dev_red_jobs_at(self, workflow: str, required: list, at: float) -> set:
+        """The jobs dev failed around `at`, named as `workflow` names them:
+        those of dev's newest finished (passed or failed) push run created
+        by `at`, and of its first finished one created after. A burst of
+        merges cancels most dev push runs (8 Dec 2026: the commits that
+        broke `plan` had only cancelled runs, the next finished one failed
+        it), so the run after counts too. Runs with no creation time are
+        skipped."""
+        twin, prefix = DEV_TWINS.get(workflow, (workflow, ""))
+        before = after = None
+        for page in range(1, DEV_PUSH_PAGES + 1):
+            batch = (
+                self.call(
+                    "GET",
+                    f"repos/{self.repo}/actions/workflows/{twin}/runs?event=push"
+                    f"&branch={BASE}&status=completed&per_page=20&page={page}",
+                ).get("workflow_runs")
+                or []
+            )
+            for run in batch:  # newest first
+                made = iso_seconds(run.get("created_at"))
+                if run.get("conclusion") not in ("success", "failure") or made is None:
+                    continue
+                if made > at:
+                    after = run
+                else:
+                    before = run
+                    break
+            if before or len(batch) < 20:
+                break
+        jobs: set = set()
+        for run in (before, after):
+            if run and run["conclusion"] == "failure":
+                jobs |= {prefix + job["name"] for job in self.failed_jobs([run], required)}
+        return jobs
+
+
 class Live:
     """The writes one tick makes. Only constructed in live mode."""
 
@@ -2514,9 +3612,21 @@ class Live:
         # pr -> (head, dev commit) of an adopted pull request whose merge
         # into a rollup conflicted (adopt_conflicted).
         self.adopt_conflicts: dict = {}
+        # pr -> (head, dev commit, unit) of a member the conflict check
+        # deferred (deferred_conflict), and pr -> epoch seconds since its
+        # queue entry has been UNMERGEABLE (track_unmergeable).
+        self.conflict_deferred: dict = {}
+        self.unmergeable: dict = {}
+        # This tick's culprit records (culprit_step): a split rollup's
+        # manifest id -> the prediction its halves carry, and a rollup
+        # number -> the outcome its evicted member's comment records.
+        self.culprit_halves: dict = {}
+        self.culprit_outcomes: dict = {}
         # (pr, group commit) of each stuck queue entry already posted to
         # Slack (alert_stuck). A new loop run may post one once more.
         self.stuck_alerted: set = set()
+        # The status issue's number, found or filed once per loop run.
+        self.status_issue: int | None = None
 
     def adoption_paused(self) -> str | None:
         if self.adopt_refused and time.monotonic() - self.adopt_refused[0] < ADOPT_PAUSE_SECONDS:
@@ -2685,6 +3795,8 @@ class Live:
             "sha"
         ]
         manifest = new_manifest(base_sha, members, parent)
+        if parent in self.culprit_halves:
+            manifest["culprit"] = self.culprit_halves[parent]
         branch = BRANCH_PREFIX + manifest["id"]
         self.app.call(
             "POST",
@@ -3019,6 +4131,11 @@ class Live:
                 "body": f"The batch train saw this pull request red on its own in rollup #{rollup} "
                 f"(head `{sha[:12]}`). It leaves the train until a new head is pushed. Failing run: "
                 f"{links or f'see #{rollup}'}.\n\n<!-- devflow-train:red pr={pr} sha={sha} -->"
+                + (
+                    "\n" + culprit_marker(self.culprit_outcomes[rollup])
+                    if rollup in self.culprit_outcomes
+                    else ""
+                )
             },
         )
 
@@ -3044,6 +4161,115 @@ class Live:
             except (*WRITE_ERRORS, ValueError) as err:
                 print(f"::warning::stuck alert #{entry['pr']} not posted: {err}", flush=True)
 
+    def publish_status(self, body: str) -> bool:
+        """Write the loop's status record: one write (the issue body) per
+        call, with GITHUB_TOKEN (the live job's issues: write). The issue is
+        found by STATUS_LABEL, open or closed, once per loop run, and filed
+        only if there is none. A failure only warns: the train goes on."""
+        try:
+            if self.status_issue is None:
+                self.status_issue = self.find_status_issue(body)
+            else:
+                self.actions.call(
+                    "PATCH", f"repos/{self.repo}/issues/{self.status_issue}", {"body": body}
+                )
+            return True
+        except (*WRITE_ERRORS, KeyError, TypeError) as err:
+            print(f"::warning title=train status::not published: {err}", flush=True)
+            self.status_issue = None  # deleted or moved: find or file it again
+            return False
+
+    def find_status_issue(self, body: str) -> int:
+        """The status issue's number, its body now `body`; files it (and its
+        label, as the breaker does) if there is none."""
+        found = self.actions.call(
+            "GET",
+            f"repos/{self.repo}/issues?labels={urllib.parse.quote(STATUS_LABEL)}&state=all&per_page=20",
+        )
+        issues = sorted(i["number"] for i in found or () if "pull_request" not in i)
+        if issues:
+            self.actions.call("PATCH", f"repos/{self.repo}/issues/{issues[0]}", {"body": body})
+            return issues[0]
+        try:
+            self.actions.call(
+                "POST",
+                f"repos/{self.repo}/labels",
+                {"name": STATUS_LABEL, "color": "0e8a16", "description": "The batch train's live status"},
+            )
+        except WRITE_ERRORS:
+            pass  # the label exists
+        made = self.actions.call(
+            "POST",
+            f"repos/{self.repo}/issues",
+            {"title": STATUS_TITLE, "labels": [STATUS_LABEL], "body": body},
+        )
+        return made["number"]
+
+    def queue_groups(self) -> set | None:
+        """Every queue entry's group commit, read now (the tick's read can be
+        minutes old). None when the queue is not read whole: no queue, a
+        FORBIDDEN or failed read, or more pages than QUEUE_OID_PAGES."""
+        owner, name = self.repo.split("/")
+        query = REPO_VARS.format(
+            ", $after: String",
+            f'mergeQueue(branch: "{BASE}") {{ entries(first: 100, after: $after) '
+            + PAGE.format("headCommit { oid }")
+            + " }",
+        )
+        groups, after = set(), None
+        try:
+            for _ in range(QUEUE_OID_PAGES):
+                queue = (self.actions.graphql(query, owner=owner, name=name, after=after).get("repository") or {}).get("mergeQueue")
+                if queue is None or queue.get("entries") is None:
+                    return None
+                page = queue["entries"]
+                groups |= {(e.get("headCommit") or {}).get("oid") for e in page["nodes"]} - {None}
+                if not page["pageInfo"]["hasNextPage"]:
+                    return groups
+                after = page["pageInfo"]["endCursor"]
+        except (*WRITE_ERRORS, KeyError, TypeError, AttributeError) as err:
+            print(f"::warning title=train stale runs::queue not read, nothing cancelled: {err}", flush=True)
+            return None
+        return None
+
+    def cancel_stale_queue_runs(self, now: float) -> int:
+        """Cancel the stale merge_group runs (stale_queue_runs); returns how
+        many were asked to cancel. Fails open: an unread queue or listing
+        cancels nothing, and a failed cancel only warns."""
+        groups = self.queue_groups()
+        if groups is None:
+            return 0
+        cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - STALE_RUN_MINUTES * 60))
+        runs = []
+        try:
+            for status in ("queued", "in_progress"):
+                # Only runs older than the cutoff, page by page: live groups'
+                # runs come first (newest first) and can fill a page.
+                for page in range(1, STALE_RUN_PAGES + 1):
+                    batch = (self.actions.call(
+                        "GET",
+                        f"repos/{self.repo}/actions/runs?event=merge_group&status={status}"
+                        f"&created=%3C{cutoff}&per_page=100&page={page}",
+                    ) or {}).get("workflow_runs") or []
+                    runs += batch
+                    if len(batch) < 100:
+                        break
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train stale runs::runs not read, nothing cancelled: {err}", flush=True)
+            return 0
+        stale = stale_queue_runs(runs, groups, now)
+        done = 0
+        for run in stale:
+            try:
+                # 202: cancel requested; 409: it finished meanwhile.
+                self.actions.call("POST", f"repos/{self.repo}/actions/runs/{run['id']}/cancel", ok=(202, 409))
+                done += 1
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train stale runs::run {run['id']}: {err}", flush=True)
+        if done:
+            print(f"train: cancelled {done} stale merge_group run(s): no queue entry builds their commit", flush=True)
+        return done
+
     def label(self, pr: int, name: str):
         self.app.call(
             "POST", f"repos/{self.repo}/issues/{pr}/labels", {"labels": [name]}
@@ -3061,74 +4287,86 @@ def execute(result: dict, live: Live, red_runs: dict):
     """Carry out a plan. Rollup actions first, so freed members re-batch."""
     members, rollups = result["_members"], result["_rollups"]
     live.alert_stuck(result.get("stuck") or [])
+    # One rollup's failed write must not stop the other rollups or the
+    # batches. Its members stay out of this tick's batches, and the tick
+    # still fails at the end, so the loop's failure count holds.
+    failed: list = []
+    unsettled: set = set()
     for act in result["rollup_actions"]:
         rollup = rollups[act["rollup"]]
         kind = act["action"]
-        if kind == "enqueue":
-            live.enqueue(rollup)
-            if act.get("nonrequired_alert"):
-                live.alert_nonrequired(rollup, act["nonrequired_alert"])
-        elif kind == "retry":
-            live.retry(rollup, red_runs.get(rollup["number"], []), act["failure"])
-        elif kind == "requeue":
-            live.requeue(rollup)
-        elif kind == "rebuild":
-            for pr in act["drop"]:
-                # No train:stale on a member still in the merge queue: an
-                # adoptee the train never took out, or one a person enqueued.
-                if pr in members and not members[pr]["in_queue"]:
-                    live.label(pr, STALE_LABEL)
-            live.close(
-                rollup,
-                f"Closed by the batch train: rebuilding{': ' + act['why'] if act.get('why') else ''}."
-                f" Dropped: {act['drop'] or 'none'}.",
-            )
-        elif kind == "hold" and act.get("new"):
-            live.hold(rollup, act["jobs"])
-        elif kind == "close-red":
-            live.close(
-                rollup,
-                f"Closed by the batch train: red ({act['signal']}) while the base is red "
-                f"({', '.join(f'#{n}' for n in result['paused_by'])}). Nothing is split "
-                "or marked red; the members re-batch once dev is fixed.",
-            )
-        elif kind == "release":
-            # A person took it out: the members stay off the train until a
-            # person removes train:hold.
-            for member in rollup["manifest"]["members"]:
-                if member["pr"] in members:
-                    live.label(member["pr"], HOLD_LABEL)
-            live.close(
-                rollup,
-                f"Closed by the batch train: removed from the queue by a person. Its members "
-                f"have {HOLD_LABEL}; remove it to let the train take one again.",
-            )
-        elif kind == "split":
-            for half in act["halves"]:
-                chosen = [members[pr] for pr in half if pr in members]
-                if chosen:
-                    live.open_rollup(chosen, parent=rollup["manifest"]["id"])
-            live.close(
-                rollup,
-                f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}.",
-            )
-        elif kind == "evict":
-            live.evict(
-                act["pr"],
-                act["sha"],
-                rollup["number"],
-                red_runs.get(rollup["number"], []),
-            )
-            live.close(
-                rollup, f"Closed by the batch train: #{act['pr']} is red on its own."
-            )
-        if act.get("passed_on_retry"):
-            live.note_pass(rollup, act["passed_on_retry"])
-        if act.get("ask_approval"):
-            try:
-                live.ask_approval(rollup)
-            except RuntimeError as err:  # a person can still approve; ask again next tick
-                print(f"::warning title=train approval #{rollup['number']}::{err}", flush=True)
+        try:
+            if kind == "enqueue":
+                if act.get("why"):
+                    print(f"train: rollup #{rollup['number']}: {act['why']}", flush=True)
+                live.enqueue(rollup)
+                if act.get("nonrequired_alert"):
+                    live.alert_nonrequired(rollup, act["nonrequired_alert"])
+            elif kind == "retry":
+                live.retry(rollup, red_runs.get(rollup["number"], []), act["failure"])
+            elif kind == "requeue":
+                live.requeue(rollup)
+            elif kind == "rebuild":
+                for pr in act["drop"]:
+                    # No train:stale on a member still in the merge queue: an
+                    # adoptee the train never took out, or one a person enqueued.
+                    if pr in members and not members[pr]["in_queue"]:
+                        live.label(pr, STALE_LABEL)
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: rebuilding{': ' + act['why'] if act.get('why') else ''}."
+                    f" Dropped: {act['drop'] or 'none'}.",
+                )
+            elif kind == "hold" and act.get("new"):
+                live.hold(rollup, act["jobs"])
+            elif kind == "close-red":
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: red ({act['signal']}) while the base is red "
+                    f"({', '.join(f'#{n}' for n in result['paused_by'])}). Nothing is split "
+                    "or marked red; the members re-batch once dev is fixed.",
+                )
+            elif kind == "release":
+                # A person took it out: the members stay off the train until a
+                # person removes train:hold.
+                for member in rollup["manifest"]["members"]:
+                    if member["pr"] in members:
+                        live.label(member["pr"], HOLD_LABEL)
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: removed from the queue by a person. Its members "
+                    f"have {HOLD_LABEL}; remove it to let the train take one again.",
+                )
+            elif kind == "split":
+                for half in act["halves"]:
+                    chosen = [members[pr] for pr in half if pr in members]
+                    if chosen:
+                        live.open_rollup(chosen, parent=rollup["manifest"]["id"])
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}.",
+                )
+            elif kind == "evict":
+                live.evict(
+                    act["pr"],
+                    act["sha"],
+                    rollup["number"],
+                    red_runs.get(rollup["number"], []),
+                )
+                live.close(
+                    rollup, f"Closed by the batch train: #{act['pr']} is red on its own."
+                )
+            if act.get("passed_on_retry"):
+                live.note_pass(rollup, act["passed_on_retry"])
+            if act.get("ask_approval"):
+                try:
+                    live.ask_approval(rollup)
+                except RuntimeError as err:  # a person can still approve; ask again next tick
+                    print(f"::warning title=train approval #{rollup['number']}::{err}", flush=True)
+        except WRITE_ERRORS as err:
+            failed.append(f"rollup #{rollup['number']} ({kind}): {err}")
+            print(f"::error title=train rollup #{rollup['number']}::{kind} failed: {err}", flush=True)
+            unsettled |= {m["pr"] for m in rollup["manifest"]["members"]}
     for change in result["label_changes"]:
         live.unlabel(change["pr"], change["remove"])
     # One pull request's failed write must not stop the others or the batches.
@@ -3156,6 +4394,8 @@ def execute(result: dict, live: Live, red_runs: dict):
         # outside both the queue and a rollup.
         chosen, entries = [], []
         for pr in batch:
+            if pr in unsettled:
+                continue
             if pr in adopt:
                 if pr not in fresh or live.adoption_paused():
                     adopt[pr]["done"] = "left in the queue"
@@ -3165,6 +4405,8 @@ def execute(result: dict, live: Live, red_runs: dict):
         out = live.open_rollup(chosen) if chosen else {}
         if entries:
             live.take_adopted(out, entries)
+    if failed:
+        raise RuntimeError("; ".join(failed))
 
 
 def summary(result: dict) -> str:
@@ -3176,9 +4418,12 @@ def summary(result: dict) -> str:
         + ("" if result.get("no_queue") or result.get("queue_method") == "MERGE" else " (paused: not MERGE)"),
         f"- Queue entries: {result['queue_entries']}; free train slots: {result['train_slots']}"
         f" (rollups building: {result.get('rollups_building')}, in the queue: {result.get('rollups_queued')})",
+        f"- Why: {result.get('slots_why')}",
+        f"- Queue entries (position, pull request, state): {result.get('queue_states') or 'none'}",
         f"- Eligible in order: {result['eligible'] or 'none'}",
         f"- Planned batches: {result['batches'] or 'none'}",
         f"- Adoption from the merge queue: {result.get('adoption')}",
+        f"- Stale merge_group runs cancelled: {result.get('stale_queue_runs_cancelled', 'not run')}",
     ]
     lines += [
         f"- #{a['pr']} adopted from the queue (position {a['position']}): {a.get('done') or 'planned'}"
@@ -3204,9 +4449,47 @@ def summary(result: dict) -> str:
         if a.get("passed_on_retry"):
             lines.append(f"- Rollup #{a['rollup']}: passed on retry ({a['passed_on_retry']})")
     lines += [
+        f"- Rollup #{n}: culprit predicted {named(c)} ({c['confidence']})"
+        + (", tested alone first" if c.get("first") and "actual" not in c else "")
+        + (f", isolated #{c['actual']}: {'right' if c['hit'] else 'wrong'}" if "actual" in c else "")
+        for n, c in sorted((result.get("culprit") or {}).items())
+    ]
+    lines += [
         f"- #{pr} excluded: {why}" for pr, why in sorted(result["excluded"].items())
     ]
     return "\n".join(lines) + "\n"
+
+
+def run_url() -> str:
+    return "{}/{}/actions/runs/{}".format(
+        os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
+        os.environ.get("GITHUB_REPOSITORY", ""),
+        os.environ.get("GITHUB_RUN_ID", ""),
+    )
+
+
+def stamp(epoch: float) -> str:
+    """UTC, and IST for the people who read it."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch)) + time.strftime(
+        " (%H:%M IST)", time.gmtime(epoch + 5.5 * 3600)
+    )
+
+
+def status_body(text: str, now: float, next_by: float | None = None) -> str:
+    """The status issue's body: when, which run, when the next tick is due,
+    then `text` in a code block. In a code block a pull request number is no
+    link, so the edits add no cross-reference to each pull request named."""
+    head = [f"Updated {stamp(now)} by {run_url()}"]
+    if next_by is not None:
+        head.append(
+            f"Next tick due by {stamp(next_by)}. No update by then: the loop is slow,"
+            " stuck or stopped."
+        )
+    body = text.replace("```", "'" * 3)
+    room = STATUS_LIMIT - sum(len(h) for h in head) - 100
+    if len(body) > room:
+        body = body[:room] + "\n... (cut: an issue body has a size limit)"
+    return "\n\n".join(head) + "\n\n```text\n" + body + "\n```\n"
 
 
 def backoff_seconds(limits: dict, now: float, floor: int) -> float:
@@ -3304,6 +4587,7 @@ def tick(
 ) -> dict:
     """breaker: a devflow_tick.Api for the base-health breaker, or None."""
     before = reader.calls, live.app.calls if live else 0, reader.rest_check_heads
+    read_at = time.time()
     data = reader.gather()
     data["adopt_paused"] = live.adoption_paused() if live else None
     data["adopt_conflicts"] = dict(live.adopt_conflicts) if live else {}
@@ -3313,9 +4597,11 @@ def tick(
     # The listing may not show an issue filed a moment ago.
     data["base_red"] = sorted(set(reader.base_red()) | filed)
     attach(reader, data, required, cfg)
+    red_jobs: dict = {}  # rollup number -> its failed jobs (culprit_step)
     reader.attach_dev_migrations(data)
     reader.attach_ci_starts(data, data.get("now") or time.time())
     red_runs, failures, dev_red, on_dev = {}, {}, {}, {}
+    dev_red_then, then_dev = {}, {}
 
     def shared(jobs: list) -> list:
         """The jobs dev's newest finished push run also fails, read once a
@@ -3324,6 +4610,15 @@ def tick(
             if job["workflow"] not in on_dev:
                 on_dev[job["workflow"]] = reader.dev_red_jobs(job["workflow"], required)
         return [j for j in jobs if j["job"] in on_dev[j["workflow"]]]
+
+    def shared_then(jobs: list, at: float) -> list:
+        """The jobs dev also failed when a red run started (dev_red_jobs_at),
+        read once a tick per workflow and start."""
+        for job in jobs:
+            key = (job["workflow"], at)
+            if key not in then_dev:
+                then_dev[key] = reader.dev_red_jobs_at(job["workflow"], required, at)
+        return [j for j in jobs if j["job"] in then_dev[(j["workflow"], at)]]
 
     data["nonrequired_red"] = {}
     for node in data["repository"]["rollups"]["nodes"]:
@@ -3351,15 +4646,51 @@ def tick(
         runs = reader.failed_runs(rollup, signal)
         red_runs[number] = runs
         jobs = reader.failed_jobs(runs, required)
+        red_jobs[number] = jobs
         failures[number] = classify_failure(reader.job_logs(jobs), cfg.signatures)
-        if on_red(manifest, failures[number], signal)["action"] == "evict":
-            dev_red[number] = shared(
-                [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
-            )
-    result = plan(data, required, cfg, failures, dev_red)
+        named = [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
+        step = on_red(manifest, failures[number], signal)["action"]
+        if step == "evict":
+            dev_red[number] = shared(named)
+        # A red that dev had too when the run started is the base's, if dev
+        # passes those jobs now (rollup_action rebuilds it).
+        starts = [t for t in (iso_seconds(r.get("created_at")) for r in runs) if t is not None]
+        if starts and step in ("retry", "split", "evict"):
+            dev_red_then[number] = shared_then(named, min(starts))
+            if dev_red_then[number] and number not in dev_red:
+                dev_red[number] = shared(named)
+    if live and cfg.conflict_check != "off":
+        entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+        live.unmergeable = track_unmergeable(live.unmergeable, entries, read_at)
+        data["unmergeable_since"] = dict(live.unmergeable)
+        dev_sha = ((data["repository"].get("dev") or {}).get("target") or {}).get("oid")
+        # A deferral holds only on the dev, the queue and the open rollups
+        # it was made against: the unit it conflicted with may leave
+        # without landing.
+        key = (dev_sha, units_key(data["repository"]))
+        live.conflict_deferred = {
+            pr: seen for pr, seen in live.conflict_deferred.items() if (seen[1], seen[3]) == key
+        }
+        data["conflict_deferred"] = dict(live.conflict_deferred) if cfg.conflict_check == "on" else {}
+    result = plan(data, required, cfg, failures, dev_red, dev_red_then)
     result["failures"] = failures
+    if not result["train_slots"]:
+        print(f"train slots: {result['slots_why']}", flush=True)
+    if cfg.conflict_check != "off" and result["batches"]:
+        found = check_conflicts(result, data["repository"], cfg)
+        if found:
+            result["conflict_check"] = {k: found[k] for k in ("mode", "deferred", "dropped")}
+            if live and cfg.conflict_check == "on":
+                units = units_key(data["repository"])
+                for pr, unit in found["deferred"].items():
+                    head = result["_members"][pr]["head_sha"]
+                    live.conflict_deferred[pr] = (head, result["dev_sha"], unit, units)
+    if cfg.culprit_mode != "off":
+        result["culprit"] = culprit_step(result, failures, red_jobs, reader, live, cfg)
+    reader.log_cache.clear()  # each tick reads its logs again, as before
     if live:
         execute(result, live, red_runs)
+        result["stale_queue_runs_cancelled"] = live.cancel_stale_queue_runs(time.time())
     result["api"] = {
         "calls": reader.calls - before[0],
         "app_calls": (live.app.calls - before[1]) if live else 0,
@@ -3479,11 +4810,7 @@ def alert_crash(err: Exception) -> None:
     url = os.environ.get("SLACK_WEBHOOK_URL")
     if os.environ.get("DEVFLOW_HEARTBEAT") != "live" or not url:
         return
-    run = "{}/{}/actions/runs/{}".format(
-        os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
-        os.environ.get("GITHUB_REPOSITORY", ""),
-        os.environ.get("GITHUB_RUN_ID", ""),
-    )
+    run = run_url()
     detail = " ".join(f"{type(err).__name__}: {err}".split())[:300]
     try:
         post_slack(url, f":rotating_light: batch train stopped: {detail} {run}")
@@ -3508,6 +4835,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     parity = sub.add_parser("parity")
     parity.add_argument("--candidate", required=True)
     parity.add_argument("--landed", required=True)
+    report = sub.add_parser("culprit-report", help="culprit predictions against bisection")
+    report.add_argument("--days", type=float, default=7)
+    backtest = sub.add_parser("culprit-backtest", help="the culprit rule over past splits")
+    backtest.add_argument("--since", required=True, help="ISO date or time, UTC")
+    backtest.add_argument("--budget", type=int, default=600, help="REST reads at most (about)")
     return parser.parse_args(argv)
 
 
@@ -3535,6 +4867,24 @@ def run_cmd(args: argparse.Namespace) -> int:
             )
         )
         return 0 if ok else 1
+    if args.cmd == "culprit-report":
+        report = culprit_report(reader, Config().train_login, args.days)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
+    if args.cmd == "culprit-backtest":
+        left = reader.call("GET", "rate_limit")["resources"]["core"]["remaining"]
+        if left < args.budget + RATE_FLOOR:
+            raise RuntimeError(f"{left} REST calls left: below the budget {args.budget} plus {RATE_FLOOR}")
+        report = culprit_backtest(
+            reader,
+            Config().train_login,
+            args.since,
+            reader.required_checks(),
+            parse_signatures(reader.file_text(SIGNATURES_FILE)),
+            args.budget,
+        )
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
 
     def load() -> tuple:
         """Policy from dev: read again every CONFIG_SECONDS, so a change to
@@ -3568,6 +4918,9 @@ def run_cmd(args: argparse.Namespace) -> int:
     start = time.monotonic()
     deadline = start + args.loop_minutes * 60
     failed = 0
+    if live:
+        # The first tick can take minutes and prints nothing until it ends.
+        live.publish_status(status_body("The loop started; its first tick is running.", time.time()))
     try:
         while True:
             if time.monotonic() - loaded > CONFIG_SECONDS:
@@ -3576,6 +4929,7 @@ def run_cmd(args: argparse.Namespace) -> int:
                     live.cfg = cfg
             if minter:
                 live.app.token = minter.get()
+            began = time.time()
             try:
                 result = tick(reader, required, cfg, live, breaker, file_trips)
                 failed = 0
@@ -3584,10 +4938,27 @@ def run_cmd(args: argparse.Namespace) -> int:
                 # run of failures is not transient: stop and show it.
                 failed += 1
                 print(f"::error title=train tick failed ({failed})::{err}", flush=True)
-                if failed >= MAX_FAILED_TICKS or not args.loop_minutes:
+                stops = failed >= MAX_FAILED_TICKS or not args.loop_minutes
+                if live:
+                    live.publish_status(status_body(
+                        f"Tick failed ({failed} in a row; the loop stops at {MAX_FAILED_TICKS})"
+                        f"{': stopped' if stops else ''}: {err}",
+                        time.time(),
+                        None if stops else time.time() + args.interval,
+                    ))
+                if stops:
                     raise
                 time.sleep(args.interval)
                 continue
+            if live:
+                more = keep_looping(time.monotonic(), deadline, args.interval)
+                live.publish_status(status_body(
+                    f"Tick took {time.time() - began:.0f} s."
+                    + ("" if more else " The loop ended here; the next run starts it again.")
+                    + "\n" + summary({**result, "mode": args.mode}),
+                    time.time(),
+                    time.time() + args.interval if more else None,
+                ))
             result["mode"] = args.mode
             result["loop"] = {
                 "minutes": round((time.monotonic() - start) / 60, 1),

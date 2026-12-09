@@ -434,9 +434,18 @@ class TestLegacyAuthorizeAndConsent:
             client__client_id="legacy-client"
         ).exists()
 
-    @pytest.mark.parametrize("redirect_uri", [HTTPS_REDIRECT, LOOPBACK_REDIRECT])
-    def test_allowed_uri_works_end_to_end(self, auth_client, redirect_uri):
-        _legacy_client([redirect_uri])
+    @pytest.mark.parametrize("approved", [True, False])
+    @pytest.mark.parametrize(
+        "redirect_uri",
+        [HTTPS_REDIRECT, LOOPBACK_REDIRECT, HTTPS_REDIRECT + "?view=editor"],
+    )
+    def test_consent_preserves_callback_query(
+        self, auth_client, redirect_uri, approved
+    ):
+        from mcp_server.models.oauth_code import MCPOAuthCode
+
+        client = _legacy_client([redirect_uri])
+        state = "editor & preview+1"
 
         info = auth_client.get(
             "/mcp/oauth/authorize/",
@@ -452,14 +461,23 @@ class TestLegacyAuthorizeAndConsent:
             {
                 "client_id": "legacy-client",
                 "redirect_uri": redirect_uri,
-                "state": "synthetic-state",
-                "approved": True,
+                "state": state,
+                "approved": approved,
                 "selected_groups": [],
             },
             format="json",
         )
 
         assert response.status_code == 200, response.content
-        redirect_url = response.json()["result"]["redirect_url"]
-        assert redirect_url.startswith(f"{redirect_uri}?")
-        assert parse_qs(urlsplit(redirect_url).query)["code"][0]
+        callback = urlsplit(redirect_uri)
+        result = urlsplit(response.json()["result"]["redirect_url"])
+        assert result._replace(query="") == callback._replace(query="")
+        query = parse_qs(result.query)
+        expected = {**parse_qs(callback.query), "state": [state]}
+        if approved:
+            code = MCPOAuthCode.objects.get(client=client)
+            assert code.code and code.redirect_uri == redirect_uri
+            assert query == {**expected, "code": [code.code]}
+        else:
+            assert query == {**expected, "error": ["access_denied"]}
+            assert not MCPOAuthCode.objects.filter(client=client).exists()
