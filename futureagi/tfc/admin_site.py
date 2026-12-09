@@ -119,7 +119,7 @@ def report_staff_without_authenticator(logger) -> int | None:
     from django.db import DatabaseError
 
     try:
-        count = staff_without_confirmed_totp().count()
+        count: int = staff_without_confirmed_totp().count()
     except DatabaseError as error:
         logger.debug(
             "admin_staff_without_authenticator_unchecked",
