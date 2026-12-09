@@ -428,6 +428,9 @@ class Fixture:
         timeout_line = re.compile(
             r"(?:error: )?timed out waiting for the condition(?: on \S+)?"
         )
+        notice = re.compile(
+            r"Warning: |[IW]\d{4} \d{2}:\d{2}:\d{2}\.\d{6} +\d+ \S+\.go:\d+\] "
+        )
         errors: list[str] = []
         for attempt, seconds in enumerate((600, 300)):
             if attempt:
@@ -450,7 +453,7 @@ class Fixture:
             errors = [
                 line
                 for line in result.stderr.splitlines()
-                if line and not line.startswith("Warning: ")
+                if line and not notice.match(line)
             ]
             timed_out = bool(errors) and all(map(timeout_line.fullmatch, errors))
             if result.returncode != 1 or not timed_out:
