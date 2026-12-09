@@ -649,9 +649,7 @@ _FALLBACK = {
     "raw-log-text": {
         "strings": {"raw_log": f'{{"id": "{PROVIDER}", "duration": Infinity}}'}
     },
-    "extra": {
-        "extra": f'{{"fi.simulator.call_execution_id": "{CALL}", "score": NaN}}'
-    },
+    "extra": {"extra": f'{{"fi.simulator.call_execution_id": "{CALL}", "score": NaN}}'},
 }
 
 
@@ -688,9 +686,7 @@ def test_ordinary_values_yield_no_evidence(store, columns):
 
 
 @pytest.mark.parametrize("columns", list(_FALLBACK.values()), ids=list(_FALLBACK))
-def test_a_value_the_store_cannot_parse_is_decided_by_the_link_reader(
-    store, columns
-):
+def test_a_value_the_store_cannot_parse_is_decided_by_the_link_reader(store, columns):
     elements, expected = _seed_vector(store, columns)
 
     assert any(expected), "a fallback vector the link resolver reads nothing of"
