@@ -107605,6 +107605,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Trials",
           type: "integer",
           default: 1,
+          maximum: 20,
+          minimum: 1,
         },
         policy: {
           $ref: "#/definitions/RlPolicy",
