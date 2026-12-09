@@ -42,6 +42,7 @@ from accounts.utils import (
     lock_account_and_membership,
     resolve_org,
     resolve_org_role,
+    workspace_invite_has_deactivated_account,
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -125,6 +126,7 @@ class WorkspaceManagementView(APIView):
                     "display_name": workspace.display_name,
                     "description": workspace.description,
                     "is_default": workspace.is_default,
+                    "allow_production_scenarios": workspace.allow_production_scenarios,
                     "member_count": member_count,
                     "created_at": workspace.created_at.strftime("%Y-%m-%d"),
                     "created_by": workspace.created_by.name,
@@ -226,6 +228,9 @@ class WorkspaceManagementView(APIView):
             )
 
         try:
+            if workspace_invite_has_deactivated_account(emails):
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
+
             # Create new workspace
             workspace = Workspace.objects.create(
                 name=workspace_name,
@@ -529,6 +534,10 @@ class WorkspaceManagementView(APIView):
             workspace.display_name = request.validated_data["display_name"]
         if "description" in request.validated_data:
             workspace.description = request.validated_data["description"]
+        if "allow_production_scenarios" in request.validated_data:
+            workspace.allow_production_scenarios = request.validated_data[
+                "allow_production_scenarios"
+            ]
 
         workspace.save()
 
@@ -538,6 +547,7 @@ class WorkspaceManagementView(APIView):
                 "name": workspace.name,
                 "display_name": workspace.display_name,
                 "description": workspace.description,
+                "allow_production_scenarios": workspace.allow_production_scenarios,
             },
             "message": "Workspace updated successfully",
         }

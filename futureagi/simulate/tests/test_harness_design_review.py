@@ -611,6 +611,7 @@ def test_a_build_from_an_agent_waits_for_approval(
     settings.HARNESS_VERSIONING_ENABLED = False
     runtime = SimpleNamespace(
         agent_version_id=None,
+        agent_definition_id=None,
         source_kind="github",
         credential_names=[],
         credential_fingerprints={},
@@ -692,6 +693,7 @@ def test_a_build_with_chosen_sources_reads_its_agent_and_its_sources_at_once(
     settings.HARNESS_VERSIONING_ENABLED = False
     runtime = SimpleNamespace(
         agent_version_id=None,
+        agent_definition_id=None,
         source_kind="github",
         credential_names=[],
         credential_fingerprints={},
