@@ -23,6 +23,7 @@ import InsightsReplayScope from "src/components/insights-replay-scope";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
+import { RECENT_QUESTIONS_KEY } from "src/sections/insights-hub/recentQuestions.js";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
 import {
@@ -513,6 +514,8 @@ export default function AskPage() {
       }));
       setPending(null);
       refreshHistory();
+      // The hub's pick page lists it among the recent questions next time.
+      queryClient.invalidateQueries({ queryKey: RECENT_QUESTIONS_KEY });
       // New questions were saved as evaluators.
       queryClient.invalidateQueries({
         queryKey: [SAVED_QUESTIONS_KEY, observeId],

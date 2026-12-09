@@ -18,9 +18,12 @@ import {
 // The Ask pick page's "Recent questions": each project's latest questions,
 // so the page is useful before a project is picked. A row opens its run.
 
-// Question, project, answer, age. The last two are fixed so they line up
-// from row to row.
+// Question, project, answer, age, on one line once the card is WIDE; the
+// last two are fixed so they line up from row to row. On a narrower card
+// the question has a line of its own, with the other three below it.
+const WIDE = "@container (min-width: 640px)";
 const COLUMNS = "minmax(0, 1fr) auto 160px 96px";
+const NARROW_COLUMNS = "minmax(0, 1fr) auto auto";
 const NUMBER = { fontVariantNumeric: "tabular-nums" };
 
 function RecentRow({ run }) {
@@ -33,11 +36,15 @@ function RecentRow({ run }) {
       sx={{
         width: "100%",
         display: "grid",
-        gridTemplateColumns: COLUMNS,
+        gridTemplateColumns: NARROW_COLUMNS,
         alignItems: "center",
         gap: 1.5,
+        // Two lines: the question, then its project, answer and age.
+        rowGap: 0.5,
         minHeight: 40,
         px: 2,
+        py: 1,
+        [WIDE]: { gridTemplateColumns: COLUMNS, py: 0 },
         borderTop: "1px solid",
         borderColor: "divider",
         textAlign: "left",
@@ -55,7 +62,12 @@ function RecentRow({ run }) {
         component="span"
         noWrap
         title={question}
-        sx={{ display: "block", fontWeight: 500 }}
+        sx={{
+          display: "block",
+          fontWeight: 500,
+          gridColumn: "1 / -1",
+          [WIDE]: { gridColumn: "auto" },
+        }}
       >
         {question}
       </Typography>
@@ -64,7 +76,11 @@ function RecentRow({ run }) {
         variant="outlined"
         label={run.projectName}
         title={run.projectName}
-        sx={{ maxWidth: 160 }}
+        sx={{
+          maxWidth: "100%",
+          justifySelf: "start",
+          [WIDE]: { maxWidth: 160 },
+        }}
       />
       <Typography
         variant="s1"
@@ -211,6 +227,8 @@ export default function RecentQuestions() {
       aria-labelledby={titleId}
       sx={{
         mt: 3,
+        // The rows lay out by the card's own width (WIDE), not the window's.
+        containerType: "inline-size",
         border: "1px solid",
         borderColor: "divider",
         borderRadius: 1,

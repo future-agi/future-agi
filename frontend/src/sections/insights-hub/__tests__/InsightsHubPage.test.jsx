@@ -28,6 +28,8 @@ const state = vi.hoisted(() => ({
   mounted: [],
   broken: new Set(),
   refetch: null,
+  // Each project's Topics report, by project id, where a test gives one.
+  topics: {},
 }));
 
 vi.mock("src/api/project/project-detail", () => ({
@@ -65,6 +67,20 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 vi.mock("src/components/loading-screen", () => ({
   LoadingScreen: () => <div>loading</div>,
 }));
+// The Topics tab's reads, already answered: each project's report is at
+// hand, as it is once read.
+vi.mock("../topics/topicsApi", () => ({
+  useTopicSources: () => ({ sources: {} }),
+  useTopicsOverview: (projectId) =>
+    state.topics[projectId] ?? {
+      source: null,
+      run: null,
+      overview: null,
+      isLoading: false,
+      isError: false,
+      refetch: () => {},
+    },
+}));
 // Records each tooltip's title, then renders the real tooltip: the header's
 // ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
 const tooltipSpy = vi.hoisted(() => vi.fn());
@@ -83,7 +99,11 @@ vi.mock("@mui/material", async (importOriginal) => {
 import { enqueueSnackbar } from "notistack";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { CAPABILITY } from "src/hooks/useCapabilities";
+import configsFixture from "src/sections/projects/Insights/__tests__/fixtures/configs.json";
+import runFixture from "src/sections/projects/Insights/__tests__/fixtures/run_sessions_failures_v2.json";
 import InsightsHubPage from "../InsightsHubPage";
+import TopicsOverview from "../topics/TopicsOverview";
+import { topicsOverview } from "../topics/topicsFromInsights";
 import { useInsightsHub } from "../hubContext";
 import { setTopicsTabOverride } from "../topicsTabFlag";
 
@@ -118,7 +138,8 @@ function LocationProbe() {
   return <output data-testid="location">{`${pathname}${search}`}</output>;
 }
 
-const hubTree = (url) => (
+// `topics`: the Topics tab's page, a stand-in unless a test mounts the real one.
+const hubTree = (url, topics = <Tab name="topics" />) => (
   <HelmetProvider>
     <ThemeProvider theme={theme}>
       <MemoryRouter initialEntries={[url]}>
@@ -142,7 +163,7 @@ const hubTree = (url) => (
             />
             <Route path="reports" element={<ReportsTab />} />
             {/* As routes/sections/dashboard.jsx registers them. */}
-            <Route path="topics" element={<Tab name="topics" />} />
+            <Route path="topics" element={topics} />
             <Route
               path="topics/:lens/:topicId"
               element={<Tab name="topic" />}
@@ -186,6 +207,7 @@ beforeEach(() => {
   state.mounted = [];
   state.broken = new Set();
   state.refetch = vi.fn();
+  state.topics = {};
   vi.mocked(trackEvent).mockClear();
   vi.mocked(enqueueSnackbar).mockClear();
   window.localStorage.clear();
@@ -526,6 +548,83 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     renderHub("/dashboard/insights/p1/topics?lens=short");
     expect(location()).toBe("/dashboard/insights/p1/topics?lens=short");
     expect(state.mounted).toEqual(["topics"]);
+  });
+
+  it("opens the picked project's Topics unfiltered by the last project's Find", () => {
+    setTopicsTabOverride(true);
+    const run = runFixture.result;
+    const config = configsFixture.result.configs.find(
+      (c) => c.id === run.config_id,
+    );
+    // A project's report of these topics ([id, name, sessions]), read.
+    const report = (topics) => {
+      const overview = topicsOverview("want", config, {
+        ...run,
+        result: {
+          totals: { count: topics.reduce((sum, [, , n]) => sum + n, 0) },
+          categories: topics.map(([id, name, count]) => ({
+            id,
+            name,
+            level: 1,
+            stats: { count },
+          })),
+        },
+      });
+      return {
+        source: { config, run },
+        run,
+        overview,
+        isLoading: false,
+        isError: false,
+        refetch: () => {},
+      };
+    };
+    // Both projects' details and reports are at hand, so the picker opens
+    // the second in place, the Topics tab still mounted.
+    state.topics = {
+      p1: report([
+        ["bill", "Billing", 3],
+        ["refund", "Refunds", 1],
+      ]),
+      p2: report([
+        ["ship", "Shipping", 3],
+        ["order", "Orders", 1],
+      ]),
+    };
+    const FIND = "Find a topic by name";
+    // The topic ids of a project's rows, top to bottom.
+    const rows = (projectId) =>
+      screen
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+        .filter((href) =>
+          href?.startsWith(`/dashboard/insights/${projectId}/topics/want/`),
+        )
+        .map((href) => href.split("/").pop());
+    render(hubTree("/dashboard/insights/p1/topics", <TopicsOverview />));
+    expect(rows("p1")).toEqual(["bill", "refund"]);
+    fireEvent.click(screen.getByRole("button", { name: FIND }));
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "Bill" },
+    });
+    expect(rows("p1")).toEqual(["bill"]);
+
+    pickProject("Beta");
+    expect(location()).toBe("/dashboard/insights/p2/topics");
+    // Every one of its topics, Find closed, and empty when opened.
+    expect(rows("p2")).toEqual(["ship", "order"]);
+    expect(screen.queryByText(/No topic name contains/)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: FIND }));
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("");
+
+    // Within a project, a lens switch keeps the search.
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "Ship" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    expect(location()).toBe("/dashboard/insights/p2/topics?lens=feel");
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("Ship");
   });
 
   it("mounts a topic page under the Topics tab", () => {

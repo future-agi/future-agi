@@ -219,7 +219,7 @@ vi.mock("../viz", async (importOriginal) => ({
 
 import AskPage from "../AskPage";
 import { fetchRowIds } from "../useAskRows";
-import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { RECENT_QUESTIONS_KEY } from "src/sections/insights-hub/recentQuestions.js";
 import {
   presetWindow,
   viewSeed,
@@ -276,15 +276,11 @@ function renderAt(path, { hub = false, client: given } = {}) {
   const client = given ?? new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const page = inHub ? (
-    <InsightsHubContext.Provider
-      value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
-    >
-      <AskPage />
-    </InsightsHubContext.Provider>
-  ) : (
-    <AskPage />
-  );
+  const hubContext = {
+    inHub: hub,
+    projectId: hub ? PROJECT : null,
+    setProject: () => {},
+  };
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -307,7 +303,7 @@ function renderAt(path, { hub = false, client: given } = {}) {
         <Routes>
           <Route path="/dashboard/observe/:observeId/ask" element={page} />
           <Route
-            path="/dashboard/observe/:observeId/ask"
+            path="/dashboard/insights/:observeId/ask"
             element={
               <InsightsHubContext.Provider value={HUB}>
                 {page}
@@ -542,6 +538,68 @@ beforeEach(() => {
   fakes.historyError = null;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
+});
+
+describe("the hub's recent questions after a start", () => {
+  // The hub's pick page read its recent questions a moment ago and found
+  // nothing asked yet: still fresh, that answer would show again as it is,
+  // with no read, on the way back.
+  const pickPageRead = () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(RECENT_QUESTIONS_KEY, { off: false, runs: [] });
+    expect(client.getQueryState(RECENT_QUESTIONS_KEY)?.isInvalidated).toBe(
+      false,
+    );
+    return client;
+  };
+  const askAboutHandedOverRows = async (client) => {
+    fakes.estimate.mockResolvedValue(smallEstimate(3));
+    renderAt(askLink(PROJECT, { unit: "sessions", population: POPULATION }), {
+      client,
+      hub: true,
+    });
+    fireEvent.change(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+      { target: { value: QUESTION } },
+    );
+    const ask = await screen.findByRole("button", {
+      name: "Ask Jev about 3 sessions",
+    });
+    await act(async () => {
+      fireEvent.click(ask);
+    });
+  };
+
+  it("has the pick page read its recent questions again once a run starts", async () => {
+    fakes.startAskRun.mockResolvedValue({
+      taskId: "task-new",
+      questions: QUESTIONS,
+    });
+    const client = pickPageRead();
+    await askAboutHandedOverRows(client);
+    await waitFor(() => expect(where().params.run).toBe("task-new"));
+    // So the question just asked shows there, not "No questions asked yet".
+    expect(client.getQueryState(RECENT_QUESTIONS_KEY)?.isInvalidated).toBe(
+      true,
+    );
+    expect(client.getQueryData(RECENT_QUESTIONS_KEY)).toEqual({
+      off: false,
+      runs: [],
+    });
+  });
+
+  it("leaves the recent questions as read when the start fails", async () => {
+    fakes.startAskRun.mockRejectedValue({ statusCode: 503 });
+    const client = pickPageRead();
+    await askAboutHandedOverRows(client);
+    expect(fakes.startAskRun).toHaveBeenCalledTimes(1);
+    expect(where().params.run).toBeUndefined();
+    expect(client.getQueryState(RECENT_QUESTIONS_KEY)?.isInvalidated).toBe(
+      false,
+    );
+  });
 });
 
 describe("a new question the server holds for its confirm", () => {

@@ -255,11 +255,17 @@ Content.propTypes = {
 
 function PickFrame({ tab, topics }) {
   const { state, projects } = usePickState();
-  // No first-visit strip here: its links need a project, so it waits for the
-  // first project opened.
+  // A first visit shows the strip once the projects have loaded and offer a
+  // choice, its links waiting for one; opening a project retires it. Not
+  // while loading, nor on an error or with no projects.
   return (
-    <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>
-      <Content state={state} projects={projects} />
+    <HubFrame
+      projectId={null}
+      activeTab={tab}
+      tabs={hubTabsFor(null, topics)}
+      firstVisitStrip={state === "pick"}
+    >
+      <Content state={state} projects={projects} tab={tab} />
     </HubFrame>
   );
 }

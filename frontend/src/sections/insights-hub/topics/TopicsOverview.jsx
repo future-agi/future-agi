@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -58,6 +58,8 @@ import {
 // state. With no ?lens it opens the first lens that has a finished report.
 // ?sort= orders the rows, client-side. Find filters topics by name; its
 // text is held in the page, not the URL.
+// Find belongs to one project. A link from when its text was kept as ?q=
+// still opens with it, and drops ?q=.
 // ?state=loading|error|empty previews those states.
 
 // Topic, sessions, bar and share; then the resolution rate when the lens
@@ -221,13 +223,31 @@ LensLabel.propTypes = {
   count: PropTypes.number,
 };
 
-export default function TopicsOverview() {
-  const { observeId } = useParams();
+function ProjectTopics({ observeId }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [finding, setFinding] = useState(false);
-  // The Find text; kept across lens switches.
-  const [q, setQuery] = useState("");
+  // The Find text, kept across lens switches. A link that carries it as ?q=
+  // opens with it.
+  const [q, setQuery] = useState(() => searchParams.get("q") ?? "");
+  const linkedQuery = searchParams.get("q");
+
+  // The text then stays in the page: ?q= leaves the URL, in place of this
+  // entry, keeping its lens and sort, so a later lens or sort change never
+  // carries it on. A link followed while the page is open brings its text.
+  useEffect(() => {
+    if (linkedQuery === null) return;
+    setQuery(linkedQuery);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("q");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [linkedQuery, setSearchParams]);
+
   const projects = useObserveProjectList();
   const preview = searchParams.get("state");
   const { sources } = useTopicSources(observeId);
@@ -516,4 +536,13 @@ export default function TopicsOverview() {
       {body}
     </Box>
   );
+}
+
+ProjectTopics.propTypes = { observeId: PropTypes.string.isRequired };
+
+// One per project: the picker can open another project's tab in place, and
+// that one starts with no search, rather than filtering by this one's.
+export default function TopicsOverview() {
+  const { observeId } = useParams();
+  return <ProjectTopics key={observeId} observeId={observeId} />;
 }

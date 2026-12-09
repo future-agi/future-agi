@@ -1,6 +1,7 @@
 import type { Page, Response } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
+import { authInitScript } from '../../lib/auth';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { recordRequests, seedProject } from './hub-seed';
@@ -76,10 +77,16 @@ const HAND_OFFS_LIST = 'Hand-offs';
 const HAND_OFFS = ['Topics to Ask: Check one thing', 'Topics to Reports: Explain a topic'];
 // HubFirstVisitStrip.jsx: on a viewer's first visit, a role="note" of this name sits between
 // the header and the tab row, holding the popover's three links (no hand-offs) and a Hide
-// button. It waits for a project (PickProject.jsx asks for none), and any navigation retires
-// it. Each test gets a fresh browser context, so nothing has recorded this actor's visit.
+// button. PickProject.jsx asks for it once the projects load, its links disabled (FitTab:
+// role="link", aria-disabled, no href) until a project is picked; any navigation retires it.
+// Each browser context starts with nothing recorded of this actor's visit.
 const STRIP = 'How Topics, Ask and Reports fit together';
 const HIDE = 'Hide';
+// HubFrame.jsx HubFitColumns: the strip's links stack one per row below MUI's sm breakpoint
+// (600px), its arrows hidden. NARROW is a small phone's width.
+const NARROW = { width: 320, height: 720 };
+const DESKTOP = { width: 1280, height: 720 };
+const STRIP_TABS = ['Topics', 'Ask', 'Reports'];
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
 const PICK_TITLE = 'Pick a project';
 const PROJECT_GONE = "This project doesn't exist or you don't have access";
@@ -115,6 +122,42 @@ async function openHubFromNav(page: Page): Promise<void> {
   await item.click();
 }
 
+/**
+ * At NARROW, the strip's three links stack, one per row, each with its rendered text inside
+ * its own box, and Hide is wholly in view. The same for the pick page's disabled links and a
+ * project page's live ones.
+ */
+async function expectStripStacksNarrow(page: Page): Promise<void> {
+  expect(page.viewportSize()).toEqual(NARROW);
+  const strip = page.getByRole('note', { name: STRIP, exact: true });
+  await ui(strip).toBeVisible();
+  const links = strip.getByRole('link');
+  await ui(links).toHaveCount(STRIP_TABS.length);
+  let previousBottom = Number.NEGATIVE_INFINITY;
+  for (const [i, tab] of STRIP_TABS.entries()) {
+    const link = links.nth(i);
+    await ui(link).toHaveAccessibleName(new RegExp(`^${tab}, `));
+    const row = await link.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      return {
+        top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+        textTop: text.top, textBottom: text.bottom, textLeft: text.left, textRight: text.right,
+      };
+    });
+    // 1px for subpixel layout; links side by side would overlap by a full row.
+    expect(row.top, `${tab} starts on its own row`).toBeGreaterThanOrEqual(previousBottom - 1);
+    expect(row.textLeft, `${tab}'s text starts inside it`).toBeGreaterThanOrEqual(row.left - 1);
+    expect(row.textRight, `${tab}'s text ends inside it`).toBeLessThanOrEqual(row.right + 1);
+    expect(row.textTop, `${tab}'s text starts inside it`).toBeGreaterThanOrEqual(row.top - 1);
+    expect(row.textBottom, `${tab}'s text ends inside it`).toBeLessThanOrEqual(row.bottom + 1);
+    previousBottom = row.bottom;
+  }
+  await ui(strip.getByRole('button', { name: HIDE, exact: true })).toBeInViewport({ ratio: 1 });
+}
+
 async function expectUpgradePage(page: Page, title: string): Promise<void> {
   await ui(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
 }
@@ -125,13 +168,15 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     id: 'INSIGHTSHUB-E2E-001', area: 'insights-hub',
     userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar (link-out, or the T key), pick a project, use \'How they fit together\' to see how its Topics, Ask and Reports tabs and their hand-offs relate and jump to one, move between tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
     steps: ['create two Observe projects through the API', 'open the Insights hub from the left nav',
+      'read the pick page\'s first-visit strip, then narrow the window to 320 CSS pixels and back',
       'open the first project from its card',
       'open "How they fit together" from the ⓘ beside the title, then follow its Reports link',
       'switch to the Ask tab in the tab row', 'type the second project\'s name in the picker and pick it',
       'open the Insights hub from the left nav again',
       'open the first project in Observe, hover its Insights link-out to read the tooltip, then follow the link',
       'open the second project in Observe and press T',
-      'open a hub link to a project that does not exist'],
+      'open a hub link to a project that does not exist',
+      'in a fresh browser at 320 CSS pixels, open the second project\'s Ask tab directly and follow its strip\'s Reports link'],
     backendChecks: [
       'both project rows exist in PG tracer_project under the actor org',
       'the capabilities API denies instant_eval and insights with LICENSE_MISSING',
@@ -139,9 +184,9 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     ],
     browserChecks: [
       'the OBSERVE nav item Insights links to /dashboard/insights and carries the Enterprise mark, since both hub features are denied',
-      'with no remembered project the hub opens the Topics "pick a project" page, with no first-visit strip',
-      'picking a project opens /dashboard/insights/:id/topics with the Insights upgrade page, and the Topics, Ask and Reports tabs all carry the Enterprise mark',
-      'that first project page shows the first-visit note "How Topics, Ask and Reports fit together", whose links are exactly the three "How they fit together" links with the same names and hrefs, plus a Hide button',
+      'the loaded picker shows the first-visit strip with three disabled links; opening a project from its card retires it',
+      'clicking a project\'s card opens /dashboard/insights/:id/topics with the Insights upgrade page, and the Topics, Ask and Reports tabs all carry the Enterprise mark',
+      'at 320 CSS pixels the strip, on the pick page and on a project page opened directly in a fresh browser, stacks its three links one per row with each link\'s text inside it, and its Hide button is wholly in view',
       'on the Topics tab, the ⓘ "How they fit together" opens a dialog of that name whose links are exactly "Topics, What\'s happening?, Enterprise feature" → /dashboard/insights/:id/topics (aria-current="page"), "Ask, Is this happening?, Enterprise feature" → /dashboard/insights/:id/ask and "Reports, Why is it happening?, Enterprise feature" → /dashboard/insights/:id/reports',
       'the dialog\'s Hand-offs list reads exactly "Topics to Ask: Check one thing", "Topics to Reports: Explain a topic"',
       'its Reports link closes the dialog and opens /dashboard/insights/:id/reports with the Insights upgrade page; the first-visit strip is gone and the ⓘ stays',
@@ -152,15 +197,17 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
       'the link-out\'s tooltip reads "Enterprise feature · Opens Insights for <project name>: Topics, Ask and Reports · Press T"',
       'on another project\'s Observe page, pressing T opens /dashboard/insights/<that id>/topics with the Insights upgrade page',
       'a link to a missing project shows the not-found page and neither upgrade page',
+      'a fresh browser opening a project directly shows the strip with the three links live, to that project\'s Topics, Ask and Reports, and its Reports link opens Reports and retires the strip',
       'the browser never requests an Instant eval or Insights endpoint',
     ],
   }),
-}, async ({ page, actor, probe }, testInfo) => {
+}, async ({ page, browser, actor, probe }, testInfo) => {
   // The former ceiling, 360 s (seven UI_READY browser stages share 300 s; API/PG and headroom
   // 60 s), plus one UI_READY for each added stage: the popover and its Reports link, the T key,
-  // and the tooltip folded into the link-out stage. 360 + 3 × 60 = 540 s. No poll budget: nothing
+  // the tooltip folded into the link-out stage, the pick page's strip at 320 CSS pixels, and the
+  // fresh browser's page load and Reports link. 360 + 6 × 60 = 720 s. No poll budget: nothing
   // waits on a collector, Temporal or CDC table.
-  test.setTimeout(540_000);
+  test.setTimeout(720_000);
   page.setDefaultTimeout(UI_READY);
   const instantEvalRequests = recordRequests(page, INSTANT_EVAL_API);
   const insightsRequests = recordRequests(page, INSIGHTS_API);
@@ -183,8 +230,27 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await openHubFromNav(page);
     await ui(page).toHaveURL(new RegExp(`${HUB}/topics$`));
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
-    // The page has rendered, so its strip would be there too: it waits for a project.
-    await expect(page.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
+    // A first visit: the loaded picker shows the strip, its links waiting for a project.
+    const strip = page.getByRole('note', { name: STRIP, exact: true });
+    await ui(strip).toBeVisible();
+    const stripLinks = strip.getByRole('link');
+    await ui(stripLinks).toHaveCount(3);
+    await ui(stripLinks.nth(0)).toHaveAccessibleName(FIT_TOPICS);
+    await ui(stripLinks.nth(1)).toHaveAccessibleName(FIT_ASK);
+    await ui(stripLinks.nth(2)).toHaveAccessibleName(FIT_REPORTS);
+    for (const i of [0, 1, 2]) {
+      await ui(stripLinks.nth(i)).toHaveAttribute('aria-disabled', 'true');
+      await ui(stripLinks.nth(i)).not.toHaveAttribute('href');
+    }
+    await ui(strip.getByRole('button', { name: HIDE, exact: true })).toBeVisible();
+    await testInfo.attach('pick-page-strip', { body: await page.screenshot(), contentType: 'image/png' });
+    const desktop = page.viewportSize() ?? DESKTOP;
+    await page.setViewportSize(NARROW);
+    await expectStripStacksNarrow(page);
+    await testInfo.attach('pick-page-strip-320', { body: await page.screenshot(), contentType: 'image/png' });
+    // Back to desktop for the pick; the strip is still up until a project opens.
+    await page.setViewportSize(desktop);
+    await ui(page.getByRole('note', { name: STRIP, exact: true })).toBeVisible();
   });
 
   await test.step('UI + API: a project\'s card opens its Topics tab', async () => {
@@ -198,19 +264,8 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(tabs.getByRole('button', { name: TOPICS_TAB, exact: true })).toBeVisible();
     await ui(tabs.getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
     await ui(tabs.getByRole('button', { name: REPORTS_TAB, exact: true })).toBeVisible();
-    // The first project page shows the first-visit strip, its links live for this project.
-    // Scoped to the note: the popover's links share these names, and it stays closed here.
-    const strip = page.getByRole('note', { name: STRIP, exact: true });
-    await ui(strip).toBeVisible();
-    const stripLinks = strip.getByRole('link');
-    await ui(stripLinks).toHaveCount(3);
-    await ui(stripLinks.nth(0)).toHaveAccessibleName(FIT_TOPICS);
-    await ui(stripLinks.nth(0)).toHaveAttribute('href', `${HUB}/${first.id}/topics`);
-    await ui(stripLinks.nth(1)).toHaveAccessibleName(FIT_ASK);
-    await ui(stripLinks.nth(1)).toHaveAttribute('href', `${HUB}/${first.id}/ask`);
-    await ui(stripLinks.nth(2)).toHaveAccessibleName(FIT_REPORTS);
-    await ui(stripLinks.nth(2)).toHaveAttribute('href', `${HUB}/${first.id}/reports`);
-    await ui(strip.getByRole('button', { name: HIDE, exact: true })).toBeVisible();
+    // Opening a project retired the strip the pick page showed.
+    await expect(page.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
     await testInfo.attach('topics-tab', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
@@ -245,7 +300,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(dialog).toBeHidden();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/reports$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
-    // That navigation retired the first-visit strip; the ⓘ stays as the way back to it.
+    // The strip stays retired; the ⓘ stays as the way back to it.
     await expect(page.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
     await ui(info).toBeVisible();
   });
@@ -323,8 +378,51 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await expect(page.getByRole('heading', { name: INSTANT_EVAL_TITLE, exact: true })).toHaveCount(0);
   });
 
+  // A browser of its own, so this actor's first visit is not yet recorded there.
+  let freshInstantEvalRequests: string[] = [];
+  let freshInsightsRequests: string[] = [];
+  await test.step('UI: a fresh visit straight to a project shows the strip with live links, stacked at 320 CSS pixels', async () => {
+    const fresh = await browser.newContext({ baseURL: E2E.appUrl, viewport: NARROW });
+    try {
+      await fresh.addInitScript(authInitScript, {
+        access: actor.tokens.access,
+        refresh: actor.tokens.refresh,
+        organizationId: actor.organizationId,
+        workspaceId: actor.workspaceId,
+      });
+      const visit = await fresh.newPage();
+      visit.setDefaultTimeout(UI_READY);
+      freshInstantEvalRequests = recordRequests(visit, INSTANT_EVAL_API);
+      freshInsightsRequests = recordRequests(visit, INSIGHTS_API);
+      await visit.goto(`${HUB}/${second.id}/ask`, { waitUntil: 'domcontentloaded' });
+      await expectUpgradePage(visit, INSTANT_EVAL_TITLE);
+      const strip = visit.getByRole('note', { name: STRIP, exact: true });
+      await ui(strip).toBeVisible();
+      const stripLinks = strip.getByRole('link');
+      await ui(stripLinks).toHaveCount(3);
+      await ui(stripLinks.nth(0)).toHaveAccessibleName(FIT_TOPICS);
+      await ui(stripLinks.nth(0)).toHaveAttribute('href', `${HUB}/${second.id}/topics`);
+      await ui(stripLinks.nth(1)).toHaveAccessibleName(FIT_ASK);
+      await ui(stripLinks.nth(1)).toHaveAttribute('href', `${HUB}/${second.id}/ask`);
+      await ui(stripLinks.nth(2)).toHaveAccessibleName(FIT_REPORTS);
+      await ui(stripLinks.nth(2)).toHaveAttribute('href', `${HUB}/${second.id}/reports`);
+      await expectStripStacksNarrow(visit);
+      await testInfo.attach('project-strip-320', { body: await visit.screenshot(), contentType: 'image/png' });
+      // A live link opens its tab, and that navigation retires the strip.
+      await stripLinks.nth(2).click();
+      await ui(visit).toHaveURL(new RegExp(`${HUB}/${second.id}/reports$`));
+      await expectUpgradePage(visit, INSIGHTS_TITLE);
+      await expect(visit.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
+    } finally {
+      await fresh.close();
+    }
+  });
+
   await test.step('browser check: the hub never called Instant eval or Insights', async () => {
     expect(instantEvalRequests).toEqual([]);
     expect(insightsRequests).toEqual([]);
+    // Nor did the fresh browser.
+    expect(freshInstantEvalRequests).toEqual([]);
+    expect(freshInsightsRequests).toEqual([]);
   });
 });

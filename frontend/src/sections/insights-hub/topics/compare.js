@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   fetchRun,
   useInsightsConfig,
@@ -18,7 +18,8 @@ const time = (value) => Date.parse(value ?? "") || 0;
 // detail sends them.
 export const RUN_LIST_LIMIT = 50;
 
-// Run reads a walk back through older runs may take before it gives up.
+// Run reads one lookup back through older runs may take, the shown run's own
+// included. Past them it stops, and only a retry goes on from there.
 export const HISTORY_READS = 20;
 
 /**
@@ -52,31 +53,103 @@ function runBefore(detail) {
   return id;
 }
 
+const STOPPED = "The lookup of the report's earlier runs was stopped.";
+
+const statusOf = (error) =>
+  Number(error?.statusCode ?? error?.response?.status ?? 0);
+// The run is gone: retired, or deleted.
+const isGone = (error) => statusOf(error) === 404;
+// An answer that stands: the run or report is gone, or no longer the
+// caller's to read. Nothing read of it before is shown again.
+const isRefused = (error) => [401, 403, 404].includes(statusOf(error));
+
+/**
+ * A lookup that has not answered yet: its reads ran out, or one failed
+ * (`error`), at `next`, the run before `via`. A retry goes on from there.
+ */
+const unfinished = (found) =>
+  Boolean(found && !found.run && (found.next || found.error));
+
 /**
  * The report's last completed run before `run`, walking back one run detail
- * at a time. Null at the report's first run; after HISTORY_READS reads it
- * fails rather than answer that there is none.
+ * at a time, at most HISTORY_READS run reads a lookup, the shown run's own
+ * included. `before` is what the last lookup found, and the answer is one of:
+ *   { run, via }               the run, which `via`'s detail named; a lookup
+ *                              after it reads that run again, by itself
+ *   { run: null }              none: the report's first run is behind `run`
+ *   { run: null, next, via }   unfinished: its reads ran out, or one failed
+ *                              (`error`), at `next`, the run before `via`.
+ *                              A lookup after it goes on from `next`; when
+ *                              `next` is gone, from `via` read again, which
+ *                              names the run before it now.
+ * A failed read is part of the answer rather than thrown, so the query never
+ * retries a lookup by itself; a stopped one (`signal`) reads no further.
  */
-export async function findPreviousCompleted(run, signal) {
-  let id =
-    run.previous_run_id === undefined
-      ? runBefore(await fetchRun(run.id, signal))
-      : run.previous_run_id;
-  for (let reads = 0; id; reads += 1) {
-    if (reads === HISTORY_READS) throw new Error(UNREADABLE);
-    // eslint-disable-next-line no-await-in-loop
-    const older = await fetchRun(id, signal);
-    if (older?.status === "completed") return older;
-    id = runBefore(older);
+export async function findPreviousCompleted(run, signal, before = null) {
+  let reads = 0;
+  const read = async (id) => {
+    if (signal?.aborted) throw signal.reason ?? new Error(STOPPED);
+    reads += 1;
+    const detail = await fetchRun(id, signal);
+    if (signal?.aborted) throw signal.reason ?? new Error(STOPPED);
+    return detail;
+  };
+  let next;
+  let via;
+  try {
+    if (before?.run) {
+      next = before.run.id;
+      via = before.via;
+      const again = await read(next);
+      if (again?.status === "completed") return { run: again, via };
+      const id = runBefore(again);
+      via = next;
+      next = id;
+    } else if (before?.next) {
+      ({ next, via } = before);
+      if (isGone(before.error)) {
+        // The run before `via` has gone since `via` was read: read again,
+        // `via` names the run before it now, or none.
+        next = runBefore(await read(via));
+      }
+    } else {
+      via = run.id;
+      next =
+        run.previous_run_id === undefined
+          ? runBefore(await read(run.id))
+          : run.previous_run_id;
+    }
+    while (next) {
+      if (reads === HISTORY_READS) return { run: null, next, via };
+      // eslint-disable-next-line no-await-in-loop
+      const older = await read(next);
+      if (older?.status === "completed") return { run: older, via };
+      const id = runBefore(older);
+      via = next;
+      next = id;
+    }
+    return { run: null };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return { run: null, next, via, error };
   }
-  return null;
 }
 
-export const previousCompletedKey = (runId) => [
+// The link the shown run gave to the run before it: that run's id, null at
+// the report's first run, or UNREAD when its detail did not say. A changed
+// link is another lookup.
+const UNREAD = { unread: true };
+const linkOf = (run) =>
+  run?.previous_run_id === undefined ? UNREAD : run.previous_run_id;
+
+export const previousCompletedKey = (runId, link = UNREAD) => [
   "insights",
   "previous-completed",
   runId,
+  link,
 ];
+// Not walking: a key no lookup runs under.
+const IDLE_KEY = previousCompletedKey(null, null);
 
 /**
  * A run's own stats for one category (or its totals) as topic facts. The
@@ -238,21 +311,34 @@ export function usePreviousReport(config, run, { enabled = true } = {}) {
   const fromList = on && !recordedId;
   const configId = config?.id ?? run?.config_id ?? null;
   const detail = useInsightsConfig(fromList ? configId : null);
+  // Refused from the first failed read, while its retry is still under way.
+  const configRefused = isRefused(detail.error ?? detail.failureReason);
   const listed = useMemo(
     () =>
-      fromList && detail.data ? previousCompletedRun(detail.data, run) : null,
-    [fromList, detail.data, run],
+      fromList && detail.data && !configRefused
+        ? previousCompletedRun(detail.data, run)
+        : null,
+    [fromList, detail.data, configRefused, run],
   );
   const walking = fromList && listed === undefined;
+  const queryClient = useQueryClient();
   const history = useQuery({
-    queryKey: previousCompletedKey(run?.id ?? null),
-    queryFn: ({ signal }) => findPreviousCompleted(run, signal),
+    // Off the walk the hook moves to a key no lookup runs under, so a lookup
+    // under way loses its last reader and is stopped.
+    queryKey: walking ? previousCompletedKey(run.id, linkOf(run)) : IDLE_KEY,
+    queryFn: ({ queryKey, signal }) =>
+      findPreviousCompleted(run, signal, queryClient.getQueryData(queryKey)),
     enabled: walking,
-    staleTime: 60_000,
+    // A run found is read again after a minute. Any other answer, none or
+    // unfinished, never goes stale: only a retry (refetch) looks again, so
+    // no refresh spends another lookup's reads by itself.
+    staleTime: (query) => (query.state.data?.run ? 60_000 : Infinity),
+    retry: false,
     meta: { errorHandled: true },
   });
+  const found = walking ? history.data : undefined;
   // The walk has read the run already.
-  const walked = (walking && history.data) || null;
+  const walked = found?.run || null;
   const previousId = (on && (recordedId ?? listed?.id ?? walked?.id)) || null;
   const previousQuery = useInsightsRun(walked ? null : previousId);
   const data = walked ?? previousQuery.data;
@@ -270,23 +356,42 @@ export function usePreviousReport(config, run, { enabled = true } = {}) {
   // A retry reads again only the step that failed or found nothing, never a
   // read that is held back.
   let retry = null;
-  if (fromList && configId && (detail.isError || listed === null)) {
+  if (
+    fromList &&
+    configId &&
+    (detail.isError || configRefused || listed === null)
+  ) {
     retry = detail;
   } else if (walking) {
     retry = history;
   } else if (previousId) {
     retry = previousQuery;
   }
+  const readingRun = Boolean(previousId) && !walked;
+  // A refusal (the report or a run gone, or no longer the caller's) stands
+  // over anything read before: neither the previous run nor its facts show,
+  // from the first refused read on, a retry of it under way or not.
+  const refused =
+    on &&
+    (configRefused ||
+      isRefused(found?.error) ||
+      (readingRun &&
+        isRefused(previousQuery.error ?? previousQuery.failureReason)));
   return {
-    previous,
-    baseline,
+    previous: refused ? null : previous,
+    baseline: refused ? null : baseline,
     isLoading:
-      on && (detail.isLoading || history.isLoading || previousQuery.isLoading),
+      on &&
+      !refused &&
+      ((fromList && detail.isLoading) ||
+        (walking && history.isLoading) ||
+        (readingRun && previousQuery.isLoading)),
     isError:
       on &&
-      ((fromList && detail.isError) ||
-        (walking && history.isError) ||
-        (!walked && previousQuery.isError)),
+      (refused ||
+        (fromList && detail.isError) ||
+        (walking && (history.isError || unfinished(found))) ||
+        (readingRun && previousQuery.isError)),
     refetch: () => (retry ? retry.refetch() : Promise.resolve()),
   };
 }

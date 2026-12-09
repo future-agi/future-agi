@@ -11,6 +11,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigationType,
   useParams,
 } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -674,9 +675,15 @@ describe("TopicsOverview", () => {
 });
 
 // The page's URL search, shown so a test can read what the page wrote.
+// data-navigation is how it last got there: PUSH, REPLACE or POP.
 function UrlProbe() {
   const { search } = useLocation();
-  return <output data-testid="url">{search}</output>;
+  const navigationType = useNavigationType();
+  return (
+    <output data-testid="url" data-navigation={navigationType}>
+      {search}
+    </output>
+  );
 }
 
 const urlPage = (search) => (
@@ -845,6 +852,51 @@ describe("TopicsOverview toolbar", () => {
     expect(rowIds()).toEqual(["r"]);
     expect(urlParams().has("q")).toBe(false);
     expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+  });
+
+  // Links from when the search was kept in the URL, as ?q=.
+  it("opens a linked search in Find, then takes q out of the URL in place", () => {
+    renderWithUrl("?lens=want&sort=name&q=bill");
+    // Filtered as the link was, from the first render.
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bill");
+    expect(rowIds()).toEqual(["b"]);
+    // The same history entry, its lens and sort kept.
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+    expect(screen.getByTestId("url")).toHaveAttribute(
+      "data-navigation",
+      "REPLACE",
+    );
+    // Editing and clearing stay in the page.
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "ref" },
+    });
+    expect(rowIds()).toEqual(["r"]);
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+    const box = screen.getByRole("textbox", { name: FIND });
+    box.focus();
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(rowIds()).toEqual(["a", "b", "r"]);
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want&sort=name");
+  });
+
+  it("shows no match for a linked search that matches no topic", () => {
+    renderWithUrl("?lens=want&q=zzz");
+    expect(rowIds()).toEqual([]);
+    expect(
+      screen.getByText("No topic name contains “zzz”"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("url").textContent).toBe("?lens=want");
+  });
+
+  it("keeps a linked search on the page when changing lens or sort", () => {
+    renderWithUrl("?lens=want&sort=name&q=bill");
+    expect(rowIds()).toEqual(["b"]);
+    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    expect(screen.getByTestId("url").textContent).toBe("?lens=feel&sort=name");
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("bill");
+    fireEvent.click(screen.getByRole("button", { name: "Sort: Name A–Z" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Most sessions" }));
+    expect(screen.getByTestId("url").textContent).toBe("?lens=feel");
   });
 
   it("clears the search on Escape", () => {
