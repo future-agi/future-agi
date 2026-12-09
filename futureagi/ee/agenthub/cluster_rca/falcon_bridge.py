@@ -626,14 +626,22 @@ async def run_cluster_rca(
                     )
                     # Frames kept back for the workspace check go out only
                     # after the persist: when its locked access read stored
-                    # the result, or, when nothing was stored for another
+                    # the result and the read after the write still found the
+                    # access in place, or, when nothing was stored for another
                     # reason (no synthesis, or the last-resort gate), when a
                     # fresh read finds the access still in place (see
                     # _access_has_ended). Access that ends at any point before
-                    # the locked read keeps them off the socket and out of the
-                    # replay buffer.
+                    # the frames go out keeps them off the socket and out of
+                    # the replay buffer.
+                    ended_after_write = (
+                        access_ended is not None and access_ended.is_set()
+                    )
                     if pending_events and (
-                        stored or not _access_has_ended(access_ended, access_refused)
+                        (stored and not ended_after_write)
+                        or (
+                            not stored
+                            and not _access_has_ended(access_ended, access_refused)
+                        )
                     ):
                         for event in pending_events:
                             loop.call_soon_threadsafe(events_q.put_nowait, event)

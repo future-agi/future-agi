@@ -1619,6 +1619,64 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         assert turn.posted == []
 
     @pytest.mark.django_db(transaction=True)
+    def test_access_ending_after_the_write_keeps_the_frames_back(self):
+        """The persist's locked read passes and the diagnosis is stored, then
+        the user's workspace access ends before the read that follows the
+        write. That read skips the linked-issue post, and the diagnosis frame
+        kept back for the workspace check reaches neither the socket nor the
+        replay buffer, though the stored diagnosis stays.
+        """
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+        from ee.falcon_ai.tests.test_run_access import _end_access
+
+        cluster = self._worker._cluster()
+        workspace = cluster.project.workspace
+        consumer = _member_socket(cluster)
+        real_persist = _fb.persist_run_result
+        real_check = _fb._access_has_ended
+        persists: list[tuple[bool, int]] = []
+
+        def access_ends_after_the_write(*args, **kwargs):
+            reads: list[int] = []
+
+            def check(access_ended, access_refused):
+                reads.append(1)
+                if len(reads) == 2:
+                    # The read right after the write.
+                    _end_access(
+                        "workspace_access_removed",
+                        consumer.user,
+                        consumer.organization,
+                        workspace,
+                    )
+                return real_check(access_ended, access_refused)
+
+            with pytest.MonkeyPatch.context() as inner:
+                inner.setattr(_fb, "_access_has_ended", check)
+                stored = real_persist(*args, **kwargs)
+            persists.append((stored, len(reads)))
+            return stored
+
+        def last_turn(kwargs):
+            kwargs["on_event"](
+                "synthesis", {"synthesis": NEW_DIAGNOSIS, "confidence": "H"}
+            )
+            return _authored_result()
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(_fb, "persist_run_result", access_ends_after_the_write)
+            turn = self._drive(cluster, consumer, last_turn)
+
+        # The locked read let the write in; the read after it found the
+        # access ended.
+        assert persists == [(True, 2)]
+        assert turn.delivered == [], "a diagnosis frame reached the socket"
+        assert turn.buffered == [], "a diagnosis frame reached the replay buffer"
+        cluster.refresh_from_db()
+        assert cluster.rca_synthesis == NEW_DIAGNOSIS
+        assert turn.posted == []
+
+    @pytest.mark.django_db(transaction=True)
     @pytest.mark.parametrize("refusal", ["workspace", "sign_in"])
     def test_refusal_while_a_step_check_waits_skips_the_step(self, refusal):
         """A step's start frame has passed its own check and is being sent
