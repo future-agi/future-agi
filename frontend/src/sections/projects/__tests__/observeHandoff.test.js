@@ -110,6 +110,7 @@ describe("a seed's way back", () => {
     expect(handoffBack({ source: "Topics" })).toBeNull();
     expect(handoffBack({ back: { ...BACK, label: "" } })).toBeNull();
     [
+      // eslint-disable-next-line no-script-url -- A script address must not become the way back.
       "javascript:alert(1)",
       "https://example.com/x",
       "//example.com/x",

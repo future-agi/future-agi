@@ -246,7 +246,10 @@ function Content({ state, projects, tab }) {
 
 Content.propTypes = {
   state: PropTypes.oneOf(["loading", "error", "empty", "pick"]).isRequired,
-  projects: PropTypes.shape({ refetch: PropTypes.func }).isRequired,
+  projects: PropTypes.shape({
+    data: PropTypes.arrayOf(PropTypes.object),
+    refetch: PropTypes.func,
+  }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
 };
 
