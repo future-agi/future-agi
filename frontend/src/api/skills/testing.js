@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthContext } from 'src/auth/hooks';
 import { useOrganization } from 'src/contexts/OrganizationContext';
 import { useWorkspace } from 'src/contexts/WorkspaceContext';
@@ -54,16 +54,7 @@ export function useSkillV11Scope() {
   return { scope, identity, current, queryIdentity, enabled, headers: { 'X-Organization-Id': scope.organizationId, 'X-Workspace-Id': scope.workspaceId } };
 }
 
-// `keepPrevious` (opt-in): a list keeps the rows it shows while the next page or
-// filter loads. Only rows read under the same organization, workspace and user
-// stand in, so a scope switch never shows the previous scope's rows.
-const sameScopePrevious = (scope) => (previousData, previousQuery) => {
-  const key = previousQuery?.queryKey ?? [];
-  return key[2] === scope.organizationId && key[3] === scope.workspaceId && key[4] === scope.userId
-    ? keepPreviousData(previousData) : undefined;
-};
-
-export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [], keepPrevious = false }) {
+export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [] }) {
   const access = useSkillV11Scope();
   const client = useQueryClient();
   const query = useQuery({
@@ -77,7 +68,6 @@ export function useSkillV11Query({ parts, url, mapper, params, load, enabled = t
     enabled: access.enabled && enabled, retry: false,
     refetchInterval: poll ? skillJobPollInterval : false,
     refetchIntervalInBackground: false, meta: { errorHandled: true },
-    ...(keepPrevious ? { placeholderData: sameScopePrevious(access.scope) } : {}),
   });
   const settled = useRef(null);
   const terminalKey = JSON.stringify(terminalParts);
