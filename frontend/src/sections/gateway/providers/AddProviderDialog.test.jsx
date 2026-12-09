@@ -25,6 +25,7 @@ import {
 } from "./modelCompatibility";
 import { providerDisplayName } from "./providerDisplayName";
 import AddProviderDialog from "./AddProviderDialog";
+import ProviderConfigView from "./ProviderConfigView";
 
 const { updateMutate, fetchMutate, fetchState, refreshState, snackbars } =
   vi.hoisted(() => ({
@@ -39,6 +40,7 @@ const { updateMutate, fetchMutate, fetchState, refreshState, snackbars } =
 
 vi.mock("./hooks/useGatewayConfig", () => ({
   gatewayConfigRefreshFailed: () => refreshState.failed,
+  useRemoveProvider: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateProvider: () => ({
     mutate: updateMutate,
     isPending: false,
@@ -244,6 +246,130 @@ describe("AddProviderDialog validation", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     expect(updateMutate.mock.calls[0][0].config.max_concurrent).toBe(-5);
+  });
+
+  // update-provider replaces the saved config whole. An edit asks the server
+  // to keep the weight the provider stores when the save lands: a weight in
+  // the config the dialog opened with may be stale.
+  it.each([2.5, 0, "2.5"])(
+    "asks to keep the stored weight on an edit, never sending %s",
+    async (weight) => {
+      renderEditDialog({ default_timeout: 30, models: ["gpt-4o"], weight });
+
+      // Kept, not edited here.
+      expect(screen.queryByLabelText(/weight/i)).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config.keep_weight).toBe(true);
+      expect(config).not.toHaveProperty("weight");
+    },
+  );
+
+  it("asks to keep the weight on an edit of a provider read without one", async () => {
+    renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
+
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.keep_weight).toBe(true);
+    expect(config).not.toHaveProperty("weight");
+  });
+
+  const weightMessage =
+    "Enter a finite number from -1.7976931348623157e+308 to 1.7976931348623157e+308, inclusive.";
+  const weightError = {
+    statusCode: 400,
+    attr: "weight",
+    details: { weight: [weightMessage] },
+    result: `weight: ${weightMessage}`,
+  };
+
+  it("ignores a weight refusal that arrives after another provider opens", async () => {
+    render(
+      withClient(
+        <ProviderConfigView
+          gatewayId="gw-1"
+          config={{
+            providers: {
+              openai: { models: ["gpt-4o"] },
+              anthropic: { models: ["claude"], api_format: "anthropic" },
+            },
+          }}
+        />,
+      ),
+    );
+    const [editFirst, editSecond] = screen.getAllByTitle("Edit provider");
+    await userEvent.click(editFirst);
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    const [first, callbacks] = updateMutate.mock.calls[0];
+    expect(first.name).toBe("openai");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(editSecond);
+    await act(async () => callbacks.onError(weightError));
+
+    expect(screen.queryByLabelText("Weight")).toBeNull();
+    expect(screen.queryByText(weightMessage)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    const [second] = updateMutate.mock.calls[1];
+    expect(second.name).toBe("anthropic");
+    expect(second.config.keep_weight).toBe(true);
+    expect(second.config).not.toHaveProperty("weight");
+  });
+
+  it.each([
+    ["0", 0],
+    ["9007199254740993", "9007199254740993"],
+  ])(
+    "shows a rejected weight's range and saves the replacement %s without rounding",
+    async (typed, expected) => {
+      renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
+      const save = screen.getByRole("button", { name: "Save Changes" });
+      await userEvent.click(save);
+      await act(async () => updateMutate.mock.calls[0][1].onError(weightError));
+
+      const weight = screen.getByRole("spinbutton", { name: "Weight" });
+      expect(weight).toHaveAttribute("aria-invalid", "true");
+      expect(weight).toHaveAccessibleDescription(weightMessage);
+      await userEvent.click(save);
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+
+      fireEvent.change(weight, { target: { value: typed } });
+      // Editing clears the error, not the range the refusal named.
+      expect(weight).not.toHaveAttribute("aria-invalid", "true");
+      expect(weight).toHaveAccessibleDescription(weightMessage);
+      await userEvent.click(save);
+      const { config } = updateMutate.mock.calls[1][0];
+      expect(config.weight).toBe(expected);
+      expect(config).not.toHaveProperty("keep_weight");
+    },
+  );
+
+  it("sends no weight for a new provider", async () => {
+    renderCreateDialog();
+
+    expect(screen.queryByLabelText(/weight/i)).toBeNull();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await userEvent.type(
+      await screen.findByPlaceholderText(/Select models/i),
+      "gpt-4o{enter}",
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add Provider" }).disabled,
+      ).toBe(false),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add Provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "keep_weight",
+    );
   });
 
   const saveEditedProvider = async () => {
@@ -1760,6 +1886,7 @@ describe("AddProviderDialog System One presets", () => {
       base_url: "https://api.typesafe.ai",
       api_format: "systemone",
       models: ["jev-1.13.0", "jev-latest"],
+      keep_weight: true,
     });
   });
 
@@ -1822,6 +1949,7 @@ describe("AddProviderDialog System One presets", () => {
       api_format: "systemone",
       api_path_prefix: "/api",
       models: ["strands-decider"],
+      keep_weight: true,
     });
   });
 
