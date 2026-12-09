@@ -236,10 +236,10 @@ set the separate `VITE_SKILL_TRACES` flag), `bin/install --from-source` and prod
 keep the Dockerfile default, `off`. With the flag on, hand-off links still open the Observe
 Insights and Ask pages, so the existing Observe flows keep their URLs.
 
-**The Topics explore build flag.** The same E2E builds also set `VITE_TOPICS_EXPLORE=on`, and
-`frontend-insights-hub` is warmed with it on too. The explore views also need the Topics tab
-flag, so the flag has no effect without it. `bin/install --from-source` and production builds
-keep the Dockerfile default, `off`.
+**The Topics build flags.** The same E2E builds also set `VITE_TOPICS_TAB=on` and
+`VITE_TOPICS_EXPLORE=on`, and `frontend-insights-hub` is warmed with both on too. The explore
+views need the Topics tab, so the two are set together. `bin/install --from-source` and
+production builds keep the Dockerfile defaults, `off`.
 
 **Which one to use when.**
 

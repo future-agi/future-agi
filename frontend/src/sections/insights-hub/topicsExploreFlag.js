@@ -52,10 +52,14 @@ function hasOrganizationGroup() {
   }
 }
 
-// This flag alone, before the parent flags are applied.
-function ownSetting() {
+// This flag alone, before the parent flags are applied. Right after an
+// organization switch PostHog still holds the previous identity's answer, so
+// its value counts only once the new organization's answer has arrived;
+// `fresh` marks a read made on that answer.
+function ownSetting(fresh = false) {
   if (override !== null) return override;
   if (buildSetting()) return true;
+  if (!fresh && organizationFlagsPending()) return false;
   try {
     return Boolean(
       posthogLoaded() && posthog.isFeatureEnabled(TOPICS_EXPLORE_FLAG),
@@ -81,30 +85,39 @@ export function setTopicsExploreOverride(value) {
   listeners.forEach((listener) => listener());
 }
 
-// `{ enabled, ready }` for this flag alone; see useInsightsHubFlag for how
-// the organization's flags answer is awaited.
+// `{ enabled, ready, flagsKnown }` for this flag alone; see
+// useInsightsHubFlag for how the organization's flags answer is awaited.
+// `flagsKnown` is true once that answer is in (or PostHog is not running, or
+// the wait ran out), so a PostHog flag that reads off is final.
 function useOwnFlag() {
   const [state, setState] = useState(() => {
     const enabled = ownSetting();
-    return { enabled, ready: enabled || answerIsFinal() };
+    return {
+      enabled,
+      ready: enabled || answerIsFinal(),
+      flagsKnown: !posthogLoaded(),
+    };
   });
 
   useEffect(() => {
     let active = true;
     let flagsArrived = false;
-    const settle = (timedOut = false) => {
+    const settle = (timedOut = false, fresh = false) => {
       if (!active) return;
-      const enabled = ownSetting();
-      const settled =
+      const enabled = ownSetting(fresh);
+      const known =
         timedOut ||
-        enabled ||
-        answerIsFinal() ||
+        !posthogLoaded() ||
         (flagsArrived && hasOrganizationGroup());
+      const settled = known || enabled || answerIsFinal();
       setState((previous) => {
         const ready = previous.ready || settled;
-        return previous.enabled === enabled && previous.ready === ready
+        const flagsKnown = previous.flagsKnown || known;
+        return previous.enabled === enabled &&
+          previous.ready === ready &&
+          previous.flagsKnown === flagsKnown
           ? previous
-          : { enabled, ready };
+          : { enabled, ready, flagsKnown };
       });
     };
     let subscribing = false;
@@ -112,7 +125,9 @@ function useOwnFlag() {
       // A stale answer replayed during subscribe is not the organization's.
       if (subscribing && organizationFlagsPending()) return;
       flagsArrived = true;
-      settle();
+      // Any other answer is current, even if this subscriber runs before the
+      // pending latch has cleared.
+      settle(false, true);
     };
     listeners.add(settle);
     let unsubscribe;
@@ -141,17 +156,20 @@ function useOwnFlag() {
 
 /**
  * `{ enabled, ready }` for the explore views: enabled only when the hub,
- * topicsTab and this flag are all on. It is ready once the answers are known,
- * or as soon as the hub or topicsTab reads off. topicsTab has no waiting state
- * of its own; it relies on the hub's gate having waited for the flags.
+ * topicsTab and this flag are all on. Once the hub has answered, it is ready
+ * as soon as one of the three is known to be off. topicsTab has no waiting
+ * state of its own, and a hub turned on by the build does not wait for
+ * PostHog, so a topicsTab that reads off counts only once this organization's
+ * flags are known.
  */
 export function useTopicsExploreFlag() {
   const hub = useInsightsHubFlag();
   const topics = useTopicsTabEnabled();
   const own = useOwnFlag();
   const enabled = hub.enabled && topics && own.enabled;
-  const ready =
-    enabled || (hub.ready && (!hub.enabled || !topics || own.ready));
+  const offKnown =
+    !hub.enabled || (!topics && own.flagsKnown) || (!own.enabled && own.ready);
+  const ready = enabled || (hub.ready && offKnown);
   return { enabled, ready };
 }
 

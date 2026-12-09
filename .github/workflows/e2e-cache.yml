@@ -69,7 +69,7 @@ jobs:
               tag: frontend-insights-hub,
               context: frontend,
               file: frontend/Dockerfile,
-              args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_EXPLORE=on",
+              args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_TAB=on\nVITE_TOPICS_EXPLORE=on",
             }
           - {
               tag: gateway,

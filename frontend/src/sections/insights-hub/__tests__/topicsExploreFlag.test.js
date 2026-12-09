@@ -21,7 +21,11 @@ import {
   setTopicsExploreOverride,
   useTopicsExploreFlag,
 } from "../topicsExploreFlag";
-import { clearOrganizationFlagsPending } from "src/utils/PostHog/organizationFlags";
+import {
+  clearOrganizationFlagsPending,
+  markOrganizationFlagsPending,
+  organizationFlagsPending,
+} from "src/utils/PostHog/organizationFlags";
 
 const deliverFlags = () => {
   ph.flagsLoaded = true;
@@ -33,7 +37,18 @@ const parentsOn = () => {
   setTopicsTabOverride(true);
 };
 
+// What sign-in does when it switches the organization: PostHog still holds
+// the previous identity's answer, and the new one is owed.
+const switchOrganization = (organization) => {
+  ph.getGroups.mockReturnValue({ organization });
+  markOrganizationFlagsPending();
+};
+
 beforeEach(() => {
+  // A developer's own build settings must not leak into these cases.
+  vi.stubEnv("VITE_INSIGHTS_HUB", "");
+  vi.stubEnv("VITE_TOPICS_TAB", "");
+  vi.stubEnv("VITE_TOPICS_EXPLORE", "");
   clearOrganizationFlagsPending();
   ph.__loaded = false;
   ph.flagsLoaded = false;
@@ -104,11 +119,11 @@ describe("topicsExplore flag", () => {
     const flags = (hub, topics, explore) => ({
       insightsHub: hub,
       topicsTab: topics,
-      [TOPICS_EXPLORE_FLAG]: explore,
+      topicsExplore: explore,
     });
     ph.flags = flags(true, true, true);
     expect(isTopicsExploreEnabled()).toBe(true);
-    expect(ph.isFeatureEnabled).toHaveBeenCalledWith(TOPICS_EXPLORE_FLAG);
+    expect(ph.isFeatureEnabled).toHaveBeenCalledWith("topicsExplore");
     ph.flags = flags(true, false, true);
     expect(isTopicsExploreEnabled()).toBe(false);
     ph.flags = flags(false, true, true);
@@ -136,6 +151,33 @@ describe("topicsExplore flag", () => {
       throw new Error("flags unavailable");
     });
     expect(isTopicsExploreEnabled()).toBe(false);
+  });
+
+  it("ignores the previous organization's cached on until the new answer", () => {
+    parentsOn();
+    ph.__loaded = true;
+    ph.flagsLoaded = true;
+    ph.getGroups.mockReturnValue({ organization: "org-1" });
+    ph.flags = { topicsExplore: true };
+    expect(isTopicsExploreEnabled()).toBe(true);
+    switchOrganization("org-2");
+    expect(isTopicsExploreEnabled()).toBe(false);
+    ph.flags = { topicsExplore: false };
+    deliverFlags();
+    expect(organizationFlagsPending()).toBe(false);
+    expect(isTopicsExploreEnabled()).toBe(false);
+  });
+
+  it("keeps the build setting and the override while the answer is owed", () => {
+    parentsOn();
+    ph.__loaded = true;
+    ph.flagsLoaded = true;
+    switchOrganization("org-2");
+    vi.stubEnv("VITE_TOPICS_EXPLORE", "on");
+    expect(isTopicsExploreEnabled()).toBe(true);
+    vi.stubEnv("VITE_TOPICS_EXPLORE", "");
+    setTopicsExploreOverride(true);
+    expect(isTopicsExploreEnabled()).toBe(true);
   });
 });
 
@@ -178,6 +220,55 @@ describe("useTopicsExploreFlag", () => {
     ph.flags = { [TOPICS_EXPLORE_FLAG]: true };
     act(() => deliverFlags());
     expect(result.current).toEqual({ enabled: true, ready: true });
+  });
+
+  it("does not use the previous organization's cached on while it waits", () => {
+    parentsOn();
+    ph.__loaded = true;
+    ph.flagsLoaded = true;
+    ph.flags = { [TOPICS_EXPLORE_FLAG]: true };
+    switchOrganization("org-2");
+    const { result } = renderHook(() => useTopicsExploreFlag());
+    expect(result.current).toEqual({ enabled: false, ready: false });
+    ph.flags = { [TOPICS_EXPLORE_FLAG]: false };
+    act(() => deliverFlags());
+    expect(result.current).toEqual({ enabled: false, ready: true });
+  });
+
+  it("follows the new organization's answer when it mounted before the switch", () => {
+    parentsOn();
+    ph.__loaded = true;
+    ph.flagsLoaded = true;
+    ph.getGroups.mockReturnValue({ organization: "org-1" });
+    ph.flags = { [TOPICS_EXPLORE_FLAG]: false };
+    const { result } = renderHook(() => useTopicsExploreFlag());
+    expect(result.current).toEqual({ enabled: false, ready: true });
+    switchOrganization("org-2");
+    ph.flags = { [TOPICS_EXPLORE_FLAG]: true };
+    act(() => deliverFlags());
+    expect(result.current).toEqual({ enabled: true, ready: true });
+  });
+
+  it("waits for topicsTab's answer when the build turns the hub on", () => {
+    vi.stubEnv("VITE_INSIGHTS_HUB", "on");
+    ph.__loaded = true;
+    const { result } = renderHook(() => useTopicsExploreFlag());
+    expect(result.current).toEqual({ enabled: false, ready: false });
+    ph.getGroups.mockReturnValue({ organization: "org-1" });
+    ph.flags = { topicsTab: true, [TOPICS_EXPLORE_FLAG]: true };
+    act(() => deliverFlags());
+    expect(result.current).toEqual({ enabled: true, ready: true });
+  });
+
+  it("is off and ready once the organization's answer has topicsTab off", () => {
+    vi.stubEnv("VITE_INSIGHTS_HUB", "on");
+    ph.__loaded = true;
+    const { result } = renderHook(() => useTopicsExploreFlag());
+    expect(result.current.ready).toBe(false);
+    ph.getGroups.mockReturnValue({ organization: "org-1" });
+    ph.flags = { topicsTab: false, [TOPICS_EXPLORE_FLAG]: true };
+    act(() => deliverFlags());
+    expect(result.current).toEqual({ enabled: false, ready: true });
   });
 
   it("waits for the hub's answer even when this flag and topicsTab are on", () => {
