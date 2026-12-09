@@ -243,6 +243,13 @@ def _normalize_budget_level_key(level):
 
 
 def _set_budget_level_config(budgets, level, budget_config):
+    """
+    Return budgets with one level set and enforcement switched on.
+
+    The gateway enforces an org's budgets only while budgets.enabled is true,
+    so setting a limit also turns enforcement on: the first limit an org sets
+    applies from then on, even when its budgets started out disabled.
+    """
     if not isinstance(budgets, dict):
         budgets = {}
     else:
@@ -252,6 +259,7 @@ def _set_budget_level_config(budgets, level, budget_config):
     if normalized_level != level:
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
+    budgets["enabled"] = True
     return budgets
 
 
@@ -968,6 +976,13 @@ class AgentccGatewayViewSet(ViewSet):
             if len(set(activation)) > 1:
                 return self._gm.bad_request("is_active and enabled must agree.")
             sent_active = activation[0] if activation else None
+            # Unless correcting a rejected weight, the editor sends keep_weight
+            # so the save uses the current row, not a possibly stale read.
+            keep_weight = provider_config.pop("keep_weight", False)
+            if not isinstance(keep_weight, bool):
+                return self._gm.bad_request("keep_weight must be true or false.")
+            if keep_weight and "weight" in provider_config:
+                return self._gm.bad_request("Send a weight or keep_weight, not both.")
             # An add says create_only: it creates the provider or nothing, so
             # it never replaces a saved one and its key, a turned-off one that
             # no provider list shows included.
@@ -1049,6 +1064,15 @@ class AgentccGatewayViewSet(ViewSet):
                         )
                     except ValueError as e:
                         return self._gm.bad_request(str(e))
+                # keep_weight: the weight this locked row stores, as stored,
+                # so one set or removed since the dialog opened stays as that
+                # writer left it. One the push cannot read is kept too: the
+                # row check below then refuses the save, so an unrelated edit
+                # cannot put a provider the push leaves out back into routing.
+                if keep_weight and cred is not None:
+                    stored = cred.extra_config
+                    if isinstance(stored, dict) and "weight" in stored:
+                        defaults["extra_config"]["weight"] = stored["weight"]
 
                 # A saved key only goes where it was saved for. Moving the
                 # provider to another base URL, API path prefix or API format
@@ -1511,14 +1535,13 @@ class AgentccGatewayViewSet(ViewSet):
         """Send a real chat completion through the gateway to test guardrails."""
         playground_key_id = None
         try:
-            client = get_gateway_client()
-
-            prompt = request.validated_data.get("prompt", "").strip()
-            model = request.validated_data.get("model", "")
-            system_prompt = request.validated_data.get("system_prompt", "")
-            if not prompt:
+            prompt = request.validated_data["prompt"]
+            if not prompt.strip():
                 return self._gm.bad_request("prompt is required")
 
+            model = request.validated_data.get("model", "")
+            system_prompt = request.validated_data.get("system_prompt", "")
+            client = get_gateway_client()
             # Ensure the org's active config is pushed to the gateway
             org_id = self._current_org_id(request)
             if not org_id:
