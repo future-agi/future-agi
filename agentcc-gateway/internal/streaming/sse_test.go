@@ -289,7 +289,7 @@ func TestEventReader_SplitsEventsAndKeepsEveryByte(t *testing.T) {
 		t.Fatalf("err = %v, want io.EOF", err)
 	}
 	if len(events) != 3 {
-		t.Fatalf("got %d events, want 3: %q", len(events), events)
+		t.Fatalf("got %d events, want 3: %+v", len(events), events)
 	}
 
 	var relayed bytes.Buffer
@@ -354,7 +354,7 @@ func TestEventReader_ReturnsThePartialEventWithTheError(t *testing.T) {
 		t.Fatalf("err = %v, want the read error", err)
 	}
 	if len(events) != 2 || string(events[1].Raw) != "data: tw" {
-		t.Fatalf("events = %q, want the whole event, then the partial one", events)
+		t.Fatalf("events = %+v, want the whole event, then the partial one", events)
 	}
 }
 
