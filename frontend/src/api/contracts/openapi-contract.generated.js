@@ -33243,6 +33243,235 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/skills/webhooks/": {
+      get: {
+        operationId: "model-hub_skills_webhooks_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              default: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsWebhookEndpointPageResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_skills_webhooks_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SkillsWebhookWebhookEndpointInput",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsWebhookEndpointCreatedResponse",
+          },
+          201: {
+            $ref: "#/definitions/SkillsWebhookEndpointCreatedResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/skills/webhooks/{endpoint_id}/": {
+      patch: {
+        operationId: "model-hub_skills_webhooks_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SkillsWebhookWebhookEndpointUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsWebhookEndpointOutResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/skills/webhooks/{endpoint_id}/deliveries/": {
+      get: {
+        operationId: "model-hub_skills_webhooks_deliveries_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              default: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/SkillsWebhookDeliveryPageResponse",
+          },
+          400: {
+            $ref: "#/definitions/SkillsError",
+          },
+          401: {
+            $ref: "#/definitions/SkillsError",
+          },
+          403: {
+            $ref: "#/definitions/SkillsError",
+          },
+          404: {
+            $ref: "#/definitions/SkillsError",
+          },
+          409: {
+            $ref: "#/definitions/SkillsConflictError",
+          },
+          410: {
+            $ref: "#/definitions/SkillsError",
+          },
+          413: {
+            $ref: "#/definitions/SkillsError",
+          },
+          422: {
+            $ref: "#/definitions/SkillsChecksError",
+          },
+          428: {
+            $ref: "#/definitions/SkillsError",
+          },
+          503: {
+            $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/skills/{context_id}/versions/{number}/inspection/": {
       get: {
         operationId: "model-hub_skills_versions_inspection_list",
@@ -116394,6 +116623,103 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsWebhookDeliveryPageResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsWebhookWebhookDeliveryPage",
+        },
+      },
+    },
+    SkillsWebhookEndpointCreatedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsWebhookWebhookEndpointCreated",
+        },
+      },
+    },
+    SkillsWebhookEndpointOutResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsWebhookWebhookEndpointOut",
+        },
+      },
+    },
+    SkillsWebhookEndpointPageResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/SkillsWebhookWebhookEndpointPage",
+        },
+      },
+    },
+    SkillsWebhookWebhookEndpointInput: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          description:
+            "A public HTTPS URL. Stored encrypted; only its origin is shown.",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 200,
+        },
+        event_types: {
+          description: "Defaults to every supported type: skill.label.moved",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+            minLength: 1,
+          },
+          maxItems: 5,
+        },
+      },
+    },
+    SkillsWebhookWebhookEndpointUpdate: {
+      required: ["enabled", "revision"],
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
     SlackChannelsResponse: {
       required: ["status", "result"],
       type: "object",
@@ -168346,6 +168672,159 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SkillsWebhookWebhookDeliveryPage: {
+      required: ["results", "count", "page", "page_size", "total_pages"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsWebhookWebhookDeliveryOut",
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+      },
+    },
+    SkillsWebhookWebhookEndpointCreated: {
+      required: ["endpoint", "secret", "secret_available"],
+      type: "object",
+      properties: {
+        endpoint: {
+          $ref: "#/definitions/SkillsWebhookWebhookEndpointOut",
+        },
+        secret: {
+          title: "Secret",
+          description: "Returned once; never available on replay or list.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        secret_available: {
+          title: "Secret available",
+          type: "boolean",
+        },
+      },
+    },
+    SkillsWebhookWebhookEndpointOut: {
+      required: [
+        "id",
+        "url_display",
+        "url_redacted",
+        "description",
+        "event_types",
+        "enabled",
+        "disabled_at",
+        "revision",
+        "secret_hint",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        url_display: {
+          title: "Url display",
+          description:
+            "Scheme, host and port only; never a path, query or credentials.",
+          type: "string",
+          minLength: 1,
+        },
+        url_redacted: {
+          title: "Url redacted",
+          description:
+            "True when the destination has a path or query that is not shown.",
+          type: "boolean",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        event_types: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        disabled_at: {
+          title: "Disabled at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+          minimum: 1,
+        },
+        secret_hint: {
+          title: "Secret hint",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    SkillsWebhookWebhookEndpointPage: {
+      required: ["results", "count", "page", "page_size", "total_pages"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SkillsWebhookWebhookEndpointOut",
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+      },
+    },
     SlackChannelsResult: {
       required: ["channels", "next_cursor"],
       type: "object",
@@ -194617,6 +195096,103 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/SkillsContextLockedLink",
           },
+        },
+      },
+    },
+    SkillsWebhookWebhookDeliveryOut: {
+      required: [
+        "id",
+        "event_id",
+        "event_type",
+        "skill_id",
+        "label",
+        "status",
+        "attempts",
+        "last_status_code",
+        "last_error_code",
+        "next_attempt_at",
+        "last_attempt_at",
+        "delivered_at",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        event_id: {
+          title: "Event id",
+          type: "string",
+          format: "uuid",
+        },
+        event_type: {
+          title: "Event type",
+          type: "string",
+          minLength: 1,
+        },
+        skill_id: {
+          title: "Skill id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "in_flight", "succeeded", "failed", "cancelled"],
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        last_status_code: {
+          title: "Last status code",
+          type: "integer",
+          "x-nullable": true,
+        },
+        last_error_code: {
+          title: "Last error code",
+          type: "string",
+          enum: [
+            "",
+            "destination_blocked",
+            "http_error",
+            "timeout",
+            "network_error",
+            "secret_unavailable",
+            "interrupted",
+          ],
+        },
+        next_attempt_at: {
+          title: "Next attempt at",
+          type: "string",
+          format: "date-time",
+        },
+        last_attempt_at: {
+          title: "Last attempt at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        delivered_at: {
+          title: "Delivered at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
