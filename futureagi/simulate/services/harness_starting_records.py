@@ -312,19 +312,22 @@ def _sqlite_tables(
 ) -> list[_Table]:
     """Each table's columns and keys from the database's catalogue; no row is read until one is looked up."""
     tables: list[_Table] = []
+    # Catalogue rows are read by position, which tuples and sqlite3.Row both take:
+    # table_info is (cid, name, type, notnull, dflt_value, pk), index_list starts
+    # (seq, name, unique) and index_info is (seqno, cid, name).
     for name in world_sqlite.table_names(connection):
         info = world_sqlite.table_columns(connection, name)
-        primary = [row["name"] for row in info if row["pk"]]
+        primary = [row[1] for row in info if row[5]]
         unique = set()
         for index in world_sqlite.table_indexes(connection, name):
-            columns = world_sqlite.index_columns(connection, index["name"])
-            if index["unique"] and len(columns) == 1:
-                unique.add(str(columns[0]["name"]))
+            columns = world_sqlite.index_columns(connection, index[1])
+            if index[2] and len(columns) == 1:
+                unique.add(str(columns[0][2]))
         schema = schemas.get(name) or _schema({})
         tables.append(
             _SqliteTable(
                 name=str(name),
-                fields=schema.fields | frozenset(str(row["name"]) for row in info),
+                fields=schema.fields | frozenset(str(row[1]) for row in info),
                 # A composite primary key names no one row by one fact.
                 primary=schema.primary
                 | (frozenset(primary) if len(primary) == 1 else frozenset()),
