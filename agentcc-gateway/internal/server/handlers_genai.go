@@ -136,6 +136,17 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// and Google gets the provider's credential instead.
 	googleHeaders := genaifmt.ForwardedHeaders(r.Header)
 
+	// Guardrails inspect, and billing counts, a parse of this body that keeps
+	// the last value of a repeated key, while the provider gets bytes of it as
+	// sent: the whole body on the native path, and function arguments, function
+	// responses and schemas when translated. A provider that keeps the first
+	// value would act on content that was never inspected or billed, so such a
+	// body is refused, for every action, before anything inspects it or is sent.
+	if err := genaifmt.CheckUniqueKeys(body); err != nil {
+		genaifmt.WriteError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
+		return
+	}
+
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
 	if action == "embedContent" || action == "countTokens" {
