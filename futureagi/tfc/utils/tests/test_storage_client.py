@@ -53,8 +53,23 @@ def reload_storage_client(monkeypatch, **env):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
 
-    sys.modules.pop("tfc.utils.storage_client", None)
+    # The module is swapped for one read under this env; teardown puts the
+    # process's module back, in sys.modules and on its package, as it does the
+    # env. A later test (simulate's `storage` fixture) patches that module.
+    original = importlib.import_module("tfc.utils.storage_client")
+    monkeypatch.setattr(sys.modules["tfc.utils"], "storage_client", original)
+    monkeypatch.delitem(sys.modules, "tfc.utils.storage_client")
     return importlib.import_module("tfc.utils.storage_client")
+
+
+def test_reload_puts_the_original_module_back():
+    original = importlib.import_module("tfc.utils.storage_client")
+    with pytest.MonkeyPatch.context() as mp:
+        reloaded = reload_storage_client(mp, STORAGE_BACKEND="s3")
+        assert reloaded is not original
+        assert sys.modules["tfc.utils.storage_client"] is reloaded
+    assert sys.modules["tfc.utils.storage_client"] is original
+    assert sys.modules["tfc.utils"].storage_client is original
 
 
 def test_minio_object_url_uses_public_minio_url(monkeypatch):
@@ -546,6 +561,7 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-sealed/",
     "harness-assembled/",
     "harness-bundles/",
+    "harness-bundle-uploads/",
     "harness-releases/",
     "harness-suites/",
     "harness-diagnostics/",

@@ -25,6 +25,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 
 from __future__ import annotations
 
+import functools
 import json
 import secrets
 import time
@@ -39,7 +40,7 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Case, F, Q, Value, When
+from django.db.models import Case, F, Func, JSONField, Q, Value, When
 from django.db.models.functions import Least
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
@@ -207,27 +208,51 @@ def served_name(lock: HarnessLockedVersion) -> str:
     return _name(lock, served_releases(lock)[0])
 
 
-def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
-    """A ready (system) suite release's own train and test split, the same for every
-    organization: the lock's split rule, run once over its scenarios with the release's
-    digest as the seed, so it never changes while the release does not."""
+@functools.lru_cache(maxsize=512)
+def _cached_release_roster(
+    digest: str, entries: tuple[tuple[str, str], ...]
+) -> tuple[tuple[str, str], ...]:
     from simulate.services.harness_versioning.locked_versions import Task, plan_splits
 
+    if not entries:
+        return ()
     # A release's scenarios have no rows of ours; an id derived from the key stands in. The
     # split order reads only the key, so the id never moves a task between splits.
     tasks = [
         Task(
-            uuid.uuid5(uuid.NAMESPACE_URL, f"rl-release-task:{entry['key']}"),
-            str(entry["key"]),
-            str(entry.get("use_case") or "").strip().casefold(),
+            uuid.uuid5(uuid.NAMESPACE_URL, f"rl-release-task:{key}"),
+            key,
+            use_case.strip().casefold(),
         )
+        for key, use_case in entries
+    ]
+    plan = plan_splits(tasks, {}, digest)
+    return tuple((task.key, plan.splits[task.scenario_id]) for task in tasks)
+
+
+def _suite_roster_entries(suite: HarnessSuiteRelease) -> tuple[tuple[str, str], ...]:
+    projected = getattr(suite, "_roster_entries", None)
+    if projected is not None:
+        return tuple(
+            (str(pair[0]), str(pair[1] or ""))
+            for pair in projected
+            if isinstance(pair, list) and len(pair) == 2 and pair[0]
+        )
+    return tuple(
+        (str(entry["key"]), str(entry.get("use_case") or ""))
         for entry in (suite.manifest or {}).get("scenarios") or []
         if isinstance(entry, dict) and entry.get("key")
-    ]
-    if not tasks:
+    )
+
+
+def release_roster(suite: HarnessSuiteRelease) -> dict[str, str]:
+    """A ready (system) suite release's own train and test split, the same for every
+    organization: the lock's split rule, run once over its scenarios with the release's
+    digest as the seed, so it never changes while the release does not."""
+    entries = _suite_roster_entries(suite)
+    if not entries:
         return {}
-    plan = plan_splits(tasks, {}, suite.digest)
-    return {task.key: plan.splits[task.scenario_id] for task in tasks}
+    return dict(_cached_release_roster(suite.digest, entries))
 
 
 @dataclass(frozen=True)
@@ -359,6 +384,17 @@ def active_locks(request):
     ).order_by("-locked_at")
 
 
+_LOCK_DEFERRED_FIELDS = (
+    "environment__stage_outputs",
+    "environment__failure",
+    "environment__capability_snapshot",
+    "environment_version__documents",
+    "environment_version__diff",
+    "environment_version__snapshot_diff",
+    "suite_version__diff",
+)
+
+
 def _published_locks(request):
     """Active locks whose versions index sealed releases, which is what a trainer's sandbox runs."""
     return (
@@ -368,6 +404,7 @@ def _published_locks(request):
             suite_version__hash_kind=HashKind.RELEASE,
         )
         .select_related("environment", "environment_version", "suite_version")
+        .defer(*_LOCK_DEFERRED_FIELDS)
     )
 
 
@@ -390,6 +427,7 @@ def _built_locks(request):
             suite_version__hash_kind=HashKind.TREE_V1,
         )
         .select_related("environment", "environment_version", "suite_version")
+        .defer(*_LOCK_DEFERRED_FIELDS)
     )
 
 
@@ -399,21 +437,56 @@ def _listed(lock: HarnessLockedVersion) -> bool:
     return why is None or why.retryable
 
 
-def ready_suites():
+def _roster_entries_expr() -> Func:
+    return Func(
+        F("manifest"),
+        template=(
+            "COALESCE(("
+            "SELECT jsonb_agg(jsonb_build_array(entry ->> 'key', COALESCE(entry ->> 'use_case', ''))) "
+            "FROM jsonb_array_elements("
+            "CASE WHEN jsonb_typeof((%(expressions)s) -> 'scenarios') = 'array' "
+            "THEN (%(expressions)s) -> 'scenarios' ELSE '[]'::jsonb END"
+            ") AS entry "
+            "WHERE jsonb_typeof(entry) = 'object' AND NULLIF(entry ->> 'key', '') IS NOT NULL"
+            "), '[]'::jsonb)"
+        ),
+        output_field=JSONField(),
+    )
+
+
+def ready_suites(
+    *,
+    environment_name_filter: str | None = None,
+    suite_name_filter: str | None = None,
+):
     """The ready (system) suite releases any allowed organization may train on straight from
     the catalogue, newest first: an environment release that stands alone (the sandbox stages
     one), with a split of at least the lock's minimum test tasks and one train task."""
     from simulate.services.harness_versioning.locked_versions import MIN_TEST_TASKS
 
+    filters: dict[str, Any] = {
+        "organization__isnull": True,
+        "deleted": False,
+        "environment__organization__isnull": True,
+        "environment__deleted": False,
+        "environment__parent__isnull": True,
+    }
+    if environment_name_filter is not None:
+        filters["environment__name"] = environment_name_filter
+    if suite_name_filter is not None:
+        filters["name"] = suite_name_filter
+
     suites = (
-        HarnessSuiteRelease.no_workspace_objects.filter(
-            organization__isnull=True,
-            deleted=False,
-            environment__organization__isnull=True,
-            environment__deleted=False,
-            environment__parent__isnull=True,
-        )
+        HarnessSuiteRelease.no_workspace_objects.filter(**filters)
         .select_related("environment")
+        .annotate(_roster_entries=_roster_entries_expr())
+        .defer(
+            "manifest",
+            "personas",
+            "environment__manifest",
+            "environment__tools",
+            "environment__policy",
+        )
         .order_by("-created_at")
     )
     for suite in suites:
@@ -444,8 +517,15 @@ def _ready_suite(request, env_name: str):
         or READY_NAME_SEPARATOR not in env_name
     ):
         return None
+    env_part, suite_part = env_name.split(READY_NAME_SEPARATOR, 1)
     return next(
-        (suite for suite in ready_suites() if ready_name(suite) == env_name), None
+        iter(
+            ready_suites(
+                environment_name_filter=env_part,
+                suite_name_filter=suite_part,
+            )
+        ),
+        None,
     )
 
 
@@ -460,16 +540,19 @@ def list_environments(request) -> list[str]:
         )
         if rl_built.cua_rl_refusal(lock.environment) is None
     }
-    own = {
-        *(
+    own = (
+        set(
             _named_releases(request)
             .filter(digest__in=published_hashes)
             .values_list("name", flat=True)
-            if published_hashes
-            else ()
-        ),
-        *(served_name(lock) for lock in _built_locks(request) if _listed(lock)),
-    }
+        )
+        if published_hashes
+        else set()
+    )
+    for lock in _built_locks(request):
+        name = served_name(lock)
+        if name not in own and _listed(lock):
+            own.add(name)
     ready = (
         set()
         if _bound_environment_id(request) is not None
@@ -1698,18 +1781,18 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
     except ValueError:
         sent = {}
     output = answer.get("output") or {}
-    observation = (
-        output.get("observation")
-        if isinstance(output, Mapping)
-        and isinstance(output.get("observation"), Mapping)
-        else answer.get("observation")
-        if isinstance(answer.get("observation"), Mapping)
+    raw_output_obs = output.get("observation") if isinstance(output, Mapping) else None
+    raw_answer_obs = answer.get("observation")
+    observation: Mapping[str, Any] = (
+        raw_output_obs
+        if isinstance(raw_output_obs, Mapping)
+        else raw_answer_obs
+        if isinstance(raw_answer_obs, Mapping)
         else {}
     )
-    out_meta = (
-        output.get("metadata")
-        if isinstance(output, Mapping) and isinstance(output.get("metadata"), Mapping)
-        else {}
+    raw_out_meta = output.get("metadata") if isinstance(output, Mapping) else None
+    out_meta: Mapping[str, Any] = (
+        raw_out_meta if isinstance(raw_out_meta, Mapping) else {}
     )
     screenshot_digest = (
         observation.get("screenshot_digest")

@@ -34,6 +34,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_KEY,
     _requested_definition,
     _side_row,
+    admit_reuse,
     bound_environments,
     check_creation_credentials,
     create_agent_version,
@@ -1832,8 +1833,8 @@ def test_a_same_key_replay_of_a_reused_livekit_agent_uses_the_original_version(
     assert definition.active_version.id == newer.id
 
     with patch(
-        "simulate.services.harness_agent_versions.reused_agent_runtime",
-        wraps=reused_agent_runtime,
+        "simulate.services.harness_agent_versions.admit_reuse",
+        wraps=admit_reuse,
     ) as resolved:
         again = _post(client, workspace, copy.deepcopy(request), key="same-request")
 
