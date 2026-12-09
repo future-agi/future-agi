@@ -927,7 +927,7 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
             )
             ep = episodes_body["episodes"][0]
             assert ep["finished"] is True
-            assert ep["graded"] is True
+            assert ep["grading"]["graded"] is True
             assert ep["reward"] in (1.0, 0.0)
             assert ep["policy_calls"] > 0
             assert ep["attempt_number"] is not None and ep["attempt_number"] >= 1
