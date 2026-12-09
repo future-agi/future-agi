@@ -1643,9 +1643,9 @@ func TestVersions_ConfigKeysKeepNoVersion(t *testing.T) {
 	}
 }
 
-// S2: an empty set, versioned or not, changes nothing while no synced key is
-// loaded: a disable recorded for a key not held stays, and keeps refusing the
-// key's row at that version.
+// S2: an empty set, versioned or not, changes no key and no record while no
+// synced key is loaded: a disable recorded for a key not held stays, and keeps
+// refusing the key's row at that version.
 func TestEmptyWalkKeepsTombstonesEitherFlag(t *testing.T) {
 	const raw = "sk-agentcc-tombstone"
 	for _, versioned := range []bool{true, false} {
@@ -1673,9 +1673,9 @@ func TestEmptyWalkKeepsTombstonesEitherFlag(t *testing.T) {
 	}
 }
 
-// An empty set, versioned or not, changes nothing while synced keys are
-// loaded: every key stays as it was, a revoked one included, and so do the
-// version records.
+// An empty set, versioned or not, changes no key and no record while synced
+// keys are loaded: every key stays as it was, a revoked one included, and so do
+// the version records.
 func TestEmptyWalkWithSyncedKeysChangesNothing(t *testing.T) {
 	for _, versioned := range []bool{true, false} {
 		t.Run(fmt.Sprintf("versioned=%v", versioned), func(t *testing.T) {
