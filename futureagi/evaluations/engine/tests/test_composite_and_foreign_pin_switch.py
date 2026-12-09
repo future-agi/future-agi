@@ -144,6 +144,7 @@ def _patch_eval_side_effects(monkeypatch, captured_logs, *, return_data="Yes"):
     monkeypatch.setattr(
         "ee.usage.services.metering.check_usage",
         lambda *_a, **_kw: SimpleNamespace(allowed=True),
+        raising=False,
     )
     monkeypatch.setattr(
         "model_hub.services.ground_truth_service.GroundTruthService.inject_context",
@@ -2319,95 +2320,6 @@ def test_dataset_batch_rerun_row_execution_under_version_outage_when_off(
         assert len(lookups_logged) == 1
 
 
-def _patch_composite_runner_side_effects(
-    monkeypatch, captured_logs, *, return_data=0.8
-):
-    created = []
-
-    class _SpyEvaluator:
-        cost = {"total_cost": 0}
-        token_usage = {}
-
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-            self.run_kwargs = None
-            created.append(self)
-
-        def run(self, **kwargs):
-            self.run_kwargs = kwargs
-            return SimpleNamespace(
-                eval_results=[
-                    {
-                        "data": return_data,
-                        "failure": False,
-                        "reason": "ok",
-                        "runtime": 0.01,
-                        "model": self.kwargs.get("model", "turing_large"),
-                        "metrics": (
-                            [{"value": return_data}]
-                            if isinstance(return_data, (int, float))
-                            and not isinstance(return_data, bool)
-                            else None
-                        ),
-                        "metadata": None,
-                    }
-                ]
-            )
-
-    def _fake_log_and_deduct(organization, api_call_type, config=None, **_kw):
-        captured_logs.append(
-            {"api_call_type": api_call_type, "config": dict(config or {})}
-        )
-        return SimpleNamespace(
-            log_id=f"log-comp-runner-{len(captured_logs)}",
-            config=json.dumps(config or {}, default=str),
-            status=APICallStatusChoices.PROCESSING.value,
-            input_token_count=0,
-            save=MagicMock(),
-        )
-
-    monkeypatch.setattr(
-        evals_module, "log_and_deduct_cost_for_api_request", _fake_log_and_deduct
-    )
-    monkeypatch.setattr(
-        evals_module, "CustomPromptEvaluator", _SpyEvaluator, raising=False
-    )
-    monkeypatch.setattr(
-        "evaluations.engine.registry.get_eval_class", lambda _eval_id: _SpyEvaluator
-    )
-    monkeypatch.setattr(
-        instance_module,
-        "_get_credentials",
-        lambda *_a, **_kw: ("sk-test", "openai"),
-    )
-    monkeypatch.setattr(
-        "ee.usage.services.metering.check_usage",
-        lambda *_a, **_kw: SimpleNamespace(allowed=True),
-        raising=False,
-    )
-    monkeypatch.setattr(
-        "model_hub.services.ground_truth_service.GroundTruthService.inject_context",
-        lambda *_a, **_kw: None,
-    )
-    monkeypatch.setattr(
-        "model_hub.services.ground_truth_service.GroundTruthService.resolve_preview_examples",
-        lambda *_a, **_kw: [],
-    )
-    monkeypatch.setattr(
-        "model_hub.views.eval_runner.EvaluationRunner._feedback_examples",
-        lambda *_a, **_kw: [],
-    )
-    monkeypatch.setattr(
-        "model_hub.utils.composite_execution._log_composite_usage",
-        lambda **_kw: "comp-parent-log-1",
-    )
-    monkeypatch.setattr(
-        "model_hub.services.experiment_utils.is_user_eval_stopped",
-        lambda *_a, **_kw: False,
-    )
-    return created
-
-
 def _make_composite_runner_fixture(
     prefix: str,
     *,
@@ -2579,7 +2491,7 @@ def test_composite_runner_unpinned_children_survive_switch_off_version_outage(
         metric_pinned=metric_pinned,
     )
     captured_logs = []
-    _patch_composite_runner_side_effects(monkeypatch, captured_logs, return_data=0.8)
+    _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.8)
 
     with (
         override_settings(**{SETTING_NAME: 0}),
@@ -2635,9 +2547,7 @@ def test_composite_runner_mid_run_outage_completes_with_cached_child_pin(
     child_v1 = fx.child_versions[0]
 
     captured_logs = []
-    created = _patch_composite_runner_side_effects(
-        monkeypatch, captured_logs, return_data=0.6
-    )
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.6)
     seen_runtime_configs = []
     real_run_eval_func = evals_module.run_eval_func
 

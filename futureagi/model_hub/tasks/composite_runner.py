@@ -115,6 +115,7 @@ class CompositeEvaluationRunner:
 
         from evaluations.engine.version_switch import build_from_version_enabled
 
+        # Avoid joining the version table on unpinned composites when the switch is off.
         build_from_version = build_from_version_enabled()
         child_related = (
             ("child", "pinned_version") if build_from_version else ("child",)
@@ -438,6 +439,7 @@ class CompositeEvaluationRunner:
         return parent_row
 
     def _set_metric_status(self, status: str) -> None:
+        # Use update() to bypass UserEvalMetric.save() -> full_clean() FK checks on the version table.
         if self.user_eval_metric is not None:
             self.user_eval_metric.status = status
         UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(status=status)
