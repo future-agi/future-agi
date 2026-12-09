@@ -22,6 +22,7 @@ const PROVIDER_LABELS = Object.freeze({
   xai: "xAI",
   openrouter: "OpenRouter",
   telnyx: "Telnyx",
+  deepgram: "Deepgram",
   "api-route": "API Route",
   typesafe: "TypeSafe",
   "perplexity-decider": "Perplexity Decider",

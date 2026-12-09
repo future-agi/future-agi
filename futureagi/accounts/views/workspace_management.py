@@ -19,7 +19,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest, Lower
+from django.db.models.functions import Coalesce, Greatest
 from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -83,6 +83,7 @@ from accounts.utils import (
     refresh_pending_invite_expiration,
     resolve_org,
     resolve_org_role,
+    workspace_invite_has_deactivated_account,
 )
 from analytics.utils import (
     MixpanelEvents,
@@ -95,6 +96,10 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
+from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
+    bound_key_names_other_workspace,
+)
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
 from tfc.settings.settings import ssl
@@ -488,21 +493,8 @@ class WorkspaceInviteAPIView(APIView):
                 # Role is already a workspace-level role
                 workspace_role = role
 
-            # A deactivated account gets no membership here: it comes back
-            # only through Reactivate. The whole request is refused before any
-            # write, with the answer InviteCreateAPIView gives.
-            lowered = [email.lower() for email in emails]
-            accounts = User.objects.annotate(email_lower=Lower("email"))
-            candidates = accounts.filter(email_lower__in=lowered, is_active=False)
-            for inactive_account in candidates:
-                if inactive_account.is_deactivated:
-                    logger.info(
-                        "workspace_invite_refused_deactivated_account",
-                        user_id=str(inactive_account.id),
-                    )
-                    return self._gm.bad_request(
-                        get_error_message("CANNOT_INVITE_ADDRESS")
-                    )
+            if workspace_invite_has_deactivated_account(emails):
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
             results = []
             errors = []
@@ -1122,6 +1114,13 @@ class UserRoleUpdateAPIView(APIView):
                 or request.query_params.get("workspace_id")
                 or request.query_params.get("workspaceId")
             )
+            named = (
+                data.get("workspace_id"),
+                request.query_params.get("workspace_id"),
+                request.query_params.get("workspaceId"),
+            )
+            if any(bound_key_names_other_workspace(request, ws) for ws in named):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             current_workspace = None
             if workspace_id:
                 try:
@@ -2066,6 +2065,8 @@ class ManageTeamView(APIView):
 
         # Get workspace context if provided
         workspace_id = request.query_params.get("workspace_id")
+        if bound_key_names_other_workspace(request, workspace_id):
+            return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
         workspace = None
         if workspace_id:
             try:
@@ -2710,6 +2711,8 @@ class ManageTeamView(APIView):
 
         # Get optional workspace_id from query params
         workspace_id = request.query_params.get("workspace_id")
+        if bound_key_names_other_workspace(request, workspace_id):
+            return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
         workspace = None
         if workspace_id:
             try:
