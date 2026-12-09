@@ -15,7 +15,9 @@ import CatalogueCard from "../../../catalogue/CatalogueCard";
 import OverviewPanel from "../../../workspace/overview/OverviewPanel";
 import { readyEnvironmentFrom } from "../../readyEnvironments";
 import AgentPicker, { useWorldAgents } from "../AgentPicker";
+import ReadyEnvironmentCard from "../ReadyEnvironmentCard";
 import ReadyEnvironmentPanel from "../ReadyEnvironmentPanel";
+import { worldItem } from "../startItems";
 import WorldFitReport from "../WorldFitReport";
 
 const navigate = vi.fn();
@@ -116,11 +118,13 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
 const useHarnessReleasesMock = vi.fn();
 const useHarnessReleaseFitMock = vi.fn();
 const createHarnessAdaptationMock = vi.fn();
+const createHarnessCustomizationMock = vi.fn();
 vi.mock("src/api/harness/releases", () => ({
   useHarnessReleases: (...args) => useHarnessReleasesMock(...args),
   useHarnessReleaseFit: (...args) => useHarnessReleaseFitMock(...args),
   createHarnessAdaptation: (...args) => createHarnessAdaptationMock(...args),
-  createHarnessCustomization: vi.fn(),
+  createHarnessCustomization: (...args) =>
+    createHarnessCustomizationMock(...args),
 }));
 
 vi.mock("src/api/harness/harness", () => ({
@@ -150,7 +154,13 @@ const RAW_BENCHMARK_RELEASE = {
   repeats: 4,
 };
 
-const makeLockedBenchmarkWorld = ({ tools = [], records = {}, rules = [] } = {}) =>
+const makeLockedBenchmarkWorld = ({
+  tools = [],
+  records = {},
+  rules = [],
+  lock = null,
+  catalogueTitle = "GSM8K",
+} = {}) =>
   readyEnvironmentFrom({
     id: "env-rel-uuid-1",
     digest: `sha256:${"11".repeat(32)}`,
@@ -164,16 +174,19 @@ const makeLockedBenchmarkWorld = ({ tools = [], records = {}, rules = [] } = {})
         digest: `sha256:${"22".repeat(32)}`,
         name: "gsm8k_base",
         scenario_count: 20,
+        ...(lock ? { lock } : {}),
       },
     ],
-    catalogue: {
-      title: "GSM8K",
-      summary: "Grade-school math word problems.",
-      channel: "chat",
-      records,
-      apps: [],
-      example_requests: [],
-    },
+    catalogue: catalogueTitle
+      ? {
+          title: catalogueTitle,
+          summary: "Grade-school math word problems.",
+          channel: "chat",
+          records,
+          apps: [],
+          example_requests: [],
+        }
+      : null,
     benchmark_release: RAW_BENCHMARK_RELEASE,
   });
 
@@ -246,6 +259,7 @@ describe("Locked public benchmark connect-agent flow", () => {
       refetch: vi.fn(),
     });
     createHarnessAdaptationMock.mockReset();
+    createHarnessCustomizationMock.mockReset();
   });
 
   afterEach(() => {
@@ -286,23 +300,106 @@ describe("Locked public benchmark connect-agent flow", () => {
     ).toBeInTheDocument();
   });
 
-  it("ReadyEnvironmentPanel hides Customize on locked benchmarks, labels source Public benchmark, and omits empty detail sections", () => {
-    const emptyDetailsWorld = makeLockedBenchmarkWorld();
+  it("AgentPicker distinguishes duplicate agent names via meta while preserving aria-label", () => {
     wrap(
-      <ReadyEnvironmentPanel
-        item={{ world: emptyDetailsWorld, initialTab: "customize" }}
+      <AgentPicker
+        agents={[
+          {
+            id: "111111-aaaa",
+            name: "Duplicate Bot",
+            modality: "text",
+            source: "github",
+            latestLabel: "v1",
+            createdAt: "2026-12-01T10:00:00Z",
+          },
+          {
+            id: "222222-bbbb",
+            name: "Duplicate Bot",
+            modality: "text",
+            source: "github",
+            latestLabel: "v1",
+            createdAt: "2026-12-08T10:00:00Z",
+          },
+          {
+            id: "333333-cccc",
+            name: "Unique Bot",
+            modality: "text",
+            source: "retell",
+            latestLabel: "v2",
+          },
+        ]}
+        isLoading={false}
+        value={null}
+        onChange={() => {}}
+        modality="text"
       />,
     );
 
-    // Customize tab is omitted and initialTab="customize" clamps to World.
-    expect(screen.queryByRole("tab", { name: "Customize" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "World" })).toHaveAttribute(
-      "aria-selected",
-      "true",
+    const dupRadios = screen.getAllByRole("radio", { name: "Duplicate Bot" });
+    expect(dupRadios).toHaveLength(2);
+    expect(dupRadios[0]).toHaveTextContent("#111111");
+    expect(dupRadios[1]).toHaveTextContent("#222222");
+    expect(dupRadios[0].textContent).not.toBe(dupRadios[1].textContent);
+
+    const uniqueRadio = screen.getByRole("radio", { name: "Unique Bot" });
+    expect(uniqueRadio).not.toHaveTextContent("#333333");
+  });
+
+  it("ReadyEnvironmentPanel shows Copy to edit on locked benchmarks, uses benchmarkName for copy, labels source Public benchmark, and uses tasks terminology", async () => {
+    createHarnessCustomizationMock.mockResolvedValueOnce({
+      job: { job_id: "copy-bench-job-1" },
+    });
+
+    const lockedCopyWorld = makeLockedBenchmarkWorld({
+      catalogueTitle: null,
+      lock: { train: 10, test: 10 },
+    });
+    expect(worldItem(lockedCopyWorld, "start").setup.subtitle).toMatch(
+      /20 tasks/,
     );
+
+    wrap(
+      <ReadyEnvironmentPanel
+        item={{ world: lockedCopyWorld, initialTab: "customize" }}
+      />,
+    );
+
+    // Copy to edit tab is shown and initialTab="customize" opens it directly.
+    expect(
+      screen.getByRole("tab", { name: "Copy to edit" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByText(/Creates an editable private copy without modifying the locked benchmark/),
+    ).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "What should change" }),
+      { target: { value: "Add a custom scoring rule" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Build my copy" }));
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        paths.dashboard.simulate.environments.detail("copy-bench-job-1"),
+      ),
+    );
+    expect(createHarnessCustomizationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        suite_id: "suite-rel-uuid-1",
+        name: "GSM8K copy",
+        change: "Add a custom scoring rule",
+      }),
+    );
+
+    // World tab shows Tasks, Public benchmark source, Copy to edit copy, and omits empty detail sections.
+    fireEvent.click(screen.getByRole("tab", { name: "World" }));
     expect(screen.getByText(/Public benchmark · release/)).toBeInTheDocument();
     expect(screen.queryByText(/Future AGI catalogue/)).toBeNull();
-    // All detail arrays are empty, so Show details is hidden.
+    expect(
+      screen.getByText(/Copy to edit creates an unlocked private copy\./),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Tasks")).toBeInTheDocument();
+    expect(screen.queryByText("Scenarios")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
 
     const toolsOnlyWorld = makeLockedBenchmarkWorld({
@@ -332,17 +429,29 @@ describe("Locked public benchmark connect-agent flow", () => {
     ).toBeNull();
   });
 
-  it("ReadyEnvironmentPanel + WorldFitReport handle empty fit.rows without disabling Adapt to my agent or rendering an empty tool table", () => {
-    const toollessFit = {
+  it("ReadyEnvironmentCard labels the customize action Copy to edit for locked benchmarks", () => {
+    const onOpen = vi.fn();
+    const lockedWorld = makeLockedBenchmarkWorld();
+    wrap(<ReadyEnvironmentCard world={lockedWorld} onOpen={onOpen} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy to edit" }));
+    expect(onOpen).toHaveBeenCalledWith(lockedWorld, "customize");
+  });
+
+  it("ReadyEnvironmentPanel + WorldFitReport show read-only benchmark tools and keep Connect agent / Connect and run enabled even with zero agent tools", () => {
+    const unmappedBenchmarkFit = {
       agent: { name: "Local Zip Agent", version: "v1" },
       agent_tools: [],
-      rows: [],
+      rows: [
+        { world: "lookup_order", agent: null, kind: "missing" },
+        { world: "cancel_order", agent: null, kind: "missing" },
+      ],
       platform_actions: [],
       total: 20,
-      unmeasured: [],
+      unmeasured: [{ key: "task-1", title: "Task 1" }],
     };
     useHarnessReleaseFitMock.mockReturnValue({
-      data: toollessFit,
+      data: unmappedBenchmarkFit,
       isError: false,
     });
 
@@ -351,18 +460,32 @@ describe("Locked public benchmark connect-agent flow", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "Local Zip Agent" }));
 
-    // Verdict renders cleanly while tool-pairing copy and empty table are omitted.
+    // Ready verdict uses tasks terminology and renders read-only benchmark tool chips.
     expect(screen.getByText("Ready")).toBeInTheDocument();
     expect(
-      screen.getByText(/all 20 cases can be measured with Local Zip Agent\./),
+      screen.getByText(/all 20 tasks can be measured with Local Zip Agent\./),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(
-        /A case can only be graded if your agent has the tool it needs/,
+      screen.getByText(
+        "Benchmark tools provided by the locked world — matched automatically by name.",
       ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("lookup_order")).toBeInTheDocument();
+    expect(screen.getByText("cancel_order")).toBeInTheDocument();
+
+    // No editable tool-pairing controls, Not available warnings, or live caveats.
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText("Not available")).toBeNull();
+    expect(screen.queryByText(/Pair each world tool with yours/)).toBeNull();
+    expect(
+      screen.queryByText("Live: only the starting state is checked."),
     ).toBeNull();
-    expect(screen.queryByText("World tool")).toBeNull();
-    expect(screen.queryByText("Local Zip Agent's tool")).toBeNull();
+    expect(screen.queryByText(/calls its own tools/)).toBeNull();
+
+    // Tasks terminology in review block and footer.
+    expect(screen.getByText(/20 tasks · release/)).toBeInTheDocument();
+    expect(screen.getByText("20 tasks")).toBeInTheDocument();
+    expect(screen.queryByText(/20 scenarios/)).toBeNull();
 
     // Locked benchmark repeats & grader are surfaced in Review before you adopt.
     expect(
@@ -370,17 +493,17 @@ describe("Locked public benchmark connect-agent flow", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Canonical numeric verifier")).toBeInTheDocument();
 
-    // Both Adapt to my agent and Run the same cases stay enabled for tool-less benchmarks.
+    // Both Connect agent and Connect and run stay enabled even with 0 agent tools.
     expect(
-      screen.getByRole("button", { name: "Adapt to my agent" }),
+      screen.getByRole("button", { name: "Connect agent" }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("button", { name: "Run the same cases" }),
+      screen.getByRole("button", { name: "Connect and run" }),
     ).toBeEnabled();
   });
 
-  it("WorldFitReport renders cleanly with zero rows in isolation", () => {
-    wrap(
+  it("WorldFitReport renders cleanly with zero rows in isolation and in lockedBenchmark mode", () => {
+    const { rerender } = wrap(
       <WorldFitReport
         agentName="ReasoningBot"
         fit={{
@@ -407,9 +530,32 @@ describe("Locked public benchmark connect-agent flow", () => {
     expect(
       screen.queryByText(/calls its own tools; this world only grades it/),
     ).toBeNull();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorldFitReport
+          agentName="ReasoningBot"
+          lockedBenchmark
+          fit={{
+            agent_tools: [],
+            rows: [],
+            platform_actions: [],
+            total: 10,
+            unmeasured: [],
+          }}
+          onPair={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText(/all 10 tasks can be measured with ReasoningBot\./),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Benchmark tools provided by the locked world/),
+    ).toBeNull();
   });
 
-  it("ReadyEnvironmentPanel navigates directly on both Adapt to my agent (review) and Run the same cases (run) when adaptation_result is returned", async () => {
+  it("ReadyEnvironmentPanel navigates directly on Connect agent (review) and Connect and run (run) using benchmarkName in default name", async () => {
     const toollessFit = {
       agent: { name: "Local Zip Agent", version: "v1" },
       agent_tools: [],
@@ -424,7 +570,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     });
     const onBusyChange = vi.fn();
 
-    // 1. mode === "review" ("Adapt to my agent") navigates directly to composition_id
+    // 1. mode === "review" ("Connect agent") navigates directly to composition_id
     createHarnessAdaptationMock.mockResolvedValueOnce({
       job: {
         job_id: "adapt-job-1",
@@ -434,7 +580,7 @@ describe("Locked public benchmark connect-agent flow", () => {
       },
     });
 
-    const world = makeLockedBenchmarkWorld();
+    const world = makeLockedBenchmarkWorld({ catalogueTitle: null });
     const { unmount } = wrap(
       <ReadyEnvironmentPanel
         item={{ world, initialTab: "start" }}
@@ -443,7 +589,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     );
 
     fireEvent.click(screen.getByRole("radio", { name: "Local Zip Agent" }));
-    fireEvent.click(screen.getByRole("button", { name: "Adapt to my agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
 
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
@@ -454,13 +600,14 @@ describe("Locked public benchmark connect-agent flow", () => {
       expect.objectContaining({
         suite_id: "suite-rel-uuid-1",
         agent_version_id: "version-agent-upload-1",
+        name: "GSM8K · Local Zip Agent",
         mode: "review",
       }),
     );
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
     unmount();
 
-    // 2. mode === "run" ("Run the same cases") navigates straight to execution when run is already returned
+    // 2. mode === "run" ("Connect and run") navigates straight to execution when run is already returned
     navigate.mockReset();
     onBusyChange.mockReset();
     createHarnessAdaptationMock.mockResolvedValueOnce({
@@ -486,7 +633,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     );
 
     fireEvent.click(screen.getByRole("radio", { name: "Local Zip Agent" }));
-    fireEvent.click(screen.getByRole("button", { name: "Run the same cases" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect and run" }));
 
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
@@ -501,6 +648,7 @@ describe("Locked public benchmark connect-agent flow", () => {
       expect.objectContaining({
         suite_id: "suite-rel-uuid-1",
         agent_version_id: "version-agent-upload-1",
+        name: "GSM8K · Local Zip Agent",
         mode: "run",
       }),
     );
@@ -510,7 +658,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("OverviewPanel latches drawer open on connectReady return, pins release.suiteReleaseId on multi-suite releases, and hides Manage versions while source is pending", async () => {
+  it("OverviewPanel swaps inline connect inside the same drawer on connectReady return, pins release.suiteReleaseId on multi-suite releases, and hides Manage versions while source is pending", async () => {
     window.history.pushState(
       {},
       "",
@@ -586,15 +734,19 @@ describe("Locked public benchmark connect-agent flow", () => {
       screen.queryByRole("button", { name: "More agent actions" }),
     ).toBeNull();
 
-    // The connect overlay opens on ?connectReady=new inside the benchmark drawer.
+    // Inline connect renders inside the single host SideDrawer (no stacked second drawer).
     await waitFor(() =>
       expect(
         screen.getAllByText("Connect a new agent").length,
-      ).toBeGreaterThanOrEqual(2),
+      ).toBeGreaterThanOrEqual(1),
     );
+    expect(document.querySelectorAll(".MuiDrawer-root")).toHaveLength(1);
+    // Agent picker is hidden underneath while inline connect is active, and tabs are disabled.
+    expect(screen.queryByRole("radiogroup", { name: "Agent" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "World" })).toBeDisabled();
 
-    // P1-1: Clearing connectReady (as ReadyAgentConnectSidebar does after connecting)
-    // closes the overlay while keeping the benchmark SideDrawer latched open.
+    // P1-1: Clearing connectReady closes the inline connect view while keeping
+    // the benchmark SideDrawer latched open.
     fireEvent.click(screen.getByTestId("clear-connect-ready"));
     await waitFor(() =>
       expect(window.location.search).not.toContain("connectReady"),
@@ -608,12 +760,12 @@ describe("Locked public benchmark connect-agent flow", () => {
       screen.getByText("Public benchmark · gsm8k-1.0.0"),
     ).toBeInTheDocument();
 
-    // P1-2: Multi-suite release is pinned to release.suiteReleaseId (10 scenarios · gsm8k_subset_10),
-    // not the base suite (20 scenarios · gsm8k_base).
+    // P1-2: Multi-suite release is pinned to release.suiteReleaseId (10 tasks · gsm8k_subset_10),
+    // not the base suite (20 tasks · gsm8k_base).
     expect(
       screen.getByRole("tab", { name: "Use with my agent" }),
     ).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("10 scenarios")).toBeInTheDocument();
+    expect(screen.getByText("10 tasks")).toBeInTheDocument();
     expect(screen.getByText(/gsm8k_subset_10/)).toBeInTheDocument();
   });
 

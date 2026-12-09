@@ -31,6 +31,7 @@ import {
   ENV_STATE_SHAPE,
   MODE_LABEL,
   OVERVIEW_COPY,
+  SOURCE_LABEL,
   sourceLabel,
   worldTables,
 } from "./overview.constants";
@@ -40,6 +41,7 @@ import {
 } from "../../parallelism.constants";
 import {
   BENCHMARK_COPY,
+  isBenchmarkAwaitingAgent,
   isUnconnectedBenchmarkEnv,
 } from "../../benchmarks/benchmarkCopy";
 import SideDrawer from "../../components/SideDrawer";
@@ -96,6 +98,8 @@ import useApprovedDesign from "./useApprovedDesign";
  * side drawer overlaid on this tab (the user never leaves Overview); a locked
  * template env keeps "Fork to edit" instead.
  */
+const BENCHMARK_DRAWER_WIDTH = { xs: "100vw", md: 760 };
+
 // Map a real §6 contract.dependency ({name, kind, what, used_by}) to the shape
 // DependsOnCard renders ({name, kind, provides, usedBy}).
 const dependsFromContract = (dependencies) =>
@@ -241,11 +245,11 @@ export default function OverviewPanel({
     setUseAgentBusy(false);
   }, [env?.id]);
   const benchmarkRelease = env.benchmarkRelease || null;
+  const benchmarkLocked = Boolean(benchmarkRelease?.isLocked);
   const isSyntheticBenchmarkRunner = isUnconnectedBenchmarkEnv(env);
-  const benchmarkSourcePending =
-    Boolean(benchmarkRelease?.isLocked) && !env.source;
+  const benchmarkAwaitingAgent = isBenchmarkAwaitingAgent(env);
   const canUseBenchmarkWithAgent = Boolean(
-    (isSyntheticBenchmarkRunner || benchmarkSourcePending) &&
+    benchmarkAwaitingAgent &&
       (benchmarkRelease?.environmentReleaseId ||
         benchmarkRelease?.environmentReleaseDigest ||
         benchmarkRelease?.suiteReleaseId ||
@@ -302,8 +306,7 @@ export default function OverviewPanel({
   const canManageVersions =
     !locked &&
     !design &&
-    !isSyntheticBenchmarkRunner &&
-    !benchmarkSourcePending &&
+    !benchmarkAwaitingAgent &&
     Boolean(env.versioning?.enabled);
   const surface = getSurface(env.surface);
   const contract = contractFor(env);
@@ -352,8 +355,13 @@ export default function OverviewPanel({
   const scenarioTotal = counts?.scenarios;
   const scenarioPacks =
     useCaseCount && scenarioTotal != null
-      ? OVERVIEW_COPY.scenarioPacks(useCaseCount, scenarioTotal)
+      ? benchmarkLocked
+        ? `${useCaseCount} ${useCaseCount === 1 ? "pack" : "packs"} · ${scenarioTotal} ${scenarioTotal === 1 ? "task" : "tasks"}`
+        : OVERVIEW_COPY.scenarioPacks(useCaseCount, scenarioTotal)
       : null;
+  const overviewSourceLabel = benchmarkLocked
+    ? SOURCE_LABEL.public_benchmark
+    : sourceLabel(env.source);
 
   const useCases = backedWorld
     ? env.useCases ?? []
@@ -485,10 +493,10 @@ export default function OverviewPanel({
             value={DIRECTION_LABEL[env.callDirection] || env.callDirection}
           />
         ) : null}
-        {backedWorld && sourceLabel(env.source) ? (
+        {backedWorld && overviewSourceLabel ? (
           <Fact
             label={OVERVIEW_COPY.facts.source}
-            value={sourceLabel(env.source)}
+            value={overviewSourceLabel}
           />
         ) : null}
         {backedWorld && env.agentMode ? (
@@ -499,7 +507,9 @@ export default function OverviewPanel({
         ) : null}
         {backedWorld && scenarioPacks ? (
           <Fact
-            label={OVERVIEW_COPY.facts.scenarioPacks}
+            label={
+              benchmarkLocked ? "Task packs" : OVERVIEW_COPY.facts.scenarioPacks
+            }
             value={scenarioPacks}
           />
         ) : null}
@@ -767,7 +777,7 @@ export default function OverviewPanel({
         <SideDrawer
           open={useAgentShown}
           onClose={closeUseAgent}
-          width={760}
+          width={BENCHMARK_DRAWER_WIDTH}
           hideClose
         >
           <Box

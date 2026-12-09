@@ -3,6 +3,10 @@ import { Box } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import {
+  BENCHMARK_COPY,
+  isBenchmarkAwaitingAgent,
+} from "../benchmarks/benchmarkCopy";
+import {
   BUILD_STATUS,
   ENV_STATUS,
   STATUS_META,
@@ -39,6 +43,16 @@ export default function LivePill({ env, building }) {
     (env?.buildStatus === BUILD_STATUS.FAILED || design === "failed");
   const isRunning =
     !isBuilding && !isFailed && env?.status === ENV_STATUS.RUNNING;
+  const isNeedsAgent =
+    !isAwaiting &&
+    !isCancelled &&
+    !isCancelling &&
+    !isFailed &&
+    !isFinalizing &&
+    !isReading &&
+    !isBuilding &&
+    !isRunning &&
+    isBenchmarkAwaitingAgent(env);
   const key = isAwaiting
     ? ENV_STATUS.AWAITING_APPROVAL
     : isCancelled
@@ -55,7 +69,9 @@ export default function LivePill({ env, building }) {
                 ? ENV_STATUS.BUILDING
                 : isRunning
                   ? ENV_STATUS.RUNNING
-                  : ENV_STATUS.READY;
+                  : isNeedsAgent
+                    ? "needs_agent"
+                    : ENV_STATUS.READY;
   const label = isAwaiting
     ? WORKSPACE_COPY.awaitingApprovalLabel
     : isCancelled
@@ -72,7 +88,9 @@ export default function LivePill({ env, building }) {
                 ? env?.buildingLabel || WORKSPACE_COPY.buildingLabel
                 : isRunning
                   ? STATUS_META.running.label
-                  : WORKSPACE_COPY.live;
+                  : isNeedsAgent
+                    ? BENCHMARK_COPY.needsAgentLabel
+                    : WORKSPACE_COPY.live;
   const tooltip = isAwaiting
     ? env?.buildingTooltip || WORKSPACE_COPY.awaitingApprovalTooltip
     : isCancelled
@@ -89,7 +107,9 @@ export default function LivePill({ env, building }) {
                 ? env?.buildingTooltip || WORKSPACE_COPY.buildingTooltip
                 : isRunning
                   ? WORKSPACE_COPY.runningTooltip
-                  : WORKSPACE_COPY.liveTooltip;
+                  : isNeedsAgent
+                    ? BENCHMARK_COPY.needsAgentTooltip
+                    : WORKSPACE_COPY.liveTooltip;
   // The in-flight states pulse; the rest sit still.
   const pulsing =
     !isAwaiting && (isReading || isBuilding || isFinalizing || isCancelling);
@@ -99,7 +119,11 @@ export default function LivePill({ env, building }) {
       <Box component="span" sx={{ display: "inline-flex", cursor: "default" }}>
         <StatusBadge
           status={pulsing ? "building" : key}
-          role={isFailed || isCancelled ? "neutral" : STATUS_META[key].role}
+          role={
+            isFailed || isCancelled || isNeedsAgent
+              ? "neutral"
+              : STATUS_META[key].role
+          }
           label={label}
           variant="badge"
         />
@@ -116,6 +140,8 @@ LivePill.propTypes = {
     buildingLabel: PropTypes.string,
     buildingTooltip: PropTypes.string,
     designBuild: PropTypes.shape({ status: PropTypes.string }),
+    source: PropTypes.shape({ kind: PropTypes.string }),
+    benchmarkRelease: PropTypes.shape({ isLocked: PropTypes.bool }),
   }),
   building: PropTypes.bool,
 };

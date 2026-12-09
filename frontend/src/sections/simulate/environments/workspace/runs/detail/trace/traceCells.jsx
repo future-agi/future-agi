@@ -41,12 +41,23 @@ export function CellSkeleton() {
 // pick up a warning glyph, so the eye lands on them without the column shifting.
 // While the call is still running an empty value shows the loading skeleton,
 // matching the eval cells, rather than a dash.
-export function MetricValue({ metric, value, suffix = "", loading = false }) {
+export function MetricValue({
+  metric,
+  value,
+  suffix = "",
+  loading = false,
+  chatRun = false,
+  isBenchmark = false,
+}) {
   if (value == null && loading) return <CellSkeleton />;
   if (value == null) {
     return <Typography component="span" sx={{ typography: "s2", color: "text.disabled" }}>-</Typography>;
   }
-  const bad = isBad(metric, typeof value === "number" ? value : Number(value));
+  const bad = isBad(
+    metric,
+    typeof value === "number" ? value : Number(value),
+    { chatRun, isBenchmark },
+  );
   return (
     <Stack direction="row" alignItems="center" spacing={0.625}>
       {bad && (
@@ -70,6 +81,8 @@ MetricValue.propTypes = {
   value: PropTypes.any,
   suffix: PropTypes.string,
   loading: PropTypes.bool,
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 // A single eval cell — a score heat-tint with the reason on hover. Choice evals

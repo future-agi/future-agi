@@ -16,7 +16,7 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import {
   BENCHMARK_COPY,
   frozenSummaryOf,
-  isUnconnectedBenchmarkEnv,
+  isBenchmarkAwaitingAgent,
 } from "../benchmarks/benchmarkCopy";
 import { paths } from "src/routes/paths";
 import { useDeleteEnvironment } from "src/api/simulate-environments/environments";
@@ -81,7 +81,7 @@ export default function WorkspaceHeader({
   const { showDeleteRefusal, unlockConfirm } = useDeleteRefusal();
   const benchmarkRelease = env?.benchmarkRelease || null;
   const benchmarkLocked = Boolean(benchmarkRelease?.isLocked);
-  const unconnectedBenchmark = isUnconnectedBenchmarkEnv(env);
+  const unconnectedBenchmark = isBenchmarkAwaitingAgent(env);
   const effectiveCanRun = Boolean(canRun) && !unconnectedBenchmark;
   const effectiveRunBlockedReason = unconnectedBenchmark
     ? BENCHMARK_COPY.connectAgentToRun
@@ -325,6 +325,7 @@ WorkspaceHeader.propTypes = {
       testExecutionId: PropTypes.string,
     }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    source: PropTypes.shape({ kind: PropTypes.string }),
     benchmarkRelease: PropTypes.shape({
       isLocked: PropTypes.bool,
       releaseId: PropTypes.string,

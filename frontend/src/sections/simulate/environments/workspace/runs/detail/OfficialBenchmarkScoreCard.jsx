@@ -1,22 +1,38 @@
+import { useState } from "react";
 import PropTypes from "prop-types";
-import { Alert, Box, Chip, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  ButtonBase,
+  Chip,
+  Collapse,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
-import SectionCard from "../../../components/SectionCard";
+import GraderDeterminismCallout from "../../../benchmarks/GraderDeterminismCallout";
 import {
   BENCHMARK_COPY,
-  formatRepeatsMetric,
   graderLabelOf,
+  resolveMetricLabel,
   subsetNoticeOf,
 } from "../../../benchmarks/benchmarkCopy";
 
 const formatFractionPercent = (score) => `${Math.round(score * 1000) / 10}%`;
 
 /**
- * Dedicated "Official score" card for public benchmark runs (T26).
- * Keeps the benchmark's own grader score unmistakably separate from Future AGI
- * evaluations on the Run page, and honestly surfaces ungraded / partial states.
+ * Compact, collapsible "Official score" card for public benchmark runs (T26).
+ * Collapsed to a single scannable header bar by default; expands on click to
+ * show full metrics, grader details, subset notice, and NL-judge pinning.
  */
-export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
+export default function OfficialBenchmarkScoreCard({
+  officialScore,
+  release = null,
+  defaultExpanded = false,
+  sx,
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+
   if (!officialScore) return null;
 
   const isPartialWithheld =
@@ -32,15 +48,34 @@ export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
     count: officialScore.total,
   });
 
-  const subtitleParts = [
+  const benchmarkLine = [
     officialScore.benchmarkName,
-    officialScore.upstreamRevision && `@ ${officialScore.upstreamRevision}`,
-  ].filter(Boolean);
+    officialScore.upstreamRevision,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const metricLabel = resolveMetricLabel(
+    officialScore.repeats,
+    officialScore.metricName,
+  );
 
   const resolvedGraderLabel = graderLabelOf(
     officialScore.graderKind,
     officialScore.graderLabel,
   );
+
+  const determinism = officialScore.determinism || release?.determinism || null;
+  const deterministicChecks =
+    officialScore.deterministicChecks || release?.deterministicChecks || [];
+  const llmJudgedChecks =
+    officialScore.llmJudgedChecks || release?.llmJudgedChecks || [];
+  const determinismNote =
+    officialScore.determinismNote || release?.determinismNote || null;
+  const nonDeterministicPinning =
+    officialScore.nonDeterministicPinning ||
+    release?.nonDeterministicPinning ||
+    null;
 
   const partialDetailParts = [
     officialScore.gradedTasks != null &&
@@ -55,17 +90,76 @@ export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
   ].filter(Boolean);
 
   return (
-    <SectionCard
-      title={
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-          <span>{BENCHMARK_COPY.officialScoreTitle}</span>
+    <Box
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: 1.5,
+        bgcolor: "background.paper",
+        overflow: "hidden",
+        ...sx,
+      }}
+    >
+      <ButtonBase
+        type="button"
+        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        aria-label={
+          expanded
+            ? "Collapse official score details"
+            : "Expand official score details"
+        }
+        sx={{
+          width: "100%",
+          textAlign: "left",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1.5,
+          px: 2,
+          py: 1.25,
+          transition: "background-color 120ms ease",
+          "&:hover": { bgcolor: "action.hover" },
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+          sx={{ minWidth: 0 }}
+        >
+          <Typography
+            component="span"
+            sx={{ typography: "s2", fontWeight: 600, color: "text.primary" }}
+          >
+            {BENCHMARK_COPY.officialScoreTitle}
+          </Typography>
           {officialScore.releaseId && (
             <Chip
               size="small"
               variant="outlined"
               label={officialScore.releaseId}
-              sx={{ fontFamily: "ui-monospace, Menlo, monospace" }}
+              sx={{
+                height: 22,
+                fontFamily: "ui-monospace, Menlo, monospace",
+                "& .MuiChip-label": { px: 0.75, typography: "s3" },
+              }}
             />
+          )}
+          {benchmarkLine && (
+            <Typography
+              component="span"
+              sx={{ typography: "s3", color: "text.secondary" }}
+            >
+              {benchmarkLine}
+            </Typography>
           )}
           {isPartial && (
             <Chip
@@ -73,94 +167,194 @@ export default function OfficialBenchmarkScoreCard({ officialScore, sx }) {
               color="warning"
               variant="outlined"
               label="Partial"
+              sx={{ height: 22 }}
             />
           )}
         </Stack>
-      }
-      subtitle={subtitleParts.join(" · ")}
-      sx={sx}
-    >
-      <Stack spacing={1.5} sx={{ p: 2 }}>
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          spacing={3}
-          alignItems={{ sm: "baseline" }}
-          flexWrap="wrap"
-        >
-          <Box>
-            <Typography
-              sx={{
-                typography: "m1",
-                fontWeight: 600,
-                fontVariantNumeric: "tabular-nums",
-                color:
-                  isUngraded || isPartialWithheld
-                    ? "text.secondary"
-                    : "text.primary",
-              }}
-            >
-              {isPartialWithheld
-                ? "Score withheld (partial)"
-                : isUngraded
-                  ? "Pending benchmark grader"
-                  : formatFractionPercent(officialScore.score)}
-            </Typography>
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {formatRepeatsMetric(
-                officialScore.repeats,
-                officialScore.metricName,
-              )}
-            </Typography>
-          </Box>
 
-          {!isUngraded &&
-            officialScore.passed != null &&
-            officialScore.total != null && (
-              <Box>
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          sx={{ flexShrink: 0 }}
+        >
+          {!expanded && (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {isPartialWithheld ? (
                 <Typography
+                  component="span"
                   sx={{
-                    typography: "s1",
-                    fontWeight: 600,
-                    fontVariantNumeric: "tabular-nums",
+                    typography: "s2",
+                    fontWeight: 500,
+                    color: "text.secondary",
                   }}
                 >
-                  {`${officialScore.passed} / ${officialScore.total} tasks passed`}
+                  Score withheld
+                </Typography>
+              ) : isUngraded ? (
+                <Typography
+                  component="span"
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 500,
+                    color: "text.secondary",
+                  }}
+                >
+                  Pending
+                </Typography>
+              ) : (
+                <>
+                  <Typography
+                    component="span"
+                    sx={{
+                      typography: "s2",
+                      fontWeight: 600,
+                      color: "text.primary",
+                    }}
+                  >
+                    {formatFractionPercent(officialScore.score)}
+                  </Typography>
+                  {officialScore.passed != null &&
+                    officialScore.total != null && (
+                      <Typography
+                        component="span"
+                        sx={{ typography: "s3", color: "text.secondary" }}
+                      >
+                        {`· ${officialScore.passed}/${officialScore.total} tasks`}
+                      </Typography>
+                    )}
+                  {metricLabel && metricLabel !== "—" && (
+                    <Typography
+                      component="span"
+                      sx={{ typography: "s3", color: "text.secondary" }}
+                    >
+                      {`· ${metricLabel}`}
+                    </Typography>
+                  )}
+                </>
+              )}
+            </Stack>
+          )}
+          <Iconify
+            icon={
+              expanded
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
+            width={16}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+        </Stack>
+      </ButtonBase>
+
+      <Collapse in={expanded} unmountOnExit>
+        <Stack
+          spacing={1.25}
+          sx={{
+            px: 2,
+            py: 1.5,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            spacing={3}
+            alignItems={{ sm: "baseline" }}
+            flexWrap="wrap"
+            useFlexGap
+          >
+            <Box>
+              <Typography
+                sx={{
+                  typography: "m1",
+                  fontWeight: 600,
+                  fontVariantNumeric: "tabular-nums",
+                  color:
+                    isUngraded || isPartialWithheld
+                      ? "text.secondary"
+                      : "text.primary",
+                }}
+              >
+                {isPartialWithheld
+                  ? "Score withheld (partial)"
+                  : isUngraded
+                    ? "Pending benchmark grader"
+                    : formatFractionPercent(officialScore.score)}
+              </Typography>
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                {metricLabel}
+              </Typography>
+            </Box>
+
+            {!isUngraded &&
+              officialScore.passed != null &&
+              officialScore.total != null && (
+                <Box>
+                  <Typography
+                    sx={{
+                      typography: "s1",
+                      fontWeight: 600,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {`${officialScore.passed} / ${officialScore.total} tasks passed`}
+                  </Typography>
+                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                    {isPartial && partialDetailParts.length > 0
+                      ? partialDetailParts.join(" · ")
+                      : officialScore.repeats != null
+                        ? `${officialScore.repeats} repeat${officialScore.repeats === 1 ? "" : "s"}`
+                        : null}
+                  </Typography>
+                </Box>
+              )}
+
+            {resolvedGraderLabel && (
+              <Box>
+                <Typography sx={{ typography: "s2", fontWeight: 500 }}>
+                  {resolvedGraderLabel}
                 </Typography>
                 <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  {isPartial && partialDetailParts.length > 0
-                    ? partialDetailParts.join(" · ")
-                    : `${officialScore.repeats} repeat${officialScore.repeats === 1 ? "" : "s"}`}
+                  Benchmark grader
                 </Typography>
               </Box>
             )}
+          </Stack>
 
-          {resolvedGraderLabel && (
-            <Box>
-              <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                {resolvedGraderLabel}
-              </Typography>
-              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                Benchmark grader
-              </Typography>
-            </Box>
+          {subsetLine && (
+            <Alert
+              severity="warning"
+              variant="outlined"
+              icon={<Iconify icon="solar:danger-triangle-linear" width={16} />}
+              sx={{ py: 0.5 }}
+            >
+              {subsetLine}
+            </Alert>
           )}
-        </Stack>
 
-        {subsetLine && (
-          <Alert
-            severity="warning"
-            variant="outlined"
-            icon={<Iconify icon="solar:danger-triangle-linear" width={16} />}
+          <GraderDeterminismCallout
+            determinism={determinism}
+            deterministicChecks={deterministicChecks}
+            llmJudgedChecks={llmJudgedChecks}
+            determinismNote={determinismNote}
+            pinning={nonDeterministicPinning}
+            repeats={officialScore.repeats ?? release?.repeats}
+          />
+
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", lineHeight: 1.4 }}
           >
-            {subsetLine}
-          </Alert>
-        )}
-
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {officialScore.note || BENCHMARK_COPY.officialScoreNote}
-        </Typography>
-      </Stack>
-    </SectionCard>
+            {officialScore.note || BENCHMARK_COPY.officialScoreNote}
+          </Typography>
+        </Stack>
+      </Collapse>
+    </Box>
   );
 }
 
@@ -184,6 +378,13 @@ OfficialBenchmarkScoreCard.propTypes = {
     isSubset: PropTypes.bool,
     subsetLabel: PropTypes.string,
     note: PropTypes.string,
+    determinism: PropTypes.string,
+    deterministicChecks: PropTypes.arrayOf(PropTypes.string),
+    llmJudgedChecks: PropTypes.arrayOf(PropTypes.string),
+    determinismNote: PropTypes.string,
+    nonDeterministicPinning: PropTypes.object,
   }),
+  release: PropTypes.object,
+  defaultExpanded: PropTypes.bool,
   sx: PropTypes.object,
 };

@@ -265,6 +265,7 @@ export default function WorldFitReport({
   fit,
   counting = false,
   disabled = false,
+  lockedBenchmark = false,
   onPair,
   onOtherWorld,
 }) {
@@ -276,6 +277,69 @@ export default function WorldFitReport({
   const missing = rows.filter((row) => !row.agent);
   const platformActions = fit.platform_actions || [];
   const cases = (n) => `${n} ${n === 1 ? "case" : "cases"}`;
+  const tasks = (n) => `${n} ${n === 1 ? "task" : "tasks"}`;
+
+  if (lockedBenchmark) {
+    return (
+      <Stack spacing={1.5}>
+        <Stack direction="row" spacing={1} alignItems="flex-start">
+          {counting ? (
+            <Typography sx={{ ...T13, color: "text.secondary" }}>
+              Counting tasks for this benchmark…
+            </Typography>
+          ) : (
+            <>
+              <Iconify
+                icon={VERDICT.ready.icon}
+                width={16}
+                sx={{ color: VERDICT.ready.tone, flexShrink: 0, mt: "2px" }}
+              />
+              <Typography sx={T13}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {VERDICT.ready.label}
+                </Box>
+                {`: all ${tasks(fit.total)} can be measured with ${agentName}.`}
+              </Typography>
+            </>
+          )}
+        </Stack>
+        {hasRows && (
+          <Box
+            sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+              p: 1.5,
+            }}
+          >
+            <Typography sx={{ ...T12, color: "text.secondary", mb: 1 }}>
+              Benchmark tools provided by the locked world — matched
+              automatically by name.
+            </Typography>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              {rows.map((row) => (
+                <Box
+                  key={row.world}
+                  component="span"
+                  sx={{
+                    ...T12,
+                    fontFamily: "monospace",
+                    px: 1,
+                    py: 0.25,
+                    borderRadius: 0.75,
+                    bgcolor: "action.hover",
+                    color: "text.primary",
+                  }}
+                >
+                  {row.world}
+                </Box>
+              ))}
+            </Stack>
+          </Box>
+        )}
+      </Stack>
+    );
+  }
   return (
     <Stack spacing={1.5}>
       <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -426,6 +490,7 @@ WorldFitReport.propTypes = {
   // The fit's counts are of another pairing than its rows show.
   counting: PropTypes.bool,
   disabled: PropTypes.bool,
+  lockedBenchmark: PropTypes.bool,
   // (worldTool, agentTool or null): the person pairs a world tool with one of the agent's.
   onPair: PropTypes.func.isRequired,
   onOtherWorld: PropTypes.func,

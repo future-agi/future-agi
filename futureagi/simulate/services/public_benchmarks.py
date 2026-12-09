@@ -3047,16 +3047,13 @@ def compute_run_official_benchmark_score(
             passed_tasks += 1
 
     excluded_tasks = max(0, total_tasks - graded_tasks)
-    user_sim_disclosure = (
-        "Hosted runs use Future AGI's user simulator and are not directly "
-        "comparable to official leaderboard scores."
-    )
+    leaderboard_disclosure = "Not comparable to official leaderboard scores."
 
     if graded_tasks == 0:
         score: float | None = None
         grading_status = "ungraded"
         note = (
-            f"No {grader_label} verdicts recorded yet for this run. "
+            f"No {grader_label} verdicts recorded yet. "
             "Official benchmark scores never fall back to Future AGI evaluations."
         )
     elif graded_tasks < total_tasks:
@@ -3065,9 +3062,9 @@ def compute_run_official_benchmark_score(
         score = None
         grading_status = "partial"
         note = (
-            f"Official {meta['benchmark_name']} {metric_name} (k={k}) score is withheld "
-            f"because {excluded_tasks} of {total_tasks} tasks lack {k} graded trial(s) "
-            f"({graded_tasks} of {total_tasks} tasks graded). {user_sim_disclosure}"
+            f"Score withheld ({graded_tasks}/{total_tasks} tasks graded by "
+            f"{grader_label}, {excluded_tasks} missing {k} trial(s)). "
+            f"{leaderboard_disclosure}"
         )
     else:
         score = round(sum(task_scores) / total_tasks, 6)
@@ -3075,9 +3072,8 @@ def compute_run_official_benchmark_score(
             "graded" if ungraded_trials == 0 and errored_trials == 0 else "partial"
         )
         note = (
-            f"Official {meta['benchmark_name']} {metric_name} (k={k}) score computed "
-            f"exclusively by {grader_label}, kept separate from Future AGI evaluations. "
-            f"{user_sim_disclosure}"
+            f"Scored only by {grader_label}, separate from Future AGI evaluations. "
+            f"{leaderboard_disclosure}"
         )
 
     is_subset = bool(meta.get("is_subset"))

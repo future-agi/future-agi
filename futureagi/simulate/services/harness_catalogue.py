@@ -407,7 +407,14 @@ def _release_source_kind(release: dict[str, Any], manifest: dict[str, Any]) -> s
     catalogue = release.get("catalogue") or {}
     metadata = manifest.get("metadata") or {}
     raw_source = catalogue.get("source_kind") or metadata.get("source_kind")
-    return str(raw_source) if raw_source in SOURCE_LABELS else "futureagi"
+    if raw_source in SOURCE_LABELS:
+        return str(raw_source)
+    if (
+        release.get("benchmark_release")
+        or manifest.get("source") == "public_benchmark"
+    ):
+        return "public_benchmark"
+    return "futureagi"
 
 
 def _release_entry_key(release: dict[str, Any], manifest: dict[str, Any]) -> str:
@@ -485,10 +492,22 @@ def _serialize_release_entry(
     metadata = manifest.get("metadata") or {}
     is_system = bool(release.get("system"))
 
+    benchmark_release = release.get("benchmark_release") or {}
+    benchmark_name = str(
+        benchmark_release.get("benchmark_name")
+        or manifest.get("benchmark_name")
+        or ""
+    ).strip()
+
     source_kind = _release_source_kind(release, manifest)
     raw_source_host = catalogue.get("source_host") or metadata.get("source_host")
     if raw_source_host:
         source_host = str(raw_source_host)
+    elif source_kind == "public_benchmark":
+        source_host = (
+            str(benchmark_release.get("upstream") or "").strip()
+            or SOURCE_LABELS[source_kind]
+        )
     elif not is_system:
         source_host = "Workspace"
     elif source_kind == "futureagi":
@@ -576,8 +595,14 @@ def _serialize_release_entry(
         )
         title = f"{source_title} · copy"
     else:
-        title = str(catalogue.get("title") or _humanize_name(raw_name))
+        title = str(
+            catalogue.get("title") or benchmark_name or _humanize_name(raw_name)
+        )
     summary = str(catalogue.get("summary") or "")
+    if not summary and benchmark_release:
+        grader_label = str(benchmark_release.get("grader_label") or "").strip()
+        if grader_label:
+            summary = f"Locked public benchmark · scored by {grader_label}"
     description = str(catalogue.get("description") or summary)
 
     return {

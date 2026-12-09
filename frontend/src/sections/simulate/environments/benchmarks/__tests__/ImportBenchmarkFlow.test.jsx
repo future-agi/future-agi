@@ -493,7 +493,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("known failure")).toBeInTheDocument();
-    expect(screen.getByText("No")).toBeInTheDocument();
+    expect(screen.getByText("Pass → Fail")).toBeInTheDocument();
     expect(screen.getByText("Showing 20 of 20 tasks.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lock release" })).toBeDisabled();
 

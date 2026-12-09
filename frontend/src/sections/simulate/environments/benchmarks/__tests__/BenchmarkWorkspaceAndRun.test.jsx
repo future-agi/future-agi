@@ -369,6 +369,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
             name: "τ²-bench",
             tagline: "Dual-control Support",
             surface: "chat",
+            source: { kind: "provider" },
             buildStatus: "ready",
             status: "ready",
             benchmarkRelease: TAU2_RELEASE,
@@ -561,9 +562,17 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     // Run Epoch CTA MUST NOT appear on a test-only benchmark even when fixable & allowed.
     expect(screen.queryByRole("button", { name: "Run Epoch" })).toBeNull();
 
-    // Official score card is rendered prominently with benchmark grader details & subset notice.
+    // Official score card is collapsed by default with inline benchmark + version and compact score summary.
     expect(screen.getAllByText("Official score")).toHaveLength(1);
+    expect(screen.getByText("Terminal-Bench · v0.2.1")).toBeInTheDocument();
     expect(screen.getByText("75%")).toBeInTheDocument();
+    expect(screen.getByText("· 15/20 tasks")).toBeInTheDocument();
+    expect(screen.queryByText("15 / 20 tasks passed")).toBeNull();
+
+    // Expanding reveals full grader breakdown and subset notice.
+    await user.click(
+      screen.getByRole("button", { name: "Expand official score details" }),
+    );
     expect(screen.getByText("15 / 20 tasks passed")).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -603,7 +612,12 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       note: "",
     });
 
-    wrap(<OfficialBenchmarkScoreCard officialScore={ungradedScore} />);
+    wrap(
+      <OfficialBenchmarkScoreCard
+        officialScore={ungradedScore}
+        defaultExpanded
+      />,
+    );
 
     expect(screen.getByText("Official score")).toBeInTheDocument();
     expect(screen.getByText("Pending benchmark grader")).toBeInTheDocument();
@@ -631,7 +645,12 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       note: "",
     });
 
-    wrap(<OfficialBenchmarkScoreCard officialScore={partialScore} />);
+    wrap(
+      <OfficialBenchmarkScoreCard
+        officialScore={partialScore}
+        defaultExpanded
+      />,
+    );
 
     expect(screen.getByText("Partial")).toBeInTheDocument();
     expect(screen.getByText("60%")).toBeInTheDocument();
@@ -1123,7 +1142,10 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     expect(firstScore.graderKind).toBe("bfcl_ast");
 
     const { rerender } = wrap(
-      <OfficialBenchmarkScoreCard officialScore={firstScore} />,
+      <OfficialBenchmarkScoreCard
+        officialScore={firstScore}
+        defaultExpanded
+      />,
     );
 
     scoreCases.forEach(({ grader_kind: graderKind, expected }) => {
@@ -1133,7 +1155,10 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
             new QueryClient({ defaultOptions: { queries: { retry: false } } })
           }
         >
-          <OfficialBenchmarkScoreCard officialScore={makeScore(graderKind)} />
+          <OfficialBenchmarkScoreCard
+            officialScore={makeScore(graderKind)}
+            defaultExpanded
+          />
         </QueryClientProvider>,
       );
       expect(screen.getByText(expected)).toBeInTheDocument();
@@ -1277,7 +1302,9 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       </>,
     );
 
-    // Header disables Run simulation with tooltip and hides fake synthetic composition subtitle.
+    // Header shows neutral "Needs agent" badge (not green "Ready"), disables Run simulation with tooltip, and hides fake synthetic composition subtitle.
+    expect(screen.getByText("Needs agent")).toBeInTheDocument();
+    expect(screen.queryByText("Ready")).toBeNull();
     const disabledRunBtn = screen.getByRole("button", {
       name: /Run simulation/i,
     });
@@ -1314,20 +1341,24 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       name: "Use with my agent",
     });
     expect(startTab).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByRole("tab", { name: "Copy to edit" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Customize" })).toBeNull();
     expect(
       screen.getByText(/4 \(pass\^4\) · locked by benchmark release/),
     ).toBeInTheDocument();
 
     // On a composed user-agent benchmark workspace, "Connect your agent" becomes
-    // "View agent", Run simulation is enabled, Manage versions stays enabled,
+    // "View agent", Run simulation is enabled, Source stays "Public benchmark"
+    // even for an uploaded-folder agent, Manage versions stays enabled,
     // and no "Use with another agent" CTA is shown (once connected is done).
     const connectedEnv = {
       id: "env-tau2-user-agent",
       name: "τ²-bench · Priya Verify Dec08",
-      description: "User agent on locked benchmark",
+      description: "Priya Verify Dec08 on τ²-bench",
       surface: "chat",
-      source: { kind: "provider" },
+      source: { kind: "archive" },
       testSubject: {
         id: "agent-priya-1",
         name: "Priya Verify Dec08",
@@ -1359,10 +1390,14 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
             envState={{ scenarios: [] }}
             onGo={vi.fn()}
             agentConnected
+            backedWorld
           />
         </>
       </QueryClientProvider>,
     );
+
+    expect(screen.getByText("Public benchmark")).toBeInTheDocument();
+    expect(screen.queryByText("Uploaded folder")).toBeNull();
 
     expect(
       screen.getByRole("button", { name: /Run simulation/i }),

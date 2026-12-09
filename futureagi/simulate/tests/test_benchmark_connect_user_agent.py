@@ -1429,3 +1429,113 @@ class TestBenchmarkAdaptationSecurityAndParity:
             organization, benchmark_import=imp, spec=spec, action="seal"
         )
         assert payload["metadata"]["benchmark_job"]["subset_size"] == 2
+
+    def test_connected_benchmark_one_liner_uses_benchmark_name_without_connector_id(
+        self, auth_client, organization, workspace, user, storage, monkeypatch
+    ):
+        locked_import = _create_locked_benchmark_release(
+            organization,
+            workspace,
+            user,
+            storage,
+            benchmark_id="tau-bench-retail",
+            repeats=1,
+            use_file_path_in_manifest=True,
+        )
+        suite = locked_import.locked_suite_release
+        agent = _make_code_agent(
+            organization,
+            workspace,
+            monkeypatch,
+            name="Gemini Retail Agent",
+            contract=TOOLLESS_AGENT_CONTRACT,
+        )
+        adapt_resp = auth_client.post(
+            ADAPTATIONS_URL,
+            {
+                "suite_id": str(suite.id),
+                "agent_version_id": str(agent.id),
+                "name": "τ-bench · Retail · Gemini Retail Agent",
+                "idempotency_key": "bench-one-liner-1",
+                "mode": "review",
+            },
+            format="json",
+        )
+        assert adapt_resp.status_code == 202, adapt_resp.content
+        job_id = adapt_resp.json()["job"]["job_id"]
+        job = HostedHarnessJob.objects.get(id=job_id)
+        outputs = harness_releases.composition_stage_outputs(job)
+        contract = next(o for o in outputs if o["id"] == "release-contract")
+        one_liner = contract["data"]["one_liner"]
+        assert "Gemini Retail Agent" in one_liner
+        assert "τ-bench" in one_liner
+        assert "(mcp_client)" not in one_liner
+        assert locked_import.release_id not in one_liner
+
+    def test_catalogue_entry_uses_benchmark_display_name_and_public_benchmark_source(
+        self, organization, workspace, user, storage
+    ):
+        from simulate.services.harness_catalogue import list_catalogue
+
+        locked_import = _create_locked_benchmark_release(
+            organization,
+            workspace,
+            user,
+            storage,
+            benchmark_id="gsm8k",
+            repeats=1,
+            use_file_path_in_manifest=True,
+        )
+        result = list_catalogue(organization, workspace, user)
+        entry = next(
+            (
+                item
+                for item in result["results"]
+                if item.get("release", {}).get("name") == locked_import.release_id
+            ),
+            None,
+        )
+        assert entry is not None
+        assert entry["name"] == "GSM8K"
+        assert entry["source_kind"] == "public_benchmark"
+        assert entry["source_label"] == "Public benchmark"
+
+    def test_official_benchmark_score_note_is_compact_and_omits_user_simulator(
+        self, organization, workspace, user, storage
+    ):
+        from simulate.services.public_benchmarks import (
+            compute_run_official_benchmark_score,
+        )
+
+        locked_import = _create_locked_benchmark_release(
+            organization,
+            workspace,
+            user,
+            storage,
+            benchmark_id="gsm8k",
+            repeats=1,
+            use_file_path_in_manifest=True,
+        )
+        env_job = locked_import.environment_job
+        score = compute_run_official_benchmark_score(
+            env_job,
+            None,
+            [
+                {
+                    "scenario_key": "gsm8k-1",
+                    "benchmark_grader": {
+                        "grader_kind": "numeric_exact",
+                        "passed": True,
+                        "errored": False,
+                    },
+                }
+            ],
+            selected_keys=["gsm8k-1"],
+            repeats=1,
+        )
+        assert score is not None
+        assert score["note"] == (
+            "Scored only by Canonical numeric verifier, separate from Future AGI "
+            "evaluations. Not comparable to official leaderboard scores."
+        )
+        assert "user simulator" not in score["note"]

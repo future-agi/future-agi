@@ -2838,6 +2838,20 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         label = f"Our agent ({config.get('model')})"
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
+    env_manifest = environment.manifest if isinstance(environment.manifest, dict) else {}
+    benchmark_name = str(env_manifest.get("benchmark_name") or "").strip()
+    is_benchmark_env = (
+        env_manifest.get("source") == "public_benchmark" or bool(benchmark_name)
+    )
+    if is_benchmark_env:
+        agent_display = (
+            f"Our agent ({config.get('model')})"
+            if connector == HOSTED_AGENT
+            else (definition.agent_name if definition else "Your agent")
+        )
+        one_liner = f"{agent_display} on {benchmark_name or environment.name}"
+    else:
+        one_liner = f"{label} on the {environment.name} environment"
     try:
         world, tables = _world_outputs(chain)
     except _WorldSampleTooLarge:
@@ -2855,7 +2869,7 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 "instructions": config.get("instructions")
                 if connector == HOSTED_AGENT
                 else None,
-                "one_liner": f"{label} on the {environment.name} environment",
+                "one_liner": one_liner,
                 "modality": MODALITY.get(connector, ""),
                 "runtime": "our hosted agent"
                 if connector == HOSTED_AGENT

@@ -332,6 +332,8 @@ export function TraceCell({
   adornment = null,
   numSx = null,
   cellSx = null,
+  chatRun = false,
+  isBenchmark = false,
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
   // A figure cell can be styled by its table (compare right-aligns them).
@@ -438,14 +440,19 @@ export function TraceCell({
     default: {
       const metric = METRIC_CELLS[columnKey];
       if (!metric) return null;
+      const rawValue = t[metric.field];
+      const value =
+        columnKey === "turns" ? (rawValue > 0 ? rawValue : null) : rawValue;
       return (
         <TableCell sx={figureSx} onClick={open}>
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
-              value={t[metric.field]}
+              value={value}
               suffix={metric.suffix}
               loading={isCallLive(t)}
+              chatRun={chatRun}
+              isBenchmark={isBenchmark}
             />
           </WithAdornment>
         </TableCell>
@@ -460,6 +467,8 @@ TraceCell.propTypes = {
   adornment: PropTypes.node,
   numSx: PropTypes.object,
   cellSx: PropTypes.object,
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 // One scored column (an evaluation or a sub-goal result) of a call row.

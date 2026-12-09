@@ -110,6 +110,8 @@ export default function TraceTable({
   runActive = false,
   renderEvalHeaderAction = null,
   selection = null,
+  chatRun = false,
+  isBenchmark = false,
 }) {
   // A parent that unmounts this table (a filter's loading or empty state)
   // passes the open/closed groups in, so they survive the remount. Without
@@ -265,6 +267,8 @@ export default function TraceTable({
             task={t}
             onOpen={onOpen}
             cellSx={key === "callDetails" ? callDetailsCellSx : null}
+            chatRun={chatRun}
+            isBenchmark={isBenchmark}
           />
         ))}
         {scoredColumns.map((e) => (
@@ -411,6 +415,8 @@ export default function TraceTable({
                           onChange: () => selection.onToggleGroup(g),
                         }
                       }
+                      chatRun={chatRun}
+                      isBenchmark={isBenchmark}
                     />
                     {g.rows.map((t) => (
                       <Fade
@@ -466,4 +472,6 @@ TraceTable.propTypes = {
     pageIndeterminate: PropTypes.bool,
     pageSelectable: PropTypes.bool,
   }),
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
