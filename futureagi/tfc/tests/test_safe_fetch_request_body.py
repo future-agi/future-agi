@@ -1,18 +1,10 @@
 """safe_fetch with methods other than HEAD/GET and with a request body."""
 
 import socket
-import ssl
-from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 import urllib3
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from requests.utils import DEFAULT_CA_BUNDLE_PATH, extract_zipped_paths
 
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
@@ -87,131 +79,27 @@ def test_caller_host_header_preserves_the_url_identity_for_tls():
     assert request.call_args.kwargs["headers"] == {"Host": "route.example.invalid"}
 
 
-def _proxy_identity(directory: Path) -> tuple[ssl.SSLContext, Path]:
-    hostname = "proxy.example.invalid"
-    key = ec.generate_private_key(ec.SECP256R1())
-    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, hostname)])
-    now = datetime.now(UTC)
-    certificate = (
-        x509.CertificateBuilder()
-        .subject_name(subject)
-        .issuer_name(subject)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(minutes=1))
-        .not_valid_after(now + timedelta(hours=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), False)
-        .sign(key, hashes.SHA256())
-    )
-    cert_path = directory / "proxy.pem"
-    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
-    key_path = directory / "key.pem"
-    key_path.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ),
-    )
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(cert_path, key_path)
-    return context, cert_path
-
-
-@pytest.mark.parametrize("variable", ["REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"])
-def test_https_proxy_trusts_the_selected_bundle(monkeypatch, tmp_path, variable):
-    context, bundle = _proxy_identity(tmp_path)
-    for name in (
-        "REQUESTS_CA_BUNDLE",
-        "CURL_CA_BUNDLE",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    if variable == "REQUESTS_CA_BUNDLE":
-        monkeypatch.setenv("CURL_CA_BUNDLE", str(tmp_path / "unused.pem"))
-    monkeypatch.setenv(variable, str(bundle))
-    monkeypatch.setenv("https_proxy", "https://proxy.example.invalid:8443")
-    monkeypatch.setenv("no_proxy", "other.example.invalid")
-    answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 0))]
-    client, peer = socket.socketpair()
-
-    def receive_connect() -> bytes:
-        with (
-            context.wrap_socket(peer, server_side=True) as conn,
-            conn.makefile("rb") as reader,
-        ):
-            target: bytes = reader.readline()
-            # CONNECT proves the proxy handshake succeeded; no origin is needed.
-            conn.sendall(b"HTTP/1.0 503 Service Unavailable\r\n\r\n")
-            return target
-
-    with (
-        client,
-        peer,
-        patch.object(socket, "getaddrinfo", return_value=answers),
-        patch.object(
-            urllib3.connection.HTTPConnection,
-            "_new_conn",
-            return_value=client,
-        ),
-        ThreadPoolExecutor(max_workers=1) as worker,
-    ):
-        peer.settimeout(5)
-        received = worker.submit(receive_connect)
-        with pytest.raises(ValueError, match="503"):
-            safe_fetch(
-                "https://voice.example.invalid/",
-                use_https_proxy=True,
-                total_timeout=5,
-            )
-        assert received.result().startswith(b"CONNECT 1.1.1.1:443 HTTP/")
-
-
-@pytest.mark.parametrize("use_https_proxy", [True, False])
-def test_default_ca_matches_transport_mode(monkeypatch, tmp_path, use_https_proxy):
-    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
-    monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
+def test_https_trusts_the_configured_ca_bundle_and_ignores_the_environment_proxy(
+    monkeypatch, tmp_path
+):
     ssl_bundle = str(tmp_path / "deployment.pem")
     monkeypatch.setenv("SSL_CERT_FILE", ssl_bundle)
-    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "requests.pem"))
+    monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:3128")
+    monkeypatch.setenv("no_proxy", "other.example.invalid")
     with (
         patch("tfc.utils.ssrf_guard._resolve_pinned_ip", return_value="1.1.1.1"),
         patch.object(urllib3.HTTPSConnectionPool, "request", autospec=True) as send,
     ):
         send.return_value = _upstream(200)
-        safe_fetch("https://voice.example.invalid/", use_https_proxy=use_https_proxy)
+        safe_fetch("https://voice.example.invalid/")
 
     send.assert_called_once()
     pool = send.call_args.args[0]
-    default_bundle = extract_zipped_paths(DEFAULT_CA_BUNDLE_PATH)
-    assert pool.ca_certs == (default_bundle if use_https_proxy else ssl_bundle)
+    assert (pool.host, pool.port) == ("1.1.1.1", 443)
+    assert pool.proxy is None
+    assert pool.ca_certs == ssl_bundle
     assert pool.cert_reqs == "CERT_REQUIRED"
-
-
-def test_socks_route_dials_the_checked_address_within_the_budget(monkeypatch):
-    socks = pytest.importorskip("socks")
-    monkeypatch.setenv("https_proxy", "socks5h://proxy.example.invalid:1080")
-    monkeypatch.setenv("no_proxy", "other.example.invalid")
-    answers = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 0))]
-    with (
-        patch.object(socket, "getaddrinfo", return_value=answers),
-        patch.object(socks, "create_connection", side_effect=OSError) as dial,
-        patch.object(urllib3.connection.HTTPConnection, "_new_conn") as direct,
-        pytest.raises(ValueError),
-    ):
-        safe_fetch(
-            "https://voice.example.invalid/",
-            use_https_proxy=True,
-            total_timeout=3,
-        )
-
-    direct.assert_not_called()
-    dial.assert_called_once()
-    assert dial.call_args.args == (("1.1.1.1", 443),)
-    assert dial.call_args.kwargs["proxy_addr"] == "proxy.example.invalid"
-    assert dial.call_args.kwargs["proxy_port"] == 1080
-    assert 0 < dial.call_args.kwargs["timeout"] <= 3
 
 
 @pytest.mark.parametrize("char", ["\\", "\t", "\r", "\n", "\x00", "\x7f"])

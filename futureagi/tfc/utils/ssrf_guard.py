@@ -12,22 +12,14 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urljoin, urlparse, urlsplit
 
 import certifi
 import urllib3
-from requests.utils import (
-    DEFAULT_CA_BUNDLE_PATH,
-    extract_zipped_paths,
-    get_auth_from_url,
-    get_environ_proxies,
-    prepend_scheme_if_needed,
-    select_proxy,
-)
 
 _MAX_REDIRECTS = 5
 # Redirects are only followed for these, without a body. Other methods must
@@ -53,6 +45,12 @@ class HostNotResolved(SsrfBlocked):
     base error keeps working; callers that show a message can tell it apart."""
 
 
+class BodyTooLarge(ValueError):
+    """The response body is over the caller's byte limit. A ValueError, so every
+    existing handler keeps working; callers can tell it from a failed
+    connection."""
+
+
 class IPClass(enum.Enum):
     """What an address is to a request made on someone else's say-so."""
 
@@ -67,25 +65,30 @@ class IPClass(enum.Enum):
 
 
 # Never reachable, beyond what ipaddress flags: "this network", broadcast,
-# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS
-# IMDS and GCE metadata over IPv6 inside fc00::/7, Azure's WireServer in
-# public space).
+# and the metadata services outside link-local (Alibaba's inside CGNAT, AWS's
+# IPv6 instance services in fd00:ec2::/32 and the other cloud metadata
+# addresses inside fc00::/7, Azure's WireServer in public space).
 _NEVER_ALLOWED_NETWORKS = tuple(
     ipaddress.ip_network(n)
     for n in (
         "0.0.0.0/8",
         "255.255.255.255/32",
         "100.100.100.200/32",
-        "fd00:ec2::254/128",
+        "fd00:ec2::/32",
+        "fd00:c1::a9fe:a9fe/128",
         "fd20:ce::254/128",
         "168.63.129.16/32",
     )
 )
 # IPv6 forms that reach an IPv4 address through a translator: NAT64's
 # well-known prefix carries it in the last 32 bits (RFC 6052); the local-use
-# NAT64 prefix (RFC 8215) can embed it anywhere, so it is never public.
+# NAT64 prefix (RFC 8215) can embed it anywhere, so it is never reachable.
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
+# ::/8 holds the unspecified and loopback addresses and the IPv4-compatible
+# (RFC 4291) and IPv4-translated (RFC 2765) forms, as well as the IPv4-mapped
+# and well-known NAT64 ranges, which are classified by the address they carry.
+_IPV6_ZERO_BLOCK = ipaddress.ip_network("::/8")
 # 100.64.0.0/10 is RFC 6598 carrier-grade NAT (used by some cloud providers,
 # Tailscale). Not covered by ipaddress.is_private/is_reserved.
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
@@ -153,13 +156,25 @@ def is_valid_url(url_string: str) -> bool:
 
 def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPClass:
     """Classify an address. IPv6 forms that embed an IPv4 address (mapped,
-    6to4, NAT64) count as that IPv4 address; Teredo is never reachable."""
+    6to4, NAT64) count as that IPv4 address; Teredo, local-use NAT64 and the
+    rest of ::/8 (IPv4-compatible and IPv4-translated forms) are never
+    reachable."""
     ip = ipaddress.ip_address(ip)
     if ip.version == 6:
         if ip.teredo:
             return IPClass.NEVER  # a tunnel to an obfuscated IPv4 address
         if ip in _NAT64_LOCAL_USE:
-            return IPClass.PRIVATE
+            # The IPv4 address may sit anywhere in it (RFC 8215), so the
+            # address it reaches cannot be told.
+            return IPClass.NEVER
+        if (
+            ip in _IPV6_ZERO_BLOCK
+            and ip.ipv4_mapped is None
+            and ip not in _NAT64_WELL_KNOWN
+        ):
+            # ::, ::1, IPv4-compatible ::a.b.c.d and IPv4-translated
+            # ::ffff:0:a.b.c.d: never unpacked, so they can only be refused.
+            return IPClass.NEVER
         if ip.ipv4_mapped:
             ip = ip.ipv4_mapped
         elif ip.sixtofour:
@@ -191,6 +206,16 @@ def _reject_unsafe_ip(ip_str: str, host: str, allow_private: bool = False) -> No
     raise SsrfBlocked(f"URL host '{host}' resolves to a private/internal address.")
 
 
+def _validated_ips(host: str, ips: Iterable[str], allow_private: bool) -> list[str]:
+    """Return the entire answer only if every address is allowed."""
+    resolved_ips = sorted(set(ips))
+    if not resolved_ips:
+        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
+    for ip_str in resolved_ips:
+        _reject_unsafe_ip(ip_str, host, allow_private)
+    return resolved_ips
+
+
 def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
     ``allow_private`` also lets private/LAN addresses through, never the others."""
@@ -200,26 +225,20 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
         raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
-
-    resolved_ips = sorted({str(info[4][0]) for info in infos})
-    if not resolved_ips:
-        raise HostNotResolved(f"Cannot resolve URL host '{host}'.")
-
-    for ip_str in resolved_ips:
-        _reject_unsafe_ip(ip_str, host, allow_private)
-    return resolved_ips[0]
+    return _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)[0]
 
 
 def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
     """Raise SsrfBlocked unless `url`'s host resolves entirely to public IPs.
 
-    A pre-flight guard for streaming/async callers that do their own fetch and
-    only need the reject, not safe_fetch's buffered body. Because the fetch
-    re-resolves at connect time this keeps a small DNS-rebinding TOCTOU gap that
-    safe_fetch closes — acceptable when the URL is provider-returned over
-    authenticated TLS (e.g. a recording URL inside a provider's API response).
-    `deadline` (a time.monotonic() value) bounds the lookup as safe_fetch's
-    does; past it, TimeoutError is raised. None keeps the unbounded lookup.
+    A pre-flight check only; it connects to nothing. The request itself goes
+    through safe_fetch or a tfc.utils.ssrf_httpx client, which check the
+    address again as they connect and connect to that same address, with no
+    proxy from the environment. A vendor client that opens its own connections
+    is the exception (see model_hub.utils.api_column_request
+    .check_client_address). `deadline` (a time.monotonic() value) bounds the
+    lookup as safe_fetch's does; past it, TimeoutError is raised. None keeps
+    the unbounded lookup.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
@@ -370,28 +389,6 @@ class _DeadlineHTTPSConnection(
 ):
     """Keep urllib3's TLS verification/SNI, sharing only the deadline hooks."""
 
-    def _tunnel(self) -> None:
-        # Budget the CONNECT response reads and the following origin handshake.
-        sock = self.sock
-        assert sock is not None
-        self.sock = cast(socket.socket, _DeadlineSocket(sock, self._deadline))
-        super()._tunnel()
-        self.sock = sock
-        remaining = _remaining(self._deadline)
-        timeout = sock.gettimeout()
-        sock.settimeout(remaining if timeout is None else min(timeout, remaining))
-
-
-def _deadline_connection(scheme: str, *, socks: bool) -> type[_DeadlineHTTPConnection]:
-    if socks:
-        from urllib3.contrib.socks import SOCKSHTTPSConnection
-
-        class TimedSOCKSConnection(_DeadlineHTTPConnection, SOCKSHTTPSConnection):
-            """Apply the deadline hooks around the SOCKS socket and origin TLS."""
-
-        return TimedSOCKSConnection
-    return _DeadlineHTTPSConnection if scheme == "https" else _DeadlineHTTPConnection
-
 
 def configured_ca_locations() -> tuple[str | None, str | None]:
     """The (CA file, CA directory) pinned HTTPS pools trust, in the order the
@@ -405,24 +402,12 @@ def configured_ca_locations() -> tuple[str | None, str | None]:
     return certifi.where(), None
 
 
-def _open_pinned_pool(
-    scheme,
-    pinned_ip,
-    host,
-    port,
-    timeout,
-    ca_cert_data=None,
-    https_proxy=None,
-    ca_bundle=None,
-):
+def _open_pinned_pool(scheme, pinned_ip, host, port, timeout, ca_cert_data=None):
     if scheme == "https":
         # A caller's own CA bundle (PEM) replaces the configured trust store.
         trust: dict[str, Any]
         if ca_cert_data:
             trust = {"ca_cert_data": ca_cert_data}
-        elif ca_bundle:
-            location = "ca_cert_dir" if os.path.isdir(ca_bundle) else "ca_certs"
-            trust = {location: ca_bundle}
         else:
             ca_certs, ca_cert_dir = configured_ca_locations()
             trust = {"ca_certs": ca_certs, "ca_cert_dir": ca_cert_dir}
@@ -435,38 +420,10 @@ def _open_pinned_pool(
             "cert_reqs": "CERT_REQUIRED",
             **trust,
         }
-        if https_proxy:
-            username, password = get_auth_from_url(https_proxy)
-            manager: urllib3.PoolManager
-            if urlsplit(https_proxy).scheme.startswith("socks"):
-                try:
-                    from urllib3.contrib.socks import SOCKSProxyManager
-                except ImportError as exc:
-                    raise ValueError("SOCKS proxy support is not installed.") from exc
-                manager = SOCKSProxyManager(
-                    https_proxy,
-                    username=username,
-                    password=password,
-                )
-            else:
-                proxy_headers = (
-                    urllib3.make_headers(proxy_basic_auth=f"{username}:{password}")
-                    if username
-                    else None
-                )
-                manager = urllib3.ProxyManager(https_proxy, proxy_headers=proxy_headers)
-            address = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
-            return manager.connection_from_host(address, port, "https", options)
         return urllib3.HTTPSConnectionPool(pinned_ip, port=port, **options)
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False
     )
-
-
-# Proxy negotiation can include a separate lookup and TLS handshake. Bound both
-# the caller's wait and the number of exchanges still finishing at the proxy.
-_PROXY_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="url-proxy")
-_PROXY_SLOTS = threading.BoundedSemaphore(4)
 
 
 def _exchange(
@@ -486,9 +443,10 @@ def _exchange(
     try:
         if deadline is not None:
             _remaining(deadline)
-            pool.ConnectionCls = _deadline_connection(
-                scheme,
-                socks="_socks_options" in pool.conn_kw,
+            pool.ConnectionCls = (
+                _DeadlineHTTPSConnection
+                if scheme == "https"
+                else _DeadlineHTTPConnection
             )
             pool.conn_kw["deadline"] = deadline
         body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
@@ -514,10 +472,11 @@ def _exchange(
             buffer = bytearray()
             for chunk in response.stream(64 * 1024):
                 if deadline is not None:
+                    # Second guard after the raw reader's per-read budget.
                     _remaining(deadline)
                 buffer.extend(chunk)
                 if len(buffer) > max_bytes:
-                    raise ValueError(f"URL body exceeds {max_bytes} byte limit.")
+                    raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
             content = bytes(buffer)
 
         if deadline is not None:
@@ -552,7 +511,6 @@ def safe_fetch(
     allow_private: bool = False,
     body: bytes | None = None,
     ca_cert_data: str | None = None,
-    use_https_proxy: bool = False,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -565,9 +523,6 @@ def safe_fetch(
     address that was checked, never to a second lookup. `allow_private` also
     allows private/LAN addresses (an operator's opt-in), never the others.
     `ca_cert_data` (PEM) replaces the default CA bundle for HTTPS hops.
-    `use_https_proxy` permits only HTTPS hops. It applies Requests' proxy settings
-    to the URL name and trusts REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE or Requests'
-    default bundle, in that order. Both CONNECT and SOCKS target the checked address.
     Raises ValueError when the URL or response is rejected. Optional total_timeout
     bounds DNS waiting, connection setup, headers and body across all hops;
     None preserves the existing per-operation inactivity timeout. A deadline
@@ -605,8 +560,6 @@ def safe_fetch(
         parsed = urlparse(current_url)
         if parsed.username is not None or parsed.password is not None:
             raise SsrfBlocked("URL credentials are not allowed.")
-        if use_https_proxy and parsed.scheme != "https":
-            raise SsrfBlocked("HTTPS is required for this request.")
         if allowed_schemes is not None and parsed.scheme not in allowed_schemes:
             raise SsrfBlocked("URL scheme is not allowed.")
         if parsed.scheme not in ("http", "https"):
@@ -646,24 +599,11 @@ def safe_fetch(
                 hop_headers.pop(sensitive, None)
                 hop_headers.pop(sensitive.lower(), None)
 
+        # The CA bundle is passed only when there is one, so fakes of
+        # _open_pinned_pool that predate it keep working.
         options = {"ca_cert_data": ca_cert_data} if ca_cert_data else {}
-        if use_https_proxy:
-            options["ca_bundle"] = (
-                os.getenv("REQUESTS_CA_BUNDLE")
-                or os.getenv("CURL_CA_BUNDLE")
-                or extract_zipped_paths(DEFAULT_CA_BUNDLE_PATH)
-            )
-            proxies = (
-                get_environ_proxies(current_url)
-                if deadline is None
-                else run_before_deadline(get_environ_proxies, (current_url,), deadline)
-            )
-            proxy = select_proxy(current_url, proxies)
-            if proxy:
-                options["https_proxy"] = prepend_scheme_if_needed(proxy, "http")
         pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
-        exchange = partial(
-            _exchange,
+        answer = _exchange(
             partial(_open_pinned_pool, *pool_args, **options),
             parsed.scheme,
             current_url,
@@ -675,12 +615,6 @@ def safe_fetch(
             allowed_content_encodings,
             deadline,
         )
-        if "https_proxy" in options and deadline is not None:
-            answer: SsrfResponse = run_before_deadline(
-                exchange, (), deadline, _PROXY_WORKERS, _PROXY_SLOTS
-            )
-        else:
-            answer = exchange()
         if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
             location = answer.headers.get("Location")
             if not location:

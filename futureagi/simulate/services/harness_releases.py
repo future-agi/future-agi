@@ -44,6 +44,7 @@ from simulate.models import (
     HarnessAgentBinding,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
@@ -354,11 +355,20 @@ def organization_agent_version(
     return version
 
 
-def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
+def scenario_origin(entry: dict[str, Any]) -> str:
+    """Benchmark tasks without a recorded origin belong to the base suite."""
+    origin = entry.get("origin")
+    return origin if isinstance(origin, str) else "base"
+
+
+def _suite_summary(
+    suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
+) -> dict[str, Any]:
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
-        origins[entry["origin"]] = origins.get(entry["origin"], 0) + 1
+        origin = scenario_origin(entry)
+        origins[origin] = origins.get(origin, 0) + 1
     return {
         "id": str(suite.id),
         "digest": suite.digest,
@@ -366,6 +376,7 @@ def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
         "scenario_count": len(scenarios),
         "origins": origins,
         "policy_profile": suite.manifest.get("policy_profile") or {},
+        "lock": lock,
     }
 
 
@@ -394,6 +405,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
+    from simulate.services.harness_release_locks import lock_summary
+
+    locks = {
+        lock.suite_id: lock_summary(lock)
+        for lock in HarnessReleaseLock._base_manager.filter(
+            suite__environment__in=environments
+        )
+    }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,
     )
@@ -446,7 +465,8 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     ],
                 },
                 "suites": [
-                    _suite_summary(suite) for suite in suites.get(environment.id, [])
+                    _suite_summary(suite, locks.get(suite.id))
+                    for suite in suites.get(environment.id, [])
                 ],
                 "catalogue": (environment.manifest.get("metadata") or {}).get(
                     "catalogue"
@@ -881,7 +901,7 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
     )
     admitted = min(admitted, capacity.parallelism)
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
-        admitted = min(admitted, runtime["cpu_units"])
+        admitted = min(admitted, capacity.cpu_units)
     return max(1, admitted)
 
 
@@ -1109,6 +1129,9 @@ def create_composition(
                 "updated_at",
             ]
         )
+        from simulate.services.harness_release_locks import inherit_release_lock
+
+        inherit_release_lock(job)
     return job
 
 
@@ -2180,6 +2203,23 @@ def open_approval(job: HostedHarnessJob) -> dict[str, Any] | None:
     return question if is_approval(question) else None
 
 
+def open_adaptation_recovery(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """A blocker is a request for a decision, never approval of an unproved binding."""
+    from simulate.models import HostedHarnessConversation
+
+    question = (
+        HostedHarnessConversation.no_workspace_objects.filter(job=job)
+        .values_list("blocking_input", flat=True)
+        .first()
+    )
+    data = (question or {}).get("data")
+    return (
+        data
+        if isinstance(data, dict) and data.get("kind") == "adaptation_recovery"
+        else None
+    )
+
+
 def record_approval(job: HostedHarnessJob, question: Any, answer: str) -> None:
     """Keep on an adaptation how its approval `question` was answered, whether with Approve and
     build or typed in the chat: yes approves what was asked, any other answer approves nothing.
@@ -2699,7 +2739,25 @@ def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
         job.organization, template["environment"], template["suite"]
     )
     parked = parked_checkpoint(job)
-    if parked is not None:
+    resume_key = ((job.payload or {}).get("metadata") or {}).get(
+        "customization_resume_object_key"
+    )
+    if resume_key and parked is None:
+        from simulate.services.harness_designs import restorable_design_checkpoint
+
+        uploads = [
+            (
+                DESIGN_CHECKPOINT_PATH,
+                restorable_design_checkpoint(_download(resume_key)),
+            ),
+            *uploads,
+        ]
+        prepare_command = (
+            f"mkdir -p {AUTHORING_WORKSPACE} && "
+            f"tar -xzf {DESIGN_CHECKPOINT_PATH} -C {AUTHORING_WORKSPACE} && "
+            f"rm -f {DESIGN_CHECKPOINT_PATH} && {prepare_command}"
+        )
+    elif parked is not None:
         # A continued copy starts from the workspace it paused in: the design, its records and
         # the open question, put back before the control process opens the design.
         uploads = [(DESIGN_CHECKPOINT_PATH, _download(parked["object_key"])), *uploads]
@@ -2845,14 +2903,33 @@ def resuming_customization(job: HostedHarnessJob) -> bool:
     return bool(design.get("resume_from"))
 
 
+def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -> bool:
+    """A timed-out copy can resume only when its approved workspace was stored."""
+    if (
+        customization_of(job) is None
+        or job.deleted
+        or job.cancel_requested_at
+        or job.state != HostedHarnessJob.State.FAILED
+        or (job.failure or {}).get("code") != "design_unfinished"
+    ):
+        return False
+    if conversation is None:
+        from simulate.models import HostedHarnessConversation
+
+        conversation = HostedHarnessConversation.no_workspace_objects.filter(
+            job=job
+        ).first()
+    return bool(conversation and conversation.latest_workspace_object_key)
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
-    """Queue a parked copy to start again from its stored workspace, and say whether it was
-    queued now. A copy already continuing is left as it is; an ended one can't continue."""
+    """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if customization_of(locked) is None:
             raise _error("customization_not_found", "copy not found", 404)
-        if locked.state != HostedHarnessJob.State.PARKED:
+        recovering = recoverable_customization(locked)
+        if locked.state != HostedHarnessJob.State.PARKED and not recovering:
             if locked.state in _TERMINAL_STATES or locked.cancel_requested_at:
                 raise _error(
                     "customization_not_parked",
@@ -2868,6 +2945,17 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
+        if recovering:
+            from simulate.models import HostedHarnessConversation
+
+            conversation = HostedHarnessConversation.no_workspace_objects.get(
+                job=locked
+            )
+            metadata["customization_resume_object_key"] = (
+                conversation.latest_workspace_object_key
+            )
+            # A previous pause must not replace the newer validated-world checkpoint.
+            metadata.pop("customization_parked", None)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
         metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
@@ -2875,7 +2963,18 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = HostedHarnessJob.State.QUEUED
-        locked.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+        locked.failure = None
+        locked.terminal_at = None
+        locked.save(
+            update_fields=[
+                "payload",
+                "state",
+                "current_stage",
+                "failure",
+                "terminal_at",
+                "updated_at",
+            ]
+        )
     return locked, True
 
 

@@ -1,5 +1,4 @@
 import io
-import itertools
 import json as jsonlib
 import socket
 import threading
@@ -20,12 +19,12 @@ from simulate.services.harness_credential_probes import (
     LIVEKIT_CHECK_FAILED_MESSAGE,
     LIVEKIT_KEYS_REJECTED_MESSAGE,
     LIVEKIT_MAX_RESPONSE_BYTES,
+    LIVEKIT_PROBE_BUDGET_SECONDS,
     LIVEKIT_URL_REFUSED_MESSAGE,
     ProbeResult,
     _cloud_phone_numbers,
     _livekit_call,
     _phone_routing_verdict,
-    _stop_at_redirect,
     probe,
     probe_all,
     probe_livekit_phone_routing,
@@ -35,6 +34,9 @@ from simulate.services.harness_provider import (
     _preflight_checks,
     _preflight_credential_probe,
 )
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfResponse
+
+FETCH = "simulate.services.harness_credential_probes.safe_fetch"
 
 
 @pytest.fixture(autouse=True)
@@ -54,6 +56,18 @@ def _answer(response, payload):
         jsonlib.dumps(payload).encode() if payload is not None else b""
     )
     return response
+
+
+def _fetching(post):
+    """Adapt a stand-in LiveKit server's replies to the probe's fetch interface."""
+
+    def fetch(url, *, method, headers, body, timeout, **kwargs):
+        assert method == "POST"
+        response = post(url, headers, jsonlib.loads(body), timeout, **kwargs)
+        content = response.raw.read() if 200 <= response.status_code < 300 else b""
+        return SsrfResponse(response.status_code, {}, content, url)
+
+    return fetch
 
 
 LIVEKIT_VALUES = {
@@ -172,7 +186,7 @@ def test_livekit_target_probe_passes_once_the_dispatched_agent_joins(sleep, came
         camel=camel,
     )
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_provider_target("livekit", " returns-agent ", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is True
@@ -200,7 +214,7 @@ PAST_THE_JOIN_DEADLINE = [0.0, 0.0, LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS + 1.0]
 
 def _probe_until_deadline(post, ticks):
     with (
-        patch("simulate.services.harness_credential_probes.requests.post", post),
+        patch(FETCH, _fetching(post)),
         patch("simulate.services.harness_credential_probes.time.sleep"),
         patch(
             "simulate.services.harness_credential_probes.time.monotonic",
@@ -233,7 +247,7 @@ def test_livekit_target_probe_waits_for_the_assigned_identity_to_join():
 def test_livekit_target_probe_fails_without_a_dispatch_id():
     post, calls = _livekit_server(dispatch_id="")
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
@@ -248,7 +262,7 @@ def test_livekit_target_probe_fails_when_no_agent_joins_in_time():
     post, calls = _livekit_server()
 
     with (
-        patch("simulate.services.harness_credential_probes.requests.post", post),
+        patch(FETCH, _fetching(post)),
         patch("simulate.services.harness_credential_probes.time.sleep"),
         patch(
             "simulate.services.harness_credential_probes.time.monotonic",
@@ -279,7 +293,7 @@ def test_livekit_target_probe_fails_when_no_agent_joins_in_time():
 def test_livekit_target_probe_reports_rejected_credentials(status):
     post, calls = _livekit_server(status=status)
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
@@ -292,7 +306,7 @@ def test_livekit_target_probe_reports_rejected_credentials(status):
 def test_livekit_target_probe_reports_other_http_errors():
     post, _calls = _livekit_server(status=500)
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
@@ -302,9 +316,9 @@ def test_livekit_target_probe_reports_other_http_errors():
 
 
 def test_livekit_target_probe_reports_an_unreachable_server():
-    post, _calls = _livekit_server(error=requests.ConnectionError("refused"))
+    post, _calls = _livekit_server(error=ValueError("Cannot access URL: refused"))
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
@@ -315,14 +329,14 @@ def test_livekit_target_probe_reports_an_unreachable_server():
 @pytest.mark.parametrize(
     "error",
     [
-        requests.ConnectTimeout("cold connect"),
-        requests.ConnectionError("Name or service not known"),
-        requests.exceptions.SSLError("handshake"),
+        ValueError("Cannot access URL: cold connect"),
+        HostNotResolved("Name or service not known"),
+        ValueError("Cannot access URL: handshake"),
     ],
 )
-@patch("simulate.services.harness_credential_probes.requests.request")
-def test_livekit_credential_probe_reports_a_network_error_as_retryable(request, error):
-    request.side_effect = error
+@patch(FETCH)
+def test_livekit_credential_probe_reports_a_network_error_as_retryable(fetch, error):
+    fetch.side_effect = error
 
     result = probe("livekit", LIVEKIT_VALUES)
 
@@ -334,9 +348,9 @@ def test_livekit_credential_probe_reports_a_network_error_as_retryable(request, 
 
 
 @pytest.mark.parametrize("status", [429, 500, 502, 503])
-@patch("simulate.services.harness_credential_probes.requests.request")
-def test_livekit_credential_probe_reports_a_server_error_as_retryable(request, status):
-    request.return_value = Mock(status_code=status)
+@patch(FETCH)
+def test_livekit_credential_probe_reports_a_server_error_as_retryable(fetch, status):
+    fetch.return_value = Mock(status_code=status)
 
     result = probe("livekit", LIVEKIT_VALUES)
 
@@ -348,9 +362,9 @@ def test_livekit_credential_probe_reports_a_server_error_as_retryable(request, s
 
 
 @pytest.mark.parametrize("status", [302, 400, 404])
-@patch("simulate.services.harness_credential_probes.requests.request")
-def test_livekit_credential_probe_reports_a_permanent_provider_error(request, status):
-    request.return_value = Mock(status_code=status)
+@patch(FETCH)
+def test_livekit_credential_probe_reports_a_permanent_provider_error(fetch, status):
+    fetch.return_value = Mock(status_code=status)
 
     result = probe("livekit", LIVEKIT_VALUES)
 
@@ -382,11 +396,9 @@ def test_livekit_batch_deadline_reports_a_retryable_check_failure():
 
 
 @pytest.mark.parametrize("status", [401, 403])
-@patch("simulate.services.harness_credential_probes.requests.request")
-def test_livekit_credential_probe_reports_rejected_keys_as_not_retryable(
-    request, status
-):
-    request.return_value = Mock(status_code=status)
+@patch(FETCH)
+def test_livekit_credential_probe_reports_rejected_keys_as_not_retryable(fetch, status):
+    fetch.return_value = Mock(status_code=status)
 
     result = probe("livekit", LIVEKIT_VALUES)
 
@@ -406,13 +418,10 @@ def test_livekit_target_probe_still_reports_the_join_when_cleanup_fails(sleep):
     def post_with_failing_delete(url, headers, json, timeout, **kwargs):
         if url.endswith("/DeleteRoom"):
             calls.append(("DeleteRoom", json))
-            raise requests.ConnectionError("gone")
+            raise ValueError("Cannot access URL: gone")
         return post(url, headers, json, timeout, **kwargs)
 
-    with patch(
-        "simulate.services.harness_credential_probes.requests.post",
-        post_with_failing_delete,
-    ):
+    with patch(FETCH, _fetching(post_with_failing_delete)):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is True
@@ -423,13 +432,13 @@ def test_livekit_target_probe_still_reports_the_join_when_cleanup_fails(sleep):
     "simulate.services.harness_credential_probes.load_extra",
     side_effect=ImportError("install the voice extra"),
 )
-@patch("simulate.services.harness_credential_probes.requests.post")
-def test_livekit_target_probe_reports_a_missing_voice_extra(post, _load_extra):
+@patch(FETCH)
+def test_livekit_target_probe_reports_a_missing_voice_extra(fetch, _load_extra):
     result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
     assert result.message == "Install the voice extra to check LiveKit."
-    post.assert_not_called()
+    fetch.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -440,12 +449,12 @@ def test_livekit_target_probe_reports_a_missing_voice_extra(post, _load_extra):
         ("returns-agent", {"LIVEKIT_URL": "wss://demo.livekit.cloud"}),
     ],
 )
-@patch("simulate.services.harness_credential_probes.requests.post")
+@patch(FETCH)
 def test_livekit_target_probe_skips_without_a_name_or_full_credentials(
-    post, agent_name, values
+    fetch, agent_name, values
 ):
     assert probe_provider_target("livekit", agent_name, values) is None
-    post.assert_not_called()
+    fetch.assert_not_called()
 
 
 def _livekit_preflight_payload(mode="connect_only"):
@@ -642,6 +651,31 @@ def test_an_unreachable_gateway_names_the_base_variable(provider_request):
     assert result.ok is False
     assert result.message == (
         "Anthropic is unreachable at ANTHROPIC_BASE_URL (ConnectionError); check ANTHROPIC_BASE_URL"
+    )
+
+
+def test_gateway_lookup_failure_at_send_is_retryable():
+    host = "gateway.example.com"
+    with (
+        patch(
+            "socket.getaddrinfo",
+            side_effect=[
+                [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+                socket.gaierror(socket.EAI_AGAIN, "Try again"),
+            ],
+        ) as resolve,
+        patch("urllib3.util.connection.create_connection") as connect,
+    ):
+        result = probe("openai", GATEWAY_VALUES)
+
+    assert [lookup.args[0] for lookup in resolve.call_args_list] == [host, host]
+    connect.assert_not_called()
+    assert result.ok is False
+    assert result.retryable is True
+    assert result.rejected is False
+    assert result.message == (
+        "OpenAI is unreachable at OPENAI_BASE_URL (ConnectionError); "
+        "check OPENAI_BASE_URL"
     )
 
 
@@ -998,7 +1032,7 @@ def _livekit_sip_server(
 def test_routing_probe_reads_the_project_and_names_the_agent_it_reaches():
     post, calls = _livekit_sip_server(cloud=[CLOUD_NUMBER], rules=[_rule()])
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is True
@@ -1013,7 +1047,7 @@ def test_routing_probe_uses_trunks_on_a_server_without_phone_numbers(cloud_statu
         trunks=[_trunk()], rules=[_rule(trunks=("ST_1",))], cloud_status=cloud_status
     )
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is True
@@ -1023,7 +1057,7 @@ def test_routing_probe_uses_trunks_on_a_server_without_phone_numbers(cloud_statu
 def test_routing_probe_reports_rejected_credentials(status):
     post, calls = _livekit_sip_server(status=status)
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
@@ -1036,7 +1070,7 @@ def test_routing_probe_reports_rejected_credentials(status):
 def test_routing_probe_reports_other_http_errors():
     post, _calls = _livekit_sip_server(status=500)
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
@@ -1052,9 +1086,7 @@ def test_routing_probe_reports_an_unreadable_response():
         response.raw = _body(b"not json")
         return response
 
-    with patch(
-        "simulate.services.harness_credential_probes.requests.post", post_with_bad_json
-    ):
+    with patch(FETCH, _fetching(post_with_bad_json)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
@@ -1062,28 +1094,16 @@ def test_routing_probe_reports_an_unreadable_response():
     assert result.retryable is True
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        [{"e164_format": NUMBER}],
-        b"{" + b" " * LIVEKIT_MAX_RESPONSE_BYTES + b"}",
-    ],
-    ids=["a-json-list", "over-the-size-cap"],
-)
-def test_routing_probe_treats_a_list_or_oversized_reply_as_unreadable(body):
+def test_routing_probe_treats_a_phone_number_list_as_unreadable():
     post, _calls = _livekit_sip_server()
 
-    def post_with_body(url, headers, json, timeout, **kwargs):
+    def post_with_list(url, headers, json, timeout, **kwargs):
         response = post(url, headers, json, timeout, **kwargs)
         if url.endswith("/ListPhoneNumbers"):
-            response.raw = _body(
-                body if isinstance(body, bytes) else jsonlib.dumps(body).encode()
-            )
+            return _answer(response, [{"e164_format": NUMBER}])
         return response
 
-    with patch(
-        "simulate.services.harness_credential_probes.requests.post", post_with_body
-    ):
+    with patch(FETCH, _fetching(post_with_list)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
@@ -1093,51 +1113,89 @@ def test_routing_probe_treats_a_list_or_oversized_reply_as_unreadable(body):
 
 def test_livekit_requests_never_follow_redirects_and_read_a_capped_body():
     post, _calls = _livekit_sip_server(cloud=[CLOUD_NUMBER], rules=[_rule()])
+    answer = _fetching(post)
     seen = []
 
-    def recording(url, headers, json, timeout, **kwargs):
-        seen.append((kwargs, headers))
-        return post(url, headers, json, timeout, **kwargs)
+    def recording(url, **kwargs):
+        seen.append(kwargs)
+        return answer(url, **kwargs)
 
-    with patch("simulate.services.harness_credential_probes.requests.post", recording):
+    with patch(FETCH, recording):
         probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert seen and all(
-        kwargs
-        == {
-            "allow_redirects": False,
-            "stream": True,
-            "hooks": {"response": _stop_at_redirect},
-        }
-        for kwargs, _h in seen
+        kwargs["follow_redirects"] is False
+        and kwargs["max_bytes"] == LIVEKIT_MAX_RESPONSE_BYTES
+        and 0 < kwargs["total_timeout"] <= LIVEKIT_PROBE_BUDGET_SECONDS
+        and "allow_private" not in kwargs
+        for kwargs in seen
     )
-    token = seen[0][1]["Authorization"].removeprefix("Bearer ")
+    token = seen[0]["headers"]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(token, options={"verify_signature": False})
     assert claims["exp"] - claims["nbf"] <= 60
 
 
-def test_a_livekit_answer_that_never_ends_stops_at_the_deadline():
-    answer = Mock(status_code=200)
-    answer.raw.read1.return_value = b" "
+def _livekit_pinned_answer(
+    monkeypatch: pytest.MonkeyPatch, body: io.BytesIO, headers: dict[str, str]
+) -> None:
+    """Run the real pinned fetch with only DNS and the HTTP pool's request faked:
+    the LiveKit host resolves to one public address and every request is
+    answered 200 with ``headers`` and ``body``."""
 
-    with (
-        patch(
-            "simulate.services.harness_credential_probes.requests.post",
-            return_value=answer,
-        ),
-        # Each clock reading is one second after the last.
-        patch(
-            "simulate.services.harness_credential_probes.time.perf_counter",
-            side_effect=itertools.count(),
-        ),
-        pytest.raises(requests.Timeout),
-    ):
-        _livekit_call(
-            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, 5.0
+    def request(pool, method, path, **kwargs):
+        assert method == "POST"
+        assert kwargs["redirect"] is False
+        return urllib3.HTTPResponse(
+            body=body, headers=headers, status=200, preload_content=False
         )
 
-    assert 0 < answer.raw.read1.call_count <= 4
-    answer.close.assert_called_once()
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo", _answers("93.184.215.14")
+    )
+    monkeypatch.setattr(urllib3.HTTPConnectionPool, "request", request)
+
+
+def test_routing_probe_treats_an_oversized_reply_as_unreadable(monkeypatch):
+    body = io.BytesIO(b"{" + b" " * LIVEKIT_MAX_RESPONSE_BYTES + b"}")
+    _livekit_pinned_answer(monkeypatch, body, {})
+
+    result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
+
+    assert result is not None and result.ok is False
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+    assert result.retryable is True
+
+
+class _EndlessBody(io.BytesIO):
+    """A body that never ends; each read takes one second of ``clock``."""
+
+    def __init__(self, clock: list[float]) -> None:
+        super().__init__()
+        self.clock = clock
+        self.reads = 0
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        self.reads += 1
+        self.clock[0] += 1
+        return b" " * (size if size and size > 0 else 1)
+
+    read1 = read
+
+
+def test_a_livekit_answer_that_never_ends_stops_at_the_deadline(monkeypatch):
+    clock = [0.0]
+    body = _EndlessBody(clock)
+    _livekit_pinned_answer(monkeypatch, body, {})
+    monkeypatch.setattr("tfc.utils.ssrf_guard._monotonic", lambda: clock[0])
+    deadline = time.perf_counter() + 5
+
+    with pytest.raises(requests.Timeout):
+        _livekit_call(
+            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, deadline
+        )
+
+    assert 0 < body.reads <= 5
+    assert body.closed
 
 
 class _DroppedBody(io.BytesIO):
@@ -1163,32 +1221,24 @@ class _StalledBody(io.BytesIO):
     ],
     ids=["dropped", "stalled", "undecodable"],
 )
-def test_a_failed_livekit_body_read_is_a_connection_error(headers, body):
-    answer = Mock(status_code=200)
-    answer.raw = urllib3.HTTPResponse(
-        body=body(), headers=headers, preload_content=False
-    )
+def test_a_failed_livekit_body_read_is_a_connection_error(monkeypatch, headers, body):
+    _livekit_pinned_answer(monkeypatch, body(), headers)
+    deadline = time.perf_counter() + 30
 
-    with (
-        patch(
-            "simulate.services.harness_credential_probes.requests.post",
-            return_value=answer,
-        ),
-        pytest.raises(requests.ConnectionError) as raised,
-    ):
+    with pytest.raises(requests.ConnectionError) as raised:
         _livekit_call(
-            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, 1e12
+            "https://demo.livekit.cloud", {}, "RoomService", "ListRooms", {}, deadline
         )
 
     assert not isinstance(raised.value, requests.HTTPError)
-    assert isinstance(raised.value.__cause__, urllib3.exceptions.HTTPError)
+    assert str(raised.value).startswith("Cannot access URL: ")
 
 
 @pytest.mark.parametrize("status", [301, 302, 307])
 def test_a_livekit_redirect_is_a_failure_not_followed(status):
     post, calls = _livekit_sip_server(status=status)
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
@@ -1210,7 +1260,7 @@ def test_a_livekit_redirect_is_a_failure_not_followed(status):
         "demo.livekit.cloud",
     ],
 )
-@patch("simulate.services.harness_credential_probes.requests.post")
+@patch(FETCH)
 @patch("simulate.services.harness_credential_probes._request")
 def test_every_livekit_probe_refuses_a_url_that_is_not_https_or_wss(request, post, url):
     values = {**ROUTING_VALUES, "LIVEKIT_URL": url}
@@ -1236,7 +1286,7 @@ def test_every_livekit_probe_refuses_a_url_that_is_not_https_or_wss(request, pos
         "127.0.0.1",
     ],
 )
-@patch("simulate.services.harness_credential_probes.requests.post")
+@patch(FETCH)
 @patch("simulate.services.harness_credential_probes._request")
 def test_every_livekit_probe_reports_the_same_refusal(
     request, post, public_hosts, address
@@ -1293,9 +1343,9 @@ def test_routing_results_get_their_own_preflight_check():
 
 
 def test_routing_probe_reports_an_unreachable_server():
-    post, _calls = _livekit_sip_server(error=requests.ConnectionError("refused"))
+    post, _calls = _livekit_sip_server(error=ValueError("Cannot access URL: refused"))
 
-    with patch("simulate.services.harness_credential_probes.requests.post", post):
+    with patch(FETCH, _fetching(post)):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
@@ -1307,13 +1357,13 @@ def test_routing_probe_reports_an_unreachable_server():
     "simulate.services.harness_credential_probes.load_extra",
     side_effect=ImportError("install the voice extra"),
 )
-@patch("simulate.services.harness_credential_probes.requests.post")
-def test_routing_probe_reports_a_missing_voice_extra(post, _load_extra):
+@patch(FETCH)
+def test_routing_probe_reports_a_missing_voice_extra(fetch, _load_extra):
     result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
     assert result.message == "Install the voice extra to check LiveKit."
-    post.assert_not_called()
+    fetch.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1324,12 +1374,12 @@ def test_routing_probe_reports_a_missing_voice_extra(post, _load_extra):
         (NUMBER, {**ROUTING_VALUES, "LIVEKIT_API_SECRET": ""}),
     ],
 )
-@patch("simulate.services.harness_credential_probes.requests.post")
+@patch(FETCH)
 def test_routing_probe_skips_without_a_number_agent_or_full_credentials(
-    post, number, values
+    fetch, number, values
 ):
     assert probe_livekit_phone_routing(number, values, CALLER) is None
-    post.assert_not_called()
+    fetch.assert_not_called()
 
 
 @patch(
@@ -1484,6 +1534,95 @@ def test_the_private_opt_in_reaches_a_private_gateway_but_never_metadata(
         )
 
 
+LIVEKIT_PROBES = {
+    "credentials": lambda: probe("livekit", ROUTING_VALUES),
+    "agent": lambda: probe_provider_target("livekit", "returns-agent", ROUTING_VALUES),
+    "routing": lambda: probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER),
+}
+
+
+@pytest.mark.parametrize("entry", sorted(LIVEKIT_PROBES))
+def test_a_livekit_probe_connects_to_the_address_it_checked_without_a_proxy(
+    monkeypatch, public_hosts, entry
+):
+    """The LiveKit server is checked as its URL is built and again as the request
+    connects. The connection goes to that checked address, never through a proxy
+    from the environment, whatever the name answers next."""
+    from tfc.utils.ssrf_guard import assert_url_host_public
+
+    public_hosts.side_effect = assert_url_host_public
+    monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.1:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://10.0.0.1:3128")
+    connected = []
+
+    def connect(address, *_args, **_kwargs):
+        connected.append(address)
+        raise OSError("stop here")
+
+    with (
+        patch(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            _answers("93.184.215.14", "93.184.215.14", "169.254.169.254"),
+        ),
+        patch("urllib3.util.connection.create_connection", connect),
+    ):
+        result = LIVEKIT_PROBES[entry]()
+
+    assert connected == [("93.184.215.14", 443)]
+    assert result is not None and result.ok is False
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+
+
+@pytest.mark.parametrize("entry", sorted(LIVEKIT_PROBES))
+def test_livekit_lookup_failure_at_send_is_retryable(entry):
+    with patch(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+        side_effect=socket.gaierror(socket.EAI_AGAIN, "Try again"),
+    ) as resolve:
+        result = LIVEKIT_PROBES[entry]()
+
+    resolve.assert_called_once()
+    assert result is not None and result.ok is False
+    assert result.retryable is True
+    assert result.rejected is False
+    assert result.message == LIVEKIT_CHECK_FAILED_MESSAGE
+
+
+@pytest.mark.parametrize("entry", sorted(LIVEKIT_PROBES))
+@pytest.mark.parametrize(
+    ("address", "private_opt_in"),
+    [("169.254.169.254", "false"), ("10.0.0.5", "true")],
+)
+def test_a_livekit_server_that_resolves_privately_at_send_is_refused(
+    monkeypatch, public_hosts, entry, address, private_opt_in
+):
+    """LiveKit requires a public address regardless of the provider opt-in."""
+    from agentcc.services.url_safety import ALLOW_PRIVATE_PROVIDER_URLS_ENV
+    from tfc.utils.ssrf_guard import assert_url_host_public
+
+    monkeypatch.setenv(ALLOW_PRIVATE_PROVIDER_URLS_ENV, private_opt_in)
+    public_hosts.side_effect = assert_url_host_public
+    connected = []
+
+    def connect(address, *_args, **_kwargs):
+        connected.append(address)
+        raise OSError("stop here")
+
+    with (
+        patch(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            _answers("93.184.215.14", address),
+        ),
+        patch("urllib3.util.connection.create_connection", connect),
+    ):
+        result = LIVEKIT_PROBES[entry]()
+
+    assert connected == []
+    assert result is not None and result.ok is False
+    assert result.retryable is False
+    assert result.message == LIVEKIT_URL_REFUSED_MESSAGE
+
+
 REAL_PROBES = "simulate.services.harness_agent_versions._probe_values"
 GATEWAY_VALUES = {
     "OPENAI_API_KEY": "k",
@@ -1558,14 +1697,14 @@ def test_a_base_that_does_not_resolve_is_not_a_rejection(provider, key, base_key
 
 
 def test_a_livekit_host_that_does_not_resolve_is_not_a_rejection():
-    with patch("simulate.services.harness_credential_probes.requests.request") as call:
-        call.side_effect = requests.ConnectionError("Name or service not known")
+    with patch(FETCH) as call:
+        call.side_effect = HostNotResolved("Cannot resolve URL host 'demo'.")
         assert _rejected_by_real_probe(LIVEKIT_VALUES) == []
 
 
 @pytest.mark.parametrize("status", [401, 403])
 def test_livekit_refusing_the_keys_is_a_rejection(status):
-    with patch("simulate.services.harness_credential_probes.requests.request") as call:
+    with patch(FETCH) as call:
         call.return_value = Mock(status_code=status)
         assert _rejected_by_real_probe(LIVEKIT_VALUES) == [
             "LIVEKIT_API_KEY",
@@ -1791,3 +1930,4 @@ def test_probe_all_stops_at_budget_and_does_not_reject_slow_provider():
     assert results[1].rejected is False
     assert results[1].retryable is True
     assert results[1].aliases == ("ANTHROPIC_API_KEY",)
+    assert results[1].message == "Anthropic did not answer in time; try again"
