@@ -26,6 +26,7 @@ import { BUILD_STOPPED_COPY } from "../workspace.constants";
 vi.mock("src/api/harness/harness", () => ({
   getHarnessJob: vi.fn(),
   listHarnessJobs: vi.fn(),
+  harnessIdempotencyKey: vi.fn(() => "key"),
 }));
 
 // Keep the real `endpoints` so the executions URL assertion is genuine; only
@@ -910,7 +911,7 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeDisabled();
   });
 
-  it("shows the active design request and four design stages in the normal building workspace", async () => {
+  it("shows an approved design's request and its design steps in the build strip", async () => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       job: {
@@ -926,12 +927,17 @@ describe("EnvironmentWorkspace route shell", () => {
       },
     });
     renderWorkspace("/dashboard/simulate/environments/job-build");
+    const strip = await screen.findByTestId("build-strip");
     expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
+      within(strip).getByText(
+        "Requested environment: Handle disputed refunds.",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Handle disputed refunds.")).toBeInTheDocument();
-    expect(screen.getByText("2 of 4")).toBeInTheDocument();
-    expect(screen.getByText("Sealed as your environment")).toBeInTheDocument();
+    expect(within(strip).getByText(/3 of 4/)).toBeInTheDocument();
+    expect(
+      within(strip).getByText("Now: Writing and proving scenarios"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
     expect(
       screen.getByRole("button", { name: "Rename environment" }),
     ).toBeInTheDocument();
@@ -993,9 +999,7 @@ describe("EnvironmentWorkspace route shell", () => {
       }),
     );
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
     expect(screen.queryByText("Drafting the design")).toBeNull();
     cleanup();
 
@@ -1009,9 +1013,7 @@ describe("EnvironmentWorkspace route shell", () => {
       }),
     );
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
     expect(screen.queryByText("Drafting the design")).toBeNull();
     cleanup();
 

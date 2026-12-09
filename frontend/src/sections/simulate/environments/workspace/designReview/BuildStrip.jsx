@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import BuildPhaseTable from "../BuildPhaseTable";
-import { BUILD_STEP_TOTAL, phaseOfStep, phaseRows } from "../buildSteps";
+import { phaseOfStep, phaseRows, stepTotal } from "../buildSteps";
 import { BUILD_COPY, elapsedWords } from "./designReview.constants";
 
 export function Spinner() {
@@ -30,6 +30,7 @@ export default function BuildStrip({
   startedAt,
   attempt = 1,
   readsAgent,
+  brief,
   onOpenLogs,
 }) {
   const [now, setNow] = useState(() => Date.now());
@@ -80,7 +81,7 @@ export default function BuildStrip({
                 component="span"
                 sx={{ color: "text.tertiary", fontWeight: 500 }}
               >
-                {BUILD_COPY.count(step.no, BUILD_STEP_TOTAL)}
+                {BUILD_COPY.count(step.no, stepTotal(step))}
               </Box>
             )}
           </Typography>
@@ -107,6 +108,19 @@ export default function BuildStrip({
             </Button>
           )}
         </Stack>
+        {brief && (
+          <Typography
+            sx={{
+              typography: "s3",
+              color: "text.secondary",
+              px: 2,
+              pb: 1.25,
+              whiteSpace: "pre-wrap",
+            }}
+          >
+            {BUILD_COPY.brief(brief)}
+          </Typography>
+        )}
         {step && (
           <BuildPhaseTable rows={phaseRows(step, { stopping, readsAgent })} />
         )}
@@ -121,11 +135,14 @@ BuildStrip.propTypes = {
     no: PropTypes.number.isRequired,
     phase: PropTypes.string,
     label: PropTypes.string.isRequired,
+    design: PropTypes.bool,
   }),
   stopping: PropTypes.bool,
   startedAt: PropTypes.string,
   // The job's attempt; a retry, automatic or Run it again, is attempt 2 and up.
   attempt: PropTypes.number,
   readsAgent: PropTypes.bool,
+  // What was asked for, when the build is a design from scratch.
+  brief: PropTypes.string,
   onOpenLogs: PropTypes.func,
 };

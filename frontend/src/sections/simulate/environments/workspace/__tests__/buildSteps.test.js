@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildStartTime,
+  designBuildStep,
   keptLine,
   landedOf,
   phaseRows,
@@ -182,6 +183,46 @@ describe("phaseRows", () => {
     expect(rows.find((row) => row.id === "scenarios").note).toBe(
       "Now: Generating scenarios",
     );
+  });
+});
+
+describe("a design build", () => {
+  const built = (...tools) => ({
+    events: tools.map((tool) => ({ kind: "tool_result", payload: { tool } })),
+  });
+
+  it("steps through the design as its tools succeed", () => {
+    expect(
+      [
+        built(),
+        built("mcp__world__create_schema"),
+        built("create_schema", "save_world"),
+        built("save_world", "check_design"),
+        built("save_world", "check_design", "finish_design"),
+      ].map((conversation) => designBuildStep(conversation).label),
+    ).toEqual([
+      "Preparing your design",
+      "Building the world, tools and rules",
+      "Writing and proving scenarios",
+      "Sealing your environment",
+      "Sealing your environment",
+    ]);
+  });
+
+  it("shows its own phases, with no agent to read or release checks to run", () => {
+    const step = designBuildStep(built("save_world"));
+    expect(
+      phaseRows(step).map((row) => [row.label, row.range, row.state]),
+    ).toEqual([
+      ["Writing the world", "Steps 1–2", "done"],
+      ["Writing and checking scenarios", "Step 3", "now"],
+      ["Sealing your environment", "Step 4", "next"],
+    ]);
+    expect(
+      Object.keys(
+        tabWaits(step, { landed: { contract: true, versions: false } }),
+      ),
+    ).toEqual(["actors", "scenarios", "evals", "versions"]);
   });
 });
 

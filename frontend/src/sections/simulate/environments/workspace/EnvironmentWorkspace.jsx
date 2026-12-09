@@ -93,6 +93,7 @@ import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
 import {
   buildStartTime,
+  designBuildStep,
   landedOf,
   stepOfStage,
   stopSentence,
@@ -555,17 +556,21 @@ export default function EnvironmentWorkspace() {
   const buildStage = jobQuery.data?.status?.stage;
   const jobStatus = jobQuery.data?.status;
   const jobEvents = jobQuery.data?.events;
-  const readsAgent = !env?.designApproved;
+  const readsAgent = !design && !env?.designApproved;
   const stopping = building && Boolean(jobStatus?.cancel_requested_at);
-  const liveStep = stopping
-    ? stoppingStep({
-        events: jobEvents,
-        outputs: jobQuery.data?.stage_outputs,
-        designApproved: Boolean(env?.designApproved),
-      })
-    : building
-      ? stepOfStage(buildStage, { readsAgent })
-      : null;
+  // A design build reports no job stages; it advances by its own design steps.
+  const liveStep =
+    design && building
+      ? designBuildStep(jobQuery.data?.conversation)
+      : stopping
+        ? stoppingStep({
+            events: jobEvents,
+            outputs: jobQuery.data?.stage_outputs,
+            designApproved: Boolean(env?.designApproved),
+          })
+        : building
+          ? stepOfStage(buildStage, { readsAgent })
+          : null;
   const stopStep = buildFailed
     ? stoppedStep(jobStatus, {
         events: jobEvents,
@@ -590,18 +595,22 @@ export default function EnvironmentWorkspace() {
           landed,
         })
       : {};
-  const buildStartedAt = buildStartTime(jobStatus, {
-    events: jobEvents,
-    approvedAt: env?.designApproved
-      ? jobQuery.data?.job?.metadata?.design_review?.approved_at
-      : null,
-  });
+  // A design's stage stays queued through its build, so its clock is the attempt's.
+  const buildStartedAt = design
+    ? jobStatus?.attempt_started_at
+    : buildStartTime(jobStatus, {
+        events: jobEvents,
+        approvedAt: env?.designApproved
+          ? jobQuery.data?.job?.metadata?.design_review?.approved_at
+          : null,
+      });
+  const liveStepNo = liveStep?.no;
   useEffect(() => {
-    if (building && buildStage)
+    if (building && (buildStage || liveStepNo))
       queryClient.invalidateQueries({
         queryKey: harnessEnvironmentKey(envId),
       });
-  }, [building, buildStage, envId, queryClient]);
+  }, [building, buildStage, liveStepNo, envId, queryClient]);
   // A design (environment-releases.md §7.9) has its own steps: a sealed design offers the
   // prebuilt environment's options. It has no agent of its own, so it doesn't run from here.
   const designJob = design ? jobQuery.data : null;
@@ -791,41 +800,47 @@ export default function EnvironmentWorkspace() {
     );
   }
 
+  const stage = jobQuery.data?.status?.stage;
+  // The backend's own design state, when it sends one, wins over the conversation.
+  const designState = Object.values(DESIGN_STATE).includes(stage)
+    ? stage
+    : null;
+  const question = design && designQuestion(designJob?.conversation);
+  const typeAsk = design && typeQuestion(designJob?.conversation);
+  const awaiting = designState
+    ? designState === DESIGN_STATE.AWAITING_APPROVAL
+    : stage === "awaiting_source_review" || question;
+  // The builder drafts the design before it asks for approval; nothing is
+  // built until the person approves it, so this is not a build yet. A resumed
+  // design may already be approved in its checkpoint, so it keeps the build view.
+  const conversation = designJob?.conversation;
+  // Waiting with no proposal to show yet still reads as the design page.
+  const drafting = designState
+    ? building && !question && !reviewStage
+    : Boolean(design) &&
+      !design.resume_from &&
+      building &&
+      !reviewStage &&
+      !question &&
+      !designApproved(conversation) &&
+      !designProgress(conversation).has("approved");
+  // Once approved, a design builds like any other build: the strip above the tabs.
+  const designBuilds =
+    Boolean(design) && building && !question && !drafting && !reviewStage;
   // Still deriving OR terminally failed: the workspace header over the two-pane
   // build stage (console + hero/pipeline). A failed build keeps this layout —
   // the chat stays usable and the pipeline shows which stage failed — but the
   // hero animation freezes and the header reads "Failed" (LivePill), rather than
   // a dead-end error page. Run is gated off and Fork is hidden (locked) until it
   // goes Live, at which point buildStatus flips and the branch below takes over.
-  if ((building || buildFailed) && (!backed || design || reviewStage)) {
+  if (
+    (building || buildFailed) &&
+    (!backed || reviewStage || (design && !designBuilds))
+  ) {
     const buildingEnv = {
       ...env,
       name: evalDetailQuery.data?.overview?.name || metadata.name || env.name,
     };
-    const stage = jobQuery.data?.status?.stage;
-    // The backend's own design state, when it sends one, wins over the conversation.
-    const designState = Object.values(DESIGN_STATE).includes(stage)
-      ? stage
-      : null;
-    const question = design && designQuestion(designJob?.conversation);
-    const typeAsk = design && typeQuestion(designJob?.conversation);
-    const awaiting = designState
-      ? designState === DESIGN_STATE.AWAITING_APPROVAL
-      : stage === "awaiting_source_review" || question;
-    // The builder drafts the design before it asks for approval; nothing is
-    // built until the person approves it, so this is not a build yet. A resumed
-    // design may already be approved in its checkpoint, so it keeps the build view.
-    const conversation = designJob?.conversation;
-    // Waiting with no proposal to show yet still reads as the design page.
-    const drafting = designState
-      ? building && !question && !reviewStage
-      : Boolean(design) &&
-        !design.resume_from &&
-        building &&
-        !reviewStage &&
-        !question &&
-        !designApproved(conversation) &&
-        !designProgress(conversation).has("approved");
     // Until the design is approved nothing is built, so Cancel names the design.
     buildingEnv.beforeDesignApproval =
       Boolean(design) && (reviewStage || Boolean(question) || drafting);
@@ -1222,6 +1237,7 @@ export default function EnvironmentWorkspace() {
           startedAt={buildStartedAt}
           attempt={jobStatus?.attempt}
           readsAgent={readsAgent}
+          brief={design?.requirements}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
         />
       )}
@@ -1259,7 +1275,7 @@ export default function EnvironmentWorkspace() {
           }
         />
       )}
-      {designPanel}
+      {!designBuilds && designPanel}
 
       {!detailLoading && !detailFailed && (
         <>
@@ -1310,16 +1326,17 @@ export default function EnvironmentWorkspace() {
               canStop={chat.canStop}
               working={chat.working}
               stopping={chat.stopping}
-              frozen={!envLive || chat.frozen}
+              // A design build is steered from its chat while it builds.
+              frozen={(!envLive && !designBuilds) || chat.frozen}
               frozenReason={
-                !envLive
+                !envLive && !designBuilds
                   ? buildFailed
                     ? CONSOLE_COPY.stopped
                     : CONSOLE_COPY.frozen
                   : chat.frozenReason
               }
               emptyMessage={
-                !envLive
+                !envLive && !designBuilds
                   ? buildFailed
                     ? CONSOLE_COPY.stopped
                     : CONSOLE_COPY.emptyBuilding
