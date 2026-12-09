@@ -351,8 +351,9 @@ function EvalCreateForm() {
   const testEpochRef = useRef(0);
   const activeTestEpochRef = useRef(0);
 
-  // Hook for updating the draft template
-  const updateDraft = useUpdateEval(draftId);
+  // Hooks for updating vs publishing the draft template
+  const updateDraft = useUpdateEval(draftId, { isDraft: true });
+  const publishDraft = useUpdateEval(draftId, { isDraft: false });
 
   const handleTestResult = useCallback((success, result) => {
     // Stale result from a test that was invalidated by a mode switch — drop it.
@@ -660,7 +661,7 @@ function EvalCreateForm() {
       const tagsToSave = withPendingTag(tags, customTagInput);
 
       // Publish the draft: set name, mark visible
-      await updateDraft.mutateAsync({
+      await publishDraft.mutateAsync({
         name: name.trim(),
         ...buildUpdatePayload(),
         description: description || null,
@@ -685,7 +686,7 @@ function EvalCreateForm() {
     tags,
     customTagInput,
     buildUpdatePayload,
-    updateDraft,
+    publishDraft,
     enqueueSnackbar,
     navigate,
     agentEvalLocked,
@@ -803,7 +804,10 @@ function EvalCreateForm() {
   ]);
 
   const isLoading =
-    createEval.isLoading || createComposite.isLoading || updateDraft.isLoading;
+    createEval.isLoading ||
+    createComposite.isLoading ||
+    updateDraft.isLoading ||
+    publishDraft.isLoading;
 
   // Block mode switch when a test has run or is running. Save-in-flight is
   // excluded: the save button is already disabled while `isLoading`, so the
@@ -1441,6 +1445,7 @@ function EvalCreateForm() {
                     mode === "composite" ? false : errorLocalizerActive
                   }
                   templateFormat={templateFormat}
+                  useWorkingCopy={mode !== "composite"}
                 />
               </Box>
 

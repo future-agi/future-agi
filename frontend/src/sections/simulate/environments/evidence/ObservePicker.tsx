@@ -32,6 +32,7 @@ import {
   makeScope,
   presetWindow,
   scopeApiFilters,
+  scopeForUnit,
   withDate,
 } from "src/sections/projects/observeScope";
 import {
@@ -342,7 +343,7 @@ export default function ObservePicker({
     if (!next || next === kind) return;
     setKind(next);
     setSelection(NONE);
-    setScope((current) => makeScope({ ...current, unit: unitOf(next) }));
+    setScope((current) => scopeForUnit(current, unitOf(next)).scope);
     setOpen(null);
   };
 
