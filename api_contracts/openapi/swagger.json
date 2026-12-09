@@ -79135,7 +79135,7 @@
         "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/": {
             "post": {
                 "operationId": "simulate_api_harness-environments_unreject_evidence_cases",
-                "description": "Restore rejected cases back to drafted (or blocked) so Remove is reversible.",
+                "description": "Restore rejected cases back to drafted (or blocked), all of them or none.\nWhen a rejection made another import's copy of any of the cases the one to\ndraft, nothing is restored and the answer is 409 ``case_copy_promoted``.",
                 "parameters": [
                     {
                         "name": "data",
@@ -79151,6 +79151,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/EvidenceImportReview"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvidenceImportRefusal"
                         }
                     },
                     "default": {
@@ -218922,6 +218928,31 @@
                     },
                     "maxItems": 6000,
                     "minItems": 1
+                }
+            }
+        },
+        "EvidenceImportRefusal": {
+            "required": [
+                "error",
+                "message",
+                "retryable"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "description": "case_copy_promoted: a rejection made another import's copy of a case the one to draft, so it can't be undone; evidence_case_not_reviewable: a case changed since it was read.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
                 }
             }
         },

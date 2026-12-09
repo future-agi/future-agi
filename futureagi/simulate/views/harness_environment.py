@@ -87,6 +87,7 @@ from simulate.serializers.evidence_import import (
     EvidenceImportDraftSerializer,
     EvidenceImportListItemSerializer,
     EvidenceImportMergeSerializer,
+    EvidenceImportRefusalSerializer,
     EvidenceImportRejectSerializer,
     EvidenceImportReviewSerializer,
     EvidenceImportRunEpochSerializer,
@@ -2539,7 +2540,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=EvidenceCaseIdsSerializer,
-        responses={200: EvidenceImportReviewSerializer},
+        responses={
+            200: EvidenceImportReviewSerializer,
+            409: EvidenceImportRefusalSerializer,
+        },
         reject_unknown_fields=True,
         operation_id="simulate_api_harness-environments_unreject_evidence_cases",
     )
@@ -2549,7 +2553,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/unreject",
     )
     def unreject_evidence_cases(self, request, pk=None, import_id=None):
-        """Restore rejected cases back to drafted (or blocked) so Remove is reversible."""
+        """Restore rejected cases back to drafted (or blocked), all of them or none.
+        When a rejection made another import's copy of any of the cases the one to
+        draft, nothing is restored and the answer is 409 ``case_copy_promoted``."""
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
