@@ -3233,12 +3233,10 @@ def test_every_signup_dispatches_demo_seeding_after_commit(
             user = first_signup(payload)
             dispatch.assert_not_called()
         dispatch.assert_called_once()
-        user_id, generated_password = dispatch.call_args.args
-        assert user_id == user.id
-        if supplied_password:
-            assert generated_password is None
-        else:
-            assert generated_password
+        assert dispatch.call_args.args == (user.id,)
+        assert dispatch.call_args.kwargs == {}
+        user.refresh_from_db()
+        assert user.has_usable_password() is supplied_password
 
 
 @pytest.mark.django_db
@@ -3260,7 +3258,7 @@ def test_signup_survives_unavailable_post_registration_worker(
         with django_capture_on_commit_callbacks(execute=True):
             user = first_signup(payload)
             dispatch.assert_not_called()
-        dispatch.assert_called_once_with(user.id, None)
+        dispatch.assert_called_once_with(user.id)
         telemetry.assert_called_once()
 
     user.refresh_from_db()

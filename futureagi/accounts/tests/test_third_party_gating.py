@@ -222,14 +222,16 @@ class TestPostRegistrationOnASelfHostedInstall:
     def test_no_hubspot_or_slack_call_without_keys(self, outbound_calls):
         from accounts.utils import _run_post_registration
 
+        user = _mock_user()
+        user.has_usable_password.return_value = False
         with (
-            patch("accounts.models.User.objects.get", return_value=_mock_user()),
+            patch("accounts.models.User.objects.get", return_value=user),
             patch("accounts.utils.send_signup_email") as signup_email,
             patch("accounts.utils.get_user_organization", return_value=None),
             patch("accounts.utils.WebhookClient") as slack_client,
             capture_logs() as records,
         ):
-            _run_post_registration("user-1", "generated-password")
+            _run_post_registration("user-1")
 
         signup_email.assert_called_once()
         slack_client.assert_not_called()
@@ -253,7 +255,7 @@ class TestPostRegistrationOnASelfHostedInstall:
             patch("accounts.utils.requests.post", return_value=created) as post,
             patch("accounts.utils.WebhookClient") as slack_client,
         ):
-            _run_post_registration("user-1", "generated-password")
+            _run_post_registration("user-1")
 
         post.assert_called_once()
         slack_client.return_value.send.assert_called_once()

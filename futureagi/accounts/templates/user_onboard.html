@@ -1,6 +1,6 @@
 {% extends "billing/base_billing.html" %}
 {% block title %}Welcome to Future AGI{% endblock %}
-{% block preheader %}Your Future AGI account is ready. Sign in with your temporary credentials.{% endblock %}
+{% block preheader %}Your Future AGI account is ready. Set your password to sign in.{% endblock %}
 {% block txid %}◦ WELCOME / INBOUND{% endblock %}
 {% block content %}
   <span class="eyebrow" style="display:inline-block; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; font-weight:500; letter-spacing:0.14em; text-transform:uppercase; color:#c7c7cc; background:rgba(255,255,255,0.03); border:1px solid #3f3f46; padding:5px 10px; border-radius:999px; margin-bottom:20px;">
@@ -15,20 +15,28 @@
     Your workspace is live. Trace, evaluate, and optimize every agent — detect what broke, learn why, and feed the fix back so every version ships smarter.
   </p>
 
-  <!-- Credentials panel -->
+  {% if set_password_link %}
+  <!-- Set-password panel -->
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0 8px 0;">
     <tr>
       <td style="background-color:#0a0a0a; border:1px solid #27272a; border-radius:12px; padding: 20px 22px;">
         <p style="margin:0 0 12px 0; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; font-weight:500; letter-spacing:0.14em; text-transform:uppercase; color:#a1a1aa;">
-          <span style="display:inline-block; width:5px; height:5px; background:#fafafa; border-radius:50%; margin-right:8px; vertical-align:middle;"></span>Temporary Credentials
+          <span style="display:inline-block; width:5px; height:5px; background:#fafafa; border-radius:50%; margin-right:8px; vertical-align:middle;"></span>Set your password
         </p>
-        <span class="chip" style="display:inline-block; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:14px; background:#000000; border:1px solid #3f3f46; color:#fafafa; padding:9px 14px; border-radius:6px; letter-spacing:0.03em;">{{ generated_password }}</span>
+        <p style="margin:0 0 16px 0; font-family:'Inter',sans-serif; font-size:14px; line-height:1.6; color:#d4d4d8;">
+          Choose a password for your account to sign in.
+        </p>
+        {% include "billing/_button.html" with url=set_password_link text="Set password →" variant="primary" %}
+        <p style="margin:14px 0 0 0; font-family:'Inter',sans-serif; font-size:12px; line-height:1.55; color:#a1a1aa; word-break:break-all;">
+          Or open this link: {{ set_password_link }}
+        </p>
         <p style="margin:14px 0 0 0; font-family:'Inter',sans-serif; font-size:13px; line-height:1.55; color:#a1a1aa;">
-          Rotate this from account settings after you sign in.
+          The link works once{% if link_valid_days %} and expires after {{ link_valid_days }} day{{ link_valid_days|pluralize }}{% endif %}. If it has expired, request a new one with "Forgot password" on the sign-in page.
         </p>
       </td>
     </tr>
   </table>
+  {% endif %}
 
   <div style="margin: 28px 0 12px 0;">
     {% include "billing/_button.html" with url=base_url|add:"/dashboard" text="Launch dashboard →" variant="primary" %}
