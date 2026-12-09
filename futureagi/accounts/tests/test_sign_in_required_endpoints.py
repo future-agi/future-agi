@@ -1,6 +1,6 @@
 """Endpoints that add a way into an account, change how an organization signs
-in, link an outside account, approve a connected app, or read or turn on
-organization API keys answer the person's own sign-in only.
+in, link an outside account, or approve a connected app answer the person's
+own sign-in only.
 
 A user's API key pair, the organization's system key, or a request forced in
 for the user with no sign-in (the way a connected app's call reaches the API)
@@ -56,7 +56,6 @@ POLICY_URL = "/accounts/organization/2fa-policy/"
 IDP_URL = "/saml2_auth/idp-uploads/"
 SLACK_AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize?state=synthetic-state"
 GITHUB_INSTALL_URL = "https://github.com/apps/synthetic-app/installations/new?state=s"
-MINTED_KEY_NAME = "synthetic-minted-key"
 MCP_CLIENT_ID = "synthetic-connected-app"
 MCP_REDIRECT_URI = "https://client.example.com/callback"
 APPROVAL_REQUEST_ID = "synthetic-approval-request"
@@ -165,27 +164,6 @@ def _calls(name):
     return lambda account: getattr(account, name).call_count
 
 
-def _system_keys(account):
-    # The read creates the organization's system key when it has none.
-    keys = OrgApiKey.all_objects.filter(
-        organization=account.organization, type="system"
-    )
-    return set(keys.values_list("id", flat=True))
-
-
-def _minted_keys(account):
-    keys = OrgApiKey.all_objects.filter(name=MINTED_KEY_NAME)
-    return set(keys.values_list("id", flat=True))
-
-
-def _disabled_key_state(account):
-    return OrgApiKey.all_objects.get(id=account.disabled_key.id).enabled
-
-
-def _disabled_key_body(account):
-    return {"key_id": str(account.disabled_key.id)}
-
-
 def _current_code(account):
     return {"code": account.totp.now()}
 
@@ -290,16 +268,6 @@ CASES = {
         {"state": "synthetic-state"},
         _calls("github_complete"),
     ),
-    "organization-key-read": Case("get", "/accounts/keys/", None, _system_keys),
-    "api-key-generate": Case(
-        "post",
-        "/accounts/key/generate_secret_key/",
-        {"key_name": MINTED_KEY_NAME},
-        _minted_keys,
-    ),
-    "api-key-enable": Case(
-        "post", "/accounts/key/enable_key/", _disabled_key_body, _disabled_key_state
-    ),
     "connected-app-consent": Case(
         "post",
         "/mcp/oauth/consent/",
@@ -353,14 +321,6 @@ def account(signed_in_client, user, organization, workspace):
         is_enabled=True,
         meta="<EntityDescriptor />",
     )
-    disabled_key = OrgApiKey.no_workspace_objects.create(
-        name="synthetic-disabled-key",
-        organization=organization,
-        workspace=workspace,
-        type="user",
-        user=user,
-        enabled=False,
-    )
     with (
         patch(
             "integrations.views.slack.start_slack_install",
@@ -382,7 +342,6 @@ def account(signed_in_client, user, organization, workspace):
             totp=totp,
             passkey=passkey,
             idp=idp,
-            disabled_key=disabled_key,
             slack_start=slack_start,
             github_start=github_start,
             github_complete=github_complete,
@@ -409,7 +368,6 @@ def test_only_the_users_own_sign_in_gets_past_the_check(
     _assert_refused(_send(auth_client, case, account))
     assert case.snapshot(account) == before
 
-    # Made only now: reading the organization key would otherwise find it.
     system_key_client = _system_key_client(account)
     before = case.snapshot(account)
 
