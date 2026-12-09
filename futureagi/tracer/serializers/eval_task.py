@@ -413,6 +413,17 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
 
+    def get_fields(self):
+        fields = super().get_fields()
+        # The task view resolves project and evaluator ids in the caller's
+        # scope. The contract check and the edit both pass the view here, so
+        # an id outside that scope is answered exactly like an unknown id.
+        view = self.context.get("view")
+        scope_relations = getattr(view, "scope_eval_task_relations", None)
+        if scope_relations is not None:
+            scope_relations(fields)
+        return fields
+
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""
 

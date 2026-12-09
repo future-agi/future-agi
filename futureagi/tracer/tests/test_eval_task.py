@@ -69,6 +69,55 @@ def make_custom_eval_config_for_project(project, custom_eval_config, name):
     )
 
 
+def make_sibling_project(project):
+    return Project.objects.create(
+        name="Sibling project",
+        organization=project.organization,
+        workspace=project.workspace,
+        model_type=project.model_type,
+        trace_type="observe",
+    )
+
+
+def make_outside_project(project, user, boundary):
+    """A project in another workspace of the same or of another organization."""
+    organization = (
+        Organization.objects.create(name="Outside Eval Task Organization")
+        if boundary == "organization"
+        else project.organization
+    )
+    workspace = Workspace.objects.create(
+        name="Outside Eval Task Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    return Project.objects.create(
+        name="Outside Eval Task Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
+def task_links_config(eval_task, config):
+    return eval_task.evals.through.objects.filter(
+        evaltask_id=eval_task.pk, customevalconfig_id=config.pk
+    ).exists()
+
+
+def full_detail_payload(eval_task, project, evals):
+    return {
+        "project": str(project.pk),
+        "name": eval_task.name,
+        "sampling_rate": 100,
+        "run_type": "continuous",
+        "evals": [str(config.pk) for config in evals],
+    }
+
+
 _PRIVATE_DB_ERROR = "Code: 159. DB::Exception: private stack and query text"
 
 
@@ -1097,6 +1146,167 @@ class TestEvalTaskUpdateAPI:
         other_config.refresh_from_db()
         assert other_config.project_id == other_project.pk
         assert not other_config.deleted
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    @pytest.mark.parametrize("boundary", ["workspace", "organization"])
+    def test_detail_edit_answers_outside_evaluator_like_unknown_id(
+        self,
+        auth_client,
+        user,
+        project,
+        eval_task,
+        custom_eval_config,
+        method,
+        boundary,
+    ):
+        """An evaluator id outside the caller's scope gets the unknown-id 400.
+
+        PUT checks its body against the contract before the view loads the
+        task. That check resolves ids in the same scope as the detail read.
+        """
+        outside = make_custom_eval_config_for_project(
+            make_outside_project(project, user, boundary),
+            custom_eval_config,
+            "Outside config",
+        )
+        path = f"/tracer/eval-task/{eval_task.pk}/"
+
+        def errors_for(config_id):
+            # The blank name keeps a second field error in every answer.
+            payload = {"name": "", "evals": [config_id]}
+            if method == "put":
+                payload.update(
+                    project=str(project.pk),
+                    run_type="continuous",
+                    sampling_rate=100,
+                )
+            response = getattr(auth_client, method)(path, payload, format="json")
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            return response.content.decode().replace(config_id, "<id>")
+
+        assert errors_for(str(outside.pk)) == errors_for(str(uuid.uuid4()))
+        assert list(eval_task.evals.values_list("pk", flat=True)) == [
+            custom_eval_config.pk
+        ]
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    def test_detail_edit_accepts_evaluator_of_task_project(
+        self, auth_client, project, eval_task, custom_eval_config, method
+    ):
+        added = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Second task project config"
+        )
+        evals = [custom_eval_config, added]
+        data = {"evals": [str(config.pk) for config in evals]}
+        if method == "put":
+            data = full_detail_payload(eval_task, project, evals)
+
+        response = getattr(auth_client, method)(
+            f"/tracer/eval-task/{eval_task.pk}/", data, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.pk
+        assert task_links_config(eval_task, custom_eval_config)
+        assert task_links_config(eval_task, added)
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    @pytest.mark.parametrize("matching", [False, True])
+    def test_generic_update_checks_resulting_project(
+        self, auth_client, project, eval_task, custom_eval_config, method, matching
+    ):
+        """Evaluators must belong to the project the task has after the edit."""
+        sibling = make_sibling_project(project)
+        config = make_custom_eval_config_for_project(
+            sibling, custom_eval_config, "Sibling config"
+        )
+        data = {"evals": [str(config.pk)]}
+        if method == "put":
+            data = full_detail_payload(eval_task, project, [config])
+        if matching:
+            data["project"] = str(sibling.pk)
+
+        response = getattr(auth_client, method)(
+            f"/tracer/eval-task/{eval_task.pk}/", data, format="json"
+        )
+
+        assert response.status_code == (200 if matching else 400), response.content
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == (sibling.pk if matching else project.pk)
+        assert list(eval_task.evals.values_list("pk", flat=True)) == [
+            config.pk if matching else custom_eval_config.pk
+        ]
+
+    def test_generic_project_only_patch_checks_retained_evals(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """Moving a task checks its live links against the new project."""
+        sibling = make_sibling_project(project)
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.pk}/",
+            {"project": str(sibling.pk)},
+            format="json",
+        )
+
+        assert response.status_code == 400, response.content
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.pk
+        assert list(eval_task.evals.values_list("pk", flat=True)) == [
+            custom_eval_config.pk
+        ]
+
+    @pytest.mark.parametrize("retained", ["soft_deleted", "sibling_project"])
+    def test_generic_rename_keeps_retained_evals(
+        self, auth_client, project, eval_task, custom_eval_config, retained
+    ):
+        """An edit that keeps the project and evaluators keeps every link."""
+        sibling = make_sibling_project(project)
+        owner = sibling if retained == "sibling_project" else project
+        kept = make_custom_eval_config_for_project(
+            owner, custom_eval_config, "Retained config"
+        )
+        eval_task.evals.add(kept)
+        if retained == "soft_deleted":
+            kept.delete()
+        assert task_links_config(eval_task, kept)
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.pk}/",
+            {"name": "Renamed With Retained Evals"},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        eval_task.refresh_from_db()
+        assert eval_task.name == "Renamed With Retained Evals"
+        assert eval_task.project_id == project.pk
+        assert task_links_config(eval_task, custom_eval_config)
+        assert task_links_config(eval_task, kept)
+
+    def test_generic_project_patch_ignores_soft_deleted_retained_evals(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """A soft-deleted link does not block moving the task."""
+        sibling = make_sibling_project(project)
+        moved = make_custom_eval_config_for_project(
+            sibling, custom_eval_config, "Target project config"
+        )
+        eval_task.evals.set([moved, custom_eval_config])
+        custom_eval_config.delete()
+        assert task_links_config(eval_task, custom_eval_config)
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.pk}/",
+            {"project": str(sibling.pk)},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == sibling.pk
+        assert task_links_config(eval_task, moved)
 
 
 @pytest.mark.integration
