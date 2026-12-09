@@ -1345,10 +1345,16 @@ matters in an image built with a PostHog key.
     text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
 
     [[part.section.row]]
+    keys = ["SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY"]
+    default = "`20`"
+    setups = ["S", "D", "H"]
+    text = "IP limit for public sign-up after a passing reCAPTCHA check. It uses the same 24-hour count as `SIGNUP_MAX_PER_IP_PER_DAY`. Set to `0` to disable the IP cap for verified sign-ups. The email domain cap still applies."
+
+    [[part.section.row]]
     keys = ["SIGNUP_MAX_PER_IP_PER_DAY"]
     default = "`3`"
     setups = ["S", "D", "H"]
-    text = "Most accounts public sign-up may create from one client address in a 24-hour window, which starts at the first counted sign-up; only sign-ups that create an account count, and an IPv6 client counts per /64. Past it, sign-up answers `403` with `SIGNUP_IP_RATE_LIMITED`. `0` turns the cap off. Applied only with an Enterprise license or on Future AGI Cloud, and never with `ENV_TYPE=local`. A sign-up from a loopback, link-local or private IPv4 address, or one that cannot be read, is not counted against it (the domain cap still applies), so the cap needs the real client address: behind a reverse proxy, see `AUTH_TRUSTED_PROXY_CIDRS`. With the cache unreachable, sign-up answers `503`. A value that is not a whole number stops the app at start."
+    text = "Base limit for public sign-up from one client address in a 24-hour window, which starts at the first counted sign-up; only sign-ups that create an account count, and an IPv6 client counts per /64. A sign-up that passes reCAPTCHA uses `SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY` on the same count. Past the applicable limit, sign-up answers `403` with `SIGNUP_IP_RATE_LIMITED`. `0` turns the IP cap off for all sign-ups. Applied only with an Enterprise license or on Future AGI Cloud, and never with `ENV_TYPE=local`. A sign-up from a loopback, link-local or private IPv4 address, or one that cannot be read, is not counted against it (the domain cap still applies), so the cap needs the real client address: behind a reverse proxy, see `AUTH_TRUSTED_PROXY_CIDRS`. With the cache unreachable, sign-up answers `503`. A value that is not a whole number stops the app at start."
 
     [[part.section.row]]
     keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]
