@@ -40,7 +40,7 @@ const DRAWER = /Add the ones it couldn't work out from your agent/;
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/importCopy.ts
 // (UPLOAD_COPY.continue, SETTINGS_COPY.create, SETTINGS_COPY.changeSelection).
 const CONTINUE = 'Continue with 1 transcript';
-const CREATE = 'Create 1 draft · reproduce the failure';
+const CREATE = 'Create 1 draft';
 const CHANGE_SELECTION = 'Change selection';
 // The import routes, pinned from simulate/views/harness_environment.py (`evidence-imports/`,
 // `evidence-imports/<id>/draft/`).
