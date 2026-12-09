@@ -11245,6 +11245,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/annotation-queues/{id}/remove-member/": {
+      post: {
+        operationId: "model-hub_annotation-queues_remove_member",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/QueueRemoveMemberRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/QueueRemoveMemberResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/annotation-queues/{id}/restore/": {
       post: {
         operationId: "model-hub_annotation-queues_restore",
@@ -43181,6 +43215,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{id}/secrets/compare/": {
+      post: {
+        operationId: "simulate_api_harness-environments_secrets_secret_compare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSecretCompare",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSecretCompareResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/sources/": {
       get: {
         operationId: "simulate_api_harness-environments_sources",
@@ -43938,6 +43994,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-jobs/bundles/": {
+      post: {
+        operationId: "simulate_api_harness-jobs_bundle_upload",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessBundleUploadResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-jobs/health/": {
       get: {
         operationId: "simulate_api_harness-jobs_health",
@@ -43977,8 +44053,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/harness-jobs/secret-files/": {
       post: {
         operationId: "simulate_api_harness-jobs_secret_file_upload",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {},
         responses: {
@@ -49150,6 +49226,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           409: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": {
+      get: {
+        operationId: "simulate_v3_test_execution_ask_evaluations",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AskEvaluationsResponse",
+          },
+          404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           default: {
@@ -73269,6 +73365,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskEvaluationsResponse: {
+      required: ["evaluations", "unavailable"],
+      type: "object",
+      properties: {
+        evaluations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AskEvaluation",
+          },
+        },
+        unavailable: {
+          allOf: [
+            {
+              $ref: "#/definitions/AskRefusal",
+            },
+          ],
+          "x-nullable": true,
+        },
+      },
+    },
     AskLaunchRequest: {
       required: ["selection", "questions", "accepted", "launch_key"],
       type: "object",
@@ -80845,6 +80961,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/DesignUnsupported",
           },
+        },
+        untestable_rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DesignUntestableRule",
+          },
+          default: [],
         },
         edits: {
           type: "array",
@@ -88668,6 +88791,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessBundleUploadResponse: {
+      required: [
+        "bundle_artifact_id",
+        "digest",
+        "source_digest",
+        "generator_version",
+      ],
+      type: "object",
+      properties: {
+        bundle_artifact_id: {
+          title: "Bundle artifact id",
+          type: "string",
+          format: "uuid",
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        source_digest: {
+          title: "Source digest",
+          type: "string",
+          minLength: 1,
+        },
+        generator_version: {
+          title: "Generator version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessCapabilityCasePage: {
       required: ["items", "next"],
       type: "object",
@@ -91961,7 +92115,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseCustomizeRequest: {
-      required: ["suite_id", "name", "change", "idempotency_key"],
+      required: ["suite_id", "name", "idempotency_key"],
       type: "object",
       properties: {
         suite_id: {
@@ -91979,8 +92133,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Change",
           description: "What should change in the copy, in the person's words.",
           type: "string",
+          default: "",
           maxLength: 4000,
-          minLength: 1,
+        },
+        source_selection: {
+          $ref: "#/definitions/HarnessDesignSourceSelection",
         },
         idempotency_key: {
           title: "Idempotency key",
@@ -93244,6 +93401,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessSecretCompare: {
+      required: ["values"],
+      type: "object",
+      properties: {
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+        },
+      },
+    },
+    HarnessSecretCompareResponse: {
+      type: "object",
+      properties: {},
+      additionalProperties: {
+        type: "string",
+        enum: ["new", "unchanged", "different"],
+      },
+    },
     HarnessSecretFileUploadResponse: {
       required: ["environment_name", "secret_ref", "size"],
       type: "object",
@@ -93260,7 +93438,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         size: {
           title: "Size",
           type: "integer",
-          minimum: 1,
+          minimum: 0,
         },
       },
     },
@@ -107144,6 +107322,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/QueueRemoveLabelResult",
+        },
+      },
+    },
+    QueueRemoveMemberRequest: {
+      required: ["member_id"],
+      type: "object",
+      properties: {
+        member_id: {
+          title: "Member id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    QueueRemoveMemberResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/QueueRemoveMemberResult",
         },
       },
     },
@@ -129185,6 +129388,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
       },
       "x-nullable": true,
     },
@@ -129954,7 +130165,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestion: {
-      required: ["question", "kinds"],
       type: "object",
       properties: {
         question: {
@@ -130006,6 +130216,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             ],
           },
           minItems: 1,
+        },
+        configured_eval: {
+          $ref: "#/definitions/AskConfiguredEvalRef",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
         },
       },
     },
@@ -130095,7 +130316,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestionSummary: {
-      required: ["key", "name", "answer_type", "labels", "kinds", "counts"],
+      required: [
+        "key",
+        "name",
+        "answer_type",
+        "labels",
+        "kinds",
+        "configured_eval",
+        "counts",
+      ],
       type: "object",
       properties: {
         key: {
@@ -130126,6 +130355,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        configured_eval: {
+          allOf: [
+            {
+              $ref: "#/definitions/AskConfiguredEvalSummary",
+            },
+          ],
+          "x-nullable": true,
         },
         counts: {
           $ref: "#/definitions/AskCounts",
@@ -130205,6 +130442,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskEvaluation: {
+      required: ["name", "description", "eval_config_id", "inputs"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        inputs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AskEvaluationInput",
+          },
+        },
+      },
+    },
     AskAccepted: {
       required: ["requested", "credits_estimate"],
       type: "object",
@@ -130218,6 +130482,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Credits estimate",
           type: "number",
           "x-nullable": true,
+        },
+        answers: {
+          title: "Answers",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -136424,6 +136693,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
       },
+    },
+    DesignUntestableRule: {
+      required: ["text", "reason"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          default: "",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        removed: {
+          title: "Removed",
+          type: "boolean",
+          default: false,
+        },
+      },
+      "x-nullable": true,
     },
     DesignUseCase: {
       required: ["id", "text", "source", "removed", "planned_scenarios"],
@@ -142815,6 +143110,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          enum: ["bundle", "platform"],
+          "x-nullable": true,
+        },
+        bundle_digest: {
+          title: "Bundle digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        built_at: {
+          title: "Built at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
         summary: {
           title: "Summary",
           type: "string",
@@ -145544,6 +145857,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          enum: ["bundle", "platform"],
+          "x-nullable": true,
+        },
+        bundle_digest: {
+          title: "Bundle digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        built_at: {
+          title: "Built at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
         summary: {
           title: "Summary",
           type: "string",
@@ -145919,6 +146250,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/HarnessEnvironmentContractItem",
+          },
+          "x-nullable": true,
+        },
+        untestable_rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DesignUntestableRule",
           },
           "x-nullable": true,
         },
@@ -147219,7 +147557,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["github", "archive", "remote", "provider"],
+          enum: ["github", "archive", "bundle", "remote", "provider"],
         },
         repository: {
           title: "Repository",
@@ -147264,6 +147602,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         archive_artifact_id: {
           title: "Archive artifact id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        bundle_artifact_id: {
+          title: "Bundle artifact id",
           type: "string",
           format: "uuid",
           "x-nullable": true,
@@ -157424,6 +157768,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    QueueRemoveMemberResult: {
+      required: ["removed", "member_id"],
+      type: "object",
+      properties: {
+        removed: {
+          title: "Removed",
+          type: "boolean",
+        },
+        member_id: {
+          title: "Member id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     QueueReviewItemResult: {
       required: [
         "reviewed_item_id",
@@ -159051,6 +159410,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         ordinal: {
           title: "Ordinal",
           type: "integer",
+          "x-nullable": true,
         },
         agent_version: {
           title: "Agent version",
@@ -175378,6 +175738,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskConfiguredEvalRef: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     AskKindCounts: {
       required: ["present", "not_applicable", "not_captured"],
       type: "object",
@@ -175395,6 +175772,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+      },
+    },
+    AskConfiguredEvalSummary: {
+      required: ["name", "mapping"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
           },
         },
       },
@@ -175452,6 +175848,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         rate: {
           $ref: "#/definitions/AskRate",
+        },
+      },
+    },
+    AskEvaluationInput: {
+      required: ["key", "label", "kind"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "transcript",
+            "agent_instructions",
+            "scenario",
+            "tool_calls",
+            "world_changes",
+            "world_state_end",
+            "world_state_start",
+            "check_results",
+            "agent_traces",
+          ],
+          "x-nullable": true,
         },
       },
     },
@@ -190442,6 +190870,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         label: {
           title: "Label",
           type: "string",
+        },
+        source_execution_id: {
+          title: "Source execution id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
       "x-nullable": true,
