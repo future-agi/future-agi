@@ -1,7 +1,15 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Collapse,
+  Stack,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
@@ -39,6 +47,101 @@ const actionSx = {
   flexShrink: 0,
 };
 
+// Worst first, so a source that couldn't be read leads the summary.
+const SUMMARY_ORDER = [
+  "failed",
+  "reading",
+  "applying",
+  "adding",
+  "read",
+  "added",
+];
+
+// About five sources, then the list scrolls instead of pushing the page down.
+const LIST_MAX_HEIGHT = 5 * ROW_HEIGHT.twoLine;
+
+const listSx = {
+  bgcolor: "background.paper",
+  maxHeight: LIST_MAX_HEIGHT,
+  overflowY: "auto",
+  "& > *": { borderBottom: "1px solid", borderColor: "divider" },
+  "& > *:last-child": { borderBottom: 0 },
+};
+
+// A row's badge: a source read again after Apply shows as Applying.
+const badgeKey = (status, applying) =>
+  applying && status === "reading" ? "applying" : status;
+
+// The build screen's one-line Sources heading: how many, and how they read.
+function SourcesSummary({ rows, applying, open, onToggle }) {
+  const counts = SUMMARY_ORDER.map((status) => [
+    status,
+    rows.filter((row) => badgeKey(row.status, applying) === status).length,
+  ]).filter(([status, count]) => count > 0 && BADGE[status]);
+  return (
+    <ButtonBase
+      onClick={onToggle}
+      aria-expanded={open}
+      sx={{
+        flex: 1,
+        minWidth: 0,
+        justifyContent: "flex-start",
+        gap: 1,
+        px: 1.5,
+        minHeight: ROW_HEIGHT.default,
+        "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
+      }}
+    >
+      <Iconify
+        icon="solar:alt-arrow-right-linear"
+        width={16}
+        sx={{
+          color: "text.tertiary",
+          flexShrink: 0,
+          transition: "transform .15s ease",
+          transform: open ? "rotate(90deg)" : "none",
+        }}
+      />
+      <Typography sx={{ typography: "m3", fontWeight: 500 }}>
+        {COPY.label}
+      </Typography>
+      <Typography
+        sx={{
+          typography: "m3",
+          color: "text.tertiary",
+          fontVariantNumeric: "tabular-nums",
+          flex: 1,
+          textAlign: "left",
+        }}
+      >
+        {rows.length}
+      </Typography>
+      <Stack direction="row" alignItems="center" spacing={1.5}>
+        {counts.map(([status, count]) => (
+          <StatusBadge
+            key={status}
+            status={BADGE[status].status}
+            label={`${count} ${BADGE[status].label.toLowerCase()}`}
+            variant="dot"
+            role={status === "failed" ? "danger" : undefined}
+            icon={
+              ["reading", "applying"].includes(status) ? <Spinner /> : undefined
+            }
+          />
+        ))}
+      </Stack>
+    </ButtonBase>
+  );
+}
+
+SourcesSummary.propTypes = {
+  rows: PropTypes.arrayOf(PropTypes.shape({ status: PropTypes.string }))
+    .isRequired,
+  applying: PropTypes.bool,
+  open: PropTypes.bool,
+  onToggle: PropTypes.func.isRequired,
+};
+
 function foundWords(found) {
   if (!found.length) return "";
   if (found.length > 1) return plural(found.length, "file");
@@ -49,8 +152,7 @@ function foundWords(found) {
 }
 
 function SourceRow({ row, applying, editable, busy, onRemove }) {
-  const badge =
-    BADGE[applying && row.status === "reading" ? "applying" : row.status];
+  const badge = BADGE[badgeKey(row.status, applying)];
   const detail = row.status === "failed" ? "" : foundWords(row.found);
   return (
     <Stack
@@ -132,6 +234,8 @@ export default function ReviewSources({
   const retry = useRetryDesignSources(envId);
   const remove = useRemoveDesignSource(envId);
   const [confirmRemove, setConfirmRemove] = useState(null);
+  // The build screen folds the list to one line, so the build stays in view.
+  const [open, setOpen] = useState(false);
   const busy = retry.isPending || remove.isPending;
   const editable = canEdit && waiting;
   const rows = sourceRows(items, review, isError);
@@ -160,46 +264,82 @@ export default function ReviewSources({
     (isError ||
       (Boolean(review) && !["reading", "cancelled"].includes(review.state)));
 
+  const retryButton = editable && nothingPrepared(review) && (
+    <Button
+      size="small"
+      variant="outlined"
+      disabled={busy}
+      onClick={() => retry.mutate(undefined, { onError: showError })}
+      sx={actionSx}
+    >
+      {COPY.tryAgain}
+    </Button>
+  );
+  const list = rows.map((row) => (
+    <SourceRow
+      key={row.key}
+      row={row}
+      applying={applyingFrom != null}
+      editable={editable}
+      busy={busy}
+      onRemove={setConfirmRemove}
+    />
+  ));
+
   return (
-    <Box sx={{ mt: 3 }}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
-        <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
-          {COPY.label}
-        </Typography>
-        {editable && nothingPrepared(review) && (
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={busy}
-            onClick={() => retry.mutate(undefined, { onError: showError })}
-            sx={actionSx}
-          >
-            {COPY.tryAgain}
-          </Button>
-        )}
-      </Stack>
-      {rows.length > 0 && (
+    <Box sx={{ mt: listOnly ? 2 : 3 }}>
+      {listOnly ? (
         <Box
           sx={{
             border: "1px solid",
             borderColor: "divider",
             borderRadius: 1,
-            bgcolor: "background.paper",
-            "& > *": { borderBottom: "1px solid", borderColor: "divider" },
-            "& > *:last-child": { borderBottom: 0 },
+            overflow: "hidden",
           }}
         >
-          {rows.map((row) => (
-            <SourceRow
-              key={row.key}
-              row={row}
+          <Stack direction="row" alignItems="center">
+            <SourcesSummary
+              rows={rows}
               applying={applyingFrom != null}
-              editable={editable}
-              busy={busy}
-              onRemove={setConfirmRemove}
+              open={open}
+              onToggle={() => setOpen((value) => !value)}
             />
-          ))}
+            {retryButton && <Box sx={{ pr: 1.5 }}>{retryButton}</Box>}
+          </Stack>
+          <Collapse in={open} unmountOnExit>
+            <Box
+              sx={{ ...listSx, borderTop: "1px solid", borderColor: "divider" }}
+            >
+              {list}
+            </Box>
+          </Collapse>
         </Box>
+      ) : (
+        <>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{ mb: 0.5 }}
+          >
+            <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
+              {COPY.label}
+            </Typography>
+            {retryButton}
+          </Stack>
+          {rows.length > 0 && (
+            <Box
+              sx={{
+                ...listSx,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 1,
+              }}
+            >
+              {list}
+            </Box>
+          )}
+        </>
       )}
       {panelShown && (
         <Box sx={{ px: 1.5, py: 1.5 }}>

@@ -558,7 +558,12 @@ export function callTranscript(raw) {
     const startB = b.start_time_seconds;
     if (startA == null) return startB == null ? 0 : 1;
     if (startB == null) return -1;
-    return startA - startB;
+    // The agent's tool call carries the start of the turn whose reply reports
+    // its result, so on a tie it goes first.
+    return (
+      startA - startB ||
+      Number(a.speaker_role !== "tool") - Number(b.speaker_role !== "tool")
+    );
   });
 }
 

@@ -15,6 +15,7 @@ from ee.falcon_ai.models import (
     Message,
     Skill,
 )
+from ee.falcon_ai.tools.context.save_memory import SaveMemoryTool
 from tfc.utils import storage_client
 from tfc.utils.storage_client import storage_http_client
 
@@ -582,6 +583,35 @@ class TestMemoryView:
         assert resp.status_code == 400
         assert FalconMemory.objects.count() == 0
 
+    @pytest.mark.parametrize("source", ["user", "agent"])
+    def test_save_after_rest_delete(self, auth_client, falcon_context, source):
+        key = "answer_style"
+        created = auth_client.post(
+            self.URL, {"key": key, "value": "brief"}, format="json"
+        )
+        assert created.status_code == 201
+        detail_url = f"{self.URL}{created.data['result']['id']}/"
+        assert auth_client.delete(detail_url).status_code == 204
+
+        def listed():
+            response = auth_client.get(self.URL)
+            assert response.status_code == 200
+            return [row for row in response.data["results"] if row["key"] == key]
+
+        assert listed() == []
+        replacement = {"key": key, "value": "detailed"}
+        if source == "user":
+            saved = auth_client.post(self.URL, replacement, format="json")
+            assert saved.status_code == 201
+        else:
+            assert not SaveMemoryTool().run(replacement, falcon_context).is_error
+
+        [row] = listed()
+        assert row["id"] != created.data["result"]["id"]
+        assert (row["value"], row["source"]) == ("detailed", source)
+        assert auth_client.delete(detail_url).status_code == 404
+        assert listed() == [row]
+
     def test_same_org_other_workspace_delete_isolation(self, auth_client, user):
         from accounts.models.workspace import Workspace
 
@@ -873,10 +903,65 @@ class TestSkillDetailView:
         assert delete_resp.status_code == 404
         assert Skill.no_workspace_objects.filter(id=other_skill.id).exists()
 
+        other_skill.delete()
+        recreate = auth_client.post(
+            "/falcon-ai/skills/",
+            {
+                "name": other_skill.name,
+                "instructions": "Summarize the result.",
+                "trigger_phrases": ["summarize"],
+            },
+            format="json",
+        )
+        assert recreate.status_code == 409
+        other_skill.refresh_from_db()
+        assert other_skill.deleted and other_skill.workspace_id == other_ws.id
+
 
 @pytest.mark.django_db
 class TestSkillListView:
     URL = "/falcon-ai/skills/"
+
+    def test_recreate_deleted_custom_skill(self, auth_client):
+        original = {
+            "name": "Summary Style",
+            "description": "Short summary",
+            "instructions": "Use one sentence.",
+            "trigger_phrases": ["summarize"],
+            "tool_names": ["web_search"],
+        }
+        created = auth_client.post(self.URL, original, format="json")
+        assert created.status_code == 201
+        slug = created.data["result"]["slug"]
+        detail_url = f"{self.URL}{created.data['result']['id']}/"
+        assert auth_client.delete(detail_url).status_code == 204
+        assert auth_client.get(detail_url).status_code == 404
+
+        def listed():
+            response = auth_client.get(self.URL)
+            assert response.status_code == 200
+            return [row for row in response.data["results"] if row["slug"] == slug]
+
+        assert listed() == []
+        replacement = {
+            "name": original["name"],
+            "instructions": "Include supporting details.",
+            "trigger_phrases": ["explain"],
+        }
+        saved = auth_client.post(self.URL, replacement, format="json")
+        assert saved.status_code == 201
+        [row] = listed()
+        assert row["id"] == saved.data["result"]["id"]
+        assert row["id"] != created.data["result"]["id"]
+        assert auth_client.patch(detail_url, original, format="json").status_code == 404
+        detail = auth_client.get(f"{self.URL}{row['id']}/")
+        assert detail.status_code == 200
+        skill = detail.data["result"]
+        assert skill["instructions"] == replacement["instructions"]
+        assert skill["trigger_phrases"] == replacement["trigger_phrases"]
+        assert skill["tool_names"] == []
+        assert skill["description"] == ""
+        assert auth_client.post(self.URL, original, format="json").status_code == 409
 
     def test_create_rejects_unknown_fields(self, auth_client):
         skill_name = f"invalid-skill-{uuid.uuid4().hex}"

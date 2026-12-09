@@ -224,6 +224,7 @@ export const scenarioFromApi = (row = {}) => {
     expected,
     outcome: expected,
     sourceCitations: row.source_citations,
+    evidenceOrigin: row.evidence_origin ?? null,
     conversationBranch: row.branch,
     branchCategory: row.branch,
     subTasks: Array.isArray(row.sub_goals) ? row.sub_goals : [],

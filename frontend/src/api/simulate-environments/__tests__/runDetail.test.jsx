@@ -715,21 +715,27 @@ describe("callTranscript", () => {
     ]);
   });
 
-  it("keeps explicit zero offsets and equal timestamps in stable order", () => {
+  it("keeps explicit zero offsets, and puts a tool call before the reply that shares its time", () => {
     expect(
       callTranscript({
-        transcript: [{ id: "greeting", start_time_seconds: 0 }],
+        transcript: [
+          { id: "reply", speaker_role: "assistant", start_time_ms: 0 },
+          { id: "later-reply", speaker_role: "assistant", start_time_ms: 1500 },
+        ],
         function_calls: [
           { id: "first", start_time_seconds: "0" },
           { id: "second", start_time_ms: 0 },
+          { id: "actor", kind: "world_actor_action", start_time_ms: 1500 },
           { id: "third", start_time_ms: 1500 },
         ],
       }).map((row) => [row.id, row.start_time_seconds]),
     ).toEqual([
-      ["greeting", 0],
       ["first", 0],
       ["second", 0],
+      ["reply", 0],
       ["third", 1.5],
+      ["later-reply", 1.5],
+      ["actor", 1.5],
     ]);
   });
 

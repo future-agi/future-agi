@@ -42,7 +42,7 @@ class RehearsalDecisionTest(unittest.TestCase):
         self.assertEqual(decide("workflow_dispatch"), BOTH)
 
     def test_a_main_push_and_a_merge_group_never_rehearse(self):
-        # Three hours per job would stall a merge queue.
+        # Update CI has no merge_group trigger; the script still says neither.
         loud = {
             "LABELLED": "true",
             "TOOLING_CHANGED": "true",
@@ -72,12 +72,63 @@ class RehearsalDecisionTest(unittest.TestCase):
             BOTH,
         )
 
-    def test_a_migration_runs_the_upgrade_from_the_latest_release_only(self):
+    def test_a_build_change_runs_the_upgrade_from_the_latest_release_only(self):
         self.assertEqual(
             decide(
                 "pull_request", BASE_REF="dev", **{**QUIET, "BUILT_CHANGED": "true"}
             ),
             {"upgrade": "true", "abc": "false"},
+        )
+
+    def test_a_rollup_runs_neither_unless_labelled(self):
+        # Nothing reads a rollup's Update CI; each member rehearsed on its own
+        # pull request, and the push to dev rehearses the combined state.
+        for extra in (
+            {},
+            {"TOOLING_CHANGED": "true"},
+            {"BUILT_CHANGED": "true"},
+            {"TOOLING_CHANGED": "true", "BUILT_CHANGED": "true"},
+        ):
+            self.assertEqual(
+                decide("pull_request", BASE_REF="dev", ROLLUP="true", **{**QUIET, **extra}),
+                NEITHER,
+                extra,
+            )
+            self.assertEqual(
+                decide(
+                    "pull_request",
+                    BASE_REF="dev",
+                    ROLLUP="true",
+                    **{**QUIET, **extra, "LABELLED": "true"},
+                ),
+                BOTH,
+                extra,
+            )
+        # Unset, empty or false decides as before; anything else fails.
+        loud = {**QUIET, "TOOLING_CHANGED": "true"}
+        for value in (None, "", "false"):
+            env = {} if value is None else {"ROLLUP": value}
+            self.assertEqual(decide("pull_request", BASE_REF="dev", **env, **loud), BOTH, value)
+        for value in ("TRUE", "1", "yes"):
+            self.assertEqual(
+                decide("pull_request", BASE_REF="dev", ROLLUP=value, **loud), 1, value
+            )
+        # Never outside a pull request.
+        self.assertEqual(decide("push", BASE_REF="dev", ROLLUP="true"), BOTH)
+        self.assertEqual(decide("schedule", ROLLUP="true"), BOTH)
+
+    def test_the_workflow_marks_a_rollup_as_the_train_does(self):
+        # admin-pr-approval.yml's test: the train App authored it, and only
+        # that App may write chore/devflow-train-* branches. Never a title.
+        changes = WORKFLOW.read_text().split("\n  changes:\n", 1)[1]
+        self.assertIn(
+            "          ROLLUP: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]' && startsWith(github.head_ref, 'chore/devflow-train-') }}\n",
+            changes.split("\n  safety:\n", 1)[0],
+        )
+        approval = (ROOT / ".github/workflows/admin-pr-approval.yml").read_text()
+        self.assertIn(
+            "github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.login == 'futureagi-devflow-train[bot]'",
+            approval,
         )
 
     def test_a_pull_request_with_an_unknown_input_fails_instead_of_skipping(self):
@@ -383,22 +434,21 @@ class RehearsalWorkflowTest(unittest.TestCase):
     def test_dev_pushes_share_one_uncancelled_group_and_main_stays_per_sha(self):
         # A real rehearsal takes about 3 h. Dev pushes coalesce into one group
         # (one running, one waiting), main pushes keep one group per SHA, and
-        # only pull requests cancel an in-progress run, besides a merge group's
-        # first run superseding a stale commit's run on the same queue ref.
+        # only pull requests cancel an in-progress run.
         block = self.text.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
         self.assertIn(
             "github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref",
             block,
         )
         self.assertIn(
-            "cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
             block,
         )
 
     def test_both_real_jobs_follow_the_decision_and_fail_closed_on_pull_requests(self):
         # A failed decision runs both rehearsals on a push to dev, a schedule or
-        # a dispatch, never on a pull request or a merge group.
-        fail_open = "(needs.changes.result != 'success' && github.event_name != 'merge_group' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))"
+        # a dispatch, never on a pull request.
+        fail_open = "(needs.changes.result != 'success' && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/dev'))"
         for job, output in (
             ("automatic-upgrade", "upgrade"),
             ("automatic-a-b-c", "abc"),
@@ -431,8 +481,11 @@ class RehearsalWorkflowTest(unittest.TestCase):
         triggers = self.text.split("\npermissions:", 1)[0]
         self.assertIn("  schedule:\n", triggers)
         self.assertIn("  workflow_dispatch:\n", triggers)
-        # The cheap jobs still report on a merge group.
-        self.assertIn("  merge_group:\n", triggers)
+        # Update CI is not a required check, so a merge group run would gate
+        # nothing: the workflow does not start on one.
+        self.assertNotIn("merge_group:", triggers)
+        self.assertIn("  pull_request:\n", triggers)
+        self.assertIn("  push:\n", triggers)
 
     def test_the_label_is_read_live_and_matched_exactly(self):
         self.assertIn(
@@ -472,10 +525,20 @@ class RehearsalWorkflowTest(unittest.TestCase):
             b"bin/update",
             b"deploy/tests/update_e2e/run.py",
             b"docker-compose.yml",
-            b"scripts/update-rehearsal-decision.sh",
             b".github/workflows/update-ci.yml",
         ):
-            self.assertEqual(classify([path]), (True, False))
+            self.assertEqual(classify([path]), (True, False), path)
+        # Update CI reads these two from the base: a candidate's copy never
+        # runs in its own rehearsal.
+        for path in (
+            b"scripts/update-rehearsal-decision.sh",
+            b".github/scripts/ci_scope.py",
+        ):
+            self.assertEqual(classify([path]), (False, False), path)
+        self.assertIn(
+            'git show "$POLICY:scripts/update-rehearsal-decision.sh"', self.changes
+        )
+        self.assertIn('git show "$policy:$file"', self.changes)
 
     def test_what_the_images_build_and_boot_triggers_latest_stable_only(self):
         classify = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))[
@@ -485,10 +548,8 @@ class RehearsalWorkflowTest(unittest.TestCase):
         tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).split(
             b"\0"
         )
+        undeclared = lambda path: False  # noqa: E731
         for path in [
-            b"futureagi/app/migrations/002.py",
-            b"futureagi/tfc/settings/test.py",
-            b"futureagi/uv.lock",
             *(
                 p
                 for p in tracked
@@ -496,7 +557,50 @@ class RehearsalWorkflowTest(unittest.TestCase):
                 or p.endswith(b"entrypoint.sh")
             ),
         ]:
-            self.assertTrue(classify([path])[1], path)
+            self.assertTrue(classify([path], undeclared)[1], path)
+        # A migration only when it declares UPDATE_SAFETY (the static gate
+        # demands that for every migration that is a risk to an upgrade).
+        migration = b"futureagi/app/migrations/002.py"
+        self.assertTrue(classify([migration], lambda path: True)[1])
+        self.assertFalse(classify([migration], undeclared)[1])
+        # Settings and the locked dependencies wait for the push to dev.
+        for path in (
+            b"futureagi/tfc/settings/settings.py",
+            b"futureagi/tfc/settings/test.py",
+            b"futureagi/uv.lock",
+        ):
+            self.assertEqual(classify([path], undeclared), (False, False), path)
+
+    def test_a_migration_is_on_the_update_path_when_it_declares_update_safety(self):
+        declared = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))[
+            "update_safety_declared"
+        ]
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+        grep = ["git", "grep", "-E", "^UPDATE_SAFETY[[:space:]]*[:=]", head, "--",
+                "futureagi/**/migrations/*.py"]
+        listed = subprocess.check_output([*grep[:2], "-l", *grep[2:]], cwd=ROOT, text=True).split()
+        self.assertGreater(len(listed), 5)
+        undeclared = subprocess.check_output(
+            [*grep[:2], "-L", *grep[2:]], cwd=ROOT, text=True
+        ).split()
+        self.assertGreater(len(undeclared), 100)
+        cwd = os.getcwd()
+        os.chdir(ROOT)
+        try:
+            check = declared(head)
+            for entry in listed:
+                path = entry.split(":", 1)[1].encode()
+                self.assertTrue(check(path), path)
+            for entry in undeclared[:20]:
+                path = entry.split(":", 1)[1].encode()
+                self.assertFalse(check(path), path)
+            # Unreadable (deleted, or no such commit object): it runs.
+            self.assertTrue(check(b"futureagi/app/migrations/9999_gone.py"))
+            self.assertTrue(declared("0" * 39 + "1")(b"futureagi/x/migrations/1.py"))
+        finally:
+            os.chdir(cwd)
 
     def job(self, name):
         body = self.text.split("\n  " + name + ":\n", 1)[1]
