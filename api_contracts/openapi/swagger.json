@@ -86613,6 +86613,17 @@
                         "default": ""
                     },
                     {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
+                    },
+                    {
                         "name": "prompt_template_id",
                         "in": "query",
                         "required": false,
@@ -87699,6 +87710,17 @@
                             "prompt"
                         ],
                         "default": ""
+                    },
+                    {
+                        "name": "agent_type",
+                        "in": "query",
+                        "description": "Filter by agent type. Text includes prompt simulations.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "voice",
+                            "text"
+                        ]
                     },
                     {
                         "name": "prompt_template_id",
