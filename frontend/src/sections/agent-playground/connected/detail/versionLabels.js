@@ -70,8 +70,6 @@ const MANUAL_RETRY_READING_CODES = new Set([
   "agent_reading_crashed",
   "agent_reading_invalid",
   "agent_reading_unavailable",
-  "agent_document_invalid",
-  "reading_source_empty",
 ]);
 
 export const canRetryFailure = (failure) =>

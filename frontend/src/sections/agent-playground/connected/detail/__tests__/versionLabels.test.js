@@ -127,6 +127,18 @@ describe("canRetry", () => {
       ),
     ).toBe(true);
   });
+
+  it.each(["reading_source_empty", "agent_document_invalid"])(
+    "does not offer Retry for %s, since a second read fails the same way",
+    (code) => {
+      expect(
+        canRetry(
+          { check: "failed", checkFailure: { code, retryable: false } },
+          now,
+        ),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("missingCredentials", () => {

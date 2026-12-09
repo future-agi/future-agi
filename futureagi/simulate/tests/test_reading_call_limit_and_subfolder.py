@@ -210,6 +210,102 @@ class TestScopeArchiveToSubfolder:
         )
         assert _python_imported_roots(source)[0] == {"shared"}
 
+    def test_keeps_uv_workspace_members_the_subfolder_depends_on(self):
+        archive = _make_tar_gz(
+            {
+                "source/pyproject.toml": (
+                    "[project]\nname = 'mono'\n"
+                    "[tool.uv.workspace]\nmembers = ['apps/*', 'packages/*']\n"
+                ),
+                "source/apps/agent/pyproject.toml": (
+                    "[project]\nname = 'agent'\n"
+                    "dependencies = ['anthropic>=0.40', 'Shared_Lib>=0.1']\n"
+                    "[tool.uv.sources]\nshared-lib = { workspace = true }\n"
+                ),
+                "source/apps/agent/main.py": "from shared.tools import lookup\n",
+                "source/apps/other/pyproject.toml": "[project]\nname = 'other'\n",
+                "source/apps/other/main.py": "print('other')\n",
+                "source/packages/shared/pyproject.toml": (
+                    "[project]\nname = 'shared.lib'\ndependencies = ['core-utils']\n"
+                ),
+                "source/packages/shared/shared/tools.py": "def lookup(): pass\n",
+                "source/packages/core/pyproject.toml": (
+                    "[project]\nname = 'core_utils'\n"
+                ),
+                "source/packages/core/core_utils/db.py": "CONN = None\n",
+                "source/packages/unused/pyproject.toml": "[project]\nname = 'unused'\n",
+                "source/packages/unused/unused/main.py": "print('nope')\n",
+            }
+        )
+
+        names = _tar_member_names(scope_archive_to_subfolder(archive, "apps/agent"))
+
+        assert names == {
+            "source/pyproject.toml",
+            "source/apps/agent/pyproject.toml",
+            "source/apps/agent/main.py",
+            "source/packages/shared/pyproject.toml",
+            "source/packages/shared/shared/tools.py",
+            "source/packages/core/pyproject.toml",
+            "source/packages/core/core_utils/db.py",
+        }
+
+    def test_keeps_npm_workspace_members_the_subfolder_depends_on(self):
+        archive = _make_tar_gz(
+            {
+                "source/package.json": (
+                    '{"name": "mono", "workspaces": ["apps/*", "packages/*"]}'
+                ),
+                "source/apps/agent/package.json": (
+                    '{"name": "agent", "dependencies": {"@acme/core": "workspace:*"}}'
+                ),
+                "source/apps/agent/index.ts": 'import { tools } from "@acme/core";\n',
+                "source/apps/web/package.json": '{"name": "web"}',
+                "source/apps/web/index.ts": "export {};\n",
+                "source/packages/core/package.json": '{"name": "@acme/core"}',
+                "source/packages/core/index.ts": "export const tools = [];\n",
+                "source/packages/ui/package.json": '{"name": "@acme/ui"}',
+                "source/packages/ui/index.ts": "export {};\n",
+            }
+        )
+
+        names = _tar_member_names(scope_archive_to_subfolder(archive, "apps/agent"))
+
+        assert names == {
+            "source/package.json",
+            "source/apps/agent/package.json",
+            "source/apps/agent/index.ts",
+            "source/packages/core/package.json",
+            "source/packages/core/index.ts",
+        }
+
+        broken = _make_tar_gz(
+            {
+                "source/package.json": (
+                    '{"name": "mono", "workspaces": {"packages": ["packages/*"]}}'
+                ),
+                "source/apps/agent/package.json": "{not json",
+                "source/apps/agent/index.ts": 'import { tools } from "@acme/core";\n',
+                "source/apps/web/index.ts": "export {};\n",
+                "source/packages/core/package.json": '{"name": "@acme/core"}',
+                "source/packages/core/index.ts": "export const tools = [];\n",
+                "source/packages/ui/package.json": '{"name": "@acme/ui"}',
+                "source/packages/ui/index.ts": "export {};\n",
+            }
+        )
+
+        names = _tar_member_names(scope_archive_to_subfolder(broken, "apps/agent"))
+
+        assert names == {
+            "source/package.json",
+            "source/apps/agent/package.json",
+            "source/apps/agent/index.ts",
+            "source/packages/core/package.json",
+            "source/packages/core/index.ts",
+            "source/packages/ui/package.json",
+            "source/packages/ui/index.ts",
+        }
+
 
 class TestCallLimitDiagnosticsAndRecoveryUnit:
     """DB-free unit tests covering call-limit serialization, SDK log filtering,
@@ -533,15 +629,26 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
             "source/agents/agent.py",
         }
 
+    @pytest.mark.parametrize(
+        ("preflight_status", "trigger", "creates"),
+        [
+            (Status.FAILED, Trigger.PUSH, False),
+            (Status.FAILED, Trigger.SYNC, True),
+            (Status.DISCARDED, Trigger.PUSH, False),
+            (Status.DISCARDED, Trigger.SYNC, True),
+            (Status.PASSED, Trigger.PUSH, False),
+            (Status.PASSED, Trigger.SYNC, False),
+        ],
+    )
     def test_version_at_head_sync_recovers_failed_parent_but_push_stands(
-        self, monkeypatch
+        self, monkeypatch, preflight_status, trigger, creates
     ):
         sha = "a" * 40
         parent = SimpleNamespace(id=uuid4(), version_number=1)
         new_version = SimpleNamespace(id=uuid4(), version_number=2)
         runtime = SimpleNamespace(
             source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
-            preflight_status=Status.FAILED,
+            preflight_status=preflight_status,
             source={"kind": "github", "repository": "acme/agent", "commit_sha": sha},
             agent_payload={},
             credential_fingerprints={},
@@ -568,24 +675,17 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
 
         monkeypatch.setattr(agent_versions, "create_agent_version", _fake_create)
 
-        # Poller (PUSH) leaves the failed v1 standing so it doesn't retry-loop.
-        polled, polled_created = version_at_head(definition, sha, trigger=Trigger.PUSH)
-        assert polled is parent
-        assert polled_created is False
-        assert created_calls == []
+        version, created = version_at_head(definition, sha, trigger=trigger)
 
-        # User Sync (SYNC) creates a fresh v2 at HEAD.
-        synced, synced_created = version_at_head(definition, sha, trigger=Trigger.SYNC)
-        assert synced is new_version
-        assert synced_created is True
-        assert len(created_calls) == 1
-        assert created_calls[0]["trigger"] == Trigger.SYNC
-
-        # Passed parent stands even on SYNC.
-        runtime.preflight_status = Status.PASSED
-        stood, stood_created = version_at_head(definition, sha, trigger=Trigger.SYNC)
-        assert stood is parent
-        assert stood_created is False
+        if creates:
+            assert version is new_version
+            assert created is True
+            assert len(created_calls) == 1
+            assert created_calls[0]["trigger"] == trigger
+        else:
+            assert version is parent
+            assert created is False
+            assert created_calls == []
 
 
 def _connect_subfolder(agent, subfolder):
