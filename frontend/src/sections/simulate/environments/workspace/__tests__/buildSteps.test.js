@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildStartTime,
   designBuildStep,
+  designStartTime,
   keptLine,
   landedOf,
   phaseRows,
@@ -49,7 +50,8 @@ describe("stoppedStep", () => {
     const failure = {
       code: "reading_job_invalid",
       stage: "understanding_agent",
-      person_message: "Check the LiveKit agent name and prompt (agent: value_error).",
+      person_message:
+        "Check the LiveKit agent name and prompt (agent: value_error).",
     };
     const status = { stage: "failed", failure };
     // With an approved design the stop lands on the environment step, where
@@ -207,6 +209,23 @@ describe("a design build", () => {
       "Sealing your environment",
       "Sealing your environment",
     ]);
+  });
+
+  it("starts its clock when the first build tool succeeds, not when the chat opened", () => {
+    const events = [
+      {
+        kind: "tool_result",
+        payload: { tool: "read_source" },
+        emitted_at: "t1",
+      },
+      {
+        kind: "tool_result",
+        payload: { tool: "create_schema" },
+        emitted_at: "t2",
+      },
+    ];
+    expect(designStartTime({ events })).toBe("t2");
+    expect(designStartTime({ events: events.slice(0, 1) })).toBeNull();
   });
 
   it("shows its own phases, with no agent to read or release checks to run", () => {

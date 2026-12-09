@@ -110,6 +110,15 @@ export function designBuildStep(conversation) {
   return DESIGN_BUILD_STEPS[at < 0 ? DESIGN_BUILD_STEPS.length - 1 : at];
 }
 
+// Its clock starts at the first build tool to succeed, once the person approved the design,
+// not when the design chat opened.
+export function designStartTime(conversation) {
+  const first = (conversation?.events || []).find((event) =>
+    designProgress({ events: [event] }).has("approved"),
+  );
+  return first?.emitted_at || null;
+}
+
 const stepsOf = (step) => (step?.design ? DESIGN_BUILD_STEPS : BUILD_STEPS);
 
 export const stepTotal = (step) => stepsOf(step).length;
@@ -134,8 +143,7 @@ export function stepOfStage(stage, { readsAgent = true } = {}) {
 export const phaseOfStep = (step) =>
   [AGENT_PHASE, ...BUILD_PHASES, SEAL_PHASE].find(
     (phase) => phase.id === step?.phase,
-  ) ||
-  null;
+  ) || null;
 
 const stepNo = (no) => BUILD_STEPS.find((step) => step.no === no);
 

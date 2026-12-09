@@ -26,7 +26,6 @@ import { BUILD_STOPPED_COPY } from "../workspace.constants";
 vi.mock("src/api/harness/harness", () => ({
   getHarnessJob: vi.fn(),
   listHarnessJobs: vi.fn(),
-  harnessIdempotencyKey: vi.fn(() => "key"),
 }));
 
 // Keep the real `endpoints` so the executions URL assertion is genuine; only

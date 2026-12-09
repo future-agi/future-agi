@@ -94,6 +94,7 @@ import BuildStoppedStrip from "./BuildStoppedStrip";
 import {
   buildStartTime,
   designBuildStep,
+  designStartTime,
   landedOf,
   stepOfStage,
   stopSentence,
@@ -595,9 +596,8 @@ export default function EnvironmentWorkspace() {
           landed,
         })
       : {};
-  // A design's stage stays queued through its build, so its clock is the attempt's.
   const buildStartedAt = design
-    ? jobStatus?.attempt_started_at
+    ? designStartTime(jobQuery.data?.conversation)
     : buildStartTime(jobStatus, {
         events: jobEvents,
         approvedAt: env?.designApproved
@@ -1083,8 +1083,8 @@ export default function EnvironmentWorkspace() {
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
           // Built by the builder from a design: it has no agent of its own.
-          // Its suite is what an agent is fitted and adapted to.
-          ...(designJob
+          // Its suite, once built, is what an agent is fitted and adapted to.
+          ...(designJob && !designBuilds
             ? {
                 fromDesign: true,
                 suiteId: metadata.design_result?.suite?.id || null,
