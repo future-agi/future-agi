@@ -40,6 +40,7 @@ func initSpendGuard(d *wiringDeps) error {
 	}
 	m := d.cfg.Managed
 	guard := spendguard.NewGuard(redisstate.NewSpendGuardStore(d.redis, ""), m.SpendGuard)
+	d.spendGuard = guard
 	// The same managed.* values the credits plugin holds with (initCredits).
 	est := &spendguard.Estimator{Settings: creditsplugin.Settings{
 		MarkupPercent:              m.MarkupPercent,

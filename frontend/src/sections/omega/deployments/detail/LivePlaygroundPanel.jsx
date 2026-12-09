@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
@@ -16,76 +17,107 @@ import useConnectedAccountModels, {
   useConnectedTestRun,
 } from "src/sections/gateway/providers/hooks/useConnectedAccountModels";
 
+import { useDeploymentsApi } from "../api/DeploymentsApiContext";
+
 /**
- * Split-pane Live Streaming Playground (Left: prompt + stable/canary lane + transcript;
- * Right: live traceAI span tree, token budget, and inline eval grades) +
- * Stateful Add-Ons, Cron/Webhook triggers, and copyable /mcp & /a2a surfaces.
+ * Split-pane Live Streaming Playground wired to the real deployment invoke API
+ * (and optional Connected Accounts direct model test). Shows a clear disabled
+ * state when the deployment is not live/healthy and never fabricates outputs,
+ * traceAI spans, or eval scores.
  */
 export default function LivePlaygroundPanel({ deployment }) {
+  const api = useDeploymentsApi();
   const [lane, setLane] = useState("stable");
-  const [prompt, setPrompt] = useState("Summarize order_99 status and verify refund eligibility.");
+  const [prompt, setPrompt] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
-  // Optional: send the prompt through one of the user's Connected Accounts
-  // ("" keeps the deployment lane). That run is a real request.
   const [connectedKey, setConnectedKey] = useState("");
   const { connectedModels, groupedByProvider } = useConnectedAccountModels();
   const connectedRun = useConnectedTestRun();
   const inRouter = useInRouterContext();
-  const connectedModel = connectedModels.find((m) => m.id === connectedKey) || null;
-  const [run, setRun] = useState({
-    runId: "run_live_01",
-    revision: deployment?.liveRevision || 1,
-    lane: "stable",
-    output:
-      "Order #99 ($120.00, paid) retrieved from Managed Postgres and thread memory verified. Eligible for instant approval.",
-    latencyMs: 412,
-    tokensIn: 38,
-    tokensOut: 64,
-    evals: { groundedness: 0.96, safety: 1.0, accuracy: 0.94 },
-    spans: [
-      { name: "gateway.route (0% BYOK)", ms: 2.1 },
-      { name: "memory.fetch (HA Postgres)", ms: 4.3 },
-      { name: "mcp.tool.orders_lookup", ms: 28.6 },
-      { name: "agent.synthesize", ms: 377.0 },
-    ],
-  });
+  const connectedModel =
+    connectedModels.find((m) => m.id === connectedKey) || null;
 
-  const depId = deployment?.id || "dep-0000000000000000";
-  const baseOrigin = deployment?.url || `https://agents.futureagi.com/${depId}`;
-  const endpoints = [
-    { key: "mcp", label: "MCP Streamable HTTP", url: `${baseOrigin}/mcp` },
-    { key: "a2a", label: "A2A Agent Card", url: `${baseOrigin}/.well-known/agent.json` },
-    { key: "sse", label: "SSE Runs Stream", url: `${baseOrigin}/studio/v1/runs/stream` },
-  ];
+  const [running, setRunning] = useState(false);
+  const [invokeError, setInvokeError] = useState("");
+  const [run, setRun] = useState(null);
 
-  const handleInvoke = (event) => {
+  const depStatus = String(deployment?.status || "").toLowerCase();
+  const isHealthy =
+    Boolean(deployment?.id) &&
+    !deployment?.stopped &&
+    (depStatus === "live" || depStatus === "running" || depStatus === "healthy");
+  const hasCanary = Boolean(
+    deployment?.canary && deployment.canary.status === "active",
+  );
+
+  const depId = deployment?.id || "";
+  const baseOrigin =
+    deployment?.url || (depId ? `https://agents.futureagi.com/${depId}` : "");
+  const endpoints = baseOrigin
+    ? [
+        { key: "mcp", label: "MCP Streamable HTTP", url: `${baseOrigin}/mcp` },
+        {
+          key: "a2a",
+          label: "A2A Agent Card",
+          url: `${baseOrigin}/.well-known/agent.json`,
+        },
+        {
+          key: "sse",
+          label: "SSE Runs Stream",
+          url: `${baseOrigin}/studio/v1/runs/stream`,
+        },
+      ]
+    : [];
+
+  const handleInvoke = async (event) => {
     event.preventDefault();
-    if (!prompt.trim()) return;
+    const text = prompt.trim();
+    if (!text) return;
     if (connectedModel) {
       if (connectedRun.running) return;
       connectedRun.run({
         provider: connectedModel.provider,
         modelId: connectedModel.modelId,
-        prompt: prompt.trim(),
+        prompt: text,
       });
       return;
     }
-    const rev = lane === "canary" ? (deployment?.liveRevision || 1) + 1 : deployment?.liveRevision || 1;
-    setRun({
-      runId: `run_${Date.now().toString(36)}`,
-      revision: rev,
-      lane,
-      output: `[r${rev}/${lane}] Completed request: "${prompt.trim()}" — Durable memory & Postgres state verified.`,
-      latencyMs: lane === "canary" ? 384 : 418,
-      tokensIn: Math.max(12, Math.ceil(prompt.length / 4)),
-      tokensOut: 58,
-      evals: { groundedness: 0.97, safety: 1.0, accuracy: 0.95 },
-      spans: [
-        { name: "gateway.route (0% BYOK)", ms: 1.9 },
-        { name: "memory.fetch (HA Postgres)", ms: 3.8 },
-        { name: "agent.invoke", ms: lane === "canary" ? 378.3 : 412.3 },
-      ],
-    });
+    if (!isHealthy || running) return;
+    setRunning(true);
+    setInvokeError("");
+    const started = performance.now();
+    try {
+      const invokeFn = api.invokeEndpoint || api.playgroundInvoke;
+      const data = await invokeFn(deployment.id, {
+        input: text,
+        prompt: text,
+        lane,
+      });
+      const elapsed = Math.round(performance.now() - started);
+      setRun({
+        runId: data?.runId || data?.run_id || `run_${Date.now().toString(36)}`,
+        revision:
+          data?.revision ??
+          deployment?.liveRevision ??
+          deployment?.revision ??
+          "—",
+        lane,
+        output:
+          data?.output ??
+          data?.response ??
+          data?.result?.output ??
+          JSON.stringify(data, null, 2),
+        latencyMs: data?.latencyMs ?? data?.latency_ms ?? elapsed,
+        tokensIn: data?.tokensIn ?? data?.usage?.prompt_tokens ?? null,
+        tokensOut: data?.tokensOut ?? data?.usage?.completion_tokens ?? null,
+        evals: data?.evals || null,
+        spans: Array.isArray(data?.spans) ? data.spans : [],
+      });
+    } catch (err) {
+      setInvokeError(err?.message || "Deployment invocation failed.");
+    } finally {
+      setRunning(false);
+    }
   };
 
   const handleCopy = (key, text) => {
@@ -106,6 +138,16 @@ export default function LivePlaygroundPanel({ deployment }) {
         variant="panel"
         title="Live streaming playground & traceAI readout"
       >
+        {!isHealthy && !connectedModel && (
+          <Alert
+            severity="info"
+            variant="outlined"
+            sx={{ mb: 1.5 }}
+            data-testid="playground-unavailable-alert"
+          >
+            Start or deploy a healthy revision to test in Playground
+          </Alert>
+        )}
         <Box
           sx={{
             display: "grid",
@@ -119,18 +161,25 @@ export default function LivePlaygroundPanel({ deployment }) {
             onSubmit={handleInvoke}
             sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}
           >
-            <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1 }}>
+            <Box sx={{ display: "flex", alignItems: "flex-end", gap: 1, flexWrap: "wrap" }}>
               <TextField
                 select
                 size="small"
                 label="Target lane"
                 value={lane}
                 onChange={(e) => setLane(e.target.value)}
+                disabled={!isHealthy || Boolean(connectedModel)}
                 sx={{ minWidth: 150 }}
                 inputProps={{ "data-testid": "playground-lane-select" }}
               >
-                <MenuItem value="stable">Stable (r{deployment?.liveRevision || 1})</MenuItem>
-                <MenuItem value="canary">Canary (r{(deployment?.liveRevision || 1) + 1})</MenuItem>
+                <MenuItem value="stable">
+                  Stable ({deployment?.liveRevision || deployment?.revision || "—"})
+                </MenuItem>
+                {hasCanary && (
+                  <MenuItem value="canary">
+                    Canary ({deployment.canary.canaryRevision || "staged"})
+                  </MenuItem>
+                )}
               </TextField>
               <ConnectedModelSelect
                 value={connectedKey}
@@ -148,14 +197,27 @@ export default function LivePlaygroundPanel({ deployment }) {
                 type="submit"
                 variant="contained"
                 color="primary"
-                disabled={Boolean(connectedModel && connectedRun.running)}
+                disabled={
+                  !prompt.trim() ||
+                  (connectedModel ? connectedRun.running : !isHealthy || running)
+                }
                 data-testid="playground-invoke-btn"
               >
-                {connectedModel ? (connectedRun.running ? "Running…" : "Run test") : "Stream run"}
+                {connectedModel
+                  ? connectedRun.running
+                    ? "Running…"
+                    : "Run test"
+                  : running
+                    ? "Running…"
+                    : "Stream run"}
               </Button>
             </Box>
             {connectedModel ? (
-              <Typography typography="s3" color="text.secondary" data-testid="playground-connected-note">
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                data-testid="playground-connected-note"
+              >
                 {`Sends your prompt to ${connectedModel.providerLabel} · ${connectedModel.displayName} through your connected accounts. The deployed agent's tools and memory aren't part of this run.`}
               </Typography>
             ) : connectedModels.length === 0 ? (
@@ -163,7 +225,9 @@ export default function LivePlaygroundPanel({ deployment }) {
                 Connect an AI account to test with it here.{" "}
                 <Box
                   component={inRouter ? RouterLink : "a"}
-                  href={CONNECTED_ACCOUNTS_MANAGE_PATH} sx={{ color: "primary.main" }}>
+                  href={CONNECTED_ACCOUNTS_MANAGE_PATH}
+                  sx={{ color: "primary.main" }}
+                >
                   Connected Accounts →
                 </Box>
               </Typography>
@@ -172,11 +236,21 @@ export default function LivePlaygroundPanel({ deployment }) {
               size="small"
               multiline
               minRows={2}
+              placeholder="Enter a prompt to invoke this deployment…"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              disabled={!connectedModel && !isHealthy}
               InputProps={{ sx: { px: 1.5, py: 1 } }}
-              inputProps={{ "aria-label": "Playground prompt" }}
+              inputProps={{
+                "aria-label": "Playground prompt",
+                "data-testid": "playground-prompt-input",
+              }}
             />
+            {invokeError && (
+              <Alert severity="error" data-testid="playground-invoke-error">
+                {invokeError}
+              </Alert>
+            )}
             {connectedModel && (connectedRun.running || connectedRun.result) ? (
               <Box data-testid="playground-connected-output">
                 {connectedRun.running ? (
@@ -187,28 +261,51 @@ export default function LivePlaygroundPanel({ deployment }) {
                   <ConnectedAccountTestResult result={connectedRun.result} />
                 )}
               </Box>
+            ) : run ? (
+              <Box
+                data-testid="playground-output"
+                sx={{
+                  p: 1.5,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: 1,
+                  bgcolor: "background.default",
+                }}
+              >
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  sx={{ mb: 0.5 }}
+                >
+                  {run.runId} · revision {run.revision} ({run.lane}) ·{" "}
+                  {run.latencyMs} ms
+                </Typography>
+                <Typography typography="s2" sx={{ whiteSpace: "pre-wrap" }}>
+                  {run.output}
+                </Typography>
+              </Box>
             ) : (
-            <Box
-              data-testid="playground-output"
-              sx={{
-                p: 1.5,
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-                bgcolor: "background.default",
-              }}
-            >
-              <Typography typography="s3" color="text.secondary" sx={{ mb: 0.5 }}>
-                {run.runId} · revision {run.revision} ({run.lane}) · {run.latencyMs} ms
-              </Typography>
-              <Typography typography="s2">{run.output}</Typography>
-            </Box>
+              <Box
+                data-testid="playground-output"
+                sx={{
+                  p: 1.5,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: 1,
+                  bgcolor: "background.default",
+                }}
+              >
+                <Typography typography="s3" color="text.secondary">
+                  {isHealthy
+                    ? "Send a prompt to stream a live run from this deployment."
+                    : "Start or deploy a healthy revision to test in Playground."}
+                </Typography>
+              </Box>
             )}
           </Box>
 
-          {/* While a Connected Account is selected the run is a direct model
-              test, so the deployment's spans and eval grades don't apply. */}
-          {connectedModel && (
+          {/* Right: Live traceAI spans & evals */}
+          {connectedModel ? (
             <Box
               data-testid="playground-connected-trace-note"
               sx={{
@@ -227,150 +324,112 @@ export default function LivePlaygroundPanel({ deployment }) {
                 the selector off to run the deployed agent.
               </Typography>
             </Box>
-          )}
-          {/* Right: Live traceAI spans & evals */}
-          <Box
-            data-testid="playground-trace-pane"
-            sx={{
-              display: connectedModel ? "none" : "flex",
-              p: 1.5,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: 1,
-              bgcolor: "background.default",
-              flexDirection: "column",
-              gap: 1.25,
-            }}
-          >
+          ) : (
             <Box
+              data-testid="playground-trace-pane"
               sx={{
                 display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 0.75,
-              }}
-            >
-              <Typography typography="s2" fontWeight={600}>
-                traceAI live spans
-              </Typography>
-              <Typography
-                typography="s3"
-                color="text.secondary"
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {run.tokensIn} in / {run.tokensOut} out tokens
-              </Typography>
-            </Box>
-            <Box
-              sx={{
-                px: 1,
-                py: 0.5,
+                p: 1.5,
                 border: "1px solid",
                 borderColor: "divider",
-                borderRadius: 0.75,
-                bgcolor: "background.paper",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 0.75,
+                borderRadius: 1,
+                bgcolor: "background.default",
+                flexDirection: "column",
+                gap: 1.25,
               }}
             >
-              <Typography
-                typography="s3"
-                fontWeight={500}
-                sx={{ fontVariantNumeric: "tabular-nums" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 0.75,
+                }}
               >
-                Canary gate · {run.lane === "canary" ? "Stage 3 (25%)" : "Stable"} · {run.revision}
-              </Typography>
-              <Typography
-                typography="s3"
-                color="success.main"
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                eval {run.lane === "canary" ? "0.91" : "0.94"} ≥ 0.85
-              </Typography>
-            </Box>
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-              {run.spans.map((span) => (
-                <Box
-                  key={span.name}
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 1,
-                  }}
-                >
-                  <Typography typography="s3" sx={{ fontFamily: "monospace" }}>
-                    {span.name}
-                  </Typography>
+                <Typography typography="s2" fontWeight={600}>
+                  traceAI live spans
+                </Typography>
+                {run && (run.tokensIn !== null || run.tokensOut !== null) && (
                   <Typography
                     typography="s3"
                     color="text.secondary"
                     sx={{ fontVariantNumeric: "tabular-nums" }}
                   >
-                    {span.ms} ms
+                    {run.tokensIn ?? 0} in / {run.tokensOut ?? 0} out tokens
                   </Typography>
+                )}
+              </Box>
+              {run?.spans?.length > 0 ? (
+                <Box
+                  sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+                >
+                  {run.spans.map((span) => (
+                    <Box
+                      key={span.name}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                      }}
+                    >
+                      <Typography
+                        typography="s3"
+                        sx={{ fontFamily: "monospace" }}
+                      >
+                        {span.name}
+                      </Typography>
+                      <Typography
+                        typography="s3"
+                        color="text.secondary"
+                        sx={{ fontVariantNumeric: "tabular-nums" }}
+                      >
+                        {span.ms} ms
+                      </Typography>
+                    </Box>
+                  ))}
                 </Box>
-              ))}
+              ) : (
+                <Typography typography="s3" color="text.secondary">
+                  {run
+                    ? "No trace spans returned for this invocation."
+                    : "Run a live request to inspect real traceAI spans and token usage."}
+                </Typography>
+              )}
+              {run?.evals && (
+                <Box
+                  sx={{
+                    pt: 1,
+                    borderTop: "1px solid",
+                    borderColor: "divider",
+                    display: "flex",
+                    gap: 2,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  {Object.entries(run.evals).map(([key, val]) => (
+                    <Typography
+                      key={key}
+                      typography="s3"
+                      color="success.main"
+                      fontWeight={600}
+                    >
+                      {key}:{" "}
+                      {typeof val === "number"
+                        ? `${(val * 100).toFixed(0)}%`
+                        : String(val)}
+                    </Typography>
+                  ))}
+                </Box>
+              )}
             </Box>
-            <Box
-              sx={{
-                pt: 1,
-                borderTop: "1px solid",
-                borderColor: "divider",
-                display: "flex",
-                gap: 2,
-                flexWrap: "wrap",
-              }}
-            >
-              <Typography typography="s3" color="success.main" fontWeight={600}>
-                Groundedness {(run.evals.groundedness * 100).toFixed(0)}%
-              </Typography>
-              <Typography typography="s3" color="success.main" fontWeight={600}>
-                Safety {(run.evals.safety * 100).toFixed(0)}%
-              </Typography>
-              <Typography typography="s3" color="success.main" fontWeight={600}>
-                Accuracy {(run.evals.accuracy * 100).toFixed(0)}%
-              </Typography>
-            </Box>
-          </Box>
+          )}
         </Box>
       </Section>
 
-      {/* Stateful Attachments + Protocol Surfaces (/mcp, /a2a, SSE) + Triggers */}
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" },
-          gap: 2,
-        }}
-      >
-        <Section
-          variant="panel"
-          title="Stateful production bindings (survive rollouts)"
-        >
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-            <Typography typography="s3" sx={{ fontFamily: "monospace" }}>
-              OMEGA_MEMORY_URL → HA Postgres (PgBouncer)
-            </Typography>
-            <Typography typography="s3" sx={{ fontFamily: "monospace" }}>
-              DATABASE_URL → Managed Postgres 25 GiB (SSL)
-            </Typography>
-            <Typography typography="s3" sx={{ fontFamily: "monospace" }}>
-              REDIS_URL → Managed Redis KV 2 GiB (TLS)
-            </Typography>
-            <Typography typography="s3" sx={{ fontFamily: "monospace" }}>
-              OMEGA_STORAGE_URL → Managed S3 Object Store
-            </Typography>
-            <Typography typography="s3" color="text.secondary" sx={{ mt: 0.5 }}>
-              Cron triggers: daily-eval-sweep (0 6 * * *) · Signed webhooks active
-            </Typography>
-          </Box>
-        </Section>
-
+      {/* Protocol Surfaces (/mcp, /a2a, SSE) */}
+      {endpoints.length > 0 && (
         <Section
           variant="panel"
           title="Protocol endpoints (/mcp · /a2a · SSE)"
@@ -410,7 +469,7 @@ export default function LivePlaygroundPanel({ deployment }) {
             ))}
           </Box>
         </Section>
-      </Box>
+      )}
     </Box>
   );
 }

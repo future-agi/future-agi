@@ -11,6 +11,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/contracts/schematest"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -278,6 +279,9 @@ func newVSFixture(t *testing.T, cfgJSON string) *vsFixture {
 			observeHook(cc, hookResolveTenant)
 			cc.Principal, cc.Era, cc.OrgConfig = f.principal, f.era, f.cfg
 			cc.Agent.AgentID, cc.Agent.RunID = f.agentID, f.runID
+			if f.agentID != "" {
+				cc.Agent.IdentitySource = models.IdentitySourceRuntimeToken
+			}
 			return nil
 		})
 	}

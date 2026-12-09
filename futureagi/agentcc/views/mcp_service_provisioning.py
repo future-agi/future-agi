@@ -558,9 +558,34 @@ class IsEEServiceCredential(BasePermission):
         return isinstance(request.auth, AgentccEEServiceCredential)
 
 
+MAX_BODY_BYTES = 64 * 1024
+
+
+class PayloadTooLarge(APIException):
+    status_code = 413
+    default_detail = "Request body too large."
+    default_code = "payload_too_large"
+
+
+def enforce_body_size_limit(request, limit: int = MAX_BODY_BYTES) -> None:
+    raw_len = request.META.get("CONTENT_LENGTH")
+    if raw_len not in (None, ""):
+        try:
+            if int(raw_len) > limit:
+                raise PayloadTooLarge()
+        except (TypeError, ValueError):
+            pass
+    if len(request.body) > limit:
+        raise PayloadTooLarge()
+
+
 class _EnvelopeView(ProvisioningAvailabilityMixin, APIView):
     def get_exception_handler(self):
         return _envelope_exception_handler
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        enforce_body_size_limit(request)
 
 
 class _ServiceView(_EnvelopeView):

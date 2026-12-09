@@ -176,7 +176,7 @@ export const OBSERVE_LIST_CELL_PREVIEW_MAX_CHARS = readBoundedRuntimeInteger(
 
 export const CHUNK_IMPORT_TIMEOUT_MS = readBoundedRuntimeInteger(
   "VITE_CHUNK_IMPORT_TIMEOUT_MS",
-  10_000,
+  25_000,
   { minimum: 1_000, maximum: 120_000 },
 );
 

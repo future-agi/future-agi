@@ -198,7 +198,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       "Sign in with Claude",
     );
     expect(screen.getByTestId("featured-oauth-btn-openai")).toHaveTextContent(
-      "Sign in with ChatGPT",
+      "Sign in with OpenAI Codex",
     );
     expect(screen.getByTestId("featured-oauth-btn-google")).toHaveTextContent(
       "Sign in with Google",

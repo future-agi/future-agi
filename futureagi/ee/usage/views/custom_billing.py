@@ -31,6 +31,41 @@ def _resolve_caller_org(request):
     return getattr(user, "organization", None)
 
 
+_FORBIDDEN_INTERNAL_KEYS = frozenset({"internal_notes", "mercury_account_note"})
+
+
+def _sanitize_custom_billing_summary(summary: dict) -> dict:
+    """Defense-in-depth strip of internal-only fields before returning to customers."""
+    cleaned = dict(summary or {})
+    contract = cleaned.get("custom_contract")
+    if isinstance(contract, dict):
+        cleaned["custom_contract"] = {
+            k: v for k, v in contract.items() if k not in _FORBIDDEN_INTERNAL_KEYS
+        }
+    return cleaned
+
+
+def enrich_billing_summary_payload(organization, payload: dict | None = None, *, now=None) -> dict:
+    """Merge customer-safe ``custom_contract`` and ``scoped_credits`` into a billing/pricing payload.
+
+    Always excludes ``internal_notes`` and ``mercury_account_note``.
+    """
+    result = dict(payload or {})
+    if organization is None:
+        result.setdefault("custom_contract", None)
+        result.setdefault(
+            "scoped_credits",
+            {"total_remaining_usd": 0.0, "total_monthly_usd": 0.0, "grants": []},
+        )
+        return result
+    summary = _sanitize_custom_billing_summary(
+        get_org_custom_billing_summary(organization, now=now)
+    )
+    result["custom_contract"] = summary.get("custom_contract")
+    result["scoped_credits"] = summary.get("scoped_credits")
+    return result
+
+
 class CustomBillingSummaryView(APIView):
     """GET custom billing contract & category-scoped monthly credits for caller's org."""
 
@@ -43,5 +78,5 @@ class CustomBillingSummaryView(APIView):
                 {"detail": "You are not a member of an organization."},
                 status=403,
             )
-        summary = get_org_custom_billing_summary(org)
+        summary = _sanitize_custom_billing_summary(get_org_custom_billing_summary(org))
         return Response(summary, status=200)

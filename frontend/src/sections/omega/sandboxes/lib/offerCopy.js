@@ -100,13 +100,40 @@ const SIZE_REASONS = {
     "Not offered in this workspace. A workspace admin can turn it on in Settings.",
 };
 
+const CEILING_REASON_RE = /^Above this deployment's sandbox limit\b/i;
+
+function formatLimitCeiling(maxLimits) {
+  if (!maxLimits || typeof maxLimits !== "object") return null;
+  const cpus = Number(maxLimits.cpus);
+  const memoryMb = Number(maxLimits.memoryMb);
+  if (!Number.isFinite(cpus) || cpus <= 0 || !Number.isFinite(memoryMb) || memoryMb <= 0) {
+    return null;
+  }
+  const cpuLabel = cpus === 1 ? "1 CPU" : `${cpus} CPUs`;
+  const memLabel =
+    memoryMb >= 1024 && memoryMb % 1024 === 0
+      ? `${memoryMb / 1024} GB`
+      : `${memoryMb} MiB`;
+  return `Above this deployment's sandbox limit (${cpuLabel}, ${memLabel}).`;
+}
+
 /**
  * Why this size cannot be picked. EE's "ceiling" reason states this
- * deployment's limit in plain words and stays; its host reason names the
+ * deployment's limit in plain words and stays (or is formatted dynamically
+ * from `caps.limits.max` when supplied so the displayed ceiling never
+ * contradicts the active deployment cap); its host reason names the
  * "container host", an internal name, so it is worded here.
  */
-export function sizeReason(size) {
+export function sizeReason(size, maxLimits) {
   if (!size || size.available) return null;
+  if (
+    maxLimits &&
+    (size.refusedBy === "ceiling" ||
+      (!size.refusedBy && CEILING_REASON_RE.test(String(size.reason || "").trim())))
+  ) {
+    const formatted = formatLimitCeiling(maxLimits);
+    if (formatted) return formatted;
+  }
   return (
     SIZE_REASONS[size.refusedBy] ||
     customerSentences(size.reason) ||

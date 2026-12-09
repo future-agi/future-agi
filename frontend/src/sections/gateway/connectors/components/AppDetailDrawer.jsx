@@ -42,6 +42,7 @@ import {
   currentProvider,
   heldReason,
   heldNextStep,
+  isManagedInstantApp,
   isSignInCredential,
   isSignInServer,
   placementText,
@@ -67,6 +68,7 @@ import {
 } from "./connection-cleanup";
 import { connectorHref, CUSTOM_SERVER_HREF } from "../links";
 import { noticeRole, noticeSeverity } from "../notify";
+import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
 import {
   markSaidAtDisconnect,
   markSignInResume,
@@ -255,12 +257,30 @@ function Details({
   const serverUrl = docs?.endpoint ? docs.url : null;
   const serverAddress = serverUrl || provider?.url_template;
   const reference = server?.catalog_ref || provider?.catalog_ref;
+  const managedPricing = isManagedInstantApp(app)
+    ? resolveManagedPricing(app, provider)
+    : null;
+  const managedPriceLabel = formatManagedPrice(managedPricing);
   return (
     <DetailSection title="Details">
       <Box>
         <DetailRow label="Auth">
           {authFact(app, provider, server, held)}
         </DetailRow>
+        {managedPriceLabel && (
+          <DetailRow label="Managed pricing">
+            <Box
+              component="span"
+              data-testid="drawer-managed-pricing"
+              sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}
+            >
+              <span>{managedPriceLabel}</span>
+              {managedPricing?.free_on_failure && (
+                <span>· Free on failure</span>
+              )}
+            </Box>
+          </DetailRow>
+        )}
         {docs && !docs.endpoint && (
           <DetailRow label="Docs">
             <Link

@@ -240,13 +240,21 @@ export const OFFICIAL_16_PROVIDERS = [
     name: "OpenAI / Codex",
     shortName: "OpenAI / Codex",
     authModes: ["oauth2", "api_key"],
-    oauthProvider: "openai-oidc",
-    oauthCta: "Sign in with OpenAI / Codex",
-    cliCommand: "omega auth login openai --gateway <url>",
+    oauthProvider: "openai-codex",
+    oauthCta: "Sign in with OpenAI Codex",
+    cliCommand: "omega auth login codex",
     authBadge: "OAuth · API Key",
     placeholder: "sk-proj-...",
     defaultBase: "https://api.openai.com/v1",
-    models: ["gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o"],
+    models: [
+      "gpt-5.4",
+      "gpt-5.3-codex",
+      "gpt-5.2-codex",
+      "gpt-5.1-codex-max",
+      "gpt-5.1-codex-mini",
+      "o3",
+      "o4-mini",
+    ],
   },
   {
     id: "google",
@@ -426,15 +434,24 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
   },
   {
     id: "openai",
-    name: "ChatGPT / Codex (Plus / Pro)",
-    shortName: "ChatGPT / Codex",
-    subtitle: "ChatGPT Plus, Pro & Codex CLI",
+    name: "OpenAI Codex (ChatGPT Plus / Pro)",
+    shortName: "OpenAI Codex",
+    subtitle:
+      "Use your ChatGPT Plus, Pro, or Team subscription across Future AGI via official Codex OAuth",
     tier: "featured",
-    oauthProvider: "openai-oidc",
-    oauthCta: "Sign in with ChatGPT",
-    continueLabel: "Continue to ChatGPT Sign-In ↗",
-    cliCommand: "omega auth login openai",
-    models: ["gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o"],
+    oauthProvider: "openai-codex",
+    oauthCta: "Sign in with OpenAI Codex",
+    continueLabel: "Sign in with OpenAI Codex ↗",
+    cliCommand: "omega auth login codex",
+    models: [
+      "gpt-5.4",
+      "gpt-5.3-codex",
+      "gpt-5.2-codex",
+      "gpt-5.1-codex-max",
+      "gpt-5.1-codex-mini",
+      "o3",
+      "o4-mini",
+    ],
   },
   {
     id: "google",
@@ -560,6 +577,14 @@ export function oauthProviderMetaFor(providerId) {
     .toLowerCase();
   if (key === "github-models") {
     return OAUTH_SUBSCRIPTION_PROVIDERS.find((p) => p.id === "github");
+  }
+  if (
+    key === "codex" ||
+    key === "chatgpt" ||
+    key === "openai-codex" ||
+    key === "openai-oidc"
+  ) {
+    return OAUTH_SUBSCRIPTION_PROVIDERS.find((p) => p.id === "openai");
   }
   return (
     OAUTH_SUBSCRIPTION_PROVIDERS.find(

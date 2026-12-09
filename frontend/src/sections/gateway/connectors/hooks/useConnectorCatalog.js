@@ -27,6 +27,7 @@ import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
 import { recordAppliedCatalogAdd } from "./useAppliedCatalogReadiness";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
 import { mcpSwitch } from "../mcp-turn-on";
+import { enrichFallbackCatalogApp } from "../managed-pricing";
 
 // The connector catalog API and the MCP credential vault. The
 // page reads every app the org can add or has added in one list and filters
@@ -44,7 +45,7 @@ async function fetchCatalog() {
     const { data } = await axios.get(endpoints.gateway.connectorCatalog, {
       params: { limit: PAGE_SIZE, page },
     });
-    apps.push(...(data.results || []));
+    apps.push(...(data.results || []).map(enrichFallbackCatalogApp));
     catalog = data.catalog || catalog;
     if (!data.next || page >= (data.total_pages || 1)) break;
   }

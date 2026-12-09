@@ -325,10 +325,14 @@ class GatewayClient:
         return self._request("POST", "/-/keys", json_body=body)
 
     def get_key(self, key_id):
-        return self._request("GET", f"/-/keys/{key_id}")
+        from urllib.parse import quote
+
+        return self._request("GET", f"/-/keys/{quote(str(key_id), safe='')}")
 
     def revoke_key(self, key_id):
-        return self._request("DELETE", f"/-/keys/{key_id}")
+        from urllib.parse import quote
+
+        return self._request("DELETE", f"/-/keys/{quote(str(key_id), safe='')}")
 
     def _committed_key_command(self, method, path, body=None):
         """Narrow strict transport for committed personal-key effects only."""

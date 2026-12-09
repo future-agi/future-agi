@@ -110,6 +110,10 @@ const CUSTOM_LIMIT_META = {
     label: "Max GPUs",
     format: (v) => Number(v).toLocaleString("en-US"),
   },
+  max_gpus_limit: {
+    label: "Max GPUs",
+    format: (v) => Number(v).toLocaleString("en-US"),
+  },
   gpu_limit: {
     label: "Max GPUs",
     format: (v) => Number(v).toLocaleString("en-US"),
@@ -122,7 +126,15 @@ const CUSTOM_LIMIT_META = {
     label: "Living Memory",
     format: (v) => `${Number(v).toLocaleString("en-US")} GB`,
   },
+  memory_gb_included: {
+    label: "Living Memory",
+    format: (v) => `${Number(v).toLocaleString("en-US")} GB`,
+  },
   mcp_calls_monthly: {
+    label: "MCP calls / mo",
+    format: (v) => Number(v).toLocaleString("en-US"),
+  },
+  mcp_calls_included: {
     label: "MCP calls / mo",
     format: (v) => Number(v).toLocaleString("en-US"),
   },

@@ -1194,7 +1194,10 @@ const DevelopDataV2 = ({
       });
 
   const columnDefs = useMemo(() => {
-    if (isLoadingTable || averageMetaData?.isProcessingData) {
+    if (
+      (isLoadingTable && columnConfig.length === 0) ||
+      averageMetaData?.isProcessingData
+    ) {
       return getDefaultColDefs();
     }
     const grouping = {};

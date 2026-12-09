@@ -18,7 +18,6 @@ Deduction waterfall for every settled ``managed`` / ``managed_vendor`` tool call
 
 from __future__ import annotations
 
-import threading
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -28,23 +27,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
+from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import managed_credits
 from ee.usage.services.scoped_credits import consume_scoped_credits
 
 MANAGED_CREDENTIAL_TYPES = frozenset({"managed", "managed_vendor"})
-
-_ORG_LOCKS_GUARD = threading.Lock()
-_ORG_LOCKS: dict[str, threading.RLock] = {}
-
-
-def _org_settlement_lock(org_id: Any) -> threading.RLock:
-    key = str(org_id)
-    with _ORG_LOCKS_GUARD:
-        lock = _ORG_LOCKS.get(key)
-        if lock is None:
-            lock = threading.RLock()
-            _ORG_LOCKS[key] = lock
-        return lock
 
 
 @dataclass(frozen=True)
@@ -216,7 +203,38 @@ def settle_managed_tool_call(
     if not quantity_str:
         quantity_str = "1"
 
-    with _org_settlement_lock(organization.pk), transaction.atomic():
+    wallet_idem_key = managed_credits._bounded(f"tool:{organization.pk}:{idem_key}")
+
+    with transaction.atomic():
+        # DB-level row lock on the org's wallet account (safe across Gunicorn/Celery workers).
+        ManagedCreditAccount.objects.select_for_update().filter(
+            organization=organization
+        ).first()
+
+        # Idempotency guard BEFORE consuming scoped credits: if this tool call was
+        # already settled against the wallet on a prior attempt, never touch scoped
+        # grants that may have been added between retries (prevents double-charge).
+        existing_wallet = ManagedCreditEntry.objects.filter(
+            idempotency_key=wallet_idem_key
+        ).first()
+        if existing_wallet is not None:
+            return ToolSettlementResult(
+                event_id=str(event_id),
+                app_id=norm_app,
+                tool_name=norm_tool,
+                charge_state=existing_wallet.charge_state or "settled_wallet",
+                cost_source=effective_cost_source,
+                upstream_cost_micros=upstream_micros,
+                billed_cost_micros=billed_micros,
+                markup_micros=markup_micros,
+                markup_bps=markup_bps,
+                charged_micros=0,
+                scoped_applied_micros=0,
+                wallet_debited_micros=0,
+                idempotent_replay=True,
+                wallet_entry_id=str(existing_wallet.pk),
+            )
+
         # Step A: Consume eligible scoped credits ("mcp" -> "gateway_mcp" / "all") first.
         scoped_res = consume_scoped_credits(
             organization,

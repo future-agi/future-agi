@@ -10,15 +10,40 @@
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
 from agentcc.services.console_run_auth import ConsoleRunRefused, authorize_console_run
 from agentcc.services.console_run_signer import SignRefused, sign_console_run
 from tfc.utils.general_methods import GeneralMethods
 
+MAX_BODY_BYTES = 64 * 1024
+
+
+def _body_exceeds_limit(request, limit: int = MAX_BODY_BYTES) -> bool:
+    raw_len = request.META.get("CONTENT_LENGTH")
+    if raw_len not in (None, ""):
+        try:
+            if int(raw_len) > limit:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return len(request.body) > limit
+
+
+class ConsoleRunAuthorizationsThrottle(UserRateThrottle):
+    scope = "agentcc_console_run_authorizations"
+    rate = "60/min"
+
+
+class ConsoleRunSignThrottle(AnonRateThrottle):
+    scope = "agentcc_console_run_sign"
+    rate = "600/min"
+
 
 class ConsoleRunAuthorizationsView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ConsoleRunAuthorizationsThrottle]
     _gm = GeneralMethods()
 
     @swagger_auto_schema(
@@ -39,6 +64,12 @@ class ConsoleRunAuthorizationsView(APIView):
         ),
     )
     def post(self, request):
+        if _body_exceeds_limit(request):
+            response = self._gm.custom_error_response(
+                413, "Request body too large.", code="payload_too_large"
+            )
+            response["Cache-Control"] = "no-store"
+            return response
         if getattr(request, "organization", None) is None:
             response = self._gm.bad_request("No organization on the request")
         else:
@@ -59,6 +90,7 @@ class ConsoleRunSignView(APIView):
     # authentication runs here, and so no CSRF or cookie applies.
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [ConsoleRunSignThrottle]
     _gm = GeneralMethods()
 
     @swagger_auto_schema(

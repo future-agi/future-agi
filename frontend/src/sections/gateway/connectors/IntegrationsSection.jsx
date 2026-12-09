@@ -78,8 +78,9 @@ import PopularConnectorsStrip, {
   MarketplaceMetricsStrip,
 } from "./components/PopularConnectorsStrip";
 import RemovalHoldNotice from "./components/RemovalHoldNotice";
-import ToolRouterDrawer from "./components/ToolRouterDrawer";
 import UniversalMcpModal from "./components/UniversalMcpModal";
+
+const ToolRouterDrawer = lazy(() => import("./components/ToolRouterDrawer"));
 import {
   CONNECTION_SCOPES,
   isAppConnected,
@@ -174,8 +175,8 @@ HubTabLabel.propTypes = {
   badgeCount: PropTypes.number,
 };
 
-const UNIFIED_HUB_SUBTITLE =
-  "Connect 2,404 SaaS apps and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.";
+const formatHubSubtitle = (countLabel) =>
+  `Connect ${countLabel} SaaS apps and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
 
 const INITIAL_FACETS = {
   search: "",
@@ -1678,7 +1679,7 @@ export default function IntegrationsSection() {
     <GatewayPageFrame
       adminNotice
       title="Connectors & MCP"
-      description={UNIFIED_HUB_SUBTITLE}
+      description={formatHubSubtitle(connectorCountLabel)}
       testId="integrations-page"
       actions={
         // Secondary actions, centred on the title block.
@@ -2016,16 +2017,20 @@ export default function IntegrationsSection() {
         onKeepEditing={keepEditing}
         onDiscard={discard}
       />
-      <ToolRouterDrawer
-        open={routerOpen}
-        onClose={() => setRouterOpen(false)}
-        onSelectApp={(slug) => {
-          setRouterOpen(false);
-          const found = apps.find((item) => item.id === slug);
-          if (found) open(found);
-          else changeFilters({ ...filters, search: slug });
-        }}
-      />
+      {routerOpen && (
+        <Suspense fallback={null}>
+          <ToolRouterDrawer
+            open={routerOpen}
+            onClose={() => setRouterOpen(false)}
+            onSelectApp={(slug) => {
+              setRouterOpen(false);
+              const found = apps.find((item) => item.id === slug);
+              if (found) open(found);
+              else changeFilters({ ...filters, search: slug });
+            }}
+          />
+        </Suspense>
+      )}
       <UniversalMcpModal
         open={universalMcpOpen}
         onClose={() => setUniversalMcpOpen(false)}

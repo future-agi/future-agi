@@ -21,6 +21,7 @@ is audit-logged without tokens, assertions or content.
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import re
 import time
@@ -155,7 +156,10 @@ def _assertion_deployment(assertion, raw_body, now):
         or iat > now + IAT_AHEAD
         or exp <= now
         or not _canonical_jti(claims["jti"])
-        or claims["bodyhash"] != hashlib.sha256(raw_body).hexdigest()
+        or not isinstance(claims["bodyhash"], str)
+        or not hmac.compare_digest(
+            claims["bodyhash"], hashlib.sha256(raw_body).hexdigest()
+        )
     ):
         raise rejected
     # Spent only after the signature verified, in the store every replica

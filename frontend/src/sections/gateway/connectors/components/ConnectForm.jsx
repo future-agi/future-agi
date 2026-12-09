@@ -65,6 +65,7 @@ import {
   waitsForMCPSwitch,
 } from "../mcp-turn-on";
 import { notify } from "../notify";
+import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
 import { CONNECTION_SCOPES, defaultConnectionScope } from "../connection-scope";
 import ConnectionScopePicker from "./ConnectionScopePicker";
 import MCPTurnOnNotice from "./MCPTurnOnNotice";
@@ -1116,13 +1117,40 @@ export default function ConnectForm({
             gap: 1,
           }}
         >
-          <Chip
-            size="small"
-            color="info"
-            variant="outlined"
-            icon={<Iconify icon="solar:bolt-linear" width={14} />}
-            label="No API key needed · Managed MCP"
-          />
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+            <Chip
+              size="small"
+              color="info"
+              variant="outlined"
+              icon={<Iconify icon="solar:bolt-linear" width={14} />}
+              label="No API key needed · Managed MCP"
+            />
+            {(() => {
+              const pricing = resolveManagedPricing(app, provider);
+              const priceLabel = formatManagedPrice(pricing);
+              return (
+                <>
+                  {priceLabel && (
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      data-testid="managed-price-badge"
+                      label={priceLabel}
+                    />
+                  )}
+                  {pricing?.free_on_failure && (
+                    <Chip
+                      size="small"
+                      color="success"
+                      variant="outlined"
+                      data-testid="managed-free-on-failure-badge"
+                      label="Free on failure"
+                    />
+                  )}
+                </>
+              );
+            })()}
+          </Stack>
           <Typography typography="s2" color="text.secondary">
             {credential?.help?.trim() ||
               `Managed by Future AGI. Enable ${app.name} in one click without bringing your own API key.`}

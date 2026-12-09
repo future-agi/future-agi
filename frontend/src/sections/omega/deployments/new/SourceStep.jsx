@@ -204,7 +204,18 @@ function CliSource({ onUseBundle }) {
 CliSource.propTypes = { onUseBundle: PropTypes.func.isRequired };
 
 /** Step 1: where the project comes from. Calls onReady(bundle) once it checks out. */
-export default function SourceStep({ bundle, onBundle }) {
+export default function SourceStep({
+  bundle,
+  onBundle,
+  selectedFramework: propFramework,
+  onSelectFramework,
+}) {
+  const [localFramework, setLocalFramework] = useState("omega");
+  const activeFramework = propFramework || localFramework;
+  const handleSelectFramework = (fwId) => {
+    setLocalFramework(fwId);
+    if (onSelectFramework) onSelectFramework(fwId);
+  };
   const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
   const options = [
     ...(bundle?.source === "hub" ? [{ value: "hub", label: "Hub source", icon: "archive" }] : []),
@@ -240,7 +251,10 @@ export default function SourceStep({ bundle, onBundle }) {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <AnyAgentFrameworkPanel />
+      <AnyAgentFrameworkPanel
+        selectedFramework={activeFramework}
+        onSelectFramework={handleSelectFramework}
+      />
       <ToggleButtonGroup
         exclusive
         size="small"
@@ -297,4 +311,6 @@ export default function SourceStep({ bundle, onBundle }) {
 SourceStep.propTypes = {
   bundle: PropTypes.object,
   onBundle: PropTypes.func.isRequired,
+  selectedFramework: PropTypes.string,
+  onSelectFramework: PropTypes.func,
 };

@@ -430,6 +430,8 @@ class PricingCardDetailsResultSerializer(serializers.Serializer):
     business_yearly_price = serializers.FloatField()
     discount_percentage = serializers.IntegerField()
     custom_price = serializers.FloatField(required=False, allow_null=True)
+    custom_contract = serializers.JSONField(required=False, allow_null=True)
+    scoped_credits = serializers.JSONField(required=False, allow_null=True)
 
 
 class PricingCardDetailsResponseSerializer(serializers.Serializer):
@@ -859,6 +861,8 @@ class UsageBillingOverviewResultSerializer(serializers.Serializer):
     error = serializers.CharField(required=False)
     pending_cancel = serializers.BooleanField(required=False)
     cancel_at = serializers.CharField(required=False, allow_null=True)
+    custom_contract = serializers.JSONField(required=False, allow_null=True)
+    scoped_credits = serializers.JSONField(required=False, allow_null=True)
 
 
 class UsageBillingOverviewResponseSerializer(serializers.Serializer):

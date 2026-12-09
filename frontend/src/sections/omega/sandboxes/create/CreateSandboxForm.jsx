@@ -299,6 +299,7 @@ function SizePicker({ caps, form, errors, onChange }) {
           sizes={caps.sizes}
           value={form.size}
           suggested={suggestedSize(caps, form)}
+          maxLimits={caps?.limits?.max}
           onChange={(id) => onChange(chooseSize(caps, id))}
         />
       )}

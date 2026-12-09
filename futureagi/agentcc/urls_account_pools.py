@@ -10,6 +10,7 @@ from django.urls import re_path
 
 from agentcc.views.account_pool_analytics import AccountPoolsAnalyticsView
 from agentcc.views.account_pools import (
+    AccountPoolOAuthExchangeView,
     AccountPoolsCollectionView,
     AccountPoolsDetailView,
     AccountPoolsHealthView,
@@ -63,6 +64,11 @@ urlpatterns = [
         r"^account-pools/oauth/start/?$",
         AccountPoolsOAuthStartView.as_view(),
         name="agentcc-account-pools-oauth-start",
+    ),
+    re_path(
+        r"^account-pools/oauth/exchange/?$",
+        AccountPoolOAuthExchangeView.as_view(),
+        name="agentcc-account-pools-oauth-exchange",
     ),
     re_path(
         r"^account-pools/oauth/callback/?$",

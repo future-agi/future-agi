@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -27,6 +27,7 @@ import {
 import {
   extractPoolError,
   useCreatePoolAccount,
+  useExchangePoolOAuth,
   useSaveOAuthClientConfig,
   useStartPoolOAuth,
 } from "./hooks/useAccountPools";
@@ -113,10 +114,12 @@ export default function AddPoolAccountDialog({
   const [showCliConnect, setShowCliConnect] = useState(false);
   const [showClientConfig, setShowClientConfig] = useState(false);
   const [oauthSession, setOauthSession] = useState(null);
+  const [callbackUrlInput, setCallbackUrlInput] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   const createAccount = useCreatePoolAccount();
   const startOAuth = useStartPoolOAuth();
+  const exchangeOAuth = useExchangePoolOAuth();
   const saveClientConfig = useSaveOAuthClientConfig();
 
   const selectedProviderMeta = useMemo(
@@ -138,6 +141,7 @@ export default function AddPoolAccountDialog({
     setProviderId(found.id);
     setErrorMsg("");
     setOauthSession(null);
+    setCallbackUrlInput("");
     setOauthClientId("");
     setOauthClientSecret("");
     setCustomAuthUrl("");
@@ -146,11 +150,18 @@ export default function AddPoolAccountDialog({
     setShowClientConfig(false);
   }, [open, initialProvider]);
 
+  const prefilledClientKeyRef = useRef("");
   useEffect(() => {
-    if (open && savedClientConfig?.client_id && !oauthClientId) {
+    if (!open) {
+      prefilledClientKeyRef.current = "";
+      return;
+    }
+    const key = `${providerId}:${savedClientConfig?.client_id || ""}`;
+    if (savedClientConfig?.client_id && prefilledClientKeyRef.current !== key) {
+      prefilledClientKeyRef.current = key;
       setOauthClientId(savedClientConfig.client_id);
     }
-  }, [open, savedClientConfig, oauthClientId]);
+  }, [open, providerId, savedClientConfig?.client_id]);
 
   const origin =
     typeof window !== "undefined"
@@ -164,6 +175,7 @@ export default function AddPoolAccountDialog({
   const resetAndClose = () => {
     setErrorMsg("");
     setOauthSession(null);
+    setCallbackUrlInput("");
     setLabel("");
     setOauthAccessToken("");
     setOauthRefreshToken("");
@@ -179,12 +191,22 @@ export default function AddPoolAccountDialog({
   const handleProviderChange = (nextId) => {
     setProviderId(nextId);
     setOauthSession(null);
+    setCallbackUrlInput("");
     setOauthClientId("");
     setOauthClientSecret("");
     setCustomAuthUrl("");
     setCustomTokenUrl("");
     setErrorMsg("");
   };
+
+  const isCodexProvider = selectedProviderMeta.id === "openai";
+  const usesCustomClientId = Boolean(oauthClientId.trim());
+  const isManualCallbackFlow = Boolean(
+    oauthSession &&
+      (oauthSession.needs_manual_callback ||
+        (isCodexProvider && !usesCustomClientId) ||
+        String(oauthSession.redirect_uri || "").includes("localhost:1455")),
+  );
 
   const handleStartOAuth = async () => {
     setErrorMsg("");
@@ -194,7 +216,8 @@ export default function AddPoolAccountDialog({
         label: label.trim() || `${selectedProviderMeta.shortName} OAuth`,
         scope,
         client_id: oauthClientId.trim() || undefined,
-        redirect_uri: callbackUri,
+        redirect_uri:
+          isCodexProvider && !usesCustomClientId ? undefined : callbackUri,
         auth_url:
           selectedProviderMeta.id === "custom"
             ? customAuthUrl.trim() || undefined
@@ -206,15 +229,55 @@ export default function AddPoolAccountDialog({
         strategy: defaultStrategy,
       });
       setOauthSession(resp);
-      enqueueSnackbar("OAuth2 PKCE authorization ready", {
-        variant: "success",
-      });
+      setCallbackUrlInput("");
+      if (
+        resp?.authorization_url &&
+        typeof window !== "undefined" &&
+        (isCodexProvider || resp.needs_manual_callback)
+      ) {
+        window.open(resp.authorization_url, "_blank", "noopener,noreferrer");
+      }
+      enqueueSnackbar(
+        isCodexProvider
+          ? "OpenAI Codex sign-in opened — paste the redirect URL below to finish"
+          : "OAuth2 PKCE authorization ready",
+        { variant: "success" },
+      );
     } catch (err) {
       setShowCliConnect(true);
       setErrorMsg(
         extractPoolError(
           err,
           "Workspace OAuth client is not configured yet — connect via Terminal / CLI or add a Custom OAuth Client below.",
+        ),
+      );
+    }
+  };
+
+  const handleCompleteCodexExchange = async () => {
+    setErrorMsg("");
+    const pasted = callbackUrlInput.trim();
+    if (!pasted) {
+      setErrorMsg(
+        "Paste the full http://localhost:1455/auth/callback?code=... URL from your browser.",
+      );
+      return;
+    }
+    try {
+      await exchangeOAuth.mutateAsync({
+        callback_url: pasted,
+        state: oauthSession?.state || undefined,
+      });
+      enqueueSnackbar(
+        `${selectedProviderMeta.shortName} subscription connected`,
+        { variant: "success" },
+      );
+      resetAndClose();
+    } catch (err) {
+      setErrorMsg(
+        extractPoolError(
+          err,
+          "Could not complete Codex sign-in. Verify you pasted the full redirect URL and try again.",
         ),
       );
     }
@@ -281,6 +344,7 @@ export default function AddPoolAccountDialog({
   const busy =
     createAccount.isPending ||
     startOAuth.isPending ||
+    exchangeOAuth.isPending ||
     saveClientConfig.isPending;
 
   const continueCtaLabel =
@@ -450,7 +514,85 @@ export default function AddPoolAccountDialog({
                 : continueCtaLabel}
             </Button>
 
-            {oauthSession && (
+            {oauthSession && isManualCallbackFlow && (
+              <Stack
+                spacing={1.25}
+                data-testid="pool-codex-callback-paste"
+                sx={{
+                  p: 1.5,
+                  borderRadius: "8px",
+                  border: "1px solid",
+                  borderColor: "primary.main",
+                  bgcolor: alpha(theme.palette.primary.main, 0.04),
+                }}
+              >
+                <Typography variant="s3" color="text.secondary">
+                  After signing into OpenAI, your browser will redirect to
+                  localhost:1455 — copy that full URL from the address bar and
+                  paste it here.
+                </Typography>
+                <TextField
+                  size="small"
+                  label="Paste the redirect URL from your browser"
+                  placeholder="http://localhost:1455/auth/callback?code=...&state=..."
+                  value={callbackUrlInput}
+                  onChange={(e) => setCallbackUrlInput(e.target.value)}
+                  fullWidth
+                  inputProps={{
+                    "data-testid": "pool-oauth-callback-url-input",
+                  }}
+                />
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  spacing={1}
+                  flexWrap="wrap"
+                  useFlexGap
+                >
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      size="small"
+                      variant="text"
+                      component="a"
+                      href={oauthSession.authorization_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open Login Again ↗
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="text"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(
+                          oauthSession.authorization_url,
+                        );
+                        enqueueSnackbar("Authorization URL copied", {
+                          variant: "info",
+                        });
+                      }}
+                    >
+                      Copy URL
+                    </Button>
+                  </Stack>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="primary"
+                    disabled={busy || !callbackUrlInput.trim()}
+                    onClick={handleCompleteCodexExchange}
+                    data-testid="pool-complete-codex-signin-btn"
+                  >
+                    {exchangeOAuth.isPending
+                      ? "Completing Sign-In..."
+                      : "Complete Codex Sign-In"}
+                  </Button>
+                </Stack>
+              </Stack>
+            )}
+
+            {oauthSession && !isManualCallbackFlow && (
               <Alert
                 severity="success"
                 data-testid="pool-oauth-session-ready"

@@ -18,6 +18,17 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
   const stoppedCount = deployments.filter(
     (d) => d.stopped || d.status === "stopped",
   ).length;
+  const activeCanaries = deployments.filter(
+    (d) => d?.canary && d.canary.status === "active",
+  ).length;
+  const totalReqPerMin = deployments.reduce((acc, d) => {
+    const rpm = Number(d?.metrics?.reqPerMin);
+    return Number.isFinite(rpm) && rpm > 0 ? acc + rpm : acc;
+  }, 0);
+  const trafficSummary =
+    totalReqPerMin > 0
+      ? `${totalReqPerMin.toLocaleString()} req/min · 0% BYOK markup`
+      : "— · 0% BYOK markup";
 
   return (
     <Box
@@ -77,7 +88,9 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
           fontWeight={600}
           sx={{ fontVariantNumeric: "tabular-nums", mt: 0.5 }}
         >
-          94.2% eval floor · Auto-rollback armed
+          {activeCanaries > 0
+            ? `${activeCanaries} active ${activeCanaries === 1 ? "canary" : "canaries"}`
+            : "No active canaries"}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           Progressive 1→5→25→50→100% traffic split
@@ -100,7 +113,7 @@ export default function DeployInstrumentStrip({ deployments = [] }) {
           fontWeight={600}
           sx={{ fontVariantNumeric: "tabular-nums", mt: 0.5 }}
         >
-          45,677 RPS · 0% BYOK markup
+          {trafficSummary}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
           Managed Memory · Postgres · Redis · S3

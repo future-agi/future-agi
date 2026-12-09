@@ -493,7 +493,7 @@ def _row(event_id, organization, record):
         bytes_in=_non_negative_int(record.get("bytes_in")),
         bytes_out=_non_negative_int(record.get("bytes_out")),
         billing_mode=_text(record.get("billing_mode"), 16),
-        credential_type=_text(record.get("credential_type"), 8),
+        credential_type=_text(record.get("credential_type"), 32),
         credential_source=_text(record.get("credential_source"), 16),
         fallback_from=_text(record.get("fallback_from"), 16),
         upstream_cost_micros=_non_negative_int(record.get("upstream_cost_micros"), 0),

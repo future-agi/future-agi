@@ -179,6 +179,21 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }),
+    playgroundInvoke: (id, payload) =>
+      omegaJson(deploymentRoutes.playgroundInvoke(id), {
+        method: "POST",
+        json: payload,
+      }),
+    canaryPromote: (id, payload = {}) =>
+      omegaJson(deploymentRoutes.canaryPromote(id), {
+        method: "POST",
+        json: payload,
+      }).then((body) => body?.deployment || body),
+    canaryRollback: (id, payload = {}) =>
+      omegaJson(deploymentRoutes.canaryRollback(id), {
+        method: "POST",
+        json: payload,
+      }).then((body) => body?.deployment || body),
     redeployLive: (id, payload = {}) =>
       omegaJson(deploymentRoutes.redeploy(id), {
         method: "POST",

@@ -246,15 +246,25 @@ func (s *Server) poolTestProvider(workspaceID string, sel *accountpool.SelectedA
 	if secret == "" {
 		return nil, "", errPoolProviderBuild
 	}
-	tcfg := &tenant.ProviderConfig{
-		Enabled: true,
-		APIKey:  secret,
-		BaseURL: sel.Account.BaseURL,
-		Models:  sel.Account.Models,
-	}
-	p, err := s.handlers.orgProviderCache.GetOrCreateWithTenantConfig(poolProviderCacheOrg(workspaceID, sel.Account.ID, secret), sel.Account.Provider, secret, tcfg)
-	if err != nil || p == nil {
-		return nil, "", errPoolProviderBuild
+	var p providers.Provider
+	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {
+		chatgptAcctID := sel.Account.ChatGPTAccountID
+		if chatgptAcctID == "" {
+			chatgptAcctID = sel.Credentials.ChatGPTAccountID
+		}
+		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, sel.Account.BaseURL, nil)
+	} else {
+		tcfg := &tenant.ProviderConfig{
+			Enabled: true,
+			APIKey:  secret,
+			BaseURL: sel.Account.BaseURL,
+			Models:  sel.Account.Models,
+		}
+		var err error
+		p, err = s.handlers.orgProviderCache.GetOrCreateWithTenantConfig(poolProviderCacheOrg(workspaceID, sel.Account.ID, secret), sel.Account.Provider, secret, tcfg)
+		if err != nil || p == nil {
+			return nil, "", errPoolProviderBuild
+		}
 	}
 	upstream := model
 	if prefix, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(prefix, sel.Account.Provider) {

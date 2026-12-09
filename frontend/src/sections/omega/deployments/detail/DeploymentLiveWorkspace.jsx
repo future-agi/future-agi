@@ -137,7 +137,7 @@ export function TestEndpointPanel({ deployment, compact = false }) {
             size="small"
             color="success"
             variant="outlined"
-            label={`Active: ${deployment.liveRevision || deployment.revision || "rev_04"}`}
+            label={`Active: ${deployment.liveRevision || deployment.revision || "—"}`}
           />
         </Box>
       )}
@@ -291,32 +291,80 @@ TestEndpointDialog.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
+function normalizeReplicaCounts(deployment) {
+  const rawReplicas = deployment?.replicas;
+  if (Array.isArray(rawReplicas)) {
+    const total = rawReplicas.length;
+    const ready =
+      typeof deployment?.readyReplicas === "number"
+        ? deployment.readyReplicas
+        : rawReplicas.filter((r) => {
+            const state = String(r?.state || r?.status || "").toLowerCase();
+            return (
+              state === "live" ||
+              state === "ready" ||
+              state === "running" ||
+              state === "healthy"
+            );
+          }).length;
+    return { ready, total };
+  }
+  const total =
+    typeof rawReplicas === "number" && Number.isFinite(rawReplicas)
+      ? rawReplicas
+      : typeof deployment?.readyReplicas === "number" &&
+          Number.isFinite(deployment.readyReplicas)
+        ? deployment.readyReplicas
+        : 0;
+  const ready =
+    typeof deployment?.readyReplicas === "number" &&
+    Number.isFinite(deployment.readyReplicas)
+      ? deployment.readyReplicas
+      : total;
+  return { ready, total };
+}
+
 export function DeploymentOverviewMetrics({ deployment }) {
   const metrics = deployment.metrics || {};
-  const ready = deployment.readyReplicas ?? deployment.replicas ?? 2;
-  const total = deployment.replicas ?? ready;
+  const { ready, total } = normalizeReplicaCounts(deployment);
   const scaling = normalizeScaling(deployment.scaling);
   const tracing = normalizeTracing(deployment.tracing, deployment.observe);
 
+  const hasLatency =
+    metrics.p50Ms !== undefined && metrics.p50Ms !== null;
   const kpis = [
     {
       label: "Throughput",
-      value: `${metrics.reqPerMin ?? 42} req/min`,
-      sub: "Live 5-min rolling window",
+      value:
+        metrics.reqPerMin !== undefined && metrics.reqPerMin !== null
+          ? `${metrics.reqPerMin} req/min`
+          : "—",
+      sub:
+        metrics.reqPerMin !== undefined && metrics.reqPerMin !== null
+          ? "Live 5-min rolling window"
+          : "No traffic recorded yet",
     },
     {
       label: "Latency (p50 / p95)",
-      value: `${metrics.p50Ms ?? 210} ms / ${metrics.p95Ms ?? 580} ms`,
-      sub: deployment.healthProbe || "/healthz · 200 OK",
+      value: hasLatency
+        ? `${metrics.p50Ms} ms / ${metrics.p95Ms ?? "—"} ms`
+        : "—",
+      sub: deployment.healthProbe || "/healthz",
     },
     {
       label: "Error Rate",
-      value: `${metrics.errorRatePct ?? 0.1}%`,
-      sub: `Uptime ${metrics.uptimePct ?? 99.98}% (30d)`,
+      value:
+        metrics.errorRatePct !== undefined && metrics.errorRatePct !== null
+          ? `${metrics.errorRatePct}%`
+          : "—",
+      sub:
+        metrics.uptimePct !== undefined && metrics.uptimePct !== null
+          ? `Uptime ${metrics.uptimePct}% (30d)`
+          : "No error telemetry yet",
     },
     {
       label: "Active Revision",
-      value: String(deployment.liveRevision || deployment.revision || "rev_04"),
+      value: String(deployment.liveRevision || deployment.revision || "—"),
       sub: `${ready}/${total} replicas ready · ${deployment.strategy || "zero-downtime"}`,
     },
   ];

@@ -44,7 +44,9 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -404,3 +406,209 @@ def rated_through(now: datetime | None = None) -> datetime | None:
     if not oldest:
         return now
     return min(oldest) - timedelta(microseconds=1)
+
+
+# --- category-scoped credit deduction for product rating & invoices (P0-3) ---
+
+PRODUCT_TO_CREDIT_CATEGORY: dict[str, str] = {
+    # Observe (Tracing, Logs, Spans, Retention)
+    "observe": "observe",
+    "observability": "observe",
+    "tracing": "observe",
+    "traces": "observe",
+    "spans": "observe",
+    "logs": "observe",
+    "retention": "observe",
+    "otel": "observe",
+    # Evaluate (Evals, Judges, Experiments)
+    "evaluate": "evaluate",
+    "evals": "evaluate",
+    "eval": "evaluate",
+    "evaluation": "evaluate",
+    "judges": "evaluate",
+    "experiment": "evaluate",
+    "experiments": "evaluate",
+    # Protect (Guardrails)
+    "protect": "protect",
+    "guardrails": "protect",
+    # Simulate (RL Environments)
+    "simulate": "simulate",
+    "simulation": "simulate",
+    "rl": "simulate",
+    # Living Memory
+    "memory": "memory",
+    "living_memory": "memory",
+    # Sandboxes & GPUs
+    "sandboxes": "sandboxes",
+    "sandbox": "sandboxes",
+    "gpu": "sandboxes",
+    "gpus": "sandboxes",
+    # AI Gateway & Managed MCP
+    "gateway_mcp": "gateway_mcp",
+    "gateway": "gateway_mcp",
+    "mcp": "gateway_mcp",
+    "tools": "gateway_mcp",
+    "tool": "gateway_mcp",
+    "managed_spend": "gateway_mcp",
+    # Hosted Deployments
+    "deployments": "deployments",
+    "deployment": "deployments",
+    "agents": "deployments",
+    "agent": "deployments",
+}
+
+
+def product_to_credit_category(product_or_dimension: str) -> str | None:
+    """Map a billing product or dimension name to a canonical scoped-credit category."""
+    key = str(product_or_dimension or "").strip().lower()
+    if not key:
+        return None
+    if key in PRODUCT_TO_CREDIT_CATEGORY:
+        return PRODUCT_TO_CREDIT_CATEGORY[key]
+    for prefix, category in (
+        ("observe", "observe"),
+        ("trace", "observe"),
+        ("span", "observe"),
+        ("eval", "evaluate"),
+        ("protect", "protect"),
+        ("guardrail", "protect"),
+        ("simulat", "simulate"),
+        ("memory", "memory"),
+        ("sandbox", "sandboxes"),
+        ("gpu", "sandboxes"),
+        ("mcp", "gateway_mcp"),
+        ("gateway", "gateway_mcp"),
+        ("deploy", "deployments"),
+    ):
+        if key.startswith(prefix):
+            return category
+    return None
+
+
+def _to_decimal_usd(value: Decimal | int | float | str) -> Decimal:
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
+def apply_scoped_credits_to_product_charge(
+    organization,
+    *,
+    product: str,
+    amount_usd: Decimal | int | float | str,
+    idempotency_key: str,
+    reference_id: str = "",
+    metadata: dict[str, Any] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Apply eligible scoped credits to a single rated product charge.
+
+    - Startup Plan grants scoped to ``["observe", "evaluate"]`` automatically reduce
+      Observability and Evaluate charges while leaving unallowed categories
+      (e.g. ``mcp``, ``sandboxes``, ``deployments``) untouched at full gross amount.
+    - Strictly idempotent on ``idempotency_key``.
+    """
+    from ee.usage.services.scoped_credits import consume_scoped_credits
+
+    gross = _to_decimal_usd(amount_usd)
+    category = product_to_credit_category(product)
+    if gross <= Decimal("0") or category is None:
+        return {
+            "category": category,
+            "gross_amount_usd": gross,
+            "scoped_credits_applied_usd": Decimal("0.00"),
+            "net_amount_usd": max(Decimal("0.00"), gross),
+            "applied_micros": 0,
+            "remainder_micros": int((max(Decimal("0.00"), gross) * Decimal("1000000")).to_integral_value()),
+            "grants_used": [],
+            "idempotent_replay": False,
+        }
+
+    res = consume_scoped_credits(
+        organization,
+        category=category,
+        amount_usd=gross,
+        idempotency_key=idempotency_key,
+        reference_id=reference_id,
+        metadata={"product": str(product), **(metadata or {})},
+        now=now,
+    )
+    return {
+        "category": category,
+        "gross_amount_usd": gross,
+        "scoped_credits_applied_usd": res["applied_usd"],
+        "net_amount_usd": res["remainder_to_bill_usd"],
+        "applied_micros": res["applied_micros"],
+        "remainder_micros": res["remainder_micros"],
+        "grants_used": res["grants_used"],
+        "idempotent_replay": res["idempotent_replay"],
+    }
+
+
+def apply_scoped_credits_to_invoice_lines(
+    organization,
+    line_items: list[dict[str, Any]],
+    *,
+    invoice_period: str,
+    idempotency_prefix: str = "",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Apply category-scoped credits across rated invoice line items before billing.
+
+    Each line item dict may specify ``category``, ``product``, or ``dimension``
+    and ``amount_usd`` or ``amount``. Returns updated line items with
+    ``gross_amount_usd``, ``scoped_credits_applied_usd``, and ``net_amount_usd``,
+    plus invoice-level totals.
+    """
+    prefix = (idempotency_prefix or f"invoice:{organization.pk}:{invoice_period}").strip()
+    rated_lines: list[dict[str, Any]] = []
+    gross_total = Decimal("0.00")
+    credits_total = Decimal("0.00")
+    net_total = Decimal("0.00")
+
+    for idx, item in enumerate(line_items or []):
+        line = dict(item)
+        raw_amount = line.get("amount_usd")
+        if raw_amount is None:
+            raw_amount = line.get("amount", Decimal("0.00"))
+        gross = _to_decimal_usd(raw_amount)
+        product_hint = (
+            line.get("category")
+            or line.get("product")
+            or line.get("dimension")
+            or ""
+        )
+        line_key = str(line.get("idempotency_key") or f"{prefix}:line:{idx}:{product_hint}")[:255]
+
+        deduction = apply_scoped_credits_to_product_charge(
+            organization,
+            product=str(product_hint),
+            amount_usd=gross,
+            idempotency_key=line_key,
+            reference_id=str(line.get("reference_id") or invoice_period)[:128],
+            metadata={"invoice_period": invoice_period, "line_index": idx},
+            now=now,
+        )
+        applied = deduction["scoped_credits_applied_usd"]
+        net = deduction["net_amount_usd"]
+
+        line["credit_category"] = deduction["category"]
+        line["gross_amount_usd"] = gross
+        line["scoped_credits_applied_usd"] = applied
+        line["net_amount_usd"] = net
+        line["amount"] = net
+        line["grants_used"] = deduction["grants_used"]
+        line["idempotent_replay"] = deduction["idempotent_replay"]
+        rated_lines.append(line)
+
+        gross_total += gross
+        credits_total += applied
+        net_total += net
+
+    return {
+        "invoice_period": invoice_period,
+        "line_items": rated_lines,
+        "gross_total_usd": gross_total,
+        "scoped_credits_applied_usd": credits_total,
+        "net_total_usd": net_total,
+    }

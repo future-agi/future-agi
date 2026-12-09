@@ -94,7 +94,7 @@ class AgentccToolCall(models.Model):
 
     # Billing; cost columns are integer micros (USD x 1e6).
     billing_mode = models.CharField(max_length=16, blank=True, default="")
-    credential_type = models.CharField(max_length=8, blank=True, default="")
+    credential_type = models.CharField(max_length=32, blank=True, default="")
     credential_source = models.CharField(max_length=16, blank=True, default="")
     fallback_from = models.CharField(max_length=16, blank=True, default="")
     upstream_cost_micros = models.BigIntegerField(default=0)

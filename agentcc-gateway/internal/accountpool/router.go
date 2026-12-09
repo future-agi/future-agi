@@ -237,8 +237,29 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 		}
 		p.StickyAffinityTTLSec = *req.StickyAffinityTTLSec
 	}
+	if req.FallbackToBYOK != nil {
+		p.FallbackToBYOK = *req.FallbackToBYOK
+	}
 	m.policies[caller.WorkspaceID] = p
 	return p, nil
+}
+
+// HasMatchingAccount reports whether caller has at least one active pooled account
+// matching model (even if currently rate-limited / cooled down / exhausted).
+func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
+	wantModel := strings.TrimSpace(model)
+	if !caller.Valid() || wantModel == "" {
+		return false
+	}
+	for _, a := range m.store.List(caller.WorkspaceID) {
+		if a == nil || a.Paused || !CanAccess(caller, a) {
+			continue
+		}
+		if accountSupportsModel(a, wantModel) {
+			return true
+		}
+	}
+	return false
 }
 
 // RecordUsage records token, spend, and prompt-cache telemetry for an account.
@@ -366,6 +387,15 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		ExpiresAt:    req.TokenExpiresAt,
 		TokenURL:     tokenURL,
 	}
+	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
+		claims := ExtractOpenAICodexClaims("", accessToken)
+		mat.ChatGPTAccountID = claims.ChatGPTAccountID
+		mat.PlanType = claims.PlanType
+		mat.Email = claims.Email
+		if mat.ClientID == "" {
+			mat.ClientID = OpenAICodexClientID()
+		}
+	}
 	if mat.ActiveSecret() == "" {
 		return nil, fmt.Errorf("%w: api_key or oauth_access_token is required", ErrInvalidInput)
 	}
@@ -380,6 +410,8 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		if err != nil {
 			return nil, err
 		}
+	} else if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
+		modelsList = DefaultCodexModels()
 	} else {
 		modelsList = DefaultModelsForProvider(provider)
 	}
@@ -410,11 +442,14 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		MonthlyUSDCap:  req.MonthlyUSDCap,
 		Strategy:       strategy,
 		KeyFingerprint: MaskSecret(mat.ActiveSecret()),
-		BaseURL:        baseURL,
-		OAuthProvider:  oauthProv,
-		OAuthScopes:    append([]string(nil), req.OAuthScopes...),
-		TokenExpiresAt: req.TokenExpiresAt,
-		Ciphertext:     ciphertext,
+		BaseURL:          baseURL,
+		OAuthProvider:    oauthProv,
+		OAuthScopes:      append([]string(nil), req.OAuthScopes...),
+		TokenExpiresAt:   req.TokenExpiresAt,
+		ChatGPTAccountID: mat.ChatGPTAccountID,
+		PlanType:         mat.PlanType,
+		Email:            mat.Email,
+		Ciphertext:       ciphertext,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -466,11 +501,14 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		DailyTokenCap:  pending.DailyTokenCap,
 		MonthlyUSDCap:  pending.MonthlyUSDCap,
 		Strategy:       pending.Strategy,
-		KeyFingerprint: MaskSecret(mat.ActiveSecret()),
-		OAuthProvider:  pending.Provider,
-		OAuthScopes:    append([]string(nil), pending.Scopes...),
-		TokenExpiresAt: mat.ExpiresAt,
-		Ciphertext:     ciphertext,
+		KeyFingerprint:   MaskSecret(mat.ActiveSecret()),
+		OAuthProvider:    pending.Provider,
+		OAuthScopes:      append([]string(nil), pending.Scopes...),
+		TokenExpiresAt:   mat.ExpiresAt,
+		ChatGPTAccountID: mat.ChatGPTAccountID,
+		PlanType:         mat.PlanType,
+		Email:            mat.Email,
+		Ciphertext:       ciphertext,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -1337,7 +1375,13 @@ func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Dur
 }
 
 func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) []string {
-	if m.refreshClient == nil || acct == nil || secret == "" {
+	if acct == nil || secret == "" {
+		return nil
+	}
+	if IsCodexOAuthAccount(acct, CredentialMaterial{}) {
+		return DefaultCodexModels()
+	}
+	if m.refreshClient == nil {
 		return nil
 	}
 	prov := strings.ToLower(strings.TrimSpace(acct.Provider))
@@ -1703,11 +1747,14 @@ func (m *Manager) toView(a *Account) *AccountView {
 		Paused:         a.Paused,
 		Status:         m.accountStatus(a),
 		KeyFingerprint: a.KeyFingerprint,
-		BaseURL:        a.BaseURL,
-		OAuthProvider:  a.OAuthProvider,
-		OAuthScopes:    append([]string(nil), a.OAuthScopes...),
-		TokenExpiresAt: a.TokenExpiresAt,
-		Quota:          snap,
+		BaseURL:          a.BaseURL,
+		OAuthProvider:    a.OAuthProvider,
+		OAuthScopes:      append([]string(nil), a.OAuthScopes...),
+		TokenExpiresAt:   a.TokenExpiresAt,
+		ChatGPTAccountID: a.ChatGPTAccountID,
+		PlanType:         a.PlanType,
+		Email:            a.Email,
+		Quota:            snap,
 		CreatedAt:      a.CreatedAt,
 		UpdatedAt:      a.UpdatedAt,
 	}

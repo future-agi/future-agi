@@ -116,4 +116,79 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(screen.getByTestId("pool-oauth-client-id-input")).toHaveValue("");
     expect(screen.getByTestId("pool-oauth-client-secret-input")).toHaveValue("");
   });
+
+  it("supports OpenAI Codex PKCE sign-in with Vorflux localhost:1455 callback paste exchange", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const onClose = vi.fn();
+    mockPost
+      .mockResolvedValueOnce({
+        data: {
+          provider: "openai-codex",
+          state: "codex-state-123",
+          redirect_uri: "http://localhost:1455/auth/callback",
+          needs_manual_callback: true,
+          authorization_url:
+            "https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&state=codex-state-123",
+          code_challenge_method: "S256",
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          provider: "openai-codex",
+          state: "codex-state-123",
+          account: { id: "pool_codex_1", provider: "openai" },
+        },
+      });
+
+    renderDialog({ initialProvider: "codex", onClose });
+    expect(
+      screen.getByText("Connect OpenAI Codex (ChatGPT Plus / Pro)"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
+      "Sign in with OpenAI Codex ↗",
+    );
+
+    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/account-pools/oauth/start",
+        expect.objectContaining({
+          provider: "openai-codex",
+          redirect_uri: undefined,
+        }),
+        expect.any(Object),
+      );
+    });
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.stringContaining("https://auth.openai.com/oauth/authorize"),
+      "_blank",
+      "noopener,noreferrer",
+    );
+
+    const pasteInput = await screen.findByTestId(
+      "pool-oauth-callback-url-input",
+    );
+    fireEvent.change(pasteInput, {
+      target: {
+        value:
+          "http://localhost:1455/auth/callback?code=codex_code_99&state=codex-state-123",
+      },
+    });
+    fireEvent.click(screen.getByTestId("pool-complete-codex-signin-btn"));
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/account-pools/oauth/exchange",
+        {
+          callback_url:
+            "http://localhost:1455/auth/callback?code=codex_code_99&state=codex-state-123",
+          state: "codex-state-123",
+        },
+        expect.any(Object),
+      );
+    });
+    expect(onClose).toHaveBeenCalled();
+    openSpy.mockRestore();
+  });
 });

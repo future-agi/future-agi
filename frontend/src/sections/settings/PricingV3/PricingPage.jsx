@@ -52,6 +52,10 @@ import {
   usePlansAndAddons,
   PLANS_QUERY_KEY,
 } from "src/hooks/use-plans-and-addons";
+import {
+  CUSTOM_BILLING_QUERY_KEY,
+  useCustomBillingSummary,
+} from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { BILLING_SETTINGS_QUERY_KEY } from "src/hooks/use-billing-settings";
@@ -739,6 +743,9 @@ export default function PricingPage() {
     true,
     { errorHandled: true },
   );
+  const { data: customBilling } = useCustomBillingSummary(
+    !data?.custom_contract && !data?.scoped_credits,
+  );
 
   const upgradeMutation = useMutation({
     mutationFn: async ({ planKey, interval }) => {
@@ -776,6 +783,7 @@ export default function PricingPage() {
   const refreshBilling = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
     queryClient.invalidateQueries({ queryKey: BILLING_SETTINGS_QUERY_KEY });
+    queryClient.invalidateQueries({ queryKey: CUSTOM_BILLING_QUERY_KEY });
     queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
     queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
   }, [queryClient]);
@@ -875,8 +883,10 @@ export default function PricingPage() {
     );
   }
 
-  const customContract = data?.custom_contract || null;
-  const scopedCredits = data?.scoped_credits || null;
+  const customContract =
+    data?.custom_contract ?? customBilling?.custom_contract ?? null;
+  const scopedCredits =
+    data?.scoped_credits ?? customBilling?.scoped_credits ?? null;
   const normalizedPlan = PLAN_ALIAS_MAP[data?.current_plan] || "developer";
   const isCustomOrStartupPlan = Boolean(
     customContract && !PLAN_ALIAS_MAP[data?.current_plan],

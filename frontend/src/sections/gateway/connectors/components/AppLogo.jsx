@@ -63,27 +63,10 @@ function bundled(src) {
     : null;
 }
 
-// Tail-catalog brand favicon fallback from a verified vendor domain when no
-// bundled SVG exists. LogoMark falls back to crisp initials cleanly on error.
-function vendorFavicon(app) {
-  const domains = app?.vendor?.domains;
-  if (!Array.isArray(domains) || domains.length === 0) return null;
-  const raw = String(domains[0] || "")
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .split("/")[0];
-  if (
-    !raw ||
-    !raw.includes(".") ||
-    raw.endsWith(".test") ||
-    raw.endsWith(".local") ||
-    raw.endsWith(".invalid") ||
-    !/^[a-z0-9.-]+$/.test(raw)
-  ) {
-    return null;
-  }
-  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(raw)}&sz=64`;
+// Tail-catalog apps without a bundled SVG fall back directly to crisp DS
+// initials tiles (avoiding unguarded external favicon requests that 404).
+function vendorFavicon() {
+  return null;
 }
 
 // The app's mark: the console's own logo for its catalog id (APP_LOGOS, its

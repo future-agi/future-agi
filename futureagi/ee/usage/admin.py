@@ -645,7 +645,7 @@ class ScopedCreditGrantInline(admin.StackedInline):
         ("total_months", "months_granted", "active"),
         ("starts_at", "expires_at", "next_refill_at", "last_refilled_at"),
     )
-    readonly_fields = ("months_granted", "last_refilled_at")
+    readonly_fields = ("remaining_balance_usd", "months_granted", "last_refilled_at")
 
 
 class CustomContractInvoiceInline(admin.TabularInline):
@@ -907,10 +907,45 @@ class ScopedCreditGrantAdmin(admin.ModelAdmin):
     def eligible_categories_display(self, obj):
         return ", ".join(obj.eligible_categories or [])
 
+    def get_readonly_fields(self, request, obj=None):
+        readonly = tuple(super().get_readonly_fields(request, obj))
+        if obj is not None and "remaining_balance_usd" not in readonly:
+            return readonly + ("remaining_balance_usd",)
+        return readonly
+
     def save_model(self, request, obj, form, change):
+        import uuid as _uuid
+        from django.db import transaction
+
         if not obj.created_by_id:
             obj.created_by = request.user
-        super().save_model(request, obj, form, change)
+        with transaction.atomic():
+            prior_balance = None
+            if change and obj.pk:
+                prior_balance = (
+                    ScopedCreditGrant.objects.select_for_update()
+                    .filter(pk=obj.pk)
+                    .values_list("remaining_balance_usd", flat=True)
+                    .first()
+                )
+            super().save_model(request, obj, form, change)
+            if prior_balance is not None and obj.remaining_balance_usd != prior_balance:
+                delta = obj.remaining_balance_usd - prior_balance
+                ScopedCreditLedgerEntry.objects.create(
+                    grant=obj,
+                    organization=obj.organization,
+                    entry_type=ScopedCreditEntryTypeChoices.ADJUST,
+                    category="all",
+                    amount_usd=delta,
+                    balance_after_usd=obj.remaining_balance_usd,
+                    idempotency_key=f"admin-adjust:{obj.pk}:{_uuid.uuid4().hex}",
+                    reference_id="django-admin",
+                    actor=request.user if getattr(request, "user", None) and request.user.is_authenticated else None,
+                    metadata={
+                        "prior_balance_usd": str(prior_balance),
+                        "new_balance_usd": str(obj.remaining_balance_usd),
+                    },
+                )
 
     @admin.action(description="Refill monthly credits now")
     def action_refill_monthly_credits(self, request, queryset):

@@ -83,16 +83,19 @@ func (c Caller) Valid() bool {
 // CredentialMaterial holds sensitive secrets encrypted at rest by Vault.
 // It must NEVER be serialized directly into HTTP responses or logs.
 type CredentialMaterial struct {
-	APIKey       string            `json:"api_key,omitempty"`
-	AccessToken  string            `json:"access_token,omitempty"`
-	RefreshToken string            `json:"refresh_token,omitempty"`
-	TokenType    string            `json:"token_type,omitempty"`
-	IDToken      string            `json:"id_token,omitempty"`
-	ExpiresAt    *time.Time        `json:"expires_at,omitempty"`
-	ClientID     string            `json:"client_id,omitempty"`
-	ClientSecret string            `json:"client_secret,omitempty"`
-	TokenURL     string            `json:"token_url,omitempty"`
-	ExtraHeaders map[string]string `json:"extra_headers,omitempty"`
+	APIKey           string            `json:"api_key,omitempty"`
+	AccessToken      string            `json:"access_token,omitempty"`
+	RefreshToken     string            `json:"refresh_token,omitempty"`
+	TokenType        string            `json:"token_type,omitempty"`
+	IDToken          string            `json:"id_token,omitempty"`
+	ExpiresAt        *time.Time        `json:"expires_at,omitempty"`
+	ClientID         string            `json:"client_id,omitempty"`
+	ClientSecret     string            `json:"client_secret,omitempty"`
+	TokenURL         string            `json:"token_url,omitempty"`
+	ChatGPTAccountID string            `json:"chatgpt_account_id,omitempty"`
+	PlanType         string            `json:"plan_type,omitempty"`
+	Email            string            `json:"email,omitempty"`
+	ExtraHeaders     map[string]string `json:"extra_headers,omitempty"`
 }
 
 // ActiveSecret returns the usable bearer/API credential for upstream calls.
@@ -121,11 +124,14 @@ type Account struct {
 	Strategy       Strategy   `json:"strategy"`
 	Paused         bool       `json:"paused"`
 	KeyFingerprint string     `json:"key_fingerprint"`
-	BaseURL        string     `json:"base_url,omitempty"`
-	OAuthProvider  string     `json:"oauth_provider,omitempty"`
-	OAuthScopes    []string   `json:"oauth_scopes,omitempty"`
-	TokenExpiresAt *time.Time `json:"token_expires_at,omitempty"`
-	Ciphertext     string     `json:"ciphertext"`
+	BaseURL          string     `json:"base_url,omitempty"`
+	OAuthProvider    string     `json:"oauth_provider,omitempty"`
+	OAuthScopes      []string   `json:"oauth_scopes,omitempty"`
+	TokenExpiresAt   *time.Time `json:"token_expires_at,omitempty"`
+	ChatGPTAccountID string     `json:"chatgpt_account_id,omitempty"`
+	PlanType         string     `json:"plan_type,omitempty"`
+	Email            string     `json:"email,omitempty"`
+	Ciphertext       string     `json:"ciphertext"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
@@ -174,6 +180,7 @@ type PoolPolicy struct {
 	ManagedPromptCaching bool     `json:"managed_prompt_caching"`
 	SoftBalanceCapPct    float64  `json:"soft_balance_cap_pct"`
 	StickyAffinityTTLSec int      `json:"sticky_affinity_ttl_sec"`
+	FallbackToBYOK       bool     `json:"fallback_to_byok"`
 }
 
 // DefaultPoolPolicy returns the recommended balanced + prompt-cache-aware policy.
@@ -183,6 +190,7 @@ func DefaultPoolPolicy() PoolPolicy {
 		ManagedPromptCaching: true,
 		SoftBalanceCapPct:    80,
 		StickyAffinityTTLSec: 600,
+		FallbackToBYOK:       true,
 	}
 }
 
@@ -192,6 +200,7 @@ type UpdatePolicyRequest struct {
 	ManagedPromptCaching *bool     `json:"managed_prompt_caching,omitempty"`
 	SoftBalanceCapPct    *float64  `json:"soft_balance_cap_pct,omitempty"`
 	StickyAffinityTTLSec *int      `json:"sticky_affinity_ttl_sec,omitempty"`
+	FallbackToBYOK       *bool     `json:"fallback_to_byok,omitempty"`
 }
 
 // ProviderCatalogEntry describes one of the 16 official supported providers.
@@ -233,11 +242,14 @@ type AccountView struct {
 	Paused         bool          `json:"paused"`
 	Status         AccountStatus `json:"status"`
 	KeyFingerprint string        `json:"key_fingerprint"`
-	BaseURL        string        `json:"base_url,omitempty"`
-	OAuthProvider  string        `json:"oauth_provider,omitempty"`
-	OAuthScopes    []string      `json:"oauth_scopes,omitempty"`
-	TokenExpiresAt *time.Time    `json:"token_expires_at,omitempty"`
-	Quota          QuotaSnapshot `json:"quota"`
+	BaseURL          string        `json:"base_url,omitempty"`
+	OAuthProvider    string        `json:"oauth_provider,omitempty"`
+	OAuthScopes      []string      `json:"oauth_scopes,omitempty"`
+	TokenExpiresAt   *time.Time    `json:"token_expires_at,omitempty"`
+	ChatGPTAccountID string        `json:"chatgpt_account_id,omitempty"`
+	PlanType         string        `json:"plan_type,omitempty"`
+	Email            string        `json:"email,omitempty"`
+	Quota            QuotaSnapshot `json:"quota"`
 	CreatedAt      time.Time     `json:"created_at"`
 	UpdatedAt      time.Time     `json:"updated_at"`
 }
@@ -404,9 +416,9 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 			ID:            "openai",
 			Name:          "OpenAI / Codex",
 			AuthModes:     []string{"oauth2", "api_key"},
-			OAuthProvider: "openai-oidc",
+			OAuthProvider: "openai-codex",
 			DefaultBase:   "https://api.openai.com/v1",
-			Models:        []string{"gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"},
+			Models:        []string{"gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"},
 			Category:      "frontier",
 		},
 		{
@@ -532,9 +544,16 @@ func OfficialProviderCatalog() []ProviderCatalogEntry {
 	}
 }
 
+// DefaultCodexModels returns the default models available on OpenAI Codex OAuth subscriptions.
+func DefaultCodexModels() []string {
+	return []string{"gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex-max", "gpt-5.1-codex-mini", "o3", "o4-mini"}
+}
+
 // DefaultModelsForProvider returns sensible default model IDs when a caller omits models.
 func DefaultModelsForProvider(provider string) []string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "openai-codex", "codex", "chatgpt":
+		return DefaultCodexModels()
 	case "openai", "openai-oidc":
 		return []string{"gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
 	case "anthropic":

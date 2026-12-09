@@ -15,7 +15,13 @@ from agentcc.services import deployment_grants as grants
 from agentcc.services import ee_provisioning_availability as availability
 from agentcc.services import ee_host_assertion as assertion
 from agentcc.services import mcp_service_provisioning as provisioning
-from agentcc.views.mcp_service_provisioning import _AdminView, _error, _ok, _ServiceView
+from agentcc.views.mcp_service_provisioning import (
+    _AdminView,
+    _error,
+    _ok,
+    _ServiceView,
+    enforce_body_size_limit,
+)
 
 
 def _refusal(exc: grants.GrantError) -> Response:
@@ -30,6 +36,7 @@ class DeploymentGrantsView(_ServiceView):
     """POST mints (the key, once); GET lists the parent's grants."""
 
     def post(self, request, parent_id):
+        enforce_body_size_limit(request)
         # A person starts it: EE forwards the host assertion of its signed-in Owner or
         # Admin (purpose ``agentcc.deployment_grants.mint``). The service credential
         # alone is refused. The ownerless agent-key switch (``broker_enabled``) does
@@ -90,6 +97,7 @@ class DeploymentGrantView(_ServiceView):
     ``{reason, deployment?, revision?}``; see ``deployment_grants.parse_revoke``."""
 
     def delete(self, request, parent_id, grant_id):
+        enforce_body_size_limit(request)
         try:
             req = grants.parse_revoke(request.data)
             grant, synced = grants.revoke(request.auth, parent_id, grant_id, req)

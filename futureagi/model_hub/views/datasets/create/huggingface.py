@@ -31,6 +31,11 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreateStartedResponseSerializer,
     HuggingFaceDatasetConfigResponseSerializer,
 )
+from model_hub.services.file_import_limits import (
+    MAX_IMPORT_CELLS,
+    MAX_IMPORT_COLUMNS,
+    MAX_IMPORT_ROWS,
+)
 from model_hub.services.huggingface_access import (
     HubAccessTokenNeeded,
     hub_headers,
@@ -155,10 +160,12 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
             if organization_id:
                 hf_token = organization_hub_token(organization_id)
             headers = hub_headers(hf_token)
-            API_URL = (
-                f"https://datasets-server.huggingface.co/size?dataset={dataset_name}"
+            response = requests.get(
+                "https://datasets-server.huggingface.co/size",
+                params={"dataset": dataset_name},
+                headers=headers,
+                timeout=30,
             )
-            response = requests.get(API_URL, headers=headers, timeout=30)
             response.raise_for_status()
             splits = response.json().get("size").get("splits")
             try:
@@ -232,9 +239,13 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
             except Exception as validation_err:
                 return self._gm.bad_request(str(validation_err.detail[0]))
 
-            if num_rows:
+            if num_rows is not None and num_rows != "":
                 if int(num_rows) < 0:
                     return self._gm.bad_request(get_error_message("ROWS_NOT_POSITIVE"))
+                if int(num_rows) > MAX_IMPORT_ROWS:
+                    return self._gm.bad_request(
+                        f"Dataset import exceeds the maximum of {MAX_IMPORT_ROWS:,} rows."
+                    )
 
             dataset_id = uuid.uuid4()
             dataset_serializer = DatasetSerializer(
@@ -266,6 +277,10 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             int(num_rows)
                             if num_rows
                             else int(dataset_info.get("num_rows"))
+                        )
+                    if rows_in_dataset is not None and int(rows_in_dataset) > MAX_IMPORT_ROWS:
+                        return self._gm.bad_request(
+                            f"Dataset import exceeds the maximum of {MAX_IMPORT_ROWS:,} rows."
                         )
                     if log_and_deduct_cost_for_resource_request is not None:
                         call_log_row = log_and_deduct_cost_for_resource_request(
@@ -326,7 +341,20 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                     column_order = []
                     column_config_updates = {}
 
-                    for column_info in first_row["features"]:
+                    features = first_row.get("features") or []
+                    if len(features) > MAX_IMPORT_COLUMNS:
+                        return self._gm.bad_request(
+                            f"Dataset import exceeds the maximum of {MAX_IMPORT_COLUMNS:,} columns."
+                        )
+                    if (
+                        rows_in_dataset is not None
+                        and int(rows_in_dataset) * len(features) > MAX_IMPORT_CELLS
+                    ):
+                        return self._gm.bad_request(
+                            f"Dataset import exceeds the maximum of {MAX_IMPORT_CELLS:,} cells."
+                        )
+
+                    for column_info in features:
                         try:
                             column_name = column_info["name"].strip()
 

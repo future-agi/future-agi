@@ -102,7 +102,9 @@ func TestWallet402ExhaustedMatchesTheLedger(t *testing.T) {
 	redisstate.MustGrantForConsumer(t, s, org, granted, 1, 0)
 	plugin := creditsplugin.New(true, nil)
 	plugin.SetOrgLedger(creditsplugin.NewOrgLedger(s), true)
-	plugin.SetSettings(creditsplugin.DefaultSettings())
+	settings := creditsplugin.DefaultSettings()
+	settings.MarkupPercent = 5 // fixedFeePrices sets Request = 0.05/1.05 so 5% markup holds 50000 micros
+	plugin.SetSettings(settings)
 	plugin.SetPrices(redisstate.FixedFeePricesForConsumer) // every request holds 50000
 
 	var refused *models.APIError
@@ -160,7 +162,9 @@ func TestWallet402InsufficientNamesTheLedgerBalance(t *testing.T) {
 	s.Settle(redisstate.BackgroundForConsumer, org, "earlier", redisstate.SpendRecordForConsumer(org, "earlier", 40_000))
 	plugin := creditsplugin.New(true, nil)
 	plugin.SetOrgLedger(creditsplugin.NewOrgLedger(s), true)
-	plugin.SetSettings(creditsplugin.DefaultSettings())
+	settings := creditsplugin.DefaultSettings()
+	settings.MarkupPercent = 5 // fixedFeePrices sets Request = 0.05/1.05 so 5% markup holds 50000 micros
+	plugin.SetSettings(settings)
 	plugin.SetPrices(redisstate.FixedFeePricesForConsumer) // the request needs a 50000 hold
 
 	rc := redisstate.ManagedRequestForConsumer(org, "req-short")

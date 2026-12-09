@@ -50,6 +50,39 @@ const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
 const pendingTitle = (id) => `Deployment · ${id}`;
 
+function normalizeReplicaCounts(deployment) {
+  const rawReplicas = deployment?.replicas;
+  if (Array.isArray(rawReplicas)) {
+    const total = rawReplicas.length;
+    const ready =
+      typeof deployment?.readyReplicas === "number"
+        ? deployment.readyReplicas
+        : rawReplicas.filter((r) => {
+            const state = String(r?.state || r?.status || "").toLowerCase();
+            return (
+              state === "live" ||
+              state === "ready" ||
+              state === "running" ||
+              state === "healthy"
+            );
+          }).length;
+    return { ready, total };
+  }
+  const total =
+    typeof rawReplicas === "number" && Number.isFinite(rawReplicas)
+      ? rawReplicas
+      : typeof deployment?.readyReplicas === "number" &&
+          Number.isFinite(deployment.readyReplicas)
+        ? deployment.readyReplicas
+        : 0;
+  const ready =
+    typeof deployment?.readyReplicas === "number" &&
+    Number.isFinite(deployment.readyReplicas)
+      ? deployment.readyReplicas
+      : total;
+  return { ready, total };
+}
+
 function DetailBody({ id, tab }) {
   const navigate = useNavigate();
   const api = useDeploymentsApi();
@@ -89,8 +122,8 @@ function DetailBody({ id, tab }) {
   const isLive =
     !deployment.stopped &&
     String(deployment.status || "live").toLowerCase() === "live";
-  const readyReplicas = deployment.readyReplicas ?? deployment.replicas ?? 2;
-  const totalReplicas = deployment.replicas ?? readyReplicas;
+  const { ready: readyReplicas, total: totalReplicas } =
+    normalizeReplicaCounts(deployment);
   const endpointUrl =
     deployment.url || `https://${deployment.name}.agents.futureagi.com`;
 
@@ -199,7 +232,7 @@ function DetailBody({ id, tab }) {
             {readyReplicas}/{totalReplicas} ready
           </QuietTag>
           <QuietTag testId="live-revision">
-            {deployment.liveRevision || deployment.revision || "rev_04"}
+            {deployment.liveRevision || deployment.revision || "—"}
           </QuietTag>
           <Box
             sx={{

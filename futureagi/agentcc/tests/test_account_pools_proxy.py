@@ -24,7 +24,7 @@ from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from agentcc.services.gateway_client import GatewayClient
-from agentcc.views.account_pools import OAUTH_COOKIE_NAME
+from agentcc.views.account_pools import OAUTH_COOKIE_NAME, OAUTH_RETURN_PATH
 from tfc.constants.levels import Level
 
 pytestmark = pytest.mark.unit
@@ -112,6 +112,11 @@ def gateway_transport():
             "POST",
             "/agentcc/account-pools/oauth/start",
             "/-/account-pools/oauth/start",
+        ),
+        (
+            "POST",
+            "/agentcc/account-pools/oauth/exchange",
+            "/-/account-pools/oauth/exchange",
         ),
         (
             "GET",
@@ -205,6 +210,7 @@ def test_unauthenticated_requests_fail_closed(gateway_transport):
         ("GET", "/agentcc/account-pools"),
         ("POST", "/agentcc/account-pools"),
         ("POST", "/agentcc/account-pools/test"),
+        ("POST", "/agentcc/account-pools/oauth/exchange"),
         ("GET", "/agentcc/account-pools/oauth/callback?state=s&code=c"),
     ]:
         req = _make_request(method, path, authenticated=False)
@@ -273,3 +279,37 @@ def test_oauth_start_sets_signed_httponly_state_cookie(gateway_transport):
     assert cookie["httponly"] is True
     assert cookie["samesite"] == "Lax"
     assert cookie["path"] == "/agentcc/account-pools/oauth/callback"
+
+
+def test_oauth_exchange_and_return_path(gateway_transport):
+    assert OAUTH_RETURN_PATH == "/dashboard/gateway/accounts"
+    gateway_transport.return_value = httpx.Response(
+        200,
+        json={
+            "provider": "openai-codex",
+            "state": "st-codex-1",
+            "account": {
+                "id": "pool_codex_1",
+                "provider": "openai",
+                "oauth_provider": "openai-codex",
+                "chatgpt_account_id": "acct_123",
+            },
+        },
+    )
+
+    resp = _dispatch(
+        _make_request(
+            "POST",
+            "/agentcc/account-pools/oauth/exchange",
+            {
+                "callback_url": "http://localhost:1455/auth/callback?code=c1&state=st-codex-1",
+                "state": "st-codex-1",
+            },
+            user_level=Level.ADMIN,
+        )
+    )
+
+    assert resp.status_code == 200
+    assert resp["Cache-Control"] == "no-store"
+    assert resp.data["provider"] == "openai-codex"
+    assert resp.data["account"]["chatgpt_account_id"] == "acct_123"

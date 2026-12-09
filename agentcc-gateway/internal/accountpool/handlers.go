@@ -259,6 +259,35 @@ func (h *HTTPHandler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ExchangeOAuth handles POST /v1/account-pools/oauth/exchange (and /-/account-pools/oauth/exchange)
+// for Vorflux-style pasted callback_url or explicit {state, code} PKCE exchanges.
+func (h *HTTPHandler) ExchangeOAuth(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	var req OAuthExchangeRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	pending, mat, err := h.mgr.OAuth().ExchangeCallback(r.Context(), caller, req)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	view, err := h.mgr.CreateAccountFromOAuth(pending, mat)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, OAuthCallbackResult{
+		Account:  view,
+		Provider: pending.Provider,
+		State:    pending.State,
+	})
+}
+
 // ListModels handles GET /v1/account-pools/models.
 func (h *HTTPHandler) ListModels(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.authenticate(w, r)

@@ -21,7 +21,13 @@ const STEP = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
  * arrow keys choose the next or previous offered size and move focus with
  * the choice, as a native radio group does.
  */
-export default function SizeCards({ sizes, value, suggested, onChange }) {
+export default function SizeCards({
+  sizes,
+  value,
+  suggested,
+  onChange,
+  maxLimits,
+}) {
   const cards = useRef({});
   const offered = sizes.filter((size) => size.available);
   const tabStop = offered.some((size) => size.id === value)
@@ -64,7 +70,7 @@ export default function SizeCards({ sizes, value, suggested, onChange }) {
             onClick={() => onChange(size.id)}
             onKeyDown={(event) => move(event, index)}
             data-testid={`create-size-${size.id}`}
-            title={size.available ? size.goodFor : sizeReason(size)}
+            title={size.available ? size.goodFor : sizeReason(size, maxLimits)}
             sx={(theme) => ({
               display: "flex",
               flexDirection: "column",
@@ -137,7 +143,7 @@ export default function SizeCards({ sizes, value, suggested, onChange }) {
               color="text.secondary"
               sx={{ lineHeight: 1.35 }}
             >
-              {size.available ? size.goodFor : sizeReason(size)}
+              {size.available ? size.goodFor : sizeReason(size, maxLimits)}
             </Typography>
           </ButtonBase>
         );
@@ -161,4 +167,5 @@ SizeCards.propTypes = {
   value: PropTypes.string,
   suggested: PropTypes.string,
   onChange: PropTypes.func.isRequired,
+  maxLimits: PropTypes.object,
 };

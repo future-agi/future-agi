@@ -5,7 +5,10 @@ per-tool overrides).
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import logging
+import socket
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,10 +16,15 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.db import transaction
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+MAX_PRICING_FEED_BYTES = 4 * 1024 * 1024  # 4 MiB
+_BLOCKED_FEED_HOSTS = frozenset({"metadata.google.internal", "metadata", "localhost"})
 
 from agentcc.models.managed_tool_price_rate import (
     DEFAULT_MANAGED_TOOL_MARKUP_BPS,
@@ -397,15 +405,19 @@ def _from_default(app_id: str, spec: Mapping[str, Any]) -> ResolvedToolPrice:
     )
 
 
+def _is_row_expired(row: ManagedToolPriceRate, now: datetime) -> bool:
+    return row.price_effective_until is not None and row.price_effective_until < now
+
+
 def resolve_managed_tool_rate(
-    app_id: str, tool_name: str = ""
+    app_id: str, tool_name: str = "", *, now: datetime | None = None
 ) -> ResolvedToolPrice | None:
-    """Resolve the active pricing rate for ``(app_id, tool_name)``.
+    """Resolve the active, non-expired pricing rate for ``(app_id, tool_name)``.
 
     Resolution priority:
-    1. Active DB ``ManagedToolPriceRate(app_id=app_id, tool_name=tool_name)``
+    1. Active, non-expired DB ``ManagedToolPriceRate(app_id=app_id, tool_name=tool_name)``
        (when ``tool_name`` is non-empty).
-    2. Active DB ``ManagedToolPriceRate(app_id=app_id, tool_name="")``
+    2. Active, non-expired DB ``ManagedToolPriceRate(app_id=app_id, tool_name="")``
        (connector default).
     3. Built-in ``DEFAULT_MANAGED_TOOL_RATES[app_id]``.
     4. ``None`` if truly unpriced.
@@ -416,6 +428,7 @@ def resolve_managed_tool_rate(
     if not norm_app:
         return None
     norm_tool = str(tool_name or "").strip()
+    now = now or timezone.now()
 
     try:
         candidates = list(
@@ -428,9 +441,24 @@ def resolve_managed_tool_rate(
         if norm_tool:
             for row in candidates:
                 if row.tool_name == norm_tool:
+                    if _is_row_expired(row, now):
+                        logger.warning(
+                            "managed_tool_rate_expired app_id=%s tool_name=%s effective_until=%s",
+                            row.app_id,
+                            row.tool_name,
+                            row.price_effective_until.isoformat(),
+                        )
+                        continue
                     return _from_row(row, "db_tool_override")
         for row in candidates:
             if row.tool_name == "":
+                if _is_row_expired(row, now):
+                    logger.warning(
+                        "managed_tool_rate_expired app_id=%s tool_name='' effective_until=%s",
+                        row.app_id,
+                        row.price_effective_until.isoformat(),
+                    )
+                    continue
                 return _from_row(row, "db_default")
     except Exception:
         # Pure unit-test or unmigrated DB contexts safely fall back to defaults.
@@ -450,13 +478,14 @@ def get_managed_pricing_summary(app_id: str) -> dict[str, Any] | None:
     return rate.to_card_summary()
 
 
-def build_tool_price_cards_payload() -> dict[str, Any]:
+def build_tool_price_cards_payload(*, now: datetime | None = None) -> dict[str, Any]:
     """Build the internal gateway ``tool-price-card-v1`` JSON feed payload.
 
-    Merges all active DB rows with ``DEFAULT_MANAGED_TOOL_RATES`` so every
+    Merges all active, non-expired DB rows with ``DEFAULT_MANAGED_TOOL_RATES`` so every
     Instant-Managed connector always has an active price card, while DB rows
     (and per-tool overrides) take precedence over built-in defaults.
     """
+    now = now or timezone.now()
     by_key: dict[tuple[str, str], ResolvedToolPrice] = {
         (app_id, ""): _from_default(app_id, spec)
         for app_id, spec in DEFAULT_MANAGED_TOOL_RATES.items()
@@ -465,6 +494,14 @@ def build_tool_price_cards_payload() -> dict[str, Any]:
         for row in ManagedToolPriceRate.objects.filter(is_active=True).order_by(
             "app_id", "tool_name"
         ):
+            if _is_row_expired(row, now):
+                logger.warning(
+                    "managed_tool_rate_expired app_id=%s tool_name=%s effective_until=%s",
+                    row.app_id,
+                    row.tool_name,
+                    row.price_effective_until.isoformat(),
+                )
+                continue
             src = "db_tool_override" if row.tool_name else "db_default"
             by_key[(row.app_id, row.tool_name)] = _from_row(row, src)
     except Exception:
@@ -476,7 +513,7 @@ def build_tool_price_cards_payload() -> dict[str, Any]:
     ]
     return {
         "schema": "tool-price-card-v1",
-        "generated_at": timezone.now().isoformat(),
+        "generated_at": now.isoformat(),
         "count": len(cards),
         "cards": cards,
     }
@@ -491,15 +528,77 @@ def _parse_optional_dt(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError(f"Redirects are not permitted when loading pricing feed: {code}")
+
+
+def _assert_safe_feed_url(url: str) -> None:
+    """Block SSRF against loopback, private RFC1918, link-local, and metadata IPs."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported pricing feed URL scheme: {parsed.scheme!r}")
+    hostname = (parsed.hostname or "").strip().lower()
+    if not hostname or hostname in _BLOCKED_FEED_HOSTS:
+        raise ValueError(f"Refused pricing feed host: {hostname!r}")
+
+    def _check_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError(f"Refused private or link-local pricing feed IP: {ip_obj}")
+
+    try:
+        literal_ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        _check_ip(literal_ip)
+        return
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Could not resolve pricing feed host {hostname!r}") from exc
+    if not infos:
+        raise ValueError(f"Could not resolve pricing feed host {hostname!r}")
+    for info in infos:
+        sockaddr = info[4]
+        if sockaddr:
+            _check_ip(ipaddress.ip_address(sockaddr[0]))
+
+
 def load_rates_from_json_source(source: str) -> list[dict[str, Any]]:
-    """Load rate entries from a local JSON file path or HTTP(S) URL."""
+    """Load rate entries from a local JSON file path or SSRF-checked HTTP(S) URL."""
     parsed = urlparse(source)
     if parsed.scheme in ("http", "https"):
-        req = Request(source, headers={"Accept": "application/json", "User-Agent": "futureagi-pricing-sync/1.0"})
-        with urlopen(req, timeout=15) as resp:  # noqa: S310
-            raw = resp.read().decode("utf-8")
+        _assert_safe_feed_url(source)
+        req = Request(
+            source,
+            headers={"Accept": "application/json", "User-Agent": "futureagi-pricing-sync/1.0"},
+        )
+        opener = build_opener(_NoRedirectHandler())
+        with opener.open(req, timeout=15) as resp:  # noqa: S310
+            raw_bytes = resp.read(MAX_PRICING_FEED_BYTES + 1)
+        if len(raw_bytes) > MAX_PRICING_FEED_BYTES:
+            raise ValueError(
+                f"Pricing feed exceeds maximum allowed size of {MAX_PRICING_FEED_BYTES} bytes."
+            )
+        raw = raw_bytes.decode("utf-8")
     else:
-        raw = Path(source).read_text(encoding="utf-8")
+        path = Path(source)
+        if path.stat().st_size > MAX_PRICING_FEED_BYTES:
+            raise ValueError(
+                f"Pricing feed file exceeds maximum allowed size of {MAX_PRICING_FEED_BYTES} bytes."
+            )
+        raw = path.read_text(encoding="utf-8")
 
     data = json.loads(raw)
     if isinstance(data, dict):
@@ -566,7 +665,7 @@ def sync_managed_tool_rates(
                 app_id=app_id, tool_name=tool_name
             ).first()
             if existing is None:
-                ManagedToolPriceRate.objects.create(
+                obj = ManagedToolPriceRate(
                     app_id=app_id,
                     tool_name=tool_name,
                     unit=unit,
@@ -581,6 +680,8 @@ def sync_managed_tool_rates(
                     is_custom_override=False,
                     notes=notes,
                 )
+                obj.full_clean(validate_unique=False, validate_constraints=False)
+                obj.save()
                 created += 1
             else:
                 if existing.is_custom_override and not force:
@@ -598,6 +699,7 @@ def sync_managed_tool_rates(
                 existing.notes = notes
                 if force:
                     existing.is_custom_override = False
+                existing.full_clean(validate_unique=False, validate_constraints=False)
                 existing.save()
                 updated += 1
 

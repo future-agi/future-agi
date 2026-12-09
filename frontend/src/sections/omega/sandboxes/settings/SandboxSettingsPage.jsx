@@ -448,10 +448,10 @@ CheckList.propTypes = {
 };
 
 /** Share identical explanations across unavailable sizes, not across distinct limits. */
-function explainSizes(choices, locked) {
+function explainSizes(choices, locked, maxLimits) {
   const byReason = new Map();
   const items = choices.map((size) => {
-    const reason = size.selectable ? null : sizeReason(size);
+    const reason = size.selectable ? null : sizeReason(size, maxLimits);
     const item = {
       id: size.id,
       label: size.cpus ? `${size.label} · ${sizeSummary(size)}` : size.label,
@@ -527,6 +527,7 @@ function SettingsForm({ view, onCheckAgain }) {
   const { items: sizeItems, sharedReasons } = explainSizes(
     sizeOffers,
     sizesLocked,
+    view?.caps?.limits?.max,
   );
   const templates = templateChoices(view);
   const templatesLocked = keptLocked(view, "template");

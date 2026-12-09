@@ -75,6 +75,56 @@ from .row_activity import RowActivity
 from .row_sources import RowSource
 from .runners_connect import ConnectedMachine, LocalRun
 from .score import Score
+from .skills_hub import (
+    HubSkill,
+    HubSkillBlob,
+    HubSkillDraft,
+    HubSkillFile,
+    HubSkillLabel,
+    HubSkillLabelEvent,
+    HubSkillVersion,
+)
+from .skills_hub_r3 import (
+    HubSkillDraftCheckpoint,
+    HubSkillEvidenceAnnotation,
+    HubSkillIntakePlan,
+    HubSkillIntakeReceipt,
+    HubSkillMigrationReceipt,
+    HubSkillNativeEvidence,
+    HubSkillReleaseDecision,
+    HubSkillReleasePacket,
+    HubSkillReleaseRecipient,
+    HubSkillReleaseRequest,
+    HubSkillSpendPeriod,
+    HubSkillSpendPolicy,
+    HubSkillSpendReservation,
+)
+from .skills_hub_v11 import (
+    HubSkillAssistProposal,
+    HubSkillExecutionQuota,
+    HubSkillGitHubPreview,
+    HubSkillGitHubSource,
+    HubSkillJob,
+    HubSkillLabelPolicyEvent,
+    HubSkillModelCall,
+    HubSkillTestAttempt,
+    HubSkillTestEvidence,
+    HubSkillTestRun,
+    HubSkillTestSuite,
+)
+from .skills_hub_v12 import (
+    HubSkillContextBinding,
+    HubSkillContextCampaign,
+    HubSkillContextCampaignTarget,
+    HubSkillContextCapture,
+    HubSkillContextCredential,
+    HubSkillContextDependency,
+    HubSkillContextOperation,
+    HubSkillContextQuarantine,
+    HubSkillContextReceipt,
+    HubSkillContextResolution,
+    HubSkillContextSession,
+)
 from .task_review import TaskReview
 from .tts_voices import TTSVoice
 from .version_evaluations import AgentEndpointOrigin, VersionEvaluation

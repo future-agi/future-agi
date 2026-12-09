@@ -61,6 +61,7 @@ import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import CreditActivity from "./gateway-credits/CreditActivity";
 import { CREDITS_ANCHOR } from "./gateway-credits/links";
 import { useCentralBilling } from "./useCentralBilling";
+import { useCustomBillingSummary } from "./useCustomBillingSummary";
 import { useRawBillingSettings } from "./useRawBillingSettings";
 import { usePlansAndAddons } from "src/hooks/use-plans-and-addons";
 import { PLAN_ALIAS_MAP } from "src/sections/settings/PricingV3/constants";
@@ -1264,7 +1265,7 @@ export default function BillingPageV2() {
   }
 
   return (
-    <Box>
+    <Box sx={{ pb: 10 }}>
       {header}
 
       {!isCloud && creditsFragment("full")}
@@ -1307,6 +1308,14 @@ function PlatformBilling({
   const spendNum =
     spendRaw == null || spendRaw === "" ? null : Number(spendRaw);
   const spend = Number.isFinite(spendNum) ? spendNum : null;
+
+  const { data: customBilling } = useCustomBillingSummary(
+    !billingData?.custom_contract && !billingData?.scoped_credits,
+  );
+  const customContract =
+    billingData?.custom_contract ?? customBilling?.custom_contract ?? null;
+  const scopedCredits =
+    billingData?.scoped_credits ?? customBilling?.scoped_credits ?? null;
 
   const banners = (notifications || []).filter(
     (b) => !dismissedBanners.has(b.id),
@@ -1355,8 +1364,8 @@ function PlatformBilling({
 
       {/* 0. Custom contract, Mercury bank transfer & category-scoped monthly credits */}
       <CustomContractAndCreditsCard
-        customContract={billingData?.custom_contract}
-        scopedCredits={billingData?.scoped_credits}
+        customContract={customContract}
+        scopedCredits={scopedCredits}
       />
 
       {/* 1. Plan & next invoice */}

@@ -1,4 +1,5 @@
 import csv
+import itertools
 import json
 import math
 import os
@@ -9,6 +10,7 @@ from zipfile import is_zipfile
 import pandas as pd
 import structlog
 
+from model_hub.services.file_import_limits import MAX_IMPORT_ROWS
 from model_hub.utils.spreadsheet_reader import (
     SpreadsheetError,
     bounded_rows,
@@ -240,11 +242,14 @@ class FileProcessor:
                 continue
             try:
                 rows = list(
-                    csv.reader(
-                        StringIO(text),
-                        delimiter=delim,
-                        quotechar='"',
-                        strict=True,
+                    itertools.islice(
+                        csv.reader(
+                            StringIO(text),
+                            delimiter=delim,
+                            quotechar='"',
+                            strict=True,
+                        ),
+                        MAX_IMPORT_ROWS + 2,
                     )
                 )
             except (csv.Error, ValueError):
@@ -252,6 +257,11 @@ class FileProcessor:
                 # (e.g. a quote or newline) — skip it, never abort the whole
                 # candidate parse.
                 continue
+            if len(rows) > MAX_IMPORT_ROWS + 1:
+                raise FileProcessingError(
+                    f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
+                    "Split the file into smaller imports."
+                )
             max_row_count = max(max_row_count, len(rows))
             if not rows or len(rows) < 2:
                 continue
@@ -396,6 +406,11 @@ class FileProcessor:
                     stripped = raw_line.strip()
                     if not stripped:
                         continue
+                    if len(records) >= MAX_IMPORT_ROWS:
+                        raise FileProcessingError(
+                            f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
+                            "Split the file into smaller imports."
+                        )
                     record = json.loads(
                         stripped, parse_constant=_reject_non_finite_json
                     )
@@ -420,6 +435,11 @@ class FileProcessor:
             if isinstance(data, list):
                 if not data:
                     raise FileProcessingError("The file contains no data")
+                if len(data) > MAX_IMPORT_ROWS:
+                    raise FileProcessingError(
+                        f"File import exceeds {MAX_IMPORT_ROWS:,} rows. "
+                        "Split the file into smaller imports."
+                    )
                 if all(isinstance(item, dict) for item in data):
                     return pd.DataFrame(data)
                 return pd.read_json(

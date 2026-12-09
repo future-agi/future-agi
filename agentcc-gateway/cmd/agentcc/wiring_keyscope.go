@@ -42,7 +42,9 @@ func initKeyScope(d *wiringDeps) error {
 	} else {
 		slog.Warn("scoped key budgets have no Redis: each replica counts a key's spend on its own")
 	}
-	plugin := keyscopeplugin.New(d.keyStore, ks.NewSpend(shared))
+	spend := ks.NewSpend(shared)
+	d.keyScopeSpend = spend
+	plugin := keyscopeplugin.New(d.keyStore, spend)
 	d.plugins = append(d.plugins, plugin)
 	d.afterServer(func() error {
 		plugin.SetReporter(d.server.KeyScopeReporter())

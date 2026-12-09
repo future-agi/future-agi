@@ -144,6 +144,25 @@ export function useStartPoolOAuth() {
   });
 }
 
+export function useExchangePoolOAuth() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload) => {
+      const res = await axios.post(
+        `${ACCOUNT_POOLS_BASE}/oauth/exchange`,
+        payload,
+        POOL_REQUEST_CONFIG,
+      );
+      return res?.data ?? res;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+    },
+  });
+}
+
 export function useRefreshPoolOAuth() {
   const queryClient = useQueryClient();
   return useMutation({

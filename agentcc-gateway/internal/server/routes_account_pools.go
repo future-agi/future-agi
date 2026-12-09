@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -102,6 +103,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			router.Handle("GET", prefix, s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix, s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/oauth/start", s.handleAccountPoolUnavailable)
+			router.Handle("POST", prefix+"/oauth/exchange", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/oauth/callback", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
@@ -121,6 +123,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		router.Handle("GET", prefix, s.accountPoolHandler.ListAccounts)
 		router.Handle("POST", prefix, s.accountPoolHandler.CreateAccount)
 		router.Handle("POST", prefix+"/oauth/start", s.accountPoolHandler.StartOAuth)
+		router.Handle("POST", prefix+"/oauth/exchange", s.accountPoolHandler.ExchangeOAuth)
 		router.Handle("GET", prefix+"/oauth/callback", s.accountPoolHandler.OAuthCallback)
 		router.Handle("GET", prefix+"/oauth/client-config", s.accountPoolHandler.ListOAuthClientConfigs)
 		router.Handle("POST", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
@@ -360,30 +363,39 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 
 // resolveAccountPoolProvider selects a caller-accessible pooled account for model and returns a cached provider.
 func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.RequestContext, orgID, model string) (providers.Provider, string, bool) {
+	p, upstream, ok, _ := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model)
+	return p, upstream, ok
+}
+
+// resolveAccountPoolProviderWithErr selects a caller-accessible pooled account for model.
+// When all matching pooled accounts are exhausted/rate-limited and the workspace policy
+// disables FallbackToBYOK, it returns a 429 APIError so the caller does not silently fall
+// back to BYOK / Credits.
+func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *models.RequestContext, orgID, model string) (providers.Provider, string, bool, error) {
 	if h.accountPoolMgr == nil || h.orgProviderCache == nil || model == "" {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 	// Never hijack internal service or managed-only inference calls into BYOK account pools (P1-3).
 	if middleware.IsInternalService(ctx) {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 	if rc != nil && rc.Billing.ModeRestriction == models.BillingModeManaged {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 	if rc != nil && rc.Metadata != nil && strings.EqualFold(strings.TrimSpace(rc.Metadata["key_type"]), "internal") {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 
 	id, ok := middleware.KeyIdentity(ctx)
 	if !ok || id.KeyID == "" {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 
 	var key *auth.APIKey
 	if h.keyStore != nil {
 		key = h.keyStore.Snapshot(h.keyStore.Get(id.KeyID))
 		if key == nil || !key.IsActive() {
-			return nil, "", false
+			return nil, "", false, nil
 		}
 	}
 
@@ -441,23 +453,43 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 		Model: model,
 	})
 	if err != nil || sel == nil || sel.Account == nil {
-		return nil, "", false
+		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
+			policy := h.accountPoolMgr.GetPolicy(workspaceID)
+			if !policy.FallbackToBYOK && h.accountPoolMgr.HasMatchingAccount(caller, model) {
+				return nil, "", false, &models.APIError{
+					Status:  http.StatusTooManyRequests,
+					Type:    models.ErrTypeRateLimit,
+					Code:    "account_pool_exhausted",
+					Message: "All connected accounts for this model are currently rate-limited or cooling down, and BYOK/Credits fallback is disabled.",
+				}
+			}
+		}
+		return nil, "", false, nil
 	}
 	secret := sel.Credentials.ActiveSecret()
 	if secret == "" {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 
-	tcfg := &tenant.ProviderConfig{
-		Enabled: true,
-		APIKey:  secret,
-		BaseURL: sel.Account.BaseURL,
-		Models:  sel.Account.Models,
-	}
-	cacheOrg := poolProviderCacheOrg(workspaceID, sel.Account.ID, secret)
-	p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
-	if err != nil || p == nil {
-		return nil, "", false
+	var p providers.Provider
+	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {
+		chatgptAcctID := sel.Account.ChatGPTAccountID
+		if chatgptAcctID == "" {
+			chatgptAcctID = sel.Credentials.ChatGPTAccountID
+		}
+		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, sel.Account.BaseURL, nil)
+	} else {
+		tcfg := &tenant.ProviderConfig{
+			Enabled: true,
+			APIKey:  secret,
+			BaseURL: sel.Account.BaseURL,
+			Models:  sel.Account.Models,
+		}
+		cacheOrg := poolProviderCacheOrg(workspaceID, sel.Account.ID, secret)
+		p, err = h.orgProviderCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
+		if err != nil || p == nil {
+			return nil, "", false, nil
+		}
 	}
 
 	upstreamModel := model
@@ -476,7 +508,7 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 			rc.Request.Model = upstreamModel
 		}
 	}
-	return p, upstreamModel, true
+	return p, upstreamModel, true, nil
 }
 
 // poolProviderCacheOrg builds a provider cache key that binds the account ID AND a

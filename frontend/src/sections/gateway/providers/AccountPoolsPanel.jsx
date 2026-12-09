@@ -268,9 +268,7 @@ export default function AccountPoolsPanel({
     accounts[0]?.strategy ||
     "cache_sticky_balanced";
   const strategy = normalizeStrategy(rawStrategy);
-  const fallbackToByok =
-    policy?.fallback_to_byok ??
-    (rawStrategy === "oauth_first_api_fallback" ? true : true);
+  const fallbackToByok = policy?.fallback_to_byok ?? true;
 
   const countsByProvider = useMemo(() => {
     const map = {};
@@ -404,15 +402,15 @@ export default function AccountPoolsPanel({
           alignItems={{ xs: "stretch", sm: "center" }}
           spacing={1.25}
         >
-          <Box>
-            <Typography variant="m1" fontWeight={600}>
+          <Stack spacing={0.5}>
+            <Typography component="div" variant="m1" fontWeight={600}>
               OAuth Subscriptions
             </Typography>
-            <Typography variant="s1" color="text.secondary">
+            <Typography component="div" variant="s1" color="text.secondary">
               Pool your team&apos;s OAuth AI subscriptions with automatic
               prompt-cache affinity and rate-limit failover.
             </Typography>
-          </Box>
+          </Stack>
         </Stack>
       )}
 
@@ -579,10 +577,15 @@ export default function AccountPoolsPanel({
               bgcolor: "background.paper",
             }}
           >
-            <Typography variant="m3" fontWeight={600} sx={{ mb: 0.5 }}>
+            <Typography
+              component="div"
+              variant="m3"
+              fontWeight={600}
+              sx={{ mb: 0.75 }}
+            >
               No OAuth subscriptions connected yet
             </Typography>
-            <Typography variant="s1" color="text.secondary">
+            <Typography component="div" variant="s1" color="text.secondary">
               Sign in with Claude, ChatGPT, Google Gemini, or GitHub Copilot
               below to pool subscriptions across your team.
             </Typography>
@@ -704,15 +707,15 @@ export default function AccountPoolsPanel({
 
       {/* Zone 2: Connect a Subscription (2 Calm OAuth-Only Tiers) */}
       <Stack spacing={2} data-testid="connect-subscription-zone">
-        <Box>
-          <Typography variant="m3" fontWeight={600}>
+        <Stack spacing={0.5}>
+          <Typography component="div" variant="m3" fontWeight={600}>
             Connect a Subscription
           </Typography>
-          <Typography variant="s3" color="text.secondary">
+          <Typography component="div" variant="s3" color="text.secondary">
             Sign in with official OAuth2 to pool personal or team subscriptions
             with zero API key management.
           </Typography>
-        </Box>
+        </Stack>
 
         {/* Tier 1: Featured 1-Click OAuth cards (4-col responsive grid) */}
         <Box

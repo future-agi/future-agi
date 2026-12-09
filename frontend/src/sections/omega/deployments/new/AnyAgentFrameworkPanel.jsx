@@ -63,8 +63,12 @@ function detectFromInput(text) {
  *   traceAI OTLP, Eval-Gated Canary, AI Gateway 0% BYOK cap, Virtual MCP, Warm Sandbox Pool)
  * - Concrete Production Tier Limits comparison table
  */
-export default function AnyAgentFrameworkPanel({ onSelectFramework }) {
-  const [selectedFramework, setSelectedFramework] = useState("omega");
+export default function AnyAgentFrameworkPanel({
+  selectedFramework: controlledFramework,
+  onSelectFramework,
+}) {
+  const [internalFramework, setInternalFramework] = useState("omega");
+  const selectedFramework = controlledFramework || internalFramework;
   const [detectInput, setDetectInput] = useState("");
   const [selectedTier, setSelectedTier] = useState("pro");
   const [showLimits, setShowLimits] = useState(false);
@@ -86,7 +90,7 @@ export default function AnyAgentFrameworkPanel({ onSelectFramework }) {
     FRAMEWORKS.find((fw) => fw.id === activeFrameworkId) || FRAMEWORKS[0];
 
   const handleChoose = (id) => {
-    setSelectedFramework(id);
+    setInternalFramework(id);
     if (onSelectFramework) onSelectFramework(id);
   };
 
@@ -139,7 +143,7 @@ export default function AnyAgentFrameworkPanel({ onSelectFramework }) {
             color="text.secondary"
             sx={{ fontFamily: "monospace" }}
           >
-            fagi deploy detect . --tier {selectedTier}
+            omega deploy --project .
           </Typography>
         </Box>
 
@@ -426,5 +430,6 @@ export default function AnyAgentFrameworkPanel({ onSelectFramework }) {
 }
 
 AnyAgentFrameworkPanel.propTypes = {
+  selectedFramework: PropTypes.string,
   onSelectFramework: PropTypes.func,
 };

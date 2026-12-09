@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -19,19 +20,37 @@ import (
 const (
 	defaultStateTTL      = 10 * time.Minute
 	defaultRefreshBuffer = 2 * time.Minute
+
+	// Official OpenAI Codex CLI public OAuth2 PKCE S256 client defaults.
+	DefaultOpenAICodexClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
+	OpenAICodexAuthURL            = "https://auth.openai.com/oauth/authorize"
+	OpenAICodexTokenURL           = "https://auth.openai.com/oauth/token"
+	OpenAICodexDefaultRedirectURI = "http://localhost:1455/auth/callback"
 )
+
+// OpenAICodexClientID returns the configured OpenAI Codex OAuth client_id
+// (overridable via AGENTCC_OPENAI_CODEX_CLIENT_ID), defaulting to OpenAI's
+// official public Codex CLI PKCE client.
+func OpenAICodexClientID() string {
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_OPENAI_CODEX_CLIENT_ID")); v != "" {
+		return v
+	}
+	return DefaultOpenAICodexClientID
+}
 
 // OAuthProviderSpec defines a documented official OAuth2 / OIDC provider configuration.
 type OAuthProviderSpec struct {
-	ID             string   `json:"id"`
-	DisplayName    string   `json:"display_name"`
-	TargetProvider string   `json:"target_provider"`
-	AuthURL        string   `json:"auth_url"`
-	TokenURL       string   `json:"token_url"`
-	DeviceAuthURL  string   `json:"device_auth_url,omitempty"`
-	DefaultScopes  []string `json:"default_scopes"`
-	SupportsPKCE   bool     `json:"supports_pkce"`
-	SupportsDevice bool     `json:"supports_device"`
+	ID                 string   `json:"id"`
+	DisplayName        string   `json:"display_name"`
+	TargetProvider     string   `json:"target_provider"`
+	AuthURL            string   `json:"auth_url"`
+	TokenURL           string   `json:"token_url"`
+	DeviceAuthURL      string   `json:"device_auth_url,omitempty"`
+	DefaultClientID    string   `json:"default_client_id,omitempty"`
+	DefaultRedirectURI string   `json:"default_redirect_uri,omitempty"`
+	DefaultScopes      []string `json:"default_scopes"`
+	SupportsPKCE       bool     `json:"supports_pkce"`
+	SupportsDevice     bool     `json:"supports_device"`
 }
 
 // BuiltinOAuthProviders returns the documented official OAuth2 provider registry.
@@ -47,15 +66,17 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			SupportsPKCE:   true,
 			SupportsDevice: false,
 		},
-		"openai-oidc": {
-			ID:             "openai-oidc",
-			DisplayName:    "OpenAI / Codex OAuth2",
-			TargetProvider: "openai",
-			AuthURL:        "https://auth.openai.com/oauth/authorize",
-			TokenURL:       "https://auth.openai.com/oauth/token",
-			DefaultScopes:  []string{"openid", "profile", "email", "offline_access"},
-			SupportsPKCE:   true,
-			SupportsDevice: false,
+		"openai-codex": {
+			ID:                 "openai-codex",
+			DisplayName:        "OpenAI Codex (ChatGPT Plus / Pro)",
+			TargetProvider:     "openai",
+			AuthURL:            OpenAICodexAuthURL,
+			TokenURL:           OpenAICodexTokenURL,
+			DefaultClientID:    OpenAICodexClientID(),
+			DefaultRedirectURI: OpenAICodexDefaultRedirectURI,
+			DefaultScopes:      []string{"openid", "profile", "email", "offline_access"},
+			SupportsPKCE:       true,
+			SupportsDevice:     false,
 		},
 		"google-oauth": {
 			ID:             "google-oauth",
@@ -140,6 +161,17 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			SupportsPKCE:   true,
 			SupportsDevice: true,
 		},
+		"qwen-oauth": {
+			ID:             "qwen-oauth",
+			DisplayName:    "Qwen / Alibaba Cloud OAuth2",
+			TargetProvider: "qwen",
+			AuthURL:        "https://chat.qwen.ai/api/v1/oauth2/authorize",
+			TokenURL:       "https://chat.qwen.ai/api/v1/oauth2/token",
+			DeviceAuthURL:  "https://chat.qwen.ai/api/v1/oauth2/device/code",
+			DefaultScopes:  []string{"openid", "profile", "email", "model.completion"},
+			SupportsPKCE:   true,
+			SupportsDevice: true,
+		},
 		"custom-oidc": {
 			ID:             "custom-oidc",
 			DisplayName:    "Custom OIDC Provider",
@@ -156,8 +188,8 @@ func NormalizeOAuthProviderID(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "anthropic":
 		return "anthropic-oauth"
-	case "openai", "codex":
-		return "openai-oidc"
+	case "openai", "codex", "chatgpt", "openai-codex", "openai-oidc":
+		return "openai-codex"
 	case "google", "gemini":
 		return "google-oauth"
 	case "github":
@@ -174,6 +206,8 @@ func NormalizeOAuthProviderID(raw string) string {
 		return "openrouter-oauth"
 	case "azure":
 		return "azure-entra"
+	case "qwen", "qwen-oauth", "dashscope":
+		return "qwen-oauth"
 	case "custom":
 		return "custom-oidc"
 	default:
@@ -206,11 +240,28 @@ type OAuthStartResponse struct {
 	Provider            string    `json:"provider"`
 	Flow                string    `json:"flow"`
 	AuthorizationURL    string    `json:"authorization_url"`
+	RedirectURI         string    `json:"redirect_uri,omitempty"`
+	NeedsManualCallback bool      `json:"needs_manual_callback,omitempty"`
 	State               string    `json:"state"`
 	CodeChallenge       string    `json:"code_challenge"`
 	CodeChallengeMethod string    `json:"code_challenge_method"`
 	ExpiresAt           time.Time `json:"expires_at"`
 	Scopes              []string  `json:"scopes"`
+}
+
+// OAuthExchangeRequest completes a PKCE flow via pasted callback_url or explicit state + code.
+type OAuthExchangeRequest struct {
+	State       string `json:"state,omitempty"`
+	Code        string `json:"code,omitempty"`
+	CallbackURL string `json:"callback_url,omitempty"`
+}
+
+// OpenAICodexClaims holds non-authoritative display & routing metadata extracted
+// from OpenAI Codex OAuth JWT payloads (never trusted for authentication).
+type OpenAICodexClaims struct {
+	Email            string
+	ChatGPTAccountID string
+	PlanType         string
 }
 
 // OAuthCallbackResult is returned when a callback successfully exchanges a code for tokens.
@@ -378,7 +429,27 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	if !isSafeOAuthURL(authURL) || !isSafeOAuthURL(tokenURL) {
 		return nil, fmt.Errorf("%w: oauth urls must use https and a public host", ErrInvalidInput)
 	}
-	if redir := strings.TrimSpace(req.RedirectURI); redir != "" && !isSafeOAuthURL(redir) {
+
+	clientID := strings.TrimSpace(req.ClientID)
+	clientSecret := strings.TrimSpace(req.ClientSecret)
+	redirectURI := strings.TrimSpace(req.RedirectURI)
+	needsManualCallback := false
+
+	if provKey == "openai-codex" {
+		defaultCodexClientID := OpenAICodexClientID()
+		if clientID == "" {
+			clientID = defaultCodexClientID
+		}
+		isOfficialCodexPublic := clientID == defaultCodexClientID && clientSecret == ""
+		if isOfficialCodexPublic && redirectURI == "" {
+			redirectURI = OpenAICodexDefaultRedirectURI
+		}
+		if redirectURI == OpenAICodexDefaultRedirectURI && isOfficialCodexPublic {
+			needsManualCallback = true
+		} else if redirectURI != "" && !isSafeOAuthURL(redirectURI) {
+			return nil, fmt.Errorf("%w: redirect_uri must use https and a public host", ErrInvalidInput)
+		}
+	} else if redirectURI != "" && !isSafeOAuthURL(redirectURI) {
 		return nil, fmt.Errorf("%w: redirect_uri must use https and a public host", ErrInvalidInput)
 	}
 
@@ -430,19 +501,19 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	}
 	q := u.Query()
 	if provKey == "openrouter-oauth" {
-		if req.RedirectURI != "" {
-			q.Set("callback_url", req.RedirectURI)
+		if redirectURI != "" {
+			q.Set("callback_url", redirectURI)
 		}
 		q.Set("code_challenge", challenge)
 		q.Set("code_challenge_method", "S256")
 		q.Set("state", state)
 	} else {
 		q.Set("response_type", "code")
-		if req.ClientID != "" {
-			q.Set("client_id", req.ClientID)
+		if clientID != "" {
+			q.Set("client_id", clientID)
 		}
-		if req.RedirectURI != "" {
-			q.Set("redirect_uri", req.RedirectURI)
+		if redirectURI != "" {
+			q.Set("redirect_uri", redirectURI)
 		}
 		if len(scopes) > 0 {
 			q.Set("scope", strings.Join(scopes, " "))
@@ -453,6 +524,11 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 		if provKey == "google-oauth" {
 			q.Set("access_type", "offline")
 			q.Set("prompt", "consent")
+		}
+		if provKey == "openai-codex" {
+			q.Set("id_token_add_organizations", "true")
+			q.Set("codex_cli_simplified_flow", "true")
+			q.Set("originator", "codex_cli_rs")
 		}
 	}
 	u.RawQuery = q.Encode()
@@ -474,9 +550,9 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 		TargetProv:    spec.TargetProvider,
 		Label:         label,
 		Scope:         scope,
-		ClientID:      strings.TrimSpace(req.ClientID),
-		ClientSecret:  strings.TrimSpace(req.ClientSecret),
-		RedirectURI:   strings.TrimSpace(req.RedirectURI),
+		ClientID:      clientID,
+		ClientSecret:  clientSecret,
+		RedirectURI:   redirectURI,
 		TokenURL:      tokenURL,
 		Scopes:        scopes,
 		Models:        modelsList,
@@ -501,12 +577,46 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 		Provider:            provKey,
 		Flow:                flow,
 		AuthorizationURL:    u.String(),
+		RedirectURI:         redirectURI,
+		NeedsManualCallback: needsManualCallback,
 		State:               state,
 		CodeChallenge:       challenge,
 		CodeChallengeMethod: "S256",
 		ExpiresAt:           expiresAt,
 		Scopes:              scopes,
 	}, nil
+}
+
+// ExchangeCallback completes a PKCE flow using either a pasted callback_url
+// (e.g. http://localhost:1455/auth/callback?code=...&state=...) or explicit {state, code}.
+func (m *OAuthManager) ExchangeCallback(ctx context.Context, caller Caller, req OAuthExchangeRequest) (*oauthPendingState, CredentialMaterial, error) {
+	if !caller.Valid() {
+		return nil, CredentialMaterial{}, ErrUnauthenticated
+	}
+	state := strings.TrimSpace(req.State)
+	code := strings.TrimSpace(req.Code)
+	rawURL := strings.TrimSpace(req.CallbackURL)
+	if rawURL != "" {
+		parsed, err := url.Parse(rawURL)
+		if err != nil {
+			return nil, CredentialMaterial{}, fmt.Errorf("%w: invalid callback_url", ErrInvalidInput)
+		}
+		q := parsed.Query()
+		if oauthErr := strings.TrimSpace(q.Get("error")); oauthErr != "" {
+			return nil, CredentialMaterial{}, fmt.Errorf("%w: provider returned oauth error: %s", ErrInvalidInput, oauthErr)
+		}
+		urlCode := strings.TrimSpace(q.Get("code"))
+		urlState := strings.TrimSpace(q.Get("state"))
+		if code == "" {
+			code = urlCode
+		}
+		if state == "" {
+			state = urlState
+		} else if urlState != "" && subtle.ConstantTimeCompare([]byte(state), []byte(urlState)) != 1 {
+			return nil, CredentialMaterial{}, ErrInvalidOAuthState
+		}
+	}
+	return m.ConsumeAndExchange(ctx, caller, state, code)
 }
 
 // ConsumeAndExchange validates the CSRF state (bound to caller workspace/user), verifies PKCE,
@@ -638,7 +748,68 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		exp := m.now().Add(time.Duration(tok.ExpiresIn) * time.Second)
 		mat.ExpiresAt = &exp
 	}
+	if p.Provider == "openai-codex" {
+		claims := ExtractOpenAICodexClaims(tok.IDToken, tok.AccessToken)
+		mat.ChatGPTAccountID = claims.ChatGPTAccountID
+		mat.PlanType = claims.PlanType
+		mat.Email = claims.Email
+	}
 	return mat, nil
+}
+
+// ExtractOpenAICodexClaims decodes unverified JWT payload claims from id_token / access_token
+// strictly for non-authoritative account display metadata (email, plan_type) and OpenAI's
+// ChatGPT-Account-Id routing header. Claims are NEVER trusted for authentication or RBAC.
+func ExtractOpenAICodexClaims(idToken, accessToken string) OpenAICodexClaims {
+	var out OpenAICodexClaims
+	for _, rawJWT := range []string{idToken, accessToken} {
+		payload := decodeJWTPayloadUnverified(rawJWT)
+		if payload == nil {
+			continue
+		}
+		if out.Email == "" {
+			if email, ok := payload["email"].(string); ok {
+				out.Email = strings.TrimSpace(email)
+			}
+		}
+		if authObj, ok := payload["https://api.openai.com/auth"].(map[string]any); ok {
+			if out.ChatGPTAccountID == "" {
+				if acctID, ok := authObj["chatgpt_account_id"].(string); ok {
+					out.ChatGPTAccountID = strings.TrimSpace(acctID)
+				}
+			}
+			if out.PlanType == "" {
+				if plan, ok := authObj["chatgpt_plan_type"].(string); ok {
+					out.PlanType = strings.TrimSpace(plan)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func decodeJWTPayloadUnverified(tok string) map[string]any {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return nil
+	}
+	parts := strings.Split(tok, ".")
+	if len(parts) < 2 || parts[1] == "" {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		// Fall back to standard URL encoding with padding if present.
+		raw, err = base64.URLEncoding.DecodeString(parts[1])
+		if err != nil {
+			return nil
+		}
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return nil
+	}
+	return claims
 }
 
 // EnsureFreshToken refreshes an OAuth2 credential if it is within defaultRefreshBuffer of expiring.
@@ -767,8 +938,12 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", mat.RefreshToken)
-	if mat.ClientID != "" {
-		form.Set("client_id", mat.ClientID)
+	clientID := strings.TrimSpace(mat.ClientID)
+	if clientID == "" && mat.TokenURL == OpenAICodexTokenURL {
+		clientID = OpenAICodexClientID()
+	}
+	if clientID != "" {
+		form.Set("client_id", clientID)
 	}
 	if mat.ClientSecret != "" {
 		form.Set("client_secret", mat.ClientSecret)
@@ -808,9 +983,24 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 	if tok.TokenType != "" {
 		updated.TokenType = tok.TokenType
 	}
+	if tok.IDToken != "" {
+		updated.IDToken = tok.IDToken
+	}
 	if tok.ExpiresIn > 0 {
 		exp := m.now().Add(time.Duration(tok.ExpiresIn) * time.Second)
 		updated.ExpiresAt = &exp
+	}
+	if updated.ChatGPTAccountID == "" || updated.Email == "" || updated.PlanType == "" {
+		claims := ExtractOpenAICodexClaims(updated.IDToken, updated.AccessToken)
+		if updated.ChatGPTAccountID == "" {
+			updated.ChatGPTAccountID = claims.ChatGPTAccountID
+		}
+		if updated.PlanType == "" {
+			updated.PlanType = claims.PlanType
+		}
+		if updated.Email == "" {
+			updated.Email = claims.Email
+		}
 	}
 	return updated, nil
 }

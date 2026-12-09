@@ -47,9 +47,9 @@ func TestSharedKeyAdmitsOnlyAppsWhoseConnectionIsEnabled(t *testing.T) {
 		}
 		seen[app.ID] = true
 		got := gate.AdmitClient(sharedKeyRequest(p))
-		if reviewedSharedKeyApps[app.ID] {
+		if connectionEnabled(p) {
 			if got.Denial != nil {
-				t.Errorf("%s: a reviewed shared-key app was refused: %s", app.ID, reasonOf(got.Denial))
+				t.Errorf("%s: an enabled shared-key app was refused: %s", app.ID, reasonOf(got.Denial))
 			}
 			continue
 		}
@@ -65,6 +65,17 @@ func TestSharedKeyAdmitsOnlyAppsWhoseConnectionIsEnabled(t *testing.T) {
 	for _, app := range neverEnabledSharedKeyApps {
 		if !seen[app] {
 			t.Errorf("the shipped catalog has no shared-key %s futureagi-rest provider", app)
+			continue
+		}
+		var p *manifest.Provider
+		for _, a := range cat.Records.Apps {
+			if a.ID == app {
+				p = a.Provider(k2Provider)
+				break
+			}
+		}
+		if r := reasonOf(gate.AdmitClient(sharedKeyRequest(p)).Denial); r != "connection_disabled" {
+			t.Errorf("never-enabled app %s: reason %q, want connection_disabled", app, r)
 		}
 	}
 }

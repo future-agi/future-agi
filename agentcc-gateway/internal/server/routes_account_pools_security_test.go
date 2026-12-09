@@ -479,7 +479,7 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 	if !ok || p1 == nil {
 		t.Fatalf("initial resolveAccountPoolProvider failed")
 	}
-	cacheOrg := "org-evict:pool:" + created.ID
+	cacheOrg := poolProviderCacheOrg("org-evict", created.ID, "test-fixture-old-key-1111")
 	if orgCache.Get(cacheOrg, "openai") == nil {
 		t.Fatalf("expected cached provider under %q", cacheOrg)
 	}
@@ -493,16 +493,17 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 	if w.Code != http.StatusOK {
 		t.Fatalf("PATCH key rotation = %d; body=%s", w.Code, w.Body.String())
 	}
-	if orgCache.Get(cacheOrg, "openai") != nil {
-		t.Fatalf("P1-2: orgProviderCache was NOT evicted on API key rotation!")
+	if orgCache.Get(cacheOrg, "openai") != nil || orgCache.Count() != 0 {
+		t.Fatalf("P1-2: orgProviderCache was NOT evicted on API key rotation! count=%d", orgCache.Count())
 	}
 
 	// Re-populate cache, then DELETE account -> cached provider MUST be evicted immediately!
 	if p2, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-evict", "gpt-evict"); !ok || p2 == nil {
 		t.Fatalf("re-resolve after rotation failed")
 	}
-	if orgCache.Get(cacheOrg, "openai") == nil {
-		t.Fatalf("expected re-cached provider under %q", cacheOrg)
+	cacheOrgNew := poolProviderCacheOrg("org-evict", created.ID, "test-fixture-new-key-2222")
+	if orgCache.Get(cacheOrgNew, "openai") == nil {
+		t.Fatalf("expected re-cached provider under %q", cacheOrgNew)
 	}
 	reqDel := httptest.NewRequest(http.MethodDelete, "/v1/account-pools/"+created.ID, nil)
 	reqDel.Header.Set("Authorization", "Bearer "+aliceKey)
@@ -511,8 +512,8 @@ func TestSecurityP12_OrgProviderCacheEvictedOnAccountKeyRotationAndDelete(t *tes
 	if w.Code != http.StatusOK {
 		t.Fatalf("DELETE = %d; body=%s", w.Code, w.Body.String())
 	}
-	if orgCache.Get(cacheOrg, "openai") != nil {
-		t.Fatalf("P1-2: orgProviderCache was NOT evicted on account deletion!")
+	if orgCache.Get(cacheOrgNew, "openai") != nil || orgCache.Count() != 0 {
+		t.Fatalf("P1-2: orgProviderCache was NOT evicted on account deletion! count=%d", orgCache.Count())
 	}
 }
 

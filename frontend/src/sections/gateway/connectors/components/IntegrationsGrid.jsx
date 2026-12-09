@@ -34,10 +34,12 @@ import {
   categoryLabel,
   hasStructuredAuthCapabilities,
   heldReason,
+  isManagedInstantApp,
   currentProvider,
   searchMatch,
   tierBadge,
 } from "../catalog-model";
+import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
 import { CUSTOM_SERVER_HREF } from "../links";
 import AppLogo from "./AppLogo";
 import { AppStatusChip, TierBadge } from "./chips";
@@ -424,6 +426,10 @@ function ConnectorCard({
   const toolCount = appToolCount(data);
   const held = isHeld(data);
   const provider = currentProvider(data);
+  const managedPricing = isManagedInstantApp(data)
+    ? resolveManagedPricing(data, provider)
+    : null;
+  const managedPriceLabel = formatManagedPrice(managedPricing);
   const connected = rowStatus(data) === APP_STATUS.CONNECTED;
   const description = data.description?.trim() || "Capability not listed";
 
@@ -524,6 +530,12 @@ function ConnectorCard({
             <MetaPill dataCol="auth" icon="keys">
               {auth}
             </MetaPill>
+          )}
+          {managedPriceLabel && (
+            <MetaPill dataCol="pricing">{managedPriceLabel}</MetaPill>
+          )}
+          {managedPricing?.free_on_failure && (
+            <MetaPill dataCol="free-on-failure">Free on failure</MetaPill>
           )}
           {toolCount > 0 && (
             <MetaPill icon="cache">

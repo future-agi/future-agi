@@ -602,12 +602,19 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 dataset_config = dataset.dataset_config or {}
                 # A competing retry may already have published successfully.
                 if dataset_config.get("file_processing_status") != "completed":
+                    public_error = (
+                        str(e)
+                        if isinstance(
+                            e, (ValueError, ApplicationError, ColumnRolesMappingError)
+                        )
+                        else "File processing failed."
+                    )
                     dataset_config.update(
                         {
                             "file_processing_status": (
                                 "retrying" if retrying else "failed"
                             ),
-                            "file_processing_error": str(e),
+                            "file_processing_error": public_error,
                         }
                     )
                     if retrying:
@@ -769,15 +776,16 @@ def process_media_batch(dataset_id, cell_ids):
                 try:
                     result = future.result()
                     upload_results[str(result["cell_id"])] = result
-                except Exception as e:
-                    logger.error(
-                        f"Unexpected error in parallel upload for cell {cell_data['cell_id']}: {str(e)}"
+                except Exception:
+                    logger.exception(
+                        "unexpected_parallel_media_upload_error",
+                        cell_id=cell_data["cell_id"],
                     )
                     upload_results[str(cell_data["cell_id"])] = {
                         "cell_id": cell_data["cell_id"],
                         "success": False,
                         "status": CellStatus.ERROR.value,
-                        "value_infos": {"reason": str(e)},
+                        "value_infos": {"reason": "Media upload failed."},
                     }
 
         # Step 2: Update all cells in the batch using bulk operations (single DB transaction)
@@ -1011,14 +1019,13 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
                         ),
                     )
                     uploaded_urls.append(image_url)
-                except Exception as e:
-                    logger.error(
+                except Exception:
+                    logger.exception(
                         "image_upload_failed",
                         cell_id=cell_id,
                         image_index=i,
-                        error=str(e),
                     )
-                    upload_errors.append(f"Image {i}: {str(e)}")
+                    upload_errors.append(f"Image {i}: media upload failed")
 
             if uploaded_urls:
                 # Store as JSON array
@@ -1041,15 +1048,17 @@ def upload_cell_media(cell_data, dataset_id, org_id=None):
             del value_infos["note"]
         result["value_infos"] = value_infos
 
-    except Exception as e:
-        logger.error(
-            f"Error uploading media for cell {cell_id} (type: {data_type}): {str(e)}"
+    except Exception:
+        logger.exception(
+            "cell_media_upload_failed",
+            cell_id=cell_id,
+            data_type=data_type,
         )
         result["status"] = CellStatus.ERROR.value
         result["success"] = False
         if not isinstance(value_infos, dict):
             value_infos = {}
-        value_infos["reason"] = str(e)
+        value_infos["reason"] = "Media upload failed."
         result["value_infos"] = value_infos
 
     return result

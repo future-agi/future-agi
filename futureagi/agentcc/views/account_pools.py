@@ -34,7 +34,7 @@ ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 OAUTH_COOKIE_NAME = "_fa_ap_oauth"
 OAUTH_COOKIE_SALT = "agentcc.account_pools.oauth.v1"
 OAUTH_COOKIE_MAX_AGE = 600  # 10 minutes, matching Go OAuthManager defaultStateTTL
-OAUTH_RETURN_PATH = "/dashboard/gateway/providers?tab=account-pools"
+OAUTH_RETURN_PATH = "/dashboard/gateway/accounts"
 
 _LIST_QUERY_PARAMS = ("scope", "provider", "status")
 _CALLBACK_QUERY_PARAMS = ("state", "code", "error")
@@ -409,6 +409,22 @@ class AccountPoolsOAuthStartView(_AccountPoolsBaseView):
         return resp
 
 
+class AccountPoolOAuthExchangeView(_AccountPoolsBaseView):
+    """POST /agentcc/account-pools/oauth/exchange
+
+    Completes a PKCE OAuth flow (e.g., official OpenAI Codex localhost:1455
+    callback paste or explicit `{state, code}`) via the Go Gateway.
+    """
+
+    def post(self, request):
+        return self._proxy(
+            request,
+            "POST",
+            "/-/account-pools/oauth/exchange",
+            json_body=_json_body(request),
+        )
+
+
 def _resolve_oauth_cookie_caller(request, state_param):
     """Verify the signed browser OAuth callback cookie and live Django DB membership."""
     raw_cookie = request.COOKIES.get(OAUTH_COOKIE_NAME, "")
@@ -497,7 +513,10 @@ class AccountPoolsOAuthCallbackView(APIView):
 
         if is_browser_redirect:
             outcome = "connected" if resp.status_code == status.HTTP_200_OK else "error"
-            redirect_resp = HttpResponseRedirect(f"{OAUTH_RETURN_PATH}&oauth={outcome}")
+            sep = "&" if "?" in OAUTH_RETURN_PATH else "?"
+            redirect_resp = HttpResponseRedirect(
+                f"{OAUTH_RETURN_PATH}{sep}oauth={outcome}"
+            )
             redirect_resp["Cache-Control"] = "no-store"
             redirect_resp["Referrer-Policy"] = "no-referrer"
             redirect_resp.delete_cookie(

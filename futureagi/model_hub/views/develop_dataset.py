@@ -1480,7 +1480,14 @@ class AddRowsFromFile(CreateAPIView):
                     return unsupported_file_refusal(error)
                 return self._gm.bad_request(error)
 
+            from model_hub.services.file_import_limits import check_import_shape
+
             data.columns = data.columns.str.strip()
+            try:
+                check_import_shape(data)
+            except ValueError as exc:
+                return self._gm.bad_request(str(exc))
+
             data = data.map(lambda x: x.strip() if isinstance(x, str) else x)
             # The dataset's declared transformations run before the schema check.
             data = transform_imported_frame(dataset, data)
@@ -4371,8 +4378,9 @@ class GetDatasetTableView(APIView):
                 code="dataset_read_unavailable",
                 detail="The dataset read could not finish within the server deadline.",
             )
-        except ExpressionError as e:
-            return self._gm.bad_request(str(e))
+        except ExpressionError:
+            logger.exception("dataset_metadata_expression_error")
+            return self._gm.bad_request("Invalid filter or expression syntax.")
         except Exception as e:
             logger.exception(f"Error in fetching dataset metadata: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -4732,8 +4740,9 @@ class GetRowDataView(APIView):
                 code="dataset_read_unavailable",
                 detail="The dataset read could not finish within the server deadline.",
             )
-        except ExpressionError as e:
-            return self._gm.bad_request(str(e))
+        except ExpressionError:
+            logger.exception("dataset_row_data_expression_error")
+            return self._gm.bad_request("Invalid filter or expression syntax.")
         except Exception as e:
             logger.exception(f"Error in fetching dataset metadata: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -7763,10 +7772,10 @@ class UpdateCellValueView(APIView):
                             existing_metadata.pop("audio_duration_seconds", None)
                         cell.column_metadata = existing_metadata
 
-                except Exception as e:
-                    logger.error(f"ERROR: {e}")
+                except Exception:
+                    logger.exception("cell_audio_update_failed")
                     # A refused replacement must leave the saved cell intact.
-                    return self._gm.bad_request(str(e))
+                    return self._gm.bad_request("Failed to update audio cell.")
 
             elif column_data_type == DataTypeChoices.DOCUMENT.value:
                 try:
@@ -7796,10 +7805,10 @@ class UpdateCellValueView(APIView):
                         cell.status = CellStatus.PASS.value
                         cell.value = doc_url
 
-                except Exception as e:
-                    logger.error(f"ERROR: {e}")
+                except Exception:
+                    logger.exception("cell_document_update_failed")
                     # A refused replacement must leave the saved cell intact.
-                    return self._gm.bad_request(str(e))
+                    return self._gm.bad_request("Failed to update document cell.")
 
             elif column_data_type == DataTypeChoices.IMAGES.value:
                 try:
@@ -8763,6 +8772,15 @@ class DatatypeConverter:
             raise ValueError(f"Failed to upload audio: {str(e)}") from e
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value):
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 class DownloadDatasetView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -8841,9 +8859,12 @@ class DownloadDatasetView(APIView):
             for idx, row in enumerate(rows):
                 for col in columns:
                     value = cell_mapping.get((str(row.id), str(col.id)), "")
-                    data[col.name][idx] = value if value is not None else ""
+                    data[col.name][idx] = sanitize_csv_cell(
+                        value if value is not None else ""
+                    )
 
             df = pd.DataFrame(data)
+            df.columns = [sanitize_csv_cell(str(c)) for c in df.columns]
 
             # Convert to CSV buffer
             buffer = io.BytesIO()
@@ -12554,6 +12575,10 @@ class AddApiColumnView(APIView):
 
     def post(self, request, dataset_id, *args, **kwargs):
         try:
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            if not dataset:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             column_name = request.data.get("column_name")
             config = request.data.get("config")  # URL, method, params, headers, body
             concurrency = request.data.get("concurrency", 5)
@@ -12571,7 +12596,7 @@ class AddApiColumnView(APIView):
                 )
 
             if Column.objects.filter(
-                name=column_name, dataset=dataset_id, deleted=False
+                name=column_name, dataset=dataset, deleted=False
             ).exists():
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
@@ -12580,7 +12605,7 @@ class AddApiColumnView(APIView):
                 name=column_name,
                 data_type=DataTypeChoices.TEXT.value,  # You might want to make this configurable
                 source=SourceChoices.API_CALL.value,
-                dataset_id=dataset_id,
+                dataset=dataset,
                 metadata={
                     "api_config": {
                         "url": config["url"],
@@ -12595,7 +12620,6 @@ class AddApiColumnView(APIView):
             )
 
             # Update dataset's column order and config
-            dataset = Dataset.objects.get(id=dataset_id)
             column_order = dataset.column_order or []
             column_order.append(str(new_column.id))
 
@@ -12734,6 +12758,10 @@ class ExecutePythonCodeView(APIView):
 
     def post(self, request, dataset_id, *args, **kwargs):
         try:
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            if not dataset:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             code = request.data.get("code")
             new_column_name = request.data.get("new_column_name")
             concurrency = request.data.get("concurrency", 5)
@@ -12743,7 +12771,7 @@ class ExecutePythonCodeView(APIView):
                 return self._gm.bad_request(get_error_message("CODE_MISSING"))
 
             if Column.objects.filter(
-                name=new_column_name, dataset=dataset_id, deleted=False
+                name=new_column_name, dataset=dataset, deleted=False
             ).exists():
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
@@ -12752,12 +12780,11 @@ class ExecutePythonCodeView(APIView):
                 name=new_column_name if new_column_name else "Python Code Output",
                 data_type=DataTypeChoices.TEXT.value,
                 source=SourceChoices.PYTHON_CODE.value,
-                dataset_id=dataset_id,
+                dataset=dataset,
                 metadata={"python_code": code, "concurrency": concurrency},
             )
 
             # Update dataset's column order and config
-            dataset = Dataset.objects.get(id=dataset_id)
             column_order = dataset.column_order or []
             column_order.append(str(new_column.id))
 
@@ -13081,7 +13108,9 @@ class ConditionalColumnView(APIView):
                     get_error_message("NEW_COLUMN_NAME_MISSING")
                 )
 
-            dataset = Dataset.objects.get(id=dataset_id)
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            if not dataset:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
             # Same branch checks as the dynamic_columns view.
             config_error = conditional_api_config_error(config, dataset)
@@ -16962,10 +16991,14 @@ class DownloadComparisonDatasetView(APIView):
 
                 # Add this row to our data
                 for col in row_data:
-                    data[col].append(row_data.get(col, ""))
+                    val = row_data.get(col, "")
+                    data[col].append(
+                        sanitize_csv_cell(val if val is not None else "")
+                    )
 
             # Convert to pandas DataFrame
             df = pd.DataFrame(data)
+            df.columns = [sanitize_csv_cell(str(c)) for c in df.columns]
 
             # Create CSV in-memory
             buffer = io.BytesIO()

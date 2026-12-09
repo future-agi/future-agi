@@ -7,12 +7,14 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -39,6 +41,10 @@ type wiringDeps struct {
 
 	// orgLedger holds the org balances managed requests draw on (credits).
 	orgLedger *creditsplugin.OrgLedger
+	// spendGuard is the managed spend velocity/anomaly guard (spendguard).
+	spendGuard *spendguard.Guard
+	// keyScopeSpend tracks scoped-key spend budgets (keyscope).
+	keyScopeSpend *ks.Spend
 
 	// toolCatalog is the tool catalog when tools.enabled is set, nil
 	// otherwise: the capability step sets it, and later steps read it (the

@@ -320,7 +320,9 @@ func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.Reque
 			return nil, "", orgProviderError(model, providerID, err)
 		}
 	}
-	if p, upstream, ok := h.resolveAccountPoolProvider(ctx, rc, orgID, model); ok {
+	if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
+		return nil, "", err
+	} else if ok {
 		return p, upstream, nil
 	}
 	return h.resolveProviderFor(ctx, rc, orgCfg, model)
