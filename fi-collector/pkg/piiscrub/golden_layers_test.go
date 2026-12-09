@@ -23,13 +23,17 @@ type layerException struct {
 	extra  []layerExtraMask
 }
 
-const layerPhoneReason = "The phone-shaped matcher also masks the nine-digit sample rejected by Python."
+const (
+	layerPhoneReason      = "The phone-shaped matcher also masks the nine-digit sample rejected by Python."
+	layerDatedModelReason = "The phone-shaped matcher also masks the eight-digit date in a dated model id."
+)
 
 var layerExceptions = map[string]layerException{
 	"attr-messages-input-01": {reason: layerPhoneReason, key: "gen_ai.input.messages", extra: []layerExtraMask{
 		{"123-45-6789", "<PHONE_NUMBER>"},
 	}},
-	"value-tool-args-01": {reason: layerPhoneReason, extra: []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
+	"attr-whole-dated-model-02": {reason: layerDatedModelReason, key: "llm.model_name", extra: []layerExtraMask{{"20241022", "<PHONE_NUMBER>"}}},
+	"value-tool-args-01":        {reason: layerPhoneReason, extra: []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
 }
 
 // The reference file was written with sorted object keys. Recover Python's

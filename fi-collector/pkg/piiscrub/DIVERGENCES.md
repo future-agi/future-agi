@@ -37,6 +37,7 @@ Each listed id allows **one additional phone token**, not an arbitrary different
 | Input ids | Reason |
 | --- | --- |
 | `attr-messages-input-01`, `value-tool-args-01` | The phone-shaped matcher also masks the nine-digit sample rejected by Python. |
+| `attr-whole-dated-model-02` | The phone-shaped matcher also masks the eight-digit date in a dated model id. |
 
 ### Python replacements kept as sent in the values and attributes corpus
 
