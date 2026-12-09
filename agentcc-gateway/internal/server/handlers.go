@@ -1433,6 +1433,10 @@ func (h *Handlers) unavailableModelError(rc *models.RequestContext, model string
 // build errors can carry config the caller should not see (orgProviderFor
 // logs them).
 func orgProviderError(model, providerID string, err error) *models.APIError {
+	return orgProviderErrorForSubject(fmt.Sprintf("model %q", model), providerID, err)
+}
+
+func orgProviderErrorForSubject(subject, providerID string, err error) *models.APIError {
 	var urlErr *providers.BaseURLError
 	if errors.As(err, &urlErr) {
 		status, errType, code := http.StatusForbidden, models.ErrTypePermission, "provider_base_url_blocked"
@@ -1443,15 +1447,15 @@ func orgProviderError(model, providerID string, err error) *models.APIError {
 			Status: status,
 			Type:   errType,
 			Code:   code,
-			Message: fmt.Sprintf("model %q is served by your organization's provider %q, but the gateway will not call it: %s.",
-				model, providerID, urlErr.PublicMessage()),
+			Message: fmt.Sprintf("%s is served by your organization's provider %q, but the gateway will not call it: %s.",
+				subject, providerID, urlErr.PublicMessage()),
 		}
 	}
 	return &models.APIError{
 		Status:  http.StatusBadGateway,
 		Type:    models.ErrTypeServer,
 		Code:    "provider_unavailable",
-		Message: fmt.Sprintf("model %q is served by your organization's provider %q, but the gateway could not set that provider up; check its configuration.", model, providerID),
+		Message: fmt.Sprintf("%s is served by your organization's provider %q, but the gateway could not set that provider up; check its configuration.", subject, providerID),
 	}
 }
 

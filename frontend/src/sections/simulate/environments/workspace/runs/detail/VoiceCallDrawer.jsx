@@ -336,7 +336,8 @@ export default function VoiceCallDrawer({
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       {task.outcomeReason || data?.processing_skipped ? (
-        <Box sx={{ pt: 1.5 }}>
+        // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
+        <Box sx={{ pt: 1.5, contain: "inline-size" }}>
           <OutcomeReason reason={task.outcomeReason} />
           <OutcomeReason
             reason={
