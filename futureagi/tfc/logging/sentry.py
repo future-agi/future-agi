@@ -895,6 +895,7 @@ _STRUCTURED_EVENTS = (
     "oauth_profile_exchange_failed",
     "oauth_id_token_missing",
     "oauth_authorize_failed",
+    "oauth_marketplace_onboarding_check_failed",
 )
 _WORKER_LOG_FIELDS = "_tfc_sentry_log_fields"
 

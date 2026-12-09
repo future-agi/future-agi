@@ -317,7 +317,13 @@ ports the UI is `http://<host>:3000` and the API `http://<host>:8000`.
     keys = ["BASE_URL"]
     default = { S = "`http://localhost:8000`", D = "`http://localhost:8000`; required in the production overlay", H = "`urls.api`, else the ingress or Gateway API address, else `http://localhost:8000`" }
     setups = ["S", "D", "H"]
-    text = "The backend builds SSO and OAuth sign-in callbacks from this URL. Use the API's public HTTPS address (e.g. `https://api.example.com`) so browsers can send Secure cookies on those requests. The backend also uses it for trusted CSRF origins and the MCP and SDK endpoints shown in the UI. When unset, the SDK snippet's `FI_BASE_URL` falls back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`."
+    text = "The backend builds SSO and OAuth sign-in callbacks from this URL. Use the API's public HTTPS address (e.g. `https://api.example.com`) so browsers can send Secure cookies on those requests. The backend also uses it for trusted CSRF origins and the SDK endpoints shown in the UI. It is the MCP server's address (the `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP transport accepts) unless `MCP_SERVER_BASE_URL` or the backend's `MCP_SERVER_HOST` Django setting is set. When unset, the SDK snippet's `FI_BASE_URL` and that MCP address fall back to `VITE_HOST_API`, then `http://localhost:<BACKEND_PORT>`."
+
+    [[part.section.row]]
+    keys = ["MCP_SERVER_BASE_URL"]
+    default = "unset: the backend's `MCP_SERVER_HOST` Django setting, else `BASE_URL`, else `VITE_HOST_API`, else `http://localhost:<BACKEND_PORT>`"
+    setups = ["S", "D", "H"]
+    text = "The public address of the MCP server when it is served somewhere other than the API (e.g. `https://mcp.example.com`), without the `/mcp` suffix. The backend takes the MCP address from this key first, then from its `MCP_SERVER_HOST` Django setting as written, then from the API's public URL (`BASE_URL`, else `VITE_HOST_API`, else `http://localhost:<BACKEND_PORT>`; `BASE_URL` on Future AGI Cloud). The `/mcp` endpoint the UI shows, MCP OAuth discovery and the host the MCP transport accepts besides `localhost` and `127.0.0.1` on any port all use that one address. Use an absolute address (a relative one such as `/api` leaves MCP OAuth sign-in unavailable), with HTTPS unless the host is `localhost` or `127.0.0.1`. Read by the backend."
 
     [[part.section.row]]
     keys = ["FRONTEND_URL"]
@@ -614,7 +620,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_E2B_MAX_TTL_SECONDS"]
     default = "`0`"
     setups = ["S", "D", "H"]
-    text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error."
+    text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
@@ -918,9 +924,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_EXECUTIONS_PER_RUN"]
-    default = "`1000`"
+    default = "`4000`"
     setups = ["S", "D", "H"]
-    text = "Most scenarios × trials one simulation Run may submit; a larger Run is refused with `run_too_large`."
+    text = "Most scenarios × repeats one simulation run may have, for runs from the Run dialog, from results, and agent-fix and verify runs alike; a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
     keys = ["AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED"]
@@ -2532,6 +2538,12 @@ image is built.
     default = "`turing_flash`, `turing_large`"
     setups = ["S", "D", "H"]
     text = "Models Insights uses: the fast one reads every trace or session, the thinking one names the categories and writes the report. The Turing defaults run on Future AGI's keys, which a licensed self-hosted install reaches through Future AGI's managed service; any other model goes through your gateway on your own provider key."
+
+    [[part.section.row]]
+    keys = ["TOPICS_EXPLORE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) turns on the Topics explore reads. Off, they answer 404. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["VITE_INSIGHTS_HUB"]

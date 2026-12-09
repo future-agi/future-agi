@@ -28,9 +28,14 @@ import type {
   EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
-import { evidenceImportKey, evidenceImportsKey } from "./evidenceImports";
+import {
+  REVIEW_POLL_MS,
+  evidenceImportKey,
+  evidenceImportsKey,
+} from "./evidenceImports";
 
 export type { ObserveKind };
+export { REVIEW_POLL_MS };
 
 // The drafting and review of an evidence import, read light: a progress count
 // and one row per case from the database only, and one case's draft when the
@@ -54,8 +59,6 @@ export type EvidencePeek = EvidencePeekApi;
 // The flat Error Feed launch body Run Epoch sends beside the kept cases.
 export type EpochLaunchBody = Omit<EvidenceImportRunEpochApi, "case_ids">;
 
-// How often drafting is read again while a batch runs.
-export const REVIEW_POLL_MS = 10_000;
 // The most sources one import takes: sessions, traces or calls.
 export const MAX_IMPORT_SOURCES =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax;
