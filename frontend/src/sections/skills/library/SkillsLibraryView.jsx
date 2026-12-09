@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -10,7 +10,6 @@ import When from "../components/When";
 import { httpStatus } from "../utils/conclusions";
 import { useSkillsAccess } from "../utils/access";
 import {
-  Autocomplete,
   Avatar,
   Box,
   Button,
@@ -32,19 +31,39 @@ import { DataTable, DataTablePagination } from "src/components/data-table";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
-import { dsSize } from "src/theme/ds-tokens";
+import { FilterButton } from "src/components/filter";
+import Iconify from "src/components/iconify";
+import FilterChips from "src/sections/projects/LLMTracing/FilterChips";
+import { useDebounce } from "src/hooks/use-debounce";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { typography } from "src/theme/typography";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
-import {
-  FRONTMATTER_KEY_PATTERN,
-  FRONTMATTER_OPS,
-  FRONTMATTER_PRESENCE_OPS,
-  LIMITS,
-  SYSTEM_LABELS,
-} from "src/sections/skills/constants";
+import { FRONTMATTER_KEY_PATTERN, LIMITS } from "src/sections/skills/constants";
 import NewSkillDialog from "./NewSkillDialog";
 import ImportSkillsDialog from "./ImportSkillsDialog";
 import LibraryEmptyState from "./LibraryEmptyState";
+import AgentPicker from "./AgentPicker";
+import {
+  CHIP_VALUE_LABELS,
+  CUSTOM_SHOW,
+  agentLabel,
+  chipRemovalParams,
+  clearedFilterParams,
+  contentSearchEnabled,
+  filterChips,
+  filterFields,
+  filterRequest,
+  filtersToRows,
+  hasFilters,
+  noResultsCopy,
+  presetParams,
+  readFilters,
+  rowsToParams,
+  showPresets,
+  showValue,
+  termSize,
+  validContentSearch,
+} from "./libraryFilters";
 import SkillRowMenu from "./SkillRowMenu";
 import { LibraryLoadsCell } from "../runtime/LinkedLoadsCell";
 import { LOADED_7_DAYS } from "../runtime/runtimeCopy";
@@ -62,6 +81,115 @@ const countFrontmatterTerms = (search) =>
   [...search.matchAll(FRONTMATTER_TERM)].filter(([, key]) =>
     FRONTMATTER_KEY_PATTERN.test(key),
   ).length;
+
+// Typing applies after the same pause as the product's other list searches.
+const SEARCH_DELAY_MS = 500;
+// The table box is this many rows tall while DataTable shows its first-load
+// skeleton.
+const FIRST_LOAD_ROWS = 8;
+// Header sorting: the column a `sort` value marks, and back again. Only Name
+// and Updated sort; `created` still works from a link but marks no header.
+const COLUMN_FOR_SORT = new Map([
+  ["name", "name"],
+  ["updated", "updatedAt"],
+]);
+const SORT_FOR_COLUMN = new Map(
+  [...COLUMN_FOR_SORT].map(([sort, column]) => [column, sort]),
+);
+// Show and Used by share a width; below sm they split their row.
+const TOOLBAR_SELECT_SX = {
+  width: { sm: 200 },
+  flex: { xs: 1, sm: "none" },
+  minWidth: 0,
+};
+// The offer under the box reads as a quiet s3 line until hovered.
+const FILE_SEARCH_OFFER_SX = {
+  typography: "s3",
+  color: "text.secondary",
+  minWidth: 0,
+  maxWidth: 1,
+  px: 0.5,
+  justifyContent: "flex-start",
+  textAlign: "left",
+  overflowWrap: "anywhere",
+  "&:hover": { color: "text.primary" },
+};
+
+// A file-text match takes up to this many s3 lines under the description, and
+// table rows grow to fit them whenever the page has a match.
+const MATCH_LINES = 2;
+const MATCH_ROW_HEIGHT =
+  ROW_HEIGHT.twoLine + MATCH_LINES * parseInt(typography.s3.lineHeight, 10);
+const CLAMPED_MATCH_SX = {
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical",
+  WebkitLineClamp: MATCH_LINES,
+  overflow: "hidden",
+  overflowWrap: "anywhere",
+};
+const NOT_IN_PRODUCTION_NOTE = " · latest, not in production yet";
+
+// The first file-text match as one plain line: the file, the version it was
+// found in and the server's masked snippet. File search reads each skill's
+// latest version, so a match from a version production doesn't serve says so.
+function matchLine(skill) {
+  const [match] = skill.contentMatches ?? [];
+  if (!match) return "";
+  const live = skill.labels?.find((item) => item.name === "production");
+  const note = live?.version === match.version ? "" : NOT_IN_PRODUCTION_NOTE;
+  return `${match.path} (v${match.version}${note}): ${match.snippet}`;
+}
+
+// Text only, never markup. ph-no-capture keeps file contents out of PostHog
+// autocapture and session replay. The table clamps it; the phone card wraps.
+function ContentMatch({ skill, wrap = false }) {
+  const line = matchLine(skill);
+  if (!line) return null;
+  return (
+    <Typography
+      className="ph-no-capture"
+      variant="s3"
+      sx={wrap ? { gridColumn: 1, overflowWrap: "anywhere" } : CLAMPED_MATCH_SX}
+    >
+      {line}
+    </Typography>
+  );
+}
+ContentMatch.propTypes = {
+  skill: PropTypes.object.isRequired,
+  wrap: PropTypes.bool,
+};
+
+// The list answer counts the skills whose files file-text search left out,
+// whatever the reason; the notice gives that count and nothing more.
+function skippedFilesCopy(count) {
+  const skills = count === 1 ? "1 skill" : `${count} skills`;
+  return `Files in ${skills} weren't searched.`;
+}
+
+// Error codes for a request the API refuses as too broad. Sending it again
+// would fail the same way, so these ask for a narrower list instead of Retry.
+const NARROW_TO_CHECK = {
+  title: "Too many skills to check at once.",
+  detail: "Pick an agent or add a filter, then try again.",
+};
+const TOO_BROAD = new Map([
+  [
+    "content_search_too_large",
+    {
+      title: "Too many skills to search inside files.",
+      detail: "Pick an agent or add a filter, then search again.",
+    },
+  ],
+  ["runtime_read_too_large", NARROW_TO_CHECK],
+  ["runtime_read_budget_exceeded", NARROW_TO_CHECK],
+]);
+const LOAD_FAILED = {
+  title: "Couldn't load skills.",
+  detail: "Your library is still saved. Try loading it again.",
+  retry: true,
+};
+const describeFailure = (code) => TOO_BROAD.get(code) ?? LOAD_FAILED;
 
 // Below sm each skill is a stacked card: name and menu, description, then one quiet facts line.
 function SkillCard({ skill, onOpen, traces = false }) {
@@ -116,6 +244,7 @@ function SkillCard({ skill, onOpen, traces = false }) {
       >
         {skill.description}
       </Typography>
+      <ContentMatch skill={skill} wrap />
       <Typography
         variant="s3"
         color="text.secondary"
@@ -161,14 +290,23 @@ SkillCard.propTypes = {
   traces: PropTypes.bool,
 };
 
+// The library remounts under a new key whenever the organization, workspace
+// or user changes. What it holds only in memory (the file phrase, the agent's
+// name, an open dialog) therefore never follows anyone into another scope.
 export default function SkillsLibraryView() {
+  const access = useSkillsAccess();
+  return <ScopedLibrary key={access.scopeKey} canWrite={access.canWrite} />;
+}
+
+function ScopedLibrary({ canWrite = false }) {
   const navigate = useNavigate();
   const phone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
-  const { canWrite } = useSkillsAccess();
   const traces = useSkillTracesEnabled();
   const [params, setParams] = useSearchParams();
   const [newTemplate, setNewTemplate] = useState(null);
-  const frontmatterOpId = useId();
+  const searchHintId = useId();
+  const searchRef = useRef(null);
+  const agentRef = useRef(null);
   const location = useLocation();
   // Returning from draft preservation reopens the same retained migration review.
   const [reopenPlanIds] = useState(() => {
@@ -187,39 +325,40 @@ export default function SkillsLibraryView() {
         state: null,
       });
   }, [location, navigate]);
+
+  // Writes one user action to the URL in a single update. The router does not
+  // queue functional updates, so a second call in the same event would lose
+  // the first call's changes.
+  const changeParams = (changes, resetPage = true) => {
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (resetPage) next.delete("page");
+        Object.entries(changes).forEach(([key, value]) => {
+          if (value === "" || value == null) next.delete(key);
+          else next.set(key, String(value));
+        });
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  // Filters, sort and paging are kept in the URL, and every control that shows
+  // them reads them back from it: the request, Show, the agent picker, the
+  // panel rows and the chips can never disagree.
   const search = params.get("search") || "";
-  const tag = params.get("tag") || "";
-  const label = params.get("label") || "";
-  const frontmatterKey = params.get("frontmatter_key") || "";
-  const frontmatterOp = FRONTMATTER_OPS.some(
-    (item) => item.value === params.get("frontmatter_op"),
-  )
-    ? params.get("frontmatter_op")
-    : "equals";
-  const frontmatterValue = params.get("frontmatter_value") || "";
-  const presenceOp = FRONTMATTER_PRESENCE_OPS.includes(frontmatterOp);
-  const frontmatterKeyInvalid =
-    Boolean(frontmatterKey) &&
-    (frontmatterKey.length > LIMITS.MAX_FRONTMATTER_KEY ||
-      !FRONTMATTER_KEY_PATTERN.test(frontmatterKey));
-  // Send only a filter the API accepts, so a half-typed key or value never returns a 400.
-  const frontmatterComplete =
-    Boolean(frontmatterKey) &&
-    !frontmatterKeyInvalid &&
-    (presenceOp ||
-      (frontmatterValue.trim() !== "" &&
-        frontmatterValue.length <= LIMITS.MAX_FRONTMATTER_VALUE));
-  const frontmatter = frontmatterComplete
-    ? {
-        frontmatterKey,
-        frontmatterOp,
-        ...(presenceOp ? {} : { frontmatterValue }),
-      }
-    : {};
+  const paramsKey = params.toString();
+  const filters = useMemo(
+    () => readFilters(new URLSearchParams(paramsKey), { traces }),
+    [paramsKey, traces],
+  );
   const sort = ["updated", "name", "created"].includes(params.get("sort"))
     ? params.get("sort")
     : "updated";
   const order = params.get("order") === "asc" ? "asc" : "desc";
+  // Set only by an explicit `sort`; the default order marks no header.
+  const sortedColumn = COLUMN_FOR_SORT.get(params.get("sort"));
   const parsedPage = Number(params.get("page") || 1);
   const page =
     Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
@@ -229,15 +368,66 @@ export default function SkillsLibraryView() {
   const pageSize = [10, 25, 50, 100].includes(requestedPageSize)
     ? requestedPageSize
     : LIMITS.DEFAULT_PAGE_SIZE;
+
+  // The file-text phrase once it has been submitted. It stays in memory and is
+  // never written to the URL.
+  const [filePhrase, setFilePhrase] = useState("");
+  // The agent picked in the picker, or a linked agent once the picker has
+  // found its name. The agent chip takes its name from here.
+  const [chosenAgent, setChosenAgent] = useState(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+
+  // The box shows exactly what was typed. After a pause the trimmed text is
+  // written to `search`, from page 1, and sent as a name search.
+  const [term, setTerm] = useState(search);
+  const [phraseInvalid, setPhraseInvalid] = useState(false);
+  const debouncedTerm = useDebounce(term.trim(), SEARCH_DELAY_MS);
+  // The `search` value this box last wrote or last found in the URL. With it
+  // the box refills only when the URL changes from elsewhere (a link, going
+  // back, Clear filters), and a paused value that was already applied, or
+  // cleared since, is never written a second time.
+  const lastSearch = useRef(search);
+  useEffect(() => {
+    if (lastSearch.current === search) return;
+    lastSearch.current = search;
+    setTerm(search);
+  }, [search]);
+  useEffect(() => {
+    if (lastSearch.current.trim() === debouncedTerm) return;
+    lastSearch.current = debouncedTerm;
+    changeParams({ search: debouncedTerm });
+    // Only a new paused value may write; changeParams is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedTerm]);
+
+  const fileSearch = contentSearchEnabled();
+  const typed = termSize(term);
+  // Files are searched on request only, never while typing. The text leaves
+  // the box and the URL for the in-memory phrase, and the name search it was
+  // is dropped, since the two would narrow each other.
+  const searchInsideFiles = () => {
+    const valid = validContentSearch(term);
+    setPhraseInvalid(!valid);
+    if (!valid) return;
+    setFilePhrase(term.trim());
+    lastSearch.current = "";
+    setTerm("");
+    changeParams({ search: null });
+  };
+  // Enter submits the text as a file phrase while file search is on.
+  const submitOnEnter = (event) => {
+    if (event.key !== "Enter" || !fileSearch || !term.trim()) return;
+    event.preventDefault();
+    searchInsideFiles();
+  };
+
   const query = useSkillsList({
     search,
-    tag,
-    label,
     sort,
     order,
     page,
     pageSize,
-    ...frontmatter,
+    ...filterRequest(filters, filePhrase),
   });
   const statePreview = usePreviewState();
   const previewState =
@@ -252,12 +442,15 @@ export default function SkillsLibraryView() {
     errorData?.errors?.page ??
     errorData?.detail?.page ??
     errorData?.details?.page;
+  // While an earlier answer stands in for this one (placeholder data), its
+  // rows say nothing about this page, so only a real answer is out of range.
+  const answered = !query.isError && !query.isPlaceholderData;
   const outOfRange =
     !previewState &&
     page > 1 &&
     (status === 404 ||
       ([400, 422].includes(status) && Boolean(pageError)) ||
-      (!query.isError && query.data?.count > 0 && !query.data.results?.length));
+      (answered && query.data?.count > 0 && !query.data.results?.length));
   // The server rejects more frontmatter search terms than it allows; retrying the same search cannot help.
   const tooManyTerms =
     countFrontmatterTerms(search) > LIMITS.MAX_FRONTMATTER_TERMS;
@@ -270,9 +463,12 @@ export default function SkillsLibraryView() {
     !outOfRange &&
     !searchRejected &&
     (previewState === "error" || (!previewState && query.isError));
-  const catalogueRows = ["empty", "filtered-empty"].includes(previewState)
-    ? []
-    : query.data?.results || [];
+  const failure = describeFailure(!previewState && errorData?.code);
+  // No server rows show while loading or under an empty-state preview.
+  const catalogueRows =
+    loading || ["empty", "filtered-empty"].includes(previewState)
+      ? []
+      : query.data?.results || [];
   const runtimeQuery = useLibraryRuntime({
     skillIds: catalogueRows.map((skill) => skill.id),
     enabled: traces && !previewState,
@@ -291,40 +487,183 @@ export default function SkillsLibraryView() {
     ? 0
     : query.data?.count || 0;
   const stats = previewState === "empty" ? { total: 0 } : query.data?.stats;
+  // Skills whose files the file-text search skipped; a preview has none.
+  const skippedFiles =
+    (!previewState && query.data?.contentSearchWithheld) || 0;
+  // A refetch only dims the rows on screen: one loader per wait.
+  const refreshing = !previewState && !loading && query.isFetching;
+  // An empty earlier answer standing in for the next one says nothing about
+  // it, so the table keeps its skeleton instead of an empty state whose copy
+  // would already describe the new search and filters.
+  const waiting =
+    loading ||
+    (!previewState && query.isPlaceholderData && catalogueRows.length === 0);
+  const tableRowHeight = rows.some((skill) => skill.contentMatches?.length)
+    ? MATCH_ROW_HEIGHT
+    : ROW_HEIGHT.twoLine;
   const filtered =
     previewState === "filtered-empty" ||
-    Boolean(search || tag || label || frontmatterKey);
+    Boolean(search || filePhrase) ||
+    hasFilters(filters);
   const firstRun = !loading && !failed && stats?.total === 0 && !filtered;
-  // This page supplies suggestions, not an exhaustive workspace tag inventory.
-  const tagSuggestions = [
-    ...new Set([...(tag ? [tag] : []), ...rows.flatMap((skill) => skill.tags)]),
-  ].sort();
 
-  const changeParams = (changes, resetPage = true) => {
-    setParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        if (resetPage) next.delete("page");
-        Object.entries(changes).forEach(([key, value]) => {
-          if (value === "" || value == null) next.delete(key);
-          else next.set(key, String(value));
-        });
-        return next;
-      },
-      { replace: true },
-    );
+  const presets = showPresets(traces);
+  const show = showValue(filters, { traces });
+  const showLabels = new Map(
+    [...presets, CUSTOM_SHOW].map((item) => [item.value, item.label]),
+  );
+  // The panel offers the URL's own frontmatter key and label even when they
+  // are not built in, so a shared link always has a row to show them.
+  const urlKey = filters.frontmatter?.key ?? "";
+  const urlLabel = filters.label;
+  const fields = useMemo(
+    () => filterFields({ traces, frontmatterKey: urlKey, label: urlLabel }),
+    [traces, urlKey, urlLabel],
+  );
+  const panelRows = useMemo(() => filtersToRows(filters), [filters]);
+  // The chosen agent's name, for as long as the URL still names that agent.
+  const agentName =
+    chosenAgent && chosenAgent.id === filters.agentId ? chosenAgent.name : "";
+  const chips = useMemo(
+    () => filterChips(filters, { content: filePhrase }),
+    [filters, filePhrase],
+  );
+  const chipLabels = useMemo(() => {
+    if (!filters.agentId) return CHIP_VALUE_LABELS;
+    const agentChip = agentLabel(filters.agentId, agentName);
+    return {
+      ...CHIP_VALUE_LABELS,
+      used_by_agent_id: { [filters.agentId]: agentChip },
+    };
+  }, [filters.agentId, agentName]);
+  // With no `sort` in the URL no header is marked, though the list is newest
+  // update first; a first click on Updated can then still ask for oldest.
+  const sorting = useMemo(
+    () => (sortedColumn ? [{ id: sortedColumn, desc: order === "desc" }] : []),
+    [sortedColumn, order],
+  );
+  const empty = noResultsCopy({
+    search,
+    filters,
+    content: filePhrase,
+    show,
+    agentName,
+  });
+
+  // The phrase and the agent's name live in memory beside the URL params.
+  const forgetHeldFilters = () => {
+    setFilePhrase("");
+    setChosenAgent(null);
+  };
+  // The empty state's Clear filters empties everything: the box, the filters,
+  // the phrase, the agent and any state preview.
+  const clearSearchAndFilters = () => {
+    forgetHeldFilters();
+    lastSearch.current = "";
+    setTerm("");
+    setPhraseInvalid(false);
+    changeParams({ ...clearedFilterParams(), search: null, state: null });
+  };
+  // The chips row's Clear removes every filter, the phrase and the agent, and
+  // leaves the text in the box alone.
+  const clearChips = () => {
+    forgetHeldFilters();
+    changeParams(clearedFilterParams());
+  };
+  // Removing any chip starts again from page 1.
+  const removeChip = (index) => {
+    const key = chips[index]?.key;
+    if (!key) return;
+    if (key === "content") setFilePhrase("");
+    else if (key === "agent") setChosenAgent(null);
+    changeParams(chipRemovalParams(key));
+  };
+  // A chip leads back to what set it: the box for the phrase, the picker for
+  // the agent, and the Filter panel for everything else.
+  const clickChip = (index) => {
+    switch (chips[index]?.key) {
+      case "content":
+        searchRef.current?.focus();
+        break;
+      case "agent":
+        agentRef.current?.focus();
+        break;
+      default:
+        setFilterOpen(true);
+    }
+  };
+  // Show writes its entry's params; "Custom" only names a mix no entry has.
+  const pickShow = (value) => {
+    if (value !== CUSTOM_SHOW.value) changeParams(presetParams(value));
+  };
+  const pickAgent = (agent) => {
+    setChosenAgent(agent);
+    changeParams({ used_by_agent_id: agent ? agent.id : null });
+  };
+  const changeSorting = ([first]) => {
+    if (!first) {
+      changeParams({ sort: null, order: null });
+      return;
+    }
+    changeParams({
+      sort: SORT_FOR_COLUMN.get(first.id) ?? "updated",
+      order: first.desc ? "desc" : "asc",
+    });
+  };
+  const retryLoad = () => {
+    changeParams({ state: null }, false);
+    query.refetch();
   };
   // The name travels with the link so the detail page can keep its breadcrumb if it can't load.
   const openSkill = (skill) =>
     navigate(paths.dashboard.skills.detail(skill.id), {
       state: { skillName: skill.name },
     });
+
+  // At most one line sits under the box, the most pressing first.
+  let searchHint = null;
+  if (tooManyTerms) {
+    searchHint = (
+      <Typography variant="s3" color="error.main">
+        {`Use up to ${LIMITS.MAX_FRONTMATTER_TERMS} frontmatter terms.`}
+      </Typography>
+    );
+  } else if (phraseInvalid) {
+    searchHint = (
+      <Typography variant="s3" color="error.main">
+        {`Enter ${LIMITS.MIN_CONTENT_QUERY}–${LIMITS.MAX_CONTENT_QUERY} characters without control characters.`}
+      </Typography>
+    );
+  } else if (fileSearch && typed >= LIMITS.MIN_CONTENT_QUERY) {
+    // The offer repeats the phrase; ph-no-capture keeps it out of PostHog
+    // autocapture and replay.
+    searchHint = (
+      <Button
+        size="small"
+        color="inherit"
+        className="ph-no-capture"
+        startIcon={<Iconify icon="solar:magnifer-linear" width={14} />}
+        onClick={searchInsideFiles}
+        sx={FILE_SEARCH_OFFER_SX}
+      >
+        {`Search inside files for "${term.trim()}"`}
+      </Button>
+    );
+  } else if (fileSearch && typed > 0) {
+    searchHint = (
+      <Typography variant="s3" color="text.secondary">
+        {`Type ${LIMITS.MIN_CONTENT_QUERY} or more characters to search inside files too.`}
+      </Typography>
+    );
+  }
+
   const columns = [
     {
       accessorKey: "name",
       header: "Name",
       minSize: 240,
       meta: { flex: 2 },
+      enableSorting: true,
       cell: ({ row: { original: skill } }) => (
         <Stack sx={{ minWidth: 0 }}>
           <Stack direction="row" spacing={1} alignItems="center">
@@ -344,6 +683,7 @@ export default function SkillsLibraryView() {
           <Typography variant="s3" color="text.secondary" noWrap>
             {skill.description}
           </Typography>
+          <ContentMatch skill={skill} />
         </Stack>
       ),
     },
@@ -411,6 +751,7 @@ export default function SkillsLibraryView() {
       accessorKey: "updatedAt",
       header: "Updated",
       minSize: 170,
+      enableSorting: true,
       cell: ({ row: { original: skill } }) => (
         <Stack direction="row" alignItems="center" spacing={1}>
           {skill.updatedBy && (
@@ -453,7 +794,8 @@ export default function SkillsLibraryView() {
         column.accessorKey !== "tags" ||
         rows.some((skill) => skill.tags?.length),
     )
-    .map((column) => ({ ...column, enableSorting: false }));
+    // Name and Updated sort on the server from their headers; nothing else sorts.
+    .map((column) => ({ enableSorting: false, ...column }));
 
   return (
     <Stack spacing={1.5} sx={{ p: { xs: 2, md: 3 }, minWidth: 0 }}>
@@ -503,155 +845,119 @@ export default function SkillsLibraryView() {
             .join(" · ")}
         </Typography>
       )}
-      {!loading && query.isFetching && query.data && (
-        <StatusBadge status="checking" label="Updating…" />
-      )}
       {!firstRun && (
-        <ListToolbar
-          direction={{ xs: "column", sm: "row" }}
-          alignItems={{ xs: "stretch", sm: "flex-end" }}
-          useFlexGap
-          sx={{
-            flexWrap: "wrap",
-            rowGap: 1,
-            "& > *": { maxWidth: "100%", flexShrink: 0 },
-          }}
-        >
-          <FormSearchField
-            sx={{ width: { xs: 1, sm: 280 }, minWidth: 0 }}
-            label="Search skills"
-            searchQuery={search}
-            placeholder="Search skills"
-            inputProps={{ "aria-label": "Search skills" }}
-            error={tooManyTerms}
-            helperText={
-              tooManyTerms
-                ? `Use up to ${LIMITS.MAX_FRONTMATTER_TERMS} frontmatter terms.`
-                : undefined
-            }
-            onChange={(event) => changeParams({ search: event.target.value })}
-          />
-          <Autocomplete
-            freeSolo
-            autoSelect
-            selectOnFocus
-            forcePopupIcon
-            size="small"
-            options={tagSuggestions}
-            value={tag || null}
-            onChange={(_event, value) =>
-              changeParams({ tag: value?.trim() || "" })
-            }
-            sx={{
-              width: { xs: 1, sm: 200 },
-              "& .MuiOutlinedInput-root": { height: dsSize.control.sm, py: 0 },
-            }}
-            renderInput={(inputParams) => (
+        <Stack spacing={0.5} sx={{ minWidth: 0 }}>
+          {/* One row: the box, then Show, Used by and Filter. Below sm the box
+              wraps onto a row of its own and the other three share the next. */}
+          <ListToolbar useFlexGap sx={{ flexWrap: "wrap", rowGap: 1 }}>
+            {/* With file search on, the box may hold a phrase about to be
+                searched; ph-no-capture keeps it out of PostHog autocapture
+                and replay. */}
+            <FormSearchField
+              className={fileSearch ? "ph-no-capture" : undefined}
+              inputRef={searchRef}
+              searchQuery={term}
+              placeholder="Search skills"
+              autoComplete="off"
+              error={tooManyTerms || phraseInvalid}
+              inputProps={{
+                "aria-label": "Search skills",
+                "aria-describedby": searchHint ? searchHintId : undefined,
+              }}
+              onChange={(event) => {
+                setPhraseInvalid(false);
+                setTerm(event.target.value);
+              }}
+              onKeyDown={submitOnEnter}
+              sx={{ width: { xs: 1, sm: 280 }, minWidth: 0 }}
+            />
+            <Stack
+              direction="row"
+              spacing={1}
+              useFlexGap
+              alignItems="center"
+              sx={{ width: { xs: 1, sm: "auto" }, minWidth: 0 }}
+            >
               <TextField
-                {...inputParams}
+                select
                 size="small"
-                label="Tag"
-                placeholder="Any tag"
+                value={show}
+                onChange={(event) => pickShow(event.target.value)}
+                SelectProps={{
+                  inputProps: { "aria-label": "Show" },
+                  renderValue: (value) => showLabels.get(value) ?? "",
+                }}
+                sx={TOOLBAR_SELECT_SX}
+              >
+                {presets.map((preset) => (
+                  <MenuItem key={preset.value} value={preset.value}>
+                    {preset.hint ? (
+                      <Stack sx={{ minWidth: 0 }}>
+                        <span>{preset.label}</span>
+                        <Typography variant="s3" color="text.secondary">
+                          {preset.hint}
+                        </Typography>
+                      </Stack>
+                    ) : (
+                      preset.label
+                    )}
+                  </MenuItem>
+                ))}
+                {/* Listed only while the filters match no entry above. */}
+                {show === CUSTOM_SHOW.value && (
+                  <MenuItem value={CUSTOM_SHOW.value} disabled>
+                    {CUSTOM_SHOW.label}
+                  </MenuItem>
+                )}
+              </TextField>
+              <AgentPicker
+                agentId={filters.agentId}
+                chosen={chosenAgent}
+                inputRef={agentRef}
+                onNameKnown={setChosenAgent}
+                onChange={pickAgent}
+                sx={TOOLBAR_SELECT_SX}
               />
-            )}
-          />
-          <TextField
-            select
-            label="Label"
-            size="small"
-            SelectProps={{ displayEmpty: true }}
-            value={label}
-            onChange={(event) => changeParams({ label: event.target.value })}
-            sx={{ width: { xs: 1, sm: 160 } }}
-          >
-            <MenuItem value="">All labels</MenuItem>
-            {SYSTEM_LABELS.map((value) => (
-              <MenuItem key={value} value={value}>
-                {value}
-              </MenuItem>
-            ))}
-            {label && !SYSTEM_LABELS.includes(label) && (
-              <MenuItem value={label}>{label}</MenuItem>
-            )}
-          </TextField>
-          <TextField
-            label="Frontmatter key"
-            size="small"
-            placeholder="metadata.owner"
-            value={frontmatterKey}
-            error={frontmatterKeyInvalid}
-            helperText={
-              frontmatterKeyInvalid
-                ? "Use letters, digits, _ and -, with dots between nested keys."
-                : undefined
-            }
-            inputProps={{ maxLength: LIMITS.MAX_FRONTMATTER_KEY }}
-            onChange={(event) =>
-              changeParams({ frontmatter_key: event.target.value })
-            }
-            sx={{ width: { xs: 1, sm: 180 } }}
-          />
-          <TextField
-            id={frontmatterOpId}
-            SelectProps={{
-              SelectDisplayProps: {
-                "aria-labelledby": `${frontmatterOpId}-label`,
-              },
-            }}
-            select
-            label="Match"
-            size="small"
-            value={frontmatterOp}
-            sx={{ width: { xs: 1, sm: 160 } }}
-            onChange={(event) =>
-              changeParams({
-                frontmatter_op: event.target.value,
-                ...(FRONTMATTER_PRESENCE_OPS.includes(event.target.value)
-                  ? { frontmatter_value: null }
-                  : {}),
-              })
-            }
-          >
-            {FRONTMATTER_OPS.map((item) => (
-              <MenuItem key={item.value} value={item.value}>
-                {item.label}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            label="Value"
-            size="small"
-            value={presenceOp ? "" : frontmatterValue}
-            disabled={presenceOp}
-            inputProps={{ maxLength: LIMITS.MAX_FRONTMATTER_VALUE }}
-            onChange={(event) =>
-              changeParams({ frontmatter_value: event.target.value })
-            }
-            sx={{ width: { xs: 1, sm: 180 } }}
-          />
-          <TextField
-            select
-            label="Sort"
-            size="small"
-            value={`${sort}:${order}`}
-            sx={{ width: { xs: 1, sm: 180 } }}
-            onChange={(event) => {
-              const [nextSort, nextOrder] = event.target.value.split(":");
-              changeParams({ sort: nextSort, order: nextOrder });
-            }}
-          >
-            <MenuItem value="updated:desc">Recently updated</MenuItem>
-            <MenuItem value="updated:asc">Least recently updated</MenuItem>
-            <MenuItem value="name:asc">Name A–Z</MenuItem>
-            <MenuItem value="name:desc">Name Z–A</MenuItem>
-            <MenuItem value="created:desc">Newest first</MenuItem>
-            <MenuItem value="created:asc">Oldest first</MenuItem>
-          </TextField>
-        </ListToolbar>
+              <FilterButton
+                fields={fields}
+                value={panelRows}
+                onChange={(nextRows) =>
+                  changeParams(rowsToParams(nextRows, { traces }))
+                }
+                open={filterOpen}
+                onOpenChange={setFilterOpen}
+                showAi={false}
+              />
+            </Stack>
+          </ListToolbar>
+          {searchHint && (
+            <Box id={searchHintId} sx={{ display: "flex", minWidth: 0 }}>
+              {searchHint}
+            </Box>
+          )}
+        </Stack>
       )}
-      {loading ? (
-        <ContentSkeleton variant="rows" rows={6} label="Loading skills" />
-      ) : outOfRange ? (
+      {!firstRun && chips.length > 0 && (
+        // Chips repeat the phrase and filter values: no PostHog autocapture
+        // or replay of them.
+        <Box className="ph-no-capture" sx={{ minWidth: 0 }}>
+          <FilterChips
+            extraFilters={chips}
+            fieldLabelMap={chipLabels}
+            onRemoveFilter={removeChip}
+            onClearAll={clearChips}
+            onAddFilter={() => setFilterOpen(true)}
+            onChipClick={clickChip}
+          />
+        </Box>
+      )}
+      {/* Above the results, since it can be what explains an empty list. */}
+      {!waiting && !failed && skippedFiles > 0 && (
+        <Typography role="status" variant="s3" color="text.secondary">
+          {skippedFilesCopy(skippedFiles)}
+        </Typography>
+      )}
+      {outOfRange ? (
         <EmptyState
           variant="no-results"
           title="This page is no longer available"
@@ -667,12 +973,9 @@ export default function SkillsLibraryView() {
         />
       ) : failed ? (
         <ErrorState
-          title="Couldn't load skills."
-          detail="Your library is still saved. Try loading it again."
-          onRetry={() => {
-            changeParams({ state: null }, false);
-            query.refetch();
-          }}
+          title={failure.title}
+          detail={failure.detail}
+          onRetry={failure.retry ? retryLoad : undefined}
         />
       ) : firstRun ? (
         <LibraryEmptyState
@@ -680,7 +983,7 @@ export default function SkillsLibraryView() {
           onCreate={setNewTemplate}
           onImport={() => setImportOpen(true)}
         />
-      ) : rows.length === 0 && count > 0 ? (
+      ) : !waiting && rows.length === 0 && count > 0 ? (
         <EmptyState
           variant="no-results"
           title="No skills on this page"
@@ -694,30 +997,44 @@ export default function SkillsLibraryView() {
             </Button>
           }
         />
-      ) : rows.length === 0 ? (
+      ) : !waiting && rows.length === 0 ? (
         <EmptyState
           variant="no-results"
-          title="No skills match these filters."
-          description="Try a different search or clear the filters."
-          onClearFilters={() =>
-            changeParams({
-              search: null,
-              tag: null,
-              label: null,
-              frontmatter_key: null,
-              frontmatter_op: null,
-              frontmatter_value: null,
-              state: null,
-            })
+          icon="solar:magnifer-linear"
+          // The title can repeat the typed term, which with file search on may
+          // be a phrase the user meant only for the files.
+          title={
+            fileSearch && search ? (
+              <Box component="span" className="ph-no-capture">
+                {empty.title}
+              </Box>
+            ) : (
+              empty.title
+            )
           }
+          description={empty.lines.map((line) => (
+            <Box key={line} component="span" sx={{ display: "block" }}>
+              {line}
+            </Box>
+          ))}
+          onClearFilters={clearSearchAndFilters}
         />
       ) : (
         <Box sx={{ minWidth: 0 }}>
-          {phone ? (
+          {phone && waiting && (
+            <ContentSkeleton variant="rows" rows={6} label="Loading skills" />
+          )}
+          {phone && !waiting && (
             <Stack
               component="ul"
               aria-label="Skills"
-              sx={{ listStyle: "none", m: 0, p: 0 }}
+              aria-busy={refreshing || undefined}
+              sx={{
+                listStyle: "none",
+                m: 0,
+                p: 0,
+                opacity: refreshing ? 0.5 : 1,
+              }}
             >
               {rows.map((skill) => (
                 <SkillCard
@@ -728,11 +1045,14 @@ export default function SkillsLibraryView() {
                 />
               ))}
             </Stack>
-          ) : (
+          )}
+          {!phone && (
+            // First load: DataTable's skeleton rows under the real headers. A
+            // refetch dims the rows already shown instead.
             <Box
               sx={{
                 height:
-                  rows.length * ROW_HEIGHT.twoLine +
+                  (waiting ? FIRST_LOAD_ROWS : rows.length) * tableRowHeight +
                   TABLE_HEADER_HEIGHT.default,
                 "& .MuiDataGrid-row:last-child .MuiDataGrid-cell": {
                   borderBottom: 0,
@@ -743,32 +1063,37 @@ export default function SkillsLibraryView() {
                 columns={columns}
                 data={rows}
                 rowCount={count}
-                rowHeight={ROW_HEIGHT.twoLine}
+                rowHeight={tableRowHeight}
+                isLoading={waiting || refreshing}
+                sorting={sorting}
+                onSortingChange={changeSorting}
                 onRowClick={openSkill}
               />
             </Box>
           )}
-          <Box
-            sx={{
-              "& > .MuiBox-root": {
-                flexWrap: "wrap",
-                columnGap: { xs: 1, sm: 2 },
-                px: { xs: 0, sm: 2 },
-              },
-            }}
-          >
-            <DataTablePagination
-              page={page - 1}
-              pageSize={pageSize}
-              pageSizeOptions={[10, 25, 50, 100]}
-              total={count}
-              disabled={query.isFetching}
-              onPageChange={(nextPage) =>
-                changeParams({ page: nextPage + 1 }, false)
-              }
-              onPageSizeChange={(size) => changeParams({ page_size: size })}
-            />
-          </Box>
+          {!waiting && (
+            <Box
+              sx={{
+                "& > .MuiBox-root": {
+                  flexWrap: "wrap",
+                  columnGap: { xs: 1, sm: 2 },
+                  px: { xs: 0, sm: 2 },
+                },
+              }}
+            >
+              <DataTablePagination
+                page={page - 1}
+                pageSize={pageSize}
+                pageSizeOptions={[10, 25, 50, 100]}
+                total={count}
+                disabled={query.isFetching}
+                onPageChange={(nextPage) =>
+                  changeParams({ page: nextPage + 1 }, false)
+                }
+                onPageSizeChange={(size) => changeParams({ page_size: size })}
+              />
+            </Box>
+          )}
         </Box>
       )}
       {canWrite && newTemplate !== null && (
@@ -788,3 +1113,6 @@ export default function SkillsLibraryView() {
     </Stack>
   );
 }
+ScopedLibrary.propTypes = {
+  canWrite: PropTypes.bool,
+};

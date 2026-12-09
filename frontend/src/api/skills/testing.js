@@ -54,7 +54,19 @@ export function useSkillV11Scope() {
   return { scope, identity, current, queryIdentity, enabled, headers: { 'X-Organization-Id': scope.organizationId, 'X-Workspace-Id': scope.workspaceId } };
 }
 
-export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [] }) {
+// A list can opt in (keepPrevious) to keep showing its rows while its next
+// page or filter loads. Rows stand in only when they were read under the same
+// organization, workspace and user: after a scope switch the list starts
+// empty instead of showing the other scope's rows.
+function rowsFromSameScope(scope) {
+  const prefix = skillsKeys.v11(scope);
+  return (previousData, previousQuery) => {
+    const sameScope = prefix.every((part, index) => previousQuery?.queryKey[index] === part);
+    return sameScope ? previousData : undefined;
+  };
+}
+
+export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [], keepPrevious = false }) {
   const access = useSkillV11Scope();
   const client = useQueryClient();
   const query = useQuery({
@@ -68,6 +80,7 @@ export function useSkillV11Query({ parts, url, mapper, params, load, enabled = t
     enabled: access.enabled && enabled, retry: false,
     refetchInterval: poll ? skillJobPollInterval : false,
     refetchIntervalInBackground: false, meta: { errorHandled: true },
+    ...(keepPrevious && { placeholderData: rowsFromSameScope(access.scope) }),
   });
   const settled = useRef(null);
   const terminalKey = JSON.stringify(terminalParts);

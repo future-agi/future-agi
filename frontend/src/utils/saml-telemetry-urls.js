@@ -1,6 +1,7 @@
-// Normalizes sign-in callback URLs in the Sentry URL fields listed below. It
-// does not rewrite other strings or DOM content; normal diagnostics and the
-// Replay text/media masking are unchanged.
+// Normalizes sign-in callback URLs and drops the Skills library's file-text
+// search in the Sentry URL fields listed below. It does not rewrite other
+// strings or DOM content; normal diagnostics and the Replay text/media
+// masking are unchanged.
 const FILTERED = "[Filtered protocol URL]";
 const CAPABILITY_KEYS = new Set([
   "saml_code",
@@ -12,6 +13,10 @@ const CAPABILITY_KEYS = new Set([
   "samlrequest",
   "relaystate",
 ]);
+// The library's file-text search (useSkillsList contentSearch). The user types
+// it and it can quote private file content, so like a capability parameter it
+// is dropped on every path.
+const FILE_SEARCH_KEY = "content_search";
 const CALLBACK_KEYS = new Set(["c", "code", "state"]);
 const URL_FIELDS = [
   "url",
@@ -35,6 +40,7 @@ const URL_FIELDS = [
 ];
 const MARKER =
   /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+const FILE_SEARCH_MARKER = /[?#&]content_search=/i;
 // Capability parameter names are recognized on any path. Error text can carry
 // them percent-encoded (`?%73aml_code=`), so also scan one decoding level, the
 // same level URLSearchParams applies to structured URL fields. Ordinary
@@ -43,8 +49,11 @@ const decodeOnce = (value) =>
   value.replace(/%[0-9a-f]{2}/gi, (escape) =>
     String.fromCharCode(parseInt(escape.slice(1), 16)),
   );
+const hasMarker = (pattern, value) =>
+  pattern.test(value) ||
+  (value.includes("%") && pattern.test(decodeOnce(value)));
 const hasCapabilityMarker = (value) =>
-  MARKER.test(value) || (value.includes("%") && MARKER.test(decodeOnce(value)));
+  hasMarker(MARKER, value) || hasMarker(FILE_SEARCH_MARKER, value);
 const BASE = "https://protocol-url.invalid/";
 const isCallbackPath = (pathname) =>
   pathname === "/saml2_auth" || pathname.includes("/saml2_auth/");
@@ -115,6 +124,7 @@ export function scrubProtocolUrl(value) {
   const callback = isCallbackPath(pathname);
   const secretKey = (key) =>
     CAPABILITY_KEYS.has(key.toLowerCase()) ||
+    key.toLowerCase() === FILE_SEARCH_KEY ||
     (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
   for (const key of Array.from(parsed.searchParams.keys())) {
@@ -139,18 +149,60 @@ export function scrubProtocolUrl(value) {
   return prefix + result;
 }
 
+// Sentry can record a request's query apart from its URL: as text in
+// url.query, http.query or query_string, or as [key, value] pairs or a
+// dictionary in query_string.
+const QUERY_FIELDS = [
+  "url.query",
+  "http.query",
+  "query_string",
+  "http.query_params",
+];
+
+// Text is read the way error text is, one decoding level deep, so the search
+// counts even inside another parameter's value.
+function queryHasFileSearch(query) {
+  if (typeof query === "string") {
+    return hasMarker(FILE_SEARCH_MARKER, `?${query}`);
+  }
+  let names = [];
+  if (Array.isArray(query)) {
+    names = query.map((entry) => entry?.[0]);
+  } else if (query && typeof query === "object") {
+    names = Object.keys(query);
+  }
+  return names.some(
+    (name) =>
+      typeof name === "string" && name.toLowerCase() === FILE_SEARCH_KEY,
+  );
+}
+
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
-  for (const key of URL_FIELDS) {
-    if (key in result) result[key] = scrubProtocolUrl(result[key]);
+  // Once a URL field loses a parameter, a query recorded beside that URL holds
+  // the same parameter, so the query is dropped as well.
+  let urlScrubbed = false;
+  for (const field of URL_FIELDS) {
+    if (!(field in result)) continue;
+    result[field] = scrubProtocolUrl(data[field]);
+    if (result[field] !== data[field]) urlScrubbed = true;
   }
+  const dropQuery = (field) =>
+    field in result && (urlScrubbed || queryHasFileSearch(result[field]));
+  for (const field of QUERY_FIELDS.filter(dropQuery)) delete result[field];
+  delete result[FILE_SEARCH_KEY];
   return result;
 }
 
 export function scrubSamlBreadcrumb(breadcrumb) {
   if (!breadcrumb || typeof breadcrumb !== "object") return breadcrumb;
-  return { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  const safe = { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  // Console and network breadcrumbs can name a request URL in their message.
+  if (typeof safe.message === "string") {
+    safe.message = scrubProtocolUrl(safe.message);
+  }
+  return safe;
 }
 
 export function scrubSamlSpan(span) {

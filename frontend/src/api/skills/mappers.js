@@ -132,6 +132,18 @@ export const mapSkill = (value) =>
           : {}),
       }
     : null;
+// A library row found by a file-text search shows one match: the file, its
+// version and the masked snippet. The rest of that match, and any further
+// match, is dropped.
+export const mapSkillLibraryRow = (value) => {
+  const skill = mapSkill(value);
+  const first = Array.isArray(value.content_matches)
+    ? value.content_matches[0]
+    : undefined;
+  if (!first) return skill;
+  const { path, version, snippet } = first;
+  return { ...skill, contentMatches: [{ path, version, snippet }] };
+};
 export const mapPage = (value, mapper) => ({
   results: (value.results || []).map(mapper),
   count: value.count,
@@ -148,6 +160,14 @@ export const mapPage = (value, mapper) => ({
         },
       }
     : {}),
+});
+// Only a file-text search reports how many skills it left out of the search;
+// every other list page has no contentSearchWithheld.
+const withheldFromSearch = (count) =>
+  Number.isInteger(count) ? { contentSearchWithheld: count } : {};
+export const mapSkillLibraryPage = (value) => ({
+  ...withheldFromSearch(value.content_search_withheld),
+  ...mapPage(value, (row) => mapSkillLibraryRow(row)),
 });
 export const mapDraft = (value) =>
   value
