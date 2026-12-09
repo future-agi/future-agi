@@ -2118,7 +2118,17 @@ class RedHandling(unittest.TestCase):
                 train.on_red(self.manifest(6), failure), {"action": "retry", "failure": failure}
             )
         split = {"action": "split", "halves": [[1, 2, 3], [4, 5, 6]]}
-        self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), split)
+        self.assertEqual(train.on_red(self.manifest(6, retries=1), "red"), split)
+        # Chaos B7: infra never evicts: retried up to INFRA_TRIES, then a
+        # rollup splits (bisection still ends) and a single member is parked
+        # with train:hold, never train:red.
+        self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), {"action": "retry", "failure": "infra"})
+        self.assertEqual(train.on_red(self.manifest(6, retries=train.INFRA_TRIES), "infra"), split)
+        self.assertEqual(train.on_red(self.manifest(6, requeues=train.INFRA_TRIES), "infra", "queue"), split)
+        for kwargs in ({"retries": train.INFRA_TRIES}, {"requeues": train.INFRA_TRIES}):
+            signal = "checks" if "retries" in kwargs else "queue"
+            parked = train.on_red(self.manifest(1, **kwargs), "infra", signal)
+            self.assertEqual((parked["action"], parked["pr"]), ("park", 1))
         # B6: a queue red is enqueued again once, never re-run.
         self.assertEqual(train.on_red(self.manifest(6), "red", "queue"), {"action": "requeue"})
         self.assertEqual(train.on_red(self.manifest(6, requeues=1), "red", "queue"), split)
@@ -2586,9 +2596,16 @@ class Plan(unittest.TestCase):
             ),
             REQUIRED,
             cfg(),
-            {70: "infra"},
+            {70: "red"},
         )
         self.assertEqual(again["rollup_actions"][0]["action"], "split")
+        infra = train.plan(
+            data(prs, [rollup_node(70, self.MEMBERS, requeues=1, removals=2, removals_seen=1)]),
+            REQUIRED,
+            cfg(),
+            {70: "infra"},
+        )
+        self.assertEqual(infra["rollup_actions"][0]["action"], "requeue", "an infra queue red is enqueued again")
 
     def test_execute_requeue_counts_it_and_reruns_nothing(self):
         out = train.plan(
@@ -3475,7 +3492,11 @@ class LiveWrites(unittest.TestCase):
         # A person approves the rollup; it is enqueued only once green.
         self.assertFalse([c for c in app.calls + actions.calls if c[1].endswith("/reviews")])
         self.assertFalse([c for c in app.calls if c[0] == "GRAPHQL"], "no auto-merge, no enqueue")
-        self.assertEqual(actions.calls, [], "GITHUB_TOKEN writes nothing here")
+        # Its one GraphQL read (a query, never a mutation): the members'
+        # heads and hold labels again (chaos B9).
+        self.assertEqual(
+            [c for c in actions.calls if c[:2] != ("GRAPHQL", "repository")], [], "GITHUB_TOKEN writes nothing here"
+        )
 
     def test_open_rollup_refuses_a_moved_branch(self):
         app = FakeGitHub(
