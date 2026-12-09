@@ -43,6 +43,22 @@ type OrgSpendSummary struct {
 	PerModel   map[string]float64 `json:"per_model"`
 }
 
+// SpendSyncError identifies a failed fetch without including the URL or response body.
+type SpendSyncError struct {
+	Category   string
+	StatusCode int // zero if there was no HTTP response
+	cause      error
+}
+
+func (e *SpendSyncError) Error() string {
+	if e.StatusCode != 0 {
+		return fmt.Sprintf("spend sync: %s (HTTP %d)", e.Category, e.StatusCode)
+	}
+	return "spend sync: " + e.Category
+}
+
+func (e *SpendSyncError) Unwrap() error { return e.cause }
+
 // SyncSpendFromControlPlane fetches the current-period spend summary
 // from the Django backend so the gateway can seed its budget counters.
 func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period string) (*SpendSummary, error) {
@@ -54,7 +70,7 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("building spend sync request: %w", err)
+		return nil, &SpendSyncError{Category: "request", cause: err}
 	}
 	if adminToken != "" {
 		req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -62,13 +78,17 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("spend sync: control plane unreachable: %w", err)
+		failure := &SpendSyncError{Category: "transport", cause: err}
+		if resp != nil {
+			failure.StatusCode = resp.StatusCode
+		}
+		return nil, failure
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("spend sync: status %d: %s", resp.StatusCode, body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+		return nil, &SpendSyncError{Category: "http_status", StatusCode: resp.StatusCode}
 	}
 
 	var envelope struct {
@@ -76,13 +96,12 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 		Result SpendSummary `json:"result"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("spend sync: parsing response: %w", err)
+		return nil, &SpendSyncError{Category: "decode", StatusCode: resp.StatusCode, cause: err}
 	}
 	if !envelope.Status {
-		return nil, fmt.Errorf("spend sync: response status=false")
+		return nil, &SpendSyncError{Category: "response_status", StatusCode: resp.StatusCode}
 	}
 
-	slog.Info("spend sync completed", "orgs", len(envelope.Result.Orgs), "period", envelope.Result.Period)
 	return &envelope.Result, nil
 }
 

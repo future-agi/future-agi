@@ -393,8 +393,9 @@ func TestRunControlPlaneSync_PeriodicSyncKeepsTheLoadedHalfFresh(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	var completions int
 	go func() {
-		RunControlPlaneSync(ctx, true, 5*time.Millisecond, cp.URL, "token", store, ks)
+		RunControlPlaneSync(ctx, true, 5*time.Millisecond, cp.URL, "token", store, ks, func() { completions++ })
 		close(done)
 	}()
 
@@ -406,6 +407,9 @@ func TestRunControlPlaneSync_PeriodicSyncKeepsTheLoadedHalfFresh(t *testing.T) {
 	cancel()
 	<-done
 
+	if completions != 0 {
+		t.Errorf("startup sync completions with keys outstanding = %d, want 0", completions)
+	}
 	if n := cp.orgRequests.Load(); n < 4 {
 		t.Fatalf("control plane got %d org sync requests, want the periodic sync re-syncing orgs while keys fail", n)
 	}
@@ -432,7 +436,7 @@ func TestRunControlPlaneSync_PeriodicSyncIsQuietUntilItLoads(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		RunControlPlaneSync(ctx, true, 5*time.Millisecond, cp.URL, "token", store, ks)
+		RunControlPlaneSync(ctx, true, 5*time.Millisecond, cp.URL, "token", store, ks, nil)
 		close(done)
 	}()
 	defer func() {
@@ -475,8 +479,9 @@ func TestRunControlPlaneSync_PeriodicSyncWarnsOnceTheStartupSyncHasLoaded(t *tes
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	var completions atomic.Int32
 	go func() {
-		RunControlPlaneSync(ctx, true, 50*time.Millisecond, cp.URL, "token", store, ks)
+		RunControlPlaneSync(ctx, true, 50*time.Millisecond, cp.URL, "token", store, ks, func() { completions.Add(1) })
 		close(done)
 	}()
 	defer func() {
@@ -485,7 +490,7 @@ func TestRunControlPlaneSync_PeriodicSyncWarnsOnceTheStartupSyncHasLoaded(t *tes
 	}()
 
 	waitFor(t, "the startup sync to load", func() bool {
-		return logs.count(slog.LevelInfo, "control plane startup sync succeeded") == 1
+		return completions.Load() == 1 && logs.count(slog.LevelInfo, "control plane startup sync succeeded") == 1
 	})
 	assertSynced(t, store, ks)
 	waitFor(t, "a WARN from each half of the periodic sync", func() bool {
@@ -508,7 +513,7 @@ func TestRunControlPlaneSync_NoKeysYetIsNotAWarning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		RunControlPlaneSync(ctx, true, 5*time.Millisecond, cp.URL, "token", store, ks)
+		RunControlPlaneSync(ctx, true, 5*time.Millisecond, cp.URL, "token", store, ks, nil)
 		close(done)
 	}()
 	defer func() {
@@ -552,7 +557,7 @@ func TestRunControlPlaneSync_OneMissedPeriodicSyncIsNotAWarning(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan struct{})
 			go func() {
-				RunControlPlaneSync(ctx, tc.startup, 5*time.Millisecond, cp.URL, "token", store, ks)
+				RunControlPlaneSync(ctx, tc.startup, 5*time.Millisecond, cp.URL, "token", store, ks, nil)
 				close(done)
 			}()
 			defer func() {
@@ -621,7 +626,7 @@ func TestRunControlPlaneSync_ShutdownIsNotAPeriodicSyncFailure(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
-		RunControlPlaneSync(ctx, false, 5*time.Millisecond, cp.URL, "token", store, ks)
+		RunControlPlaneSync(ctx, false, 5*time.Millisecond, cp.URL, "token", store, ks, nil)
 		close(done)
 	}()
 

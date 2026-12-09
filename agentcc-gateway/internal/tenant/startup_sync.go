@@ -125,8 +125,10 @@ func jittered(d time.Duration) time.Duration {
 // re-sync starts right away, so what has loaded is re-synced even while the
 // rest keeps failing. Next to a startup sync it logs a half's failures at INFO
 // until that half first loads, in either sync: until then the startup sync is
-// the one that warns about a long outage. Blocks; run it in a goroutine.
-func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Duration, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore) {
+// the one that warns about a long outage. onStartupComplete, when set, runs
+// once after both halves of the startup sync succeed, independently of the
+// periodic sync's lifetime. Blocks; run it in a goroutine.
+func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Duration, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore, onStartupComplete func()) {
 	if !startup {
 		StartPeriodicSync(ctx, interval, baseURL, adminToken, store, keyStore)
 		return
@@ -137,6 +139,8 @@ func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Durati
 		defer close(periodic)
 		runPeriodicSync(ctx, interval, baseURL, adminToken, store, keyStore, loaded)
 	}()
-	syncOnStartup(ctx, baseURL, adminToken, store, keyStore, loaded)
+	if syncOnStartup(ctx, baseURL, adminToken, store, keyStore, loaded) && onStartupComplete != nil {
+		onStartupComplete()
+	}
 	<-periodic
 }
