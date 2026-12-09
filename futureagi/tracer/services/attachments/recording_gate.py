@@ -10,12 +10,13 @@ included, so a copy linked to another trace is withheld with the original.
 
 Each trace is decided as the trace detail decides it, by every link it holds:
 one row per trace, with the metadata of its Postgres trace row
-(``trace_row_metadata``); every span of the traces, read in one statement
-(``trace_link_spans``) whatever the organization holds, as the trace detail
-reads every span of the trace it serves; and one ``TracePageRecordingGate``
-over them, which withholds a trace where any of its spans or its row is
-withheld (``PageRecordingGate.withholds``), a span whose call id names no
-call of the organization included. A trace is decided once per request.
+(``trace_row_metadata``); the evidence read of every physical row of the
+traces in the trace store (``read_trace_evidence``), run whatever the
+organization holds, as the trace detail reads every span of the trace it
+serves; and one ``TracePageRecordingGate`` over them, which withholds a
+trace where any of its spans or its row is withheld, a span whose call id
+names no call of the organization included, and a trace the read serves in
+strict mode (over its bounds or a cap). A trace is decided once per request.
 Where the gate cannot decide (a lookup or a read that fails or runs out of
 time, or more traces than one decision reads), the trace is withheld.
 """
@@ -24,8 +25,8 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-# The trace store read of the spans of the traces decided at once: the
-# statement's server-side execution cap.
+# The evidence read of the traces decided at once: the wall of every
+# statement of it, and each statement's server-side execution cap.
 TRACE_SPANS_TIMEOUT_MS = 5000
 # The traces one decision reads. Past it, the traces are withheld.
 MAX_GATED_TRACES = 50
@@ -34,36 +35,44 @@ MAX_GATED_TRACES = 50
 MAX_ATTACHMENT_TRACES = 1000
 
 
-def read_trace_spans(sql, params, statement_settings):
-    """Run one statement of ``trace_link_spans`` on the trace store."""
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+def execute_evidence(sql, params, statement_settings, timeout_ms):
+    """Run one statement of the evidence read (``read_trace_evidence``) on
+    the trace store, as ``evidence_execute`` runs it: its own settings sent
+    as given, and stopped by the server at ``timeout_ms`` (what is left of
+    the decision's wall), never later than ``TRACE_SPANS_TIMEOUT_MS``."""
+    from tracer.services.simulation_recordings import evidence_execute
 
-    result = V2AnalyticsQueryService().execute_ch_query(
+    return evidence_execute(
         sql,
         params,
-        timeout_ms=TRACE_SPANS_TIMEOUT_MS,
-        settings=dict(statement_settings or {}),
-        server_execution_cap_ms=TRACE_SPANS_TIMEOUT_MS,
+        statement_settings,
+        min(int(timeout_ms), int(TRACE_SPANS_TIMEOUT_MS)),
     )
-    return result.data or []
 
 
 def withheld_traces(organization_id, project_id, trace_ids, memo=None) -> set:
     """Of ``trace_ids``, traces of one project, those the trace and voice
     views serve without recordings, as ``_key_text`` reads them.
 
-    Decided as the trace detail decides each trace, by every span of it and
-    the metadata of its Postgres trace row, read whatever the organization
-    holds, through ``TracePageRecordingGate``: a trace any span or row of
-    which links a withheld call, or names a call id that names no call of
-    the organization, is withheld. A trace the read finds no span of was not
-    read whole and is withheld where a call may be linked. ``memo`` answers
-    the lookups already asked. A lookup or a read that fails raises.
+    Decided as the trace detail decides each trace, by every physical row of
+    it in the trace store (``read_trace_evidence``, read whatever the
+    organization holds) and the metadata of its Postgres trace row, through
+    ``TracePageRecordingGate``: a trace any span or row of which links a
+    withheld call, or names a call id that names no call of the
+    organization, or that the read serves in strict mode, is withheld. A
+    trace the read finds no row of was not read whole and is withheld where
+    a call may be linked (``spans_may_link_a_call``). ``memo`` answers the
+    lookups and the reads already asked. A lookup or a read that fails
+    raises.
     """
+    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.simulation_recordings import (
+        STRICT_NO_ROWS,
+        TraceEvidence,
         TracePageRecordingGate,
         _key_text,
-        trace_link_spans,
+        read_trace_evidence,
+        spans_may_link_a_call,
         trace_row_metadata,
     )
 
@@ -77,24 +86,40 @@ def withheld_traces(organization_id, project_id, trace_ids, memo=None) -> set:
     # One attributes object per row: the gate keeps each row's links, those
     # of its metadata included, by the object's identity.
     attributes: list[dict] = [{} for _ in traces]
-    # Every span is read, whether or not the organization has a call: a
+    # Every trace is read, whether or not the organization has a call: a
     # span's call id that names no call of it is withheld, as the trace
-    # detail withholds it.
-    read = {
-        (_key_text(read_project), _key_text(read_trace)): spans
-        for (read_project, read_trace), spans in trace_link_spans(
-            keys, read_trace_spans
-        ).items()
+    # detail withholds it. Looked up on the module, so a stand-in is seen.
+    evidence = read_trace_evidence(
+        keys,
+        execute=execute_evidence,
+        deadline=ReadDeadline.start(TRACE_SPANS_TIMEOUT_MS),
+        missing="strict",
+        memo=memo,
+    )
+    # A trace the read found no row of stays withheld where a call may be
+    # linked; elsewhere it is decided by its Postgres trace row alone. Every
+    # other strict reason withholds the trace.
+    unlinked = {
+        key
+        for key, meta in zip(keys, metadata, strict=True)
+        if evidence.strict.get(key) == STRICT_NO_ROWS
+        and not spans_may_link_a_call(organization_id, [({}, meta)], memo)
     }
-    # A trace the read found no span of is left out, so the gate takes it
-    # for one not read whole.
-    trace_spans = {key: read[key] for key in keys if read.get(key)}
+    if unlinked:
+        evidence = TraceEvidence(
+            elements={**evidence.elements, **dict.fromkeys(unlinked, ())},
+            strict={
+                key: reason
+                for key, reason in evidence.strict.items()
+                if key not in unlinked
+            },
+        )
     gate = TracePageRecordingGate(
         organization_id,
         attributes,
         keys,
         span_metadata=metadata,
-        trace_spans=trace_spans,
+        evidence=evidence,
         memo=memo,
     )
     return {

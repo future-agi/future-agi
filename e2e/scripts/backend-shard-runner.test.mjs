@@ -298,9 +298,10 @@ test('off the hosted pool no cache is written that a hosted, dev, main, release 
   // The mq-bs- keys appear only here, so no other workflow restores them.
   for (const file of readdirSync(path.join(repo, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)))
     if (file !== 'backend-ci.yml') assert.doesNotMatch(read(`.github/workflows/${file}`), /mq-bs-/, file);
-  // Artifact retention is unchanged: only the collection record sets its own.
+  // Artifact retention is unchanged: only the collection record and the
+  // impact data (dev pushes only, #7602) set their own.
   const uploads = shard.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
-  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, undefined]);
+  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, undefined, 3]);
 });
 
 test('both legs run the same setup steps, pinned, with no extra Docker access', () => {

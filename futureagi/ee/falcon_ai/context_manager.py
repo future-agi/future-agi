@@ -138,7 +138,9 @@ class ContextManager:
 
         return compacted_old + recent
 
-    async def compact_if_needed(self, conversation, history_messages, llm_client):
+    async def compact_if_needed(
+        self, conversation, history_messages, llm_client, *, pending_updates=None
+    ):
         """Run compaction if the conversation is too long.
 
         Returns a tuple of (conversation, compacted_history_messages).
@@ -193,10 +195,13 @@ class ContextManager:
             new_total = recent_tokens + summary_tokens
             conversation.total_tokens = new_total
 
-            # Persist to DB
-            await database_sync_to_async(self._save_compaction, thread_sensitive=True)(
-                conversation.id, summary, new_total
-            )
+            if pending_updates is None:
+                await database_sync_to_async(self._save_compaction)(
+                    conversation.id, summary, new_total
+                )
+            else:
+                # The socket commits these together with the checked answer.
+                pending_updates.update(context_summary=summary, total_tokens=new_total)
 
             logger.info(
                 "context_compaction_complete",

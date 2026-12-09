@@ -98,13 +98,16 @@ def _metric_schema_installed(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _attachment_gate_trace_store(monkeypatch):
-    """The attachment reads' recording gate reads every span of the traces it
-    decides from the trace store. Here that read finds no span, unless a test
-    stands in for it with spans of its own (test_attachment_recording_gate)."""
+    """The attachment reads' recording gate reads every physical row of the
+    traces it decides from the trace store (the evidence read). Here each
+    statement of that read finds no row, unless a test stands in for it with
+    spans of its own (test_attachment_recording_gate)."""
     from tracer.services.attachments import recording_gate
 
     monkeypatch.setattr(
-        recording_gate, "read_trace_spans", lambda sql, params, settings: []
+        recording_gate,
+        "execute_evidence",
+        lambda sql, params, settings, timeout_ms: [],
     )
 
 

@@ -114,6 +114,7 @@ services:
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: "2026-10-01T00:00:00Z"
       # Environment versions and drafts, as production runs them. Evidence imports and
       # the suite's unsaved changes exist only with versioning on.
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Actors and test conditions, which the actor flows cover.
@@ -141,6 +142,7 @@ services:
     volumes: !reset []
     tmpfs: *e2e-attachments-scratch
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
@@ -243,6 +245,7 @@ services:
     restart: "no"
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"

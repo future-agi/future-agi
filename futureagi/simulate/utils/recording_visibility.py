@@ -669,18 +669,21 @@ def organization_has_calls(organization, memo: dict | None = None) -> bool:
 
     One ``EXISTS`` query under ``_bounded_lookup``, answered into ``memo``,
     so a request sharing the memo asks it once. ``True`` where
-    ``organization`` is unknown: no call can be ruled out then.
+    ``organization`` is unknown: no call can be ruled out then. The query
+    filters by the organization's id, so an organization given as any object
+    with an ``id`` (or as the id itself) is asked as the model is.
     """
     from simulate.models import CallExecution
 
     if organization is None:
         return True
     memo = {} if memo is None else memo
-    key = ("organization_calls", str(getattr(organization, "id", organization)))
+    organization_id = getattr(organization, "id", organization)
+    key = ("organization_calls", str(organization_id))
     if key not in memo:
         with _bounded_lookup():
             memo[key] = CallExecution._base_manager.filter(
-                test_execution__run_test__organization=organization
+                test_execution__run_test__organization_id=organization_id
             ).exists()
     return cast(bool, memo[key])
 

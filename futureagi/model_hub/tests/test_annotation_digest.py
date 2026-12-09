@@ -765,6 +765,77 @@ class TestRemovedMemberGetsNoDigest:
         assert sent is False
         mock_send.assert_not_called()
 
+    def test_member_removed_only_from_queue_loses_that_queue(
+        self, digest_user, digest_queue, digest_org, digest_workspace, digest_project
+    ):
+        """The assignment stays after a queue removal; the daily reminder does not."""
+        from model_hub.utils.annotation_digest import (
+            _annotator_pending_by_queue,
+            _send_daily_for_user,
+        )
+
+        other_queue = AnnotationQueue.objects.create(
+            name="Other Digest Queue",
+            organization=digest_org,
+            workspace=digest_workspace,
+        )
+        AnnotationQueueAnnotator.objects.create(
+            queue=other_queue, user=digest_user, role=AnnotatorRole.ANNOTATOR.value
+        )
+        for queue in (digest_queue, other_queue):
+            _create_queue_item(
+                queue,
+                assigned_to=digest_user,
+                status=QueueItemStatus.PENDING.value,
+                organization=digest_org,
+                project=digest_project,
+            )
+        assert set(_annotator_pending_by_queue(digest_user)) == {
+            str(digest_queue.pk),
+            str(other_queue.pk),
+        }
+
+        AnnotationQueueAnnotator.objects.filter(
+            queue=digest_queue, user=digest_user
+        ).update(deleted=True, deleted_at=timezone.now())
+        assert QueueItem.objects.filter(
+            queue=digest_queue, assigned_to=digest_user, deleted=False
+        ).exists()
+
+        assert set(_annotator_pending_by_queue(digest_user)) == {str(other_queue.pk)}
+        digest_user.last_timezone = "UTC"
+        tick = datetime(2026, 5, 15, 9, tzinfo=UTC)
+        with patch("model_hub.utils.annotation_digest.email_helper") as mock_send:
+            sent = _send_daily_for_user(digest_user, tick)
+
+        assert sent is True
+        buckets = mock_send.call_args.kwargs["template_data"]["annotator_buckets"]
+        assert [bucket["queue_id"] for bucket in buckets] == [str(other_queue.pk)]
+
+    def test_admin_removed_from_queue_still_gets_digest(
+        self, digest_user, digest_queue, digest_org, digest_project
+    ):
+        """Org admins can still submit on the queue, so the work is still theirs."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from model_hub.utils.annotation_digest import _annotator_pending_by_queue
+        from tfc.constants.levels import Level
+
+        _create_queue_item(
+            digest_queue,
+            assigned_to=digest_user,
+            status=QueueItemStatus.PENDING.value,
+            organization=digest_org,
+            project=digest_project,
+        )
+        OrganizationMembership.no_workspace_objects.filter(user=digest_user).update(
+            level=Level.ADMIN, role="Admin"
+        )
+        AnnotationQueueAnnotator.objects.filter(
+            queue=digest_queue, user=digest_user
+        ).update(deleted=True, deleted_at=timezone.now())
+
+        assert set(_annotator_pending_by_queue(digest_user)) == {str(digest_queue.pk)}
+
     def test_member_removed_only_from_workspace_gets_no_digest(
         self, digest_user, digest_queue, digest_org, digest_project
     ):

@@ -148,53 +148,40 @@ def inputs_key(root, stack, rev="HEAD"):
 
 # On a miss, a stack's legs may restore an ancestor's saved dump and let the
 # boot's migrate apply the rest, when this commit's migrate inputs are the
-# ancestor's plus added files under migrations/: a fresh migrate then applies
-# the same files, the dump's first. Shard 3 compares the two. First-parent
-# commits read, and distinct keys handed to the fetch, at most (the backend's
-# fetch_migrated_db.py reads as many).
+# ancestor's plus added files under migrations/, and changed settings modules
+# that build the same schema settings (SCHEMA_SETTINGS): a fresh migrate then
+# applies the same files, the dump's first. Shard 3 compares the two.
+# First-parent commits read, and distinct keys handed to the fetch, at most
+# (the backend's fetch_migrated_db.py reads as many).
 ANCESTOR_REVS = 20
 ANCESTOR_KEYS = 3
+# Both stacks' migrate imports tfc.settings.settings first: as itself, or from
+# tfc.settings.e2e (e2e/stack/backend/settings_e2e.py, a key file of its own).
+# The other settings modules it reads come from its imports. The package's
+# test, openapi and xdist_isolation modules are pytest's and the API schema's.
+MIGRATE_SETTINGS = "settings"
 
 
-def _path(path):
-    """A path fit for a log line; a pull request names its own files."""
-    return (
-        path
-        if re.fullmatch(r"[\w./@+-]{1,200}", path)
-        else "a path with other characters"
+def schema_settings():
+    """The analysis both saved-dump fallbacks share; only the ancestor walk loads it."""
+    spec = importlib.util.spec_from_file_location(
+        "schema_settings", Path(__file__).with_name("schema_settings.py")
     )
-
-
-def _forward_only(root, base, head):
-    """Why HEAD's inputs are not base's plus added migrations, or None."""
-    for path, entry in base.items():
-        if head.get(path) != entry:
-            return f"{_path(path)} is changed or deleted"
-    for path in sorted(head.keys() - base.keys()):
-        inner = path[len(BACKEND) :].split("/")[:-1]
-        if not path.startswith(BACKEND) or "migrations" not in inner:
-            return f"{_path(path)} is added outside a migrations folder"
-        # A migration that must run before one the dump holds cannot be
-        # applied after it: Django refuses that history, and the boot fails.
-        blob = head[path].partition(b"\t")[0].split()[2].decode()
-        text = subprocess.run(
-            ["git", "-C", str(root), "cat-file", "blob", blob],
-            check=True,
-            stdout=subprocess.PIPE,
-            timeout=60,
-        ).stdout
-        if b"run_before" in text:
-            return f"{_path(path)} sets run_before"
-    return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def ancestor_keys(root, stack, start):
-    """The keys of `start` and its first parents HEAD only adds migrations to.
+    """The keys of `start` and its first parents HEAD migrates forward from.
 
-    Newest first; stops at the first commit whose inputs HEAD changes in any
-    other way, and raises with that reason when no key is found. Never HEAD's
+    That is, HEAD only adds migrations to their inputs, or changes settings
+    modules but not the settings the migrate reads (schema_settings). Newest
+    first; stops at the first commit whose inputs HEAD changes in any other
+    way, and raises with that reason when no key is found. Never HEAD's
     own key: that one already missed.
     """
+    settings = schema_settings()
     head = _key_entries(root, stack, "HEAD")
     seen = {_entries_key(stack, head)}
     revs = subprocess.run(
@@ -209,7 +196,7 @@ def ancestor_keys(root, stack, start):
     why = f"{len(revs)} commits read, all with this commit's own key"
     for rev in revs:
         entries = _key_entries(root, stack, rev)
-        changed = _forward_only(root, entries, head)
+        changed = settings.forward_only(root, entries, head, MIGRATE_SETTINGS)
         if changed:
             why = f"against commit {rev[:12]}, {changed}"
             break

@@ -61,6 +61,7 @@ from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
     CURSOR_REQUIRED_MESSAGE,
+    MAX_NUMBERED_PAGE_WORK_ROWS,
     PAGE_DEPTH_EXCEEDED_CODE,
     PAGE_DEPTH_EXCEEDED_MESSAGE,
     bounded_filter_floor_order,
@@ -191,8 +192,12 @@ from tracer.services.filter_principal_context import (
 from tracer.services.observability_providers import ObservabilityService
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
+    TracePageRecordingGate,
     span_call_links,
     span_metadata_object,
+    strict_mode_payload,
+    strict_mode_value,
 )
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
@@ -334,6 +339,140 @@ class TraceRowRecordingsUnavailable(RuntimeError):
     A read failed or ran out of time, so no verdict was reached: the page is
     unavailable rather than served.
     """
+
+
+# A trace row's trace, as the evidence read keys it: ``(project_id, trace_id)``.
+TraceRowKey = tuple[str, str]
+
+
+def _trace_row_key(project_id: Any, trace_id: Any) -> TraceRowKey | None:
+    """A trace row's ``(project_id, trace_id)``; ``None`` where either is
+    missing."""
+    if not project_id or not trace_id:
+        return None
+    return (str(project_id), str(trace_id))
+
+
+def _trace_evidence_execute(
+    sql: str,
+    params: dict[str, Any],
+    statement_settings: dict[str, Any],
+    timeout_ms: int,
+) -> list[dict[str, Any]]:
+    """Run one statement of the evidence read of a page of trace rows.
+
+    As ``evidence_execute`` runs it: its own settings are sent as given,
+    merged with none of the page's read settings, and the server stops it at
+    ``timeout_ms`` (what is left of the page's wall), never later than one
+    enrichment read of the page.
+    """
+    from tracer.services.simulation_recordings import evidence_execute
+
+    return evidence_execute(
+        sql,
+        params,
+        statement_settings,
+        min(int(timeout_ms), int(TRACE_LIST_ENRICHMENT_TIMEOUT_MS)),
+    )
+
+
+class _TraceRowGate:
+    """The recording gate of a page of trace rows read from the trace store,
+    each row by its trace (``_trace_row_gate``).
+
+    A row whose trace is withheld (``TracePageRecordingGate``) is served in
+    strict mode, with no URL at all; so is a row with no trace key where the
+    page's traces were read, as its trace has no verdict. Any other row is
+    served as the gate serves it, by its own links.
+    """
+
+    def __init__(self, gate: TracePageRecordingGate, *, read: bool) -> None:
+        self._gate = gate
+        self._read = read
+
+    def withholds_trace(self, trace_key: TraceRowKey | None) -> bool:
+        """Whether the row of this trace is served in strict mode."""
+        if trace_key is None:
+            return self._read
+        return self._gate.withholds_trace(trace_key)
+
+    def attributes(self, span_attributes: Any, trace_key: TraceRowKey | None) -> Any:
+        """A row's attributes as served, read before any preview cuts them.
+
+        In strict mode where its trace is withheld: a copy of a recording
+        under any key is left out with the recording, and no URL is left
+        (``strict_mode_payload``). Otherwise as the gate serves them.
+        """
+        if not self.withholds_trace(trace_key):
+            return self._gate.attributes(span_attributes, trace_key)
+        if isinstance(span_attributes, dict):
+            return strict_mode_payload(dict(span_attributes))
+        return strict_mode_value(span_attributes)
+
+    def payload(
+        self, payload: dict, span_attributes: Any, trace_key: TraceRowKey | None
+    ) -> dict:
+        """``payload``, built from the row, as served: in strict mode where its
+        trace is withheld (``strict_mode_payload``), otherwise as the gate
+        serves it. Changes it in place."""
+        if self.withholds_trace(trace_key):
+            return strict_mode_payload(payload)
+        return self._gate.payload(payload, span_attributes, trace_key)
+
+
+def _trace_row_gate(
+    request: Any,
+    span_attributes: list[Any],
+    span_metadata: list[Any],
+    trace_keys: list[TraceRowKey | None],
+    *,
+    read_deadline: ReadDeadline,
+) -> _TraceRowGate:
+    """The recording gate of a page of trace rows read from the trace store.
+
+    ``span_attributes`` and ``span_metadata`` are each row's, and
+    ``trace_keys`` each row's trace (``_trace_row_key``), in page order.
+    Where a row names a call or a simulation mark, or the organization has
+    any simulation call or is unknown (``spans_may_link_a_call``), every
+    trace of the page is decided by every physical row of it with the
+    evidence read (``read_trace_evidence``), each statement sent with
+    ``_trace_evidence_execute`` under what is left of ``read_deadline``;
+    elsewhere each row is gated by its own links. The organization, the
+    traces read and every lookup are kept in the request's memo
+    (``request_recording_memo``), so the pages of one request ask and read
+    each once, all on the request thread. A read that fails, runs out of
+    time or finds no row of a trace of the page raises
+    ``TraceEvidenceUnavailable``: the page has no verdict.
+    """
+    from tracer.services.simulation_recordings import (
+        read_trace_evidence,
+        request_organization,
+        request_recording_memo,
+        spans_may_link_a_call,
+    )
+
+    organization = request_organization(request)
+    memo = request_recording_memo(request)
+    read = bool(span_attributes) and spans_may_link_a_call(
+        organization, list(zip(span_attributes, span_metadata, strict=True)), memo
+    )
+    keys = list(dict.fromkeys(key for key in trace_keys if key is not None))
+    evidence = (
+        read_trace_evidence(
+            keys, execute=_trace_evidence_execute, deadline=read_deadline, memo=memo
+        )
+        if read and keys
+        else None
+    )
+    gate = TracePageRecordingGate(
+        organization,
+        span_attributes,
+        trace_keys,
+        span_metadata=span_metadata,
+        evidence=evidence,
+        memo=memo,
+    )
+    return _TraceRowGate(gate, read=read)
 
 
 def _format_trace_list_created_at(value: datetime) -> str:
@@ -1198,10 +1337,22 @@ def _voice_call_export_projection(
     return export_rows, fieldnames
 
 
+def _has_verified_organization_wide_access(request) -> bool:
+    """Whether a request without a workspace may still read every workspace."""
+    organization = _get_request_organization(request)
+    check = getattr(getattr(request, "user", None), "has_global_workspace_access", None)
+    return organization is not None and callable(check) and check(organization) is True
+
+
 def _project_version_queryset_for_request(request):
     project_version_manager = getattr(
         ProjectVersion, "no_workspace_objects", ProjectVersion.objects
     )
+    workspace = getattr(request, "workspace", None)
+    if not workspace and not _has_verified_organization_wide_access(request):
+        # Without a workspace the scope below is organization-wide. Grant
+        # that only to a caller whose role reaches every workspace.
+        return project_version_manager.none()
     return project_version_manager.filter(
         _project_workspace_scope_q(request),
         deleted=False,
@@ -3604,9 +3755,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
             comparison = {} if len(trace_comparisons) == 0 else trace_comparisons[index]
             # Each trace of the comparison served is served as the trace row
-            # list serves a row: without recordings where its trace is linked
-            # to a simulation call whose run keeps none, its spans and eval
-            # metrics included.
+            # list serves a row: in strict mode, with no URL at all, where its
+            # trace is linked, by any span of it, to a simulation call whose
+            # run keeps no recordings, its spans and eval metrics included.
             self._withhold_trace_rows(request, list(comparison.values()))
             # A comparison is a generic read, as the trace row list is: its
             # trace headers and every span entry under them are served with
@@ -6152,31 +6303,53 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             column_config, annotation_labels
         )
 
-        # Traces whose root span is linked to a simulation call whose run keeps
-        # no recordings are served without them; asked once for the page.
+        # A trace linked, by any span of it, to a simulation call whose run
+        # keeps no recordings is served in strict mode, the CSV export
+        # included; asked once for the page. Each row's own link is read by
+        # the resolver every surface shares, its metadata included where the
+        # row carries it, and each row's trace by every physical row of it
+        # (``_trace_row_gate``). No list row carries an attachment reference,
+        # on any trace.
         from simulate.utils.recording_visibility import (
             without_attachment_attributes,
             without_attachment_references,
         )
-        from tracer.services.simulation_recordings import (
-            PageRecordingGate,
-            request_organization,
-        )
 
-        # Each row's link is read by the resolver every surface shares, its
-        # metadata included where the row carries it.
         page_attributes = [merged_row_span_attributes(row) for row in result.data]
-        recording_gate = PageRecordingGate(
-            request_organization(request),
-            page_attributes,
-            span_metadata=[row.get("metadata") for row in result.data],
-        )
+        page_traces = [
+            _trace_row_key(row.get("project_id") or project_id, row.get("trace_id"))
+            for row in result.data
+        ]
+        try:
+            recording_gate = _trace_row_gate(
+                request,
+                page_attributes,
+                [row.get("metadata") for row in result.data],
+                page_traces,
+                read_deadline=read_deadline,
+            )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            # No recording verdict for the page (its evidence read or a
+            # recording lookup failed): no row is served.
+            logger.warning(
+                "trace_list_recordings_unavailable",
+                project_id=str(project_id) if project_id else None,
+                page_number=page_number,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Trace data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
 
         # Format response matching PG format. Keep the typed sidecar separate
         # from arbitrary attributes/eval columns, which may use the same names.
         trace_capture_coverage = {}
         table_data = []
-        for row, span_attributes in zip(result.data, page_attributes, strict=True):
+        for row, span_attributes, page_trace in zip(
+            result.data, page_attributes, page_traces, strict=True
+        ):
             trace_id = str(row.get("trace_id", ""))
             raw_cost = row.get("cost", 0)
             entry = {
@@ -6247,7 +6420,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
             # Root-span attributes for custom columns (typed maps + attributes_extra)
             flatten_span_attributes_into_entry(
-                entry, row, recording_gate.attributes(span_attributes)
+                entry, row, recording_gate.attributes(span_attributes, page_trace)
             )
 
             # Include metadata for custom columns
@@ -6272,7 +6445,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
             # After every addition: metadata and the requested columns of the
             # trace's other spans are served without the recordings too.
-            recording_gate.payload(entry, span_attributes)
+            recording_gate.payload(entry, span_attributes, page_trace)
             # A list row serves no attachment reference, in any column.
             table_data.append(without_attachment_attributes(entry))
 
@@ -7288,34 +7461,73 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             results.append(entry)
 
         # Calls linked to a simulation call whose run keeps no recordings are
-        # served without them, the CSV export included. Asked once for the
-        # page, by each row's links and by its provider call id, as the
-        # voice-call detail resolves the call; a row that any of them names
-        # is withheld.
+        # served without them, the CSV export included; asked once for the
+        # page. A call whose conversation's trace is withheld, by any span of
+        # it (``_trace_row_gate``, every physical row of the trace read), is
+        # served in strict mode, with no URL at all. Every other call is gated
+        # by its own links and its provider call id, as the voice-call detail
+        # resolves the call; a call that any of them names is withheld.
         from tracer.services.simulation_recordings import (
             PageRecordingGate,
             request_organization,
+            request_recording_memo,
         )
 
-        recording_gate = PageRecordingGate(
-            request_organization(request),
-            [span_attributes for _, span_attributes, *_ in gated_rows],
-            extra_call_ids=[
-                call_id for _, _, call_ids, _, _ in gated_rows for call_id in call_ids
-            ],
-            provider_call_ids=[provider_id for *_, provider_id, _ in gated_rows],
-            span_metadata=[row_metadata for *_, row_metadata in gated_rows],
-        )
-        # Rows served without recordings get no attachment statuses either.
+        page_traces = [
+            _trace_row_key(entry.get("project_id"), entry.get("trace_id"))
+            for entry, *_ in gated_rows
+        ]
+        # A recording lookup can run anywhere here: the trace gate's, the row
+        # gate's, and the withheld calls' own URLs, read on the first withheld
+        # row. Where any fails, or the evidence read does, no row is served.
+        # Rows served without recordings, a withheld trace's included, get no
+        # attachment statuses either.
         withheld_entries = set()
-        for entry, span_attributes, call_ids, provider_id, metadata in gated_rows:
-            recording_gate.payload(
-                entry, span_attributes, call_ids, provider_id, metadata=metadata
+        try:
+            trace_gate = _trace_row_gate(
+                request,
+                [span_attributes for _, span_attributes, *_ in gated_rows],
+                [row_metadata for *_, row_metadata in gated_rows],
+                page_traces,
+                read_deadline=read_deadline,
             )
-            if recording_gate.withholds(
-                span_attributes, call_ids, provider_id, metadata=metadata
-            ):
-                withheld_entries.add(id(entry))
+            recording_gate = PageRecordingGate(
+                request_organization(request),
+                [span_attributes for _, span_attributes, *_ in gated_rows],
+                extra_call_ids=[
+                    call_id
+                    for _, _, call_ids, _, _ in gated_rows
+                    for call_id in call_ids
+                ],
+                provider_call_ids=[provider_id for *_, provider_id, _ in gated_rows],
+                span_metadata=[row_metadata for *_, row_metadata in gated_rows],
+                memo=request_recording_memo(request),
+            )
+            for gated, page_trace in zip(gated_rows, page_traces, strict=True):
+                entry, span_attributes, call_ids, provider_id, metadata = gated
+                if trace_gate.withholds_trace(page_trace):
+                    strict_mode_payload(entry)
+                    withheld_entries.add(id(entry))
+                    continue
+                recording_gate.payload(
+                    entry, span_attributes, call_ids, provider_id, metadata=metadata
+                )
+                if recording_gate.withholds(
+                    span_attributes, call_ids, provider_id, metadata=metadata
+                ):
+                    withheld_entries.add(id(entry))
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            logger.warning(
+                "voice_call_list_recordings_unavailable",
+                project_id=str(project_id),
+                page_number=page_number,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Voice call data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
 
         # A list row, and the export built from it, serves no attachment
         # reference in any column; the authorized attachment status is added
@@ -7637,22 +7849,61 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 code="service_unavailable",
             )
         else:
-            query, params = builder.build()
-            result = analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=read_deadline.remaining_ms(1_200),
-                settings=TRACE_LIST_READ_SETTINGS,
+            # The content replay below needs each page row's root identity.
+            # Page and count read each physical root's latest version only.
+            # Root-only metric leaves are compared on that row, so the row,
+            # its project version and every such leaf are one root; other
+            # span leaves match spans of the same project version. The count
+            # uses the same predicates and counts traces exactly.
+            query, params = builder.build(
+                include_root_identity=True,
+                root_row_metrics=True,
             )
 
             # Prefix-dedup pagination (Phase 1 fetches the sorted prefix
             # [0, offset + 2*page_size); dedup by trace id + slice — see
-            # TraceListQueryBuilder.build and page_dedup.py).
+            # TraceListQueryBuilder.build and page_dedup.py). Several matching
+            # roots of one trace fill several prefix rows, so widen the prefix
+            # until it holds the requested distinct traces or the source is
+            # exhausted. A short prefix is never published as a full page.
+            required_traces = (page_number + 1) * page_size
+            prefix_limit = int(params["limit"])
+            while True:
+                result = analytics.execute_ch_query(
+                    query,
+                    {**params, "limit": prefix_limit},
+                    timeout_ms=read_deadline.remaining_ms(1_200),
+                    settings=TRACE_LIST_READ_SETTINGS,
+                )
+                prefix_traces = {str(row.get("trace_id", "")) for row in result.data}
+                if (
+                    len(prefix_traces) >= required_traces
+                    or len(result.data) < prefix_limit
+                ):
+                    break
+                if prefix_limit >= MAX_NUMBERED_PAGE_WORK_ROWS:
+                    logger.warning(
+                        "non_observe_trace_list_prefix_incomplete",
+                        project_id=project_id,
+                        project_version_id=str(project_version_id),
+                        page_number=page_number,
+                        prefix_rows=prefix_limit,
+                    )
+                    return self._gm.custom_error_response(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "Trace data is temporarily unavailable. Please retry.",
+                        code="service_unavailable",
+                    )
+                prefix_limit = min(prefix_limit * 2, MAX_NUMBERED_PAGE_WORK_ROWS)
+
             result.data, _has_more = paginate_deduped(
                 result.data, "trace_id", page_number, page_size
             )
 
-            count_query, count_params = builder.build_count_query()
+            count_query, count_params = builder.build_count_query(
+                root_row_metrics=True,
+                exact=True,
+            )
             count_result = analytics.execute_ch_query(
                 count_query,
                 count_params,
@@ -7870,29 +8121,51 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             column_config, annotation_labels
         )
 
-        # Traces whose root span is linked to a simulation call whose run keeps
-        # no recordings are served without them; asked once for the page.
+        # A trace linked, by any span of it, to a simulation call whose run
+        # keeps no recordings is served in strict mode; asked once for the
+        # page. Each row's own link is read by the resolver every surface
+        # shares, its metadata included where the row carries it, and each
+        # row's trace by every physical row of it (``_trace_row_gate``). No
+        # list row carries an attachment reference, on any trace.
         from simulate.utils.recording_visibility import (
             without_attachment_attributes,
             without_attachment_references,
         )
-        from tracer.services.simulation_recordings import (
-            PageRecordingGate,
-            request_organization,
-        )
 
-        # Each row's link is read by the resolver every surface shares, its
-        # metadata included where the row carries it.
         page_attributes = [merged_row_span_attributes(row) for row in result.data]
-        recording_gate = PageRecordingGate(
-            request_organization(request),
-            page_attributes,
-            span_metadata=[row.get("metadata") for row in result.data],
-        )
+        page_traces = [
+            _trace_row_key(row.get("project_id") or project_id, row.get("trace_id"))
+            for row in result.data
+        ]
+        try:
+            recording_gate = _trace_row_gate(
+                request,
+                page_attributes,
+                [row.get("metadata") for row in result.data],
+                page_traces,
+                read_deadline=read_deadline,
+            )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            # No recording verdict for the page (its evidence read or a
+            # recording lookup failed): no row is served.
+            logger.warning(
+                "non_observe_trace_list_recordings_unavailable",
+                project_id=project_id,
+                project_version_id=str(project_version_id),
+                page_number=page_number,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Trace data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
 
         # Format response to match existing PG format
         table_data = []
-        for row, span_attributes in zip(result.data, page_attributes, strict=True):
+        for row, span_attributes, page_trace in zip(
+            result.data, page_attributes, page_traces, strict=True
+        ):
             trace_id = str(row.get("trace_id", ""))
             entry = {
                 "node_type": row.get("observation_type", ""),
@@ -7946,9 +8219,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
             # Root-span attributes for custom columns (typed maps + attributes_extra)
             flatten_span_attributes_into_entry(
-                entry, row, recording_gate.attributes(span_attributes)
+                entry, row, recording_gate.attributes(span_attributes, page_trace)
             )
-            recording_gate.payload(entry, span_attributes)
+            recording_gate.payload(entry, span_attributes, page_trace)
 
             # A list row serves no attachment reference, in any column.
             table_data.append(without_attachment_attributes(entry))
@@ -8067,11 +8340,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
 
     def list(self, request, *args, **kwargs):
-        # A row of a trace linked to a simulation call whose run keeps no
-        # recordings is served without them, as the trace detail serves its
-        # header (``_withhold_trace_rows``). Where the gate fails or does not
-        # finish within its wall, the list is unavailable. (No docstring: it
-        # would become the API description.)
+        # A row of a trace linked, by any span of it, to a simulation call
+        # whose run keeps no recordings is served in strict mode, as the trace
+        # detail serves its header (``_withhold_trace_rows``). Where the gate
+        # fails or does not finish within its wall, the list is unavailable.
+        # (No docstring: it would become the API description.)
         response = super().list(request, *args, **kwargs)
         data = response.data
         rows = data.get("results") if isinstance(data, dict) else data
@@ -8095,13 +8368,17 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         return response
 
     def _withhold_trace_rows(self, request, rows):
-        """Serve serialized trace rows without recordings where their trace
-        is withheld (``withhold_trace_headers``), under one wall.
+        """Serve serialized trace rows in strict mode where their trace is
+        withheld (``withhold_trace_headers``), under one wall.
 
-        The spans of the rows' traces are read once, each ClickHouse
-        statement sent with what is left of ``TRACE_ROW_RECORDING_GATE_WALL_MS``
-        as its server-side execution cap. No Postgres lookup starts after the
-        wall, and each runs under its own statement timeout. A read that
+        Each row's trace is decided by every physical row of it, with the
+        evidence read of the rows' traces, read once for the page; each
+        ClickHouse statement is sent with its own settings
+        (``_trace_evidence_execute``) and what is left of
+        ``TRACE_ROW_RECORDING_GATE_WALL_MS`` as its server-side execution
+        cap. Where the read runs, a row whose trace has no row in the trace
+        store is served in strict mode too. No Postgres lookup starts after
+        the wall, and each runs under its own statement timeout. A read that
         fails or runs out of time, or a gate that ends past the wall, raises
         ``TraceRowRecordingsUnavailable``: no row is served then. Changes the
         rows in place.
@@ -8117,31 +8394,19 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             return
         deadline = ReadDeadline.start(TRACE_ROW_RECORDING_GATE_WALL_MS)
 
-        def _execute(query, params, statement_settings):
-            # Built only where the rows' traces are read. The server stops the
-            # statement at what is left of the wall.
-            cap_ms = deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS)
-            result = V2AnalyticsQueryService().execute_ch_query(
-                query,
-                params,
-                timeout_ms=cap_ms,
-                settings={**TRACE_LIST_READ_SETTINGS, **statement_settings},
-                server_execution_cap_ms=cap_ms,
-            )
-            return result.data or []
-
         try:
             with bounded_list_postgres_reads(deadline):
                 withhold_trace_headers(
                     request_organization(request),
                     rows,
-                    _execute,
+                    _trace_evidence_execute,
                     request_recording_memo(request),
+                    deadline=deadline,
                 )
             deadline.remaining_ms(floor_ms=1)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
             if not (
-                isinstance(exc, DatabaseError)
+                isinstance(exc, (DatabaseError, TraceEvidenceUnavailable))
                 or is_clickhouse_api_read_unavailable_error(exc)
             ):
                 raise

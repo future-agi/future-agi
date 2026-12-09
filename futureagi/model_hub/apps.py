@@ -29,6 +29,7 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Read the migration table and the migration files; write nothing.
         "showmigrations",
         "sqlmigrate",
+        "rl_ready_roster",
         "start_temporal_worker",
     }
 )

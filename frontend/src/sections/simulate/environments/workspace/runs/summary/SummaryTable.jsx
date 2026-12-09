@@ -319,7 +319,11 @@ function SummaryRow({
         {/* Same shape as the product's "Run status" cell: the status, then Stop. */}
         <Stack direction="row" alignItems="center" spacing={1}>
           {row.runState ? (
-            <StatusChip status={row.runState} tip={stopTipOf(row.stop)} />
+            <StatusChip
+              status={row.runState}
+              tip={stopTipOf(row.stop)}
+              attention={(row.unfinished?.count ?? 0) > 0}
+            />
           ) : (
             DASH
           )}

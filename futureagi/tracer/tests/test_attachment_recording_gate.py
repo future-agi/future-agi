@@ -29,6 +29,9 @@ import pytest
 from clickhouse_driver.errors import NetworkError
 from django.db import OperationalError
 
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    evidence_execute_for,
+)
 from simulate.utils import recording_visibility
 from tracer.models.attachment import AttachmentOccurrence, AttachmentPlaybackGrant
 from tracer.models.trace import Trace
@@ -100,21 +103,17 @@ def gate(api, monkeypatch, request):
     link(f01.TRACE)
     link(OTHER_TRACE, links=False)
 
-    def read(sql, params, settings):
+    def read(sql, params, settings, timeout_ms):
         if state.read_error is not None:
             raise state.read_error
-        return [
+        # Built at each statement: ``link`` changes the spans.
+        answer = evidence_execute_for(
             {
-                "trace_id": trace_id,
-                "attrs_string": attributes,
-                "attrs_number": {},
-                "attrs_bool": {},
-                "attributes_extra": "{}",
-                "metadata": "{}",
+                trace: [(attributes, "{}") for attributes in found]
+                for trace, found in spans.items()
             }
-            for trace_id in params["tids"]
-            for attributes in spans.get(str(trace_id), ())
-        ]
+        )
+        return answer(sql, params, settings, timeout_ms)
 
     def verdict(call_execution_ids, organization, memo=None):
         if state.lookup_error is not None:
@@ -122,7 +121,7 @@ def gate(api, monkeypatch, request):
         ids = set(map(recording_visibility.canonical_call_id, call_execution_ids))
         return {CALL_ID} & ids if state.withheld else set()
 
-    monkeypatch.setattr(recording_gate, "read_trace_spans", read)
+    monkeypatch.setattr(recording_gate, "execute_evidence", read)
     monkeypatch.setattr(recording_visibility, "withheld_linked_call_ids", verdict)
     return state
 
@@ -681,20 +680,18 @@ def stray_link(api, monkeypatch, request):
             found[SIMULATION_MARK_KEY] = call_id
         return found
 
-    def read(sql, params, settings):
-        return [
+    def read(sql, params, settings, timeout_ms):
+        # One span on every trace asked, the empty sentinel pair aside.
+        answer = evidence_execute_for(
             {
-                "trace_id": trace_id,
-                "attrs_string": attributes(),
-                "attrs_number": {},
-                "attrs_bool": {},
-                "attributes_extra": "{}",
-                "metadata": "{}",
+                trace: [(attributes(), "{}")]
+                for _, trace in params["ev_pairs"]
+                if trace
             }
-            for trace_id in params["tids"]
-        ]
+        )
+        return answer(sql, params, settings, timeout_ms)
 
-    monkeypatch.setattr(recording_gate, "read_trace_spans", read)
+    monkeypatch.setattr(recording_gate, "execute_evidence", read)
     state.attributes = attributes
     return state
 

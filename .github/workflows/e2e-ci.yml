@@ -51,13 +51,14 @@ permissions:
 
 concurrency:
   # Pull requests: one active run per PR, cancel stale. Push to dev: one group,
-  # a newer push cancels the run before it, because the newest dev commit holds
-  # every earlier merge and every landing was already tested in the merge
-  # queue. Push to main: per-SHA, never cancelled (main runs gate releases).
+  # never cancelled: the running run finishes and GitHub keeps only the newest
+  # push waiting behind it (the newest dev commit holds every earlier merge).
+  # A dev push run saves the stacks' database dumps (shard 3, "Save the
+  # database dump for later dev runs"), so a newer push must not cancel it:
+  # while pushes landed minutes apart, cancelled runs saved no dump for hours.
+  # Push to main: per-SHA, never cancelled (main runs gate releases).
   # Merge queue: one group per queue ref, and one entry never cancels another
   # (a cancelled queue run fails the required check).
-  # Only the independent cache publisher (e2e-cache.yml) coalesces pending
-  # pushes.
   group: e2e-ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev-push' || github.event_name == 'push' && github.sha || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
   # A pull request that re-enters the merge queue on the same base keeps its
   # queue ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new
@@ -65,7 +66,7 @@ concurrency:
   # behind it. A manual re-run (attempt 2+) never cancels, but it joins the same
   # group and can displace a run still pending there, so never re-run a
   # merge-group run by hand.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
   # The suite runs as this many matrix legs per stack, split by measured time
@@ -347,6 +348,29 @@ jobs:
             fi
           fi
           echo "standalone=$standalone" >> "$GITHUB_OUTPUT"
+      - name: The ci:full label, from the event or the pull request now
+        id: full
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          PR: ${{ github.event.pull_request.number }}
+        # Only the Error Feed legs read it (ci_scope.error_feed_to_rollup): with
+        # ci:full a pull request into dev keeps their full path list. Read now,
+        # not only from the event: a re-run replays the event's labels. A failed
+        # read counts as ci:full.
+        run: |
+          set -euo pipefail
+          full=$EVENT_FULL
+          if [[ $full != true ]]; then
+            if live=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/labels?per_page=100" --jq '.[].name'); then
+              if grep -qxF ci:full <<<"$live"; then full=true; fi
+            else
+              echo "::warning title=Error Feed E2E::Could not read the pull request's labels, so the Error Feed legs keep their full path list."
+              full=true
+            fi
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
@@ -357,6 +381,11 @@ jobs:
           # Unset: a pull request into dev leaves E2E to the merge queue
           # (ci_scope.merge_queue_only_e2e). "on" runs it on the pull request too.
           E2E_ON_PULL_REQUESTS: ${{ vars.E2E_ON_PULL_REQUESTS }}
+          # An ordinary pull request into dev (this repository, not a rollup,
+          # no ci:full) runs the Error Feed legs only for the feature's own
+          # paths and global inputs (ci_scope.error_feed_to_rollup).
+          ERROR_FEED_FULL_LABEL: ${{ steps.full.outputs.full }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
           set -euo pipefail
@@ -545,7 +574,7 @@ jobs:
           fi
           tools="$RUNNER_TEMP/e2e-db-tools" records="$RUNNER_TEMP/e2e-db-record"
           mkdir "$tools" "$records"
-          for tool in e2e_db.py db_dump.py fetch_migrated_db.py; do
+          for tool in e2e_db.py db_dump.py fetch_migrated_db.py schema_settings.py; do
             git show "$policy:futureagi/.ci/$tool" > "$tools/$tool" 2> /dev/null || rm -f "$tools/$tool"
           done
           # A base from before these tools: nothing to fetch or restore yet.
@@ -1197,21 +1226,35 @@ jobs:
 
       - name: Restore Playwright browser cache
         id: pw-cache
+        # Keyed by the installed Playwright version, not e2e/yarn.lock: the
+        # browsers change only with it, and the same key then matches on dev,
+        # on main and in the merge queue. A merge group reads only its own ref's
+        # and the default branch's (main) caches, never dev's, so the save
+        # below also runs on main pushes and on the nightly run (main).
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # No --with-deps: the runner image already holds every library
+        # Chromium links against, and apt only added fonts and upgrades, at 8
+        # to 190 s a leg on the runner's mirror (queue run 48110357384). The
+        # OS packages are installed only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
 
       - name: Save Playwright browser cache
-        if: github.event_name == 'push' && steps.pw-cache.outputs.cache-hit != 'true'
+        if: (github.event_name == 'push' || github.event_name == 'schedule') && steps.pw-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Flow catalog is current
         id: catalog
@@ -1749,7 +1792,9 @@ jobs:
       # use. With four, the last wave started about 30 minutes in and set the
       # queue's E2E wall time. Pull-request runs use five: still two waves for
       # nine cohorts (four would make three), one job more than before.
-      max-parallel: ${{ github.event_name == 'merge_group' && 9 || 5 }}
+      # The E2E_SKILLS_MAX_PARALLEL repository variable (1 to 9) changes that
+      # five without a pull request; unset or any other value keeps five.
+      max-parallel: ${{ github.event_name == 'merge_group' && 9 || contains(fromJSON('["1","2","3","4","5","6","7","8","9"]'), vars.E2E_SKILLS_MAX_PARALLEL) && fromJSON(vars.E2E_SKILLS_MAX_PARALLEL) || 5 }}
       matrix:
         include:
           - { cohort: host, stack: distributed }
@@ -2007,14 +2052,21 @@ jobs:
 
       - name: Restore Playwright browser cache
         id: pw-cache
+        # Keyed as in the e2e job, which saves it.
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # As in the e2e job: apt only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
 
       - uses: actions/setup-python@v5
         if: matrix.cohort != 'campaign-executor'
@@ -2441,14 +2493,21 @@ jobs:
 
       - name: Restore Playwright browser cache
         id: pw-cache
+        # Keyed as in the e2e job, which saves it.
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
 
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # As in the e2e job: apt only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
 
       - uses: actions/setup-python@v5
         if: matrix.cohort != 'campaign-executor'
@@ -2808,10 +2867,16 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('e2e/node_modules/playwright-core/package.json') }}
       - name: Install Chromium
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        # As in the e2e job: apt only when the browser does not start.
+        run: |
+          npx playwright install chromium
+          if ! node -e "require('@playwright/test').chromium.launch().then((browser) => browser.close())"; then
+            echo "::warning title=Chromium::The browser did not start without its OS packages; installing them with apt."
+            npx playwright install-deps chromium
+          fi
       - name: Generate a one-day profile licence with the backend's locked dependencies
         run: |
           umask 077
