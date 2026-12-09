@@ -35,8 +35,8 @@ from accounts.invite_tokens import invite_token_generator
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
-    PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
+    PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES,
     AuthToken,
     AuthTokenType,
 )
@@ -63,6 +63,12 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services.password_reset import (
+    PasswordResetUnavailable,
+    enqueue_password_reset,
+    issue_password_reset,
+    signs_in_with_sso,
+)
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -78,12 +84,6 @@ from accounts.views.workspace_management import (
     clear_user_redis_cache,
     is_last_active_owner,
 )
-from analytics.utils import (
-    MixpanelEvents,
-    get_mixpanel_properties,
-    track_mixpanel_event,
-)
-from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.email import SHARED_MAIL_PROVIDER_DOMAINS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -767,18 +767,6 @@ def activate_account(request, uidb64, token):
         )
 
 
-def _signs_in_with_sso(user) -> bool:
-    """Whether any organization the user is a live member of has an enabled IdP."""
-    from accounts.models.organization_membership import OrganizationMembership
-
-    organization_ids = OrganizationMembership.no_workspace_objects.filter(
-        user=user, is_active=True
-    ).values_list("organization_id", flat=True)
-    return SAMLMetadataModel.no_workspace_objects.filter(
-        deleted=False, is_enabled=True, organization_id__in=organization_ids
-    ).exists()
-
-
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetInitiateRequestSerializer,
@@ -798,111 +786,43 @@ def _signs_in_with_sso(user) -> bool:
     reject_unknown_fields=True,
 )
 def initiate_password_reset(request):
-    email = request.validated_data.get("email", None)
+    email = request.validated_data.get("email")
     if not email:
         return _gm.bad_request("Email is required.")
     email = email.lower()
-    if email:
-        try:
-            # Use select_related to avoid N+1 query when accessing user.organization
-            user = User.objects.select_related("organization").get(email=email)
-            if user:
-                # A deactivated account, or one that signs in through SSO (an
-                # enabled IdP in any organization it is a live member of), has
-                # no password to reset here. It gets the same response as any
-                # other address, and no email is sent.
-                if not user.is_active or _signs_in_with_sso(user):
-                    raise User.DoesNotExist
-
-                properties = get_mixpanel_properties(user=user)
-                track_mixpanel_event(MixpanelEvents.RESET_PASS.value, properties)
-
-                # A self-hosted install mails the link like Cloud does once
-                # email delivery is configured; without it there is no way to
-                # hand the link over short of the opt-in below.
-                if (
-                    is_oss()
-                    and not oss_reset_link_in_response()
-                    and not email_delivery_configured()
-                ):
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
-
-                # Send reset password email
-                # Generate a token
-                access_token = AuthToken.objects.create(
-                    user=user,
-                    auth_type=AuthTokenType.ACCESS.value,
-                    is_active=True,
-                    last_used_at=timezone.now(),
-                    auth_origin=PASSWORD_RESET_ORIGIN,
-                )
-                token = generate_encrypted_message(
-                    {
-                        "user_id": str(user.id),
-                        "id": str(access_token.id),
-                        "purpose": PASSWORD_RESET_PURPOSE,
-                    }
-                )
-
-                # Generate uidb64
-                uidb64 = urlsafe_base64_encode(force_bytes(user.id))
-
-                reset_link = build_password_reset_link(str(uidb64), token)
-
-                # The link sets the account's password, so it is never logged;
-                # the row id correlates this event with the confirmation.
-                logger.info(
-                    "password_reset_link_issued",
-                    user_id=str(user.id),
-                    reset_token_id=str(access_token.id),
-                )
-                if is_oss() and oss_reset_link_in_response():
-                    return _gm.success_response(
-                        {
-                            "message": "Use the link below to reset your password.",
-                            "reset_link": reset_link,
-                        }
-                    )
-
-                email_helper(
-                    "Reset Password",
-                    "reset_password.html",
-                    {
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
-
-                return _gm.success_response(
-                    {
-                        "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
-                    }
-                )
-        except User.DoesNotExist:
-            if is_oss():
-                # Naming the address only helps where the caller can act on the
-                # answer. With the link withheld the response is identical for
-                # every address, so the endpoint tells an anonymous caller
-                # nothing about who has an account here.
-                if oss_reset_link_in_response():
-                    return _gm.bad_request(f"No account found for {email}.")
-                if not email_delivery_configured():
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
-            # Don't disclose that the user doesn't exist ,we just send a sucess response
+    address = "this address"
+    if is_oss():
+        if oss_reset_link_in_response():
+            # The self-hosted opt-in needs the actual link in this response.
+            issued = issue_password_reset(email)
+            if issued is None:
+                return _gm.bad_request(f"No account found for {email}.")
             return _gm.success_response(
                 {
-                    "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
+                    "message": "Use the link below to reset your password.",
+                    "reset_link": build_password_reset_link(issued.uid, issued.token),
                 }
             )
+        if not email_delivery_configured():
+            return _gm.success_response({"message": oss_reset_unavailable_message()})
+        address = email
 
-    return _gm.bad_request("An error occurred, please try again.")
+    # Do not look up the account here. The worker decides whether to send.
+    try:
+        enqueue_password_reset(email)
+    except PasswordResetUnavailable:
+        return _gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Password reset is temporarily unavailable. Please try again later.",
+        )
+    return _gm.success_response(
+        {
+            "message": (
+                f"If an account matches {address}, you will receive an email with "
+                "instructions on how to reset your password shortly."
+            )
+        }
+    )
 
 
 @swagger_auto_schema(
@@ -966,10 +886,11 @@ def reset_password_confirm(request, uidb64, token):
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
+        lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
         if (
             not auth_token_obj.is_active
-            or auth_token_obj.last_used_at
-            < timezone.now() - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES)
+            or auth_token_obj.last_used_at is None
+            or auth_token_obj.last_used_at <= timezone.now() - lifetime
         ):
             return _gm.forbidden_response("Token has expired.")
 
@@ -992,7 +913,7 @@ def reset_password_confirm(request, uidb64, token):
             # A deactivated account, or one that now signs in through SSO, has
             # no password to set here. The link is spent and the account is
             # left exactly as it was.
-            if not user.is_active or _signs_in_with_sso(user):
+            if not user.is_active or signs_in_with_sso(user):
                 AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
 
@@ -1004,7 +925,10 @@ def reset_password_confirm(request, uidb64, token):
             # The link sets a password once. Two uses of it are ordered by the
             # account lock above; only the first still finds its row active.
             consumed: int = AuthToken.objects.filter(
-                id=auth_token_obj.id, is_active=True
+                id=auth_token_obj.id,
+                user=user,
+                is_active=True,
+                last_used_at__gt=timezone.now() - lifetime,
             ).update(is_active=False)
             if consumed != 1:
                 return _gm.forbidden_response("Token has expired.")

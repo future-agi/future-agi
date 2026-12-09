@@ -52,6 +52,7 @@ class AuthToken(BaseModel):
 
 
 AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES = 2 * 24 * 60  # 2 days
+PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES = 60
 REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 # The ``purpose`` a password reset link carries inside its encrypted payload.

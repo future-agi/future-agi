@@ -5,6 +5,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 
 class Command(BaseCommand):
@@ -36,21 +37,23 @@ class Command(BaseCommand):
         except ValidationError as exc:
             raise CommandError("\n".join(exc.messages))
 
-        user.password = make_password(password)
-        user.is_active = True
-        user.save(update_fields=["password", "is_active"])
+        with transaction.atomic():
+            user.password = make_password(password)
+            user.is_active = True
+            user.save(update_fields=["password", "is_active"])
 
-        token_ids = list(
-            AuthToken.objects.filter(
-                user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
-            ).values_list("id", flat=True)
-        )
+            token_ids = list(
+                AuthToken.objects.filter(
+                    user=user, is_active=True, auth_type=AuthTokenType.ACCESS.value
+                ).values_list("id", flat=True)
+            )
+            AuthToken.objects.filter(id__in=token_ids).update(is_active=False)
+
         try:
             for token_id in token_ids:
                 cache.delete(f"access_token_{token_id}")
         except Exception:
             pass
-        AuthToken.objects.filter(id__in=token_ids).update(is_active=False)
 
         self.stdout.write(self.style.SUCCESS(f"Password updated for '{user.email}'."))
         self.stdout.write("Existing sessions have been signed out.")

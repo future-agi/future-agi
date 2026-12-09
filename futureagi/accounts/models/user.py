@@ -7,7 +7,7 @@ from django.contrib.auth.models import (
     BaseUserManager,
     PermissionsMixin,
 )
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -146,36 +146,62 @@ class User(AbstractBaseUser, PermissionsMixin):
         return self.email
 
     @pg_response_save
-    def save(self, *args, **kwargs):
-        if self.is_active:
-            # Stamp the first activation, and forget who turned the account off
-            # once it is active again. A partial save does this only when it
-            # writes ``is_active``, and then writes these fields too.
-            changes: dict[str, datetime.datetime | None] = {}
+    def save(
+        self, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
+        if update_fields is not None:
+            # Django accepts any iterable, including a single-use generator.
+            update_fields = frozenset(update_fields)
+        if self.is_active and (update_fields is None or "is_active" in update_fields):
+            # Stamp the first activation, and forget who turned the account off.
             if self.activated_at is None:
-                changes["activated_at"] = timezone.now()
+                self.activated_at = timezone.now()
+                if update_fields is not None:
+                    update_fields |= {"activated_at"}
             if self.deactivation_source is not None:
-                changes["deactivation_source"] = None
-            if changes:
-                update_fields = kwargs.get(
-                    "update_fields", args[3] if len(args) > 3 else None
-                )
-                if update_fields is None:
-                    for name, value in changes.items():
-                        setattr(self, name, value)
-                else:
-                    # Django accepts any iterable, including a single-use
-                    # generator.
-                    update_fields = frozenset(update_fields)
-                    if "is_active" in update_fields:
-                        for name, value in changes.items():
-                            setattr(self, name, value)
-                        update_fields |= frozenset(changes)
-                    if "update_fields" in kwargs:
-                        kwargs["update_fields"] = update_fields
-                    else:
-                        args = (*args[:3], update_fields, *args[4:])
-        return super().save(*args, **kwargs)
+                self.deactivation_source = None
+                if update_fields is not None:
+                    update_fields |= {"deactivation_source"}
+
+        using = using or router.db_for_write(type(self), instance=self)
+        save = partial(
+            super().save,
+            force_insert=force_insert,
+            force_update=force_update,
+            using=using,
+            update_fields=update_fields,
+        )
+        if force_insert or (
+            self._state.adding and not force_update and update_fields is None
+        ):
+            return save()
+        if update_fields is not None and "password" not in update_fields:
+            return save()
+        if (
+            update_fields is None
+            and using == self._state.db
+            and "password" in self.get_deferred_fields()
+        ):
+            return save()
+
+        # Admin forms, invitations and recovery commands all save the account.
+        # Compare the persisted hash under the same lock used to issue links:
+        # an ordinary full save must not retire the user's outstanding link.
+        with transaction.atomic(using=using):
+            previous = (
+                type(self)
+                ._base_manager.using(using)
+                .select_for_update(no_key=True)
+                .filter(pk=self.pk)
+                .values_list("password", flat=True)
+                .first()
+            )
+            result = save()
+            if previous is not None and previous != self.password:
+                from accounts.services.token_service import retire_password_reset_links
+
+                retire_password_reset_links(self, using=using)
+            return result
 
     @property
     def ever_activated(self):

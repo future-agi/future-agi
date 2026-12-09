@@ -55,7 +55,6 @@ def no_outbound_email():
         patch("accounts.utils.process_post_registration"),
         patch("accounts.utils.track_mixpanel_event"),
         patch("accounts.utils.mixpanel_tracker"),
-        patch("accounts.views.signup.track_mixpanel_event"),
     ):
         yield mail
 
