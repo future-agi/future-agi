@@ -5,6 +5,7 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -59,7 +60,10 @@ from simulate.services.hosted_harness_gateway import (
 )
 from simulate.services.hosted_sandbox import (
     E2BSandboxRuntimeProvider,
+    SandboxCommandRequest,
     SandboxLaunchSpec,
+    SandboxNotFoundError,
+    SandboxProviderError,
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
@@ -91,6 +95,14 @@ _PREPARE_TIMEOUT = 120
 _SANDBOX_OVERHEAD_SECONDS = 600
 _ALK_READING_MARGIN_SECONDS = 300
 _COLLECT_SECONDS = 120
+READING_SESSION = "agent-reading"
+_POLL_INTERVAL_SECONDS = 2.0
+_LIVE_DIAGNOSTICS_INTERVAL_SECONDS = 5.0
+_PROVIDER_REQUEST_TIMEOUT_SECONDS = 30
+_MAX_CONSECUTIVE_POLL_ERRORS = 5
+_COMMAND_DISAPPEARED = "disappeared without an exit marker"
+# A reading whose sandbox command did not exit before its timeout; retried on the next attempt.
+_READING_TIMED_OUT = "agent_reading_timed_out"
 # A crashed reading that left no failure file; the next attempt may succeed.
 CRASHED = "agent_reading_crashed"
 # The reading finished but not with the files agreed on; retried as well.
@@ -133,6 +145,17 @@ class SandboxRun:
     secret_values: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class ReadingProgress:
+    sandbox_id: str
+    output: str
+    command_status: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    exit_code: int | None = None
+    secret_values: tuple[str, ...] = ()
+
+
 def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
@@ -169,6 +192,7 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
     env = {
         **material,
         "PATH": _CHAT_RUNTIME_PATH,
+        "PYTHONUNBUFFERED": "1",
         "ALK_READING_MAX_DURATION_SECONDS": str(
             max(60, timeout - _ALK_READING_MARGIN_SECONDS - _COLLECT_SECONDS)
         ),
@@ -242,6 +266,252 @@ def _sandbox(
             )
 
 
+def _supports_async_session(process: Any) -> bool:
+    return all(
+        callable(getattr(process, method, None))
+        for method in (
+            "create_session",
+            "execute_session_command",
+            "get_session_command",
+            "get_session_command_logs",
+        )
+    )
+
+
+def _emit_reading_progress(
+    on_progress: Callable[[ReadingProgress], None] | None,
+    progress: ReadingProgress,
+    *,
+    command_id: str = "",
+) -> bool:
+    if on_progress is None:
+        return False
+    try:
+        on_progress(progress)
+        return True
+    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
+        logger.warning(
+            "reading_live_diagnostics_failed",
+            sandbox_id=progress.sandbox_id,
+            command_id=command_id,
+            command_status=progress.command_status,
+            exc_info=True,
+        )
+        return False
+
+
+def _run_async_reading(
+    sandbox: Any,
+    *,
+    command: str,
+    env: dict[str, str],
+    timeout: int,
+    started_at: datetime,
+    secret_values: tuple[str, ...],
+    on_progress: Callable[[ReadingProgress], None] | None,
+) -> tuple[int, str, datetime]:
+    """Start a reading command in a sandbox session, streaming live logs until exit."""
+    sandbox_id = str(sandbox.id)
+    sandbox.process.create_session(READING_SESSION)
+    delete_session = getattr(sandbox.process, "delete_session", None)
+    cmd_id = ""
+    last_output = ""
+    last_flushed_output: str | None = None
+    last_flush_monotonic = 0.0
+    last_log_check_monotonic = 0.0
+    deadline = time.monotonic() + max(0, timeout)
+
+    def _read_logs() -> str:
+        nonlocal last_output
+        if not cmd_id:
+            return last_output
+        try:
+            logs = sandbox.process.get_session_command_logs(
+                READING_SESSION,
+                cmd_id,
+                request_timeout=_PROVIDER_REQUEST_TIMEOUT_SECONDS,
+            )
+            output = str(getattr(logs, "output", "") or "")
+            if output:
+                last_output = output
+            return output or last_output
+        except Exception:  # noqa: BLE001 - transient log read failure must not abort polling
+            logger.warning(
+                "reading_live_logs_read_failed",
+                sandbox_id=sandbox_id,
+                command_id=cmd_id,
+                exc_info=True,
+            )
+            return last_output
+
+    def _flush(
+        output: str,
+        *,
+        command_status: str,
+        finished_at: datetime | None = None,
+        exit_code: int | None = None,
+        force: bool = False,
+    ) -> None:
+        nonlocal last_flushed_output, last_flush_monotonic
+        if not force and output == last_flushed_output:
+            return
+        succeeded = _emit_reading_progress(
+            on_progress,
+            ReadingProgress(
+                sandbox_id=sandbox_id,
+                output=output,
+                command_status=command_status,
+                started_at=started_at,
+                finished_at=finished_at,
+                exit_code=exit_code,
+                secret_values=secret_values,
+            ),
+            command_id=cmd_id,
+        )
+        last_flush_monotonic = time.monotonic()
+        if succeeded:
+            last_flushed_output = output
+
+    final_flushed = False
+    consecutive_poll_errors = 0
+    try:
+        started_cmd = sandbox.process.execute_session_command(
+            READING_SESSION,
+            SandboxCommandRequest(
+                command=command,
+                env=env,
+                run_async=True,
+                suppress_input_echo=True,
+            ),
+        )
+        cmd_id = str(started_cmd.cmd_id)
+        first_poll = True
+
+        while True:
+            if first_poll and getattr(started_cmd, "exit_code", None) is not None:
+                status: Any = started_cmd
+                first_poll = False
+            else:
+                first_poll = False
+                try:
+                    status = sandbox.process.get_session_command(
+                        READING_SESSION,
+                        cmd_id,
+                        request_timeout=_PROVIDER_REQUEST_TIMEOUT_SECONDS,
+                    )
+                except SandboxNotFoundError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - retry bounded transient status poll glitches
+                    if isinstance(
+                        exc, SandboxProviderError
+                    ) and _COMMAND_DISAPPEARED in str(exc):
+                        raise
+                    consecutive_poll_errors += 1
+                    logger.warning(
+                        "reading_status_poll_failed",
+                        sandbox_id=sandbox_id,
+                        command_id=cmd_id,
+                        consecutive_errors=consecutive_poll_errors,
+                        exc_info=True,
+                    )
+                    if consecutive_poll_errors >= _MAX_CONSECUTIVE_POLL_ERRORS:
+                        raise
+                    status = None
+                else:
+                    consecutive_poll_errors = 0
+
+            if status is not None and status.exit_code is not None:
+                exit_code = int(status.exit_code)
+                finished_at = timezone.now()
+                raw_output = _read_logs()
+                _flush(
+                    raw_output,
+                    command_status="finished" if exit_code == 0 else "failed",
+                    finished_at=finished_at,
+                    exit_code=exit_code,
+                    force=True,
+                )
+                final_flushed = True
+                return exit_code, raw_output, finished_at
+
+            now = time.monotonic()
+            if now >= deadline:
+                finished_at = timezone.now()
+                raw_output = _read_logs()
+                _flush(
+                    raw_output,
+                    command_status="timed_out",
+                    finished_at=finished_at,
+                    exit_code=None,
+                    force=True,
+                )
+                final_flushed = True
+                raise HostedHarnessError(
+                    _READING_TIMED_OUT,
+                    "Reading the agent timed out. Try again.",
+                    status_code=504,
+                    retryable=True,
+                )
+
+            if status is not None and on_progress is not None:
+                interval_elapsed = (
+                    last_flushed_output is None
+                    or now - last_log_check_monotonic
+                    >= _LIVE_DIAGNOSTICS_INTERVAL_SECONDS
+                )
+                if interval_elapsed or not last_flushed_output:
+                    current_output = _read_logs()
+                    last_log_check_monotonic = now
+                    if (
+                        last_flushed_output is None
+                        or (not last_flushed_output and bool(current_output))
+                        or now - last_flush_monotonic
+                        >= _LIVE_DIAGNOSTICS_INTERVAL_SECONDS
+                    ):
+                        _flush(
+                            current_output,
+                            command_status="running",
+                            force=last_flushed_output is None,
+                        )
+
+            remaining = deadline - time.monotonic()
+            if remaining > 0 and _POLL_INTERVAL_SECONDS > 0:
+                time.sleep(min(_POLL_INTERVAL_SECONDS, remaining))
+    except Exception:
+        if not final_flushed:
+            raw_output = _read_logs()
+            _flush(
+                raw_output,
+                command_status="failed",
+                finished_at=timezone.now(),
+                exit_code=None,
+                force=True,
+            )
+        raise
+    except BaseException:
+        if not final_flushed:
+            # Cancellation / KeyboardInterrupt: avoid blocking on a remote log RPC.
+            _flush(
+                last_output,
+                command_status="failed",
+                finished_at=timezone.now(),
+                exit_code=None,
+                force=True,
+            )
+        raise
+    finally:
+        if callable(delete_session):
+            try:
+                delete_session(READING_SESSION)
+            except Exception:  # noqa: BLE001 - sandbox deletion cleans up regardless
+                logger.debug(
+                    "reading_session_delete_failed",
+                    sandbox_id=sandbox_id,
+                    session_id=READING_SESSION,
+                    exc_info=True,
+                )
+
+
 def run_reading(
     source_archive: bytes,
     job_document: Mapping[str, Any],
@@ -250,6 +520,7 @@ def run_reading(
     labels: dict[str, str],
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
+    on_progress: Callable[[ReadingProgress], None] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
@@ -259,23 +530,94 @@ def run_reading(
         timeout,
     ):
         started_at = timezone.now()
-        run = sandbox.process.exec(
-            f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}", env=env, timeout=timeout
-        )
-        finished_at = timezone.now()
-        raw_output = str(run.result or "")
+        command = f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}"
+        secret_values = redaction_values(env)
+        if _supports_async_session(sandbox.process):
+            exit_code, raw_output, finished_at = _run_async_reading(
+                sandbox,
+                command=command,
+                env=env,
+                timeout=timeout,
+                started_at=started_at,
+                secret_values=secret_values,
+                on_progress=on_progress,
+            )
+        else:
+            try:
+                run = sandbox.process.exec(command, env=env, timeout=timeout)
+            except BaseException:
+                _emit_reading_progress(
+                    on_progress,
+                    ReadingProgress(
+                        sandbox_id=str(sandbox.id),
+                        output="",
+                        command_status="failed",
+                        started_at=started_at,
+                        finished_at=timezone.now(),
+                        exit_code=None,
+                        secret_values=secret_values,
+                    ),
+                )
+                raise
+            finished_at = timezone.now()
+            exit_code = int(run.exit_code or 0)
+            raw_output = str(run.result or "")
+            _emit_reading_progress(
+                on_progress,
+                ReadingProgress(
+                    sandbox_id=str(sandbox.id),
+                    output=raw_output,
+                    command_status="finished" if exit_code == 0 else "failed",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    exit_code=exit_code,
+                    secret_values=secret_values,
+                ),
+            )
         return collect(
             SandboxRun(
-                exit_code=int(run.exit_code or 0),
+                exit_code=exit_code,
                 output=raw_output[-_OUTPUT_TAIL:],
                 sandbox_id=str(sandbox.id),
                 sandbox=sandbox,
                 full_output=raw_output,
                 started_at=started_at,
                 finished_at=finished_at,
-                secret_values=redaction_values(env),
+                secret_values=secret_values,
             )
         )
+
+
+def _persist_live_diagnostics(
+    progress: ReadingProgress,
+    *,
+    scope: str,
+    organization_id: Any,
+    resource_id: Any,
+) -> dict[str, Any] | None:
+    """Best-effort redacted S3 capture for an in-flight or finished reading/scan."""
+    try:
+        return persist_ephemeral_diagnostics(
+            scope=scope,
+            organization_id=organization_id,
+            resource_id=resource_id,
+            sandbox_id=progress.sandbox_id,
+            entrypoint_log=progress.output,
+            exit_code=progress.exit_code,
+            command_status=progress.command_status,
+            started_at=progress.started_at,
+            finished_at=progress.finished_at,
+            cleaned_at=None,
+            secret_values=progress.secret_values,
+        )
+    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
+        logger.warning(
+            "reading_diagnostics_not_persisted",
+            scope=scope,
+            resource_id=str(resource_id),
+            exc_info=True,
+        )
+        return None
 
 
 def _persist_reading_diagnostics(
@@ -286,28 +628,20 @@ def _persist_reading_diagnostics(
     resource_id: Any,
 ) -> dict[str, Any] | None:
     """Best-effort redacted S3 capture of an ephemeral reading/scan sandbox run."""
-    try:
-        return persist_ephemeral_diagnostics(
-            scope=scope,
-            organization_id=organization_id,
-            resource_id=resource_id,
+    return _persist_live_diagnostics(
+        ReadingProgress(
             sandbox_id=run.sandbox_id,
-            entrypoint_log=run.full_output or run.output or "",
-            exit_code=run.exit_code,
+            output=run.full_output or run.output or "",
             command_status="finished" if run.exit_code == 0 else "failed",
-            started_at=run.started_at,
+            started_at=run.started_at or timezone.now(),
             finished_at=run.finished_at,
-            cleaned_at=None,
+            exit_code=run.exit_code,
             secret_values=run.secret_values,
-        )
-    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
-        logger.warning(
-            "reading_diagnostics_not_persisted",
-            scope=scope,
-            resource_id=str(resource_id),
-            exc_info=True,
-        )
-        return None
+        ),
+        scope=scope,
+        organization_id=organization_id,
+        resource_id=resource_id,
+    )
 
 
 def _save_runtime_diagnostics(
@@ -334,6 +668,102 @@ def _save_runtime_diagnostics(
         logger.warning(
             "runtime_diagnostics_metadata_not_saved",
             runtime_id=str(runtime_id),
+            exc_info=True,
+        )
+
+
+class _DiagnosticsRecorder:
+    """Persists live reading/scan progress and retries terminal capture inside ``collect``
+    if the final flush transiently failed."""
+
+    def __init__(
+        self,
+        *,
+        scope: str,
+        organization_id: Any,
+        resource_id: Any,
+        save_meta: Callable[[dict[str, Any] | None], None],
+    ) -> None:
+        self.scope = scope
+        self.organization_id = organization_id
+        self.resource_id = resource_id
+        self._save_meta = save_meta
+        self.meta: dict[str, Any] | None = None
+        self.terminal_saved = False
+
+    def on_progress(self, progress: ReadingProgress) -> None:
+        meta = _persist_live_diagnostics(
+            progress,
+            scope=self.scope,
+            organization_id=self.organization_id,
+            resource_id=self.resource_id,
+        )
+        if meta is None:
+            return
+        self.meta = meta
+        self._save_meta(meta)
+        if progress.finished_at is not None or progress.command_status != "running":
+            self.terminal_saved = True
+
+    def ensure_final(self, run: SandboxRun) -> dict[str, Any] | None:
+        if not self.terminal_saved:
+            meta = _persist_reading_diagnostics(
+                run,
+                scope=self.scope,
+                organization_id=self.organization_id,
+                resource_id=self.resource_id,
+            )
+            if meta is not None:
+                self.meta = meta
+                self._save_meta(meta)
+                self.terminal_saved = True
+        return self.meta
+
+
+def _runtime_diagnostics_recorder(
+    runtime: HarnessAgentVersionRuntime,
+) -> _DiagnosticsRecorder:
+    return _DiagnosticsRecorder(
+        scope="connect",
+        organization_id=runtime.organization_id,
+        resource_id=runtime.agent_version_id,
+        save_meta=lambda meta: _save_runtime_diagnostics(runtime.id, meta),
+    )
+
+
+def _runtime_progress_saver(
+    runtime: HarnessAgentVersionRuntime,
+) -> Callable[[ReadingProgress], None]:
+    return _runtime_diagnostics_recorder(runtime).on_progress
+
+
+def _save_scan_diagnostics(
+    scan_id: UUID, diagnostics_meta: dict[str, Any] | None
+) -> None:
+    if not diagnostics_meta:
+        return
+    try:
+        with transaction.atomic():
+            locked = (
+                AgentScan.no_workspace_objects.select_for_update()
+                .only("id", "status", "report")
+                .filter(id=scan_id)
+                .first()
+            )
+            if locked is None or locked.status not in (
+                AgentScan.Status.PENDING,
+                AgentScan.Status.RUNNING,
+            ):
+                return
+            report = dict(locked.report or {})
+            report["_diagnostics"] = diagnostics_meta
+            AgentScan.no_workspace_objects.filter(id=locked.id).update(
+                report=report, updated_at=timezone.now()
+            )
+    except Exception:  # noqa: BLE001 - diagnostics metadata save is fail-open
+        logger.warning(
+            "scan_diagnostics_metadata_not_saved",
+            scan_id=str(scan_id),
             exc_info=True,
         )
 
@@ -572,14 +1002,10 @@ def read_version(
         "futureagi.reading": "agent",
     }
 
+    diagnostics = _runtime_diagnostics_recorder(runtime)
+
     def _collect_with_diagnostics(run: SandboxRun):
-        meta = _persist_reading_diagnostics(
-            run,
-            scope="connect",
-            organization_id=runtime.organization_id,
-            resource_id=runtime.agent_version_id,
-        )
-        _save_runtime_diagnostics(runtime.id, meta)
+        diagnostics.ensure_final(run)
         return _collected(run)
 
     failure, agent, contract, spend = run_reading(
@@ -588,6 +1014,7 @@ def read_version(
         args=READ_ARGS,
         labels=labels,
         collect=_collect_with_diagnostics,
+        on_progress=diagnostics.on_progress,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -767,14 +1194,10 @@ def read_version_contract(
     if commit_sha and source["kind"] == "github" and not source.get("commit_sha"):
         job_document["source"] = {**source, "commit_sha": commit_sha}
 
+    diagnostics = _runtime_diagnostics_recorder(runtime)
+
     def _collect_contract_with_diagnostics(run: SandboxRun):
-        meta = _persist_reading_diagnostics(
-            run,
-            scope="connect",
-            organization_id=runtime.organization_id,
-            resource_id=runtime.agent_version_id,
-        )
-        _save_runtime_diagnostics(runtime.id, meta)
+        diagnostics.ensure_final(run)
         return _collected(run)
 
     failure, agent, contract, spend = run_reading(
@@ -787,6 +1210,7 @@ def read_version_contract(
         },
         collect=_collect_contract_with_diagnostics,
         files=files,
+        on_progress=diagnostics.on_progress,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1103,15 +1527,15 @@ def scan_source(scan_id: UUID | str) -> None:
         AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
     scan.source = source
 
-    captured_diagnostics: list[dict[str, Any] | None] = [None]
+    diagnostics = _DiagnosticsRecorder(
+        scope="scan",
+        organization_id=scan.organization_id,
+        resource_id=scan.id,
+        save_meta=lambda meta: _save_scan_diagnostics(scan.id, meta),
+    )
 
     def collect(run: SandboxRun):
-        captured_diagnostics[0] = _persist_reading_diagnostics(
-            run,
-            scope="scan",
-            organization_id=scan.organization_id,
-            resource_id=scan.id,
-        )
+        diagnostics.ensure_final(run)
         try:
             found = collect_scan(run.sandbox)
         except ReadingResultInvalid as error:
@@ -1133,8 +1557,9 @@ def scan_source(scan_id: UUID | str) -> None:
         args=SCAN_ARGS,
         labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
         collect=collect,
+        on_progress=diagnostics.on_progress,
     )
-    diagnostics_meta = captured_diagnostics[0]
+    diagnostics_meta = diagnostics.meta
     if spend:
         try:
             record_agent_reading_usage(
