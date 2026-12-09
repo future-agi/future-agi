@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -455,6 +457,37 @@ func testAdminBearerCheck(token string) adminBearerCheck {
 	return s.matchAdminBearer
 }
 
+func TestAdminBearerComparesBothCandidates(t *testing.T) {
+	for _, tc := range []struct {
+		name, current, previous, header string
+		allowed                         bool
+	}{
+		{"current match", "new", "old", "Bearer new", true},
+		{"previous match", "new", "old", "Bearer old", true},
+		{"no match", "new", "old", "Bearer other", false},
+		{"empty configuration", "", "", "Bearer ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var candidates []string
+			compare := func(bearer, candidate []byte) int {
+				if string(bearer) != tc.header {
+					t.Error("comparison must use the request header")
+				}
+				candidates = append(candidates, string(candidate))
+				return subtle.ConstantTimeCompare(bearer, candidate)
+			}
+			admin := config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			configured, allowed := compareAdminBearer(tc.header, admin, compare)
+			if configured != (tc.current != "") || allowed != tc.allowed {
+				t.Error("unexpected authorization decision")
+			}
+			if !slices.Equal(candidates, []string{"Bearer " + tc.current, "Bearer " + tc.previous}) {
+				t.Error("expected one comparison with each configured slot")
+			}
+		})
+	}
+}
+
 func TestAdminRoutesDuringTokenRotation(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
@@ -489,7 +522,11 @@ func TestAdminRoutesDuringTokenRotation(t *testing.T) {
 		{"no tokens or header", "", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg.Admin = config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			next := *cfg
+			next.Admin = config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			if err := s.applyReload(s.cfg, &next); err != nil {
+				t.Fatalf("applying token configuration: %v", err)
+			}
 			for _, route := range []struct {
 				path    string
 				noToken int
@@ -519,6 +556,76 @@ func TestAdminRoutesDuringTokenRotation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAdminRouteHonorsRetirementAcrossOverlappingReloads(t *testing.T) {
+	for _, key := range []string{"AGENTCC_ADMIN_TOKEN", "AGENTCC_ADMIN_TOKEN_PREVIOUS"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "gateway.yaml")
+	const currentOnly = "auth:\n  enabled: false\nadmin:\n  token: current\n"
+	if err := os.WriteFile(path, []byte(currentOnly+"  previous_token: retiring\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(cfg, path, registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	defer s.Shutdown(context.Background())
+	request := func(method, route, token string) *http.Request {
+		r := httptest.NewRequest(method, route, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		return r
+	}
+	serve := func(r *http.Request) int {
+		w := httptest.NewRecorder()
+		s.httpServer.Handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	checkKeys := func(token string, want int) {
+		t.Helper()
+		if got := serve(request(http.MethodGet, "/-/keys", token)); got != want {
+			t.Fatalf("keys status = %d, want %d", got, want)
+		}
+	}
+	checkKeys("retiring", http.StatusOK)
+
+	older := httptest.NewRecorder()
+	s.reloadConfig(older, request(http.MethodPost, "/-/reload", "current"), func(path string) (*config.Config, error) {
+		overlap, err := config.Load(path)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(path, []byte(currentOnly), 0o600); err != nil {
+			return nil, err
+		}
+		// Finish retirement while the older reload still holds its file snapshot.
+		retired := make(chan int, 1)
+		go func() { retired <- serve(request(http.MethodPost, "/-/reload", "current")) }()
+		select {
+		case got := <-retired:
+			if got != http.StatusOK {
+				t.Fatalf("retirement status = %d, want 200", got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for retirement")
+		}
+		checkKeys("retiring", http.StatusUnauthorized)
+		return overlap, nil
+	})
+	if older.Code != http.StatusConflict {
+		t.Errorf("superseded reload status = %d, want 409", older.Code)
+	}
+	checkKeys("retiring", http.StatusUnauthorized)
+	checkKeys("current", http.StatusOK)
 }
 
 func TestReloadRequiresRestartWhenSyncTokenChanges(t *testing.T) {

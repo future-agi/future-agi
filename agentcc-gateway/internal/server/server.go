@@ -1425,6 +1425,13 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
+	s.reloadConfig(w, r, config.Load)
+}
+
+func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request, load func(string) (*config.Config, error)) {
+	s.adminMu.RLock()
+	base := s.cfg
+	s.adminMu.RUnlock()
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
@@ -1441,7 +1448,7 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Re-read config from disk.
-	newCfg, err := config.Load(s.configPath)
+	newCfg, err := load(s.configPath)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
@@ -1452,10 +1459,7 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Key and organization sync both keep the effective token from startup.
-	s.adminMu.RLock()
-	syncToken := s.cfg.ControlPlane.AdminToken
-	s.adminMu.RUnlock()
-	if subtle.ConstantTimeCompare([]byte(syncToken), []byte(newCfg.ControlPlane.AdminToken)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(base.ControlPlane.AdminToken), []byte(newCfg.ControlPlane.AdminToken)) != 1 {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "validation_failed",
@@ -1464,20 +1468,18 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reload routing components.
-	if err := s.handlers.ReloadRouting(newCfg, s.registry); err != nil {
-		w.WriteHeader(http.StatusBadRequest)
+	if err := s.applyReload(base, newCfg); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errStaleReload) {
+			status = http.StatusConflict
+		}
+		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "reload_failed",
 			"errors": []string{err.Error()},
 		})
 		return
 	}
-
-	// Update stored config.
-	s.adminMu.Lock()
-	s.cfg = newCfg
-	s.adminMu.Unlock()
 
 	slog.Info("config reloaded successfully", "config_path", s.configPath)
 
@@ -1491,6 +1493,23 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 			"targets":            len(newCfg.Routing.Targets),
 		},
 	})
+}
+
+var errStaleReload = errors.New("configuration changed during reload; retry")
+
+func (s *Server) applyReload(base, next *config.Config) error {
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+	// Each successful reload publishes a fresh pointer. Only apply a file
+	// snapshot if the configuration from before the read is still current.
+	if s.cfg != base {
+		return errStaleReload
+	}
+	if err := s.handlers.ReloadRouting(next, s.registry); err != nil {
+		return err
+	}
+	s.cfg = next
+	return nil
 }
 
 func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
@@ -1926,9 +1945,13 @@ func (s *Server) matchAdminBearer(header string) (configured, authorized bool) {
 	admin := s.cfg.Admin
 	s.adminMu.RUnlock()
 
+	return compareAdminBearer(header, admin, subtle.ConstantTimeCompare)
+}
+
+func compareAdminBearer(header string, admin config.AdminConfig, compare func([]byte, []byte) int) (configured, authorized bool) {
 	bearer := []byte(header)
-	current := subtle.ConstantTimeCompare(bearer, []byte("Bearer "+admin.Token))
-	previous := subtle.ConstantTimeCompare(bearer, []byte("Bearer "+admin.PreviousToken))
+	current := compare(bearer, []byte("Bearer "+admin.Token))
+	previous := compare(bearer, []byte("Bearer "+admin.PreviousToken))
 	if admin.PreviousToken == "" {
 		previous = 0
 	}

@@ -2142,8 +2142,8 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     [[part.section.row]]
     keys = ["AGENTCC_ADMIN_TOKEN_PREVIOUS"]
     default = "empty"
-    setups = []
-    text = "Optional second token for inbound admin requests. The app and gateway read it from their process environments and accept it only when `AGENTCC_ADMIN_TOKEN` is nonempty. To change tokens, set this to the new token on both services and restart all replicas before changing the current token. Then swap the two values and restart both services. Once all callers use the new token, clear this setting and restart both services to retire the old token."
+    setups = ["S", "D"]
+    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
