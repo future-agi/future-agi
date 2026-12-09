@@ -838,4 +838,64 @@ describe("Browser & Computer-Use Platform UI", () => {
     });
     preflightSpy.mockRestore();
   });
+
+  it("VisualReplayPane scales time-lapsed video timeupdate across wall-clock steps and locks clicked keyframes against spurious timeupdate resets", () => {
+    wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          video_url: "https://cdn.futureagi.com/timelapse.webm",
+          steps: [
+            { step: 1, action: "navigate", at: 1000, before_frame: "frames/b1.png", after_frame: "frames/a1.png" },
+            { step: 2, action: "evaluate", at: 1020 },
+            { step: 3, action: "click", at: 1050, after_frame: "frames/a3.png" },
+            { step: 4, action: "post_call_state", at: 1080, after_frame: "frames/a4.png" },
+          ],
+          screenshots: [
+            { step: 1, frame_role: "before", frame_ref: "frames/b1.png", url: "https://cdn.futureagi.com/b1.png" },
+            { step: 1, frame_role: "after", frame_ref: "frames/a1.png", url: "https://cdn.futureagi.com/a1.png" },
+            { step: 3, frame_role: "after", frame_ref: "frames/a3.png", url: "https://cdn.futureagi.com/a3.png" },
+            { step: 4, frame_role: "after", frame_ref: "frames/a4.png", url: "https://cdn.futureagi.com/a4.png" },
+          ],
+        }}
+      />,
+    );
+
+    const video = screen.getByTestId("visual-replay-video");
+    Object.defineProperty(video, "duration", { value: 8.0, configurable: true });
+
+    // Time-lapsed video (8s video covering 80s wall clock): at t=5.1s -> effectiveElapsed=51s -> Step 3 / 4
+    Object.defineProperty(video, "currentTime", { value: 5.1, configurable: true, writable: true });
+    fireEvent.timeUpdate(video);
+    expect(screen.getByText("Step 3 / 4")).toBeTruthy();
+
+    // Ended snaps cleanly to final step
+    fireEvent.ended(video);
+    expect(screen.getByText("Step 4 / 4")).toBeTruthy();
+
+    // Clicking "01 before" displays exact before frame and refuses a spurious Firefox timeupdate(0) reset
+    const strip = screen.getByTestId("replay-screenshots-strip");
+    const buttons = strip.querySelectorAll("[role='button']");
+    expect(buttons).toHaveLength(4);
+    fireEvent.click(buttons[0]);
+    expect(screen.getByText("Step 1 / 4")).toBeTruthy();
+    expect(screen.getByTestId("visual-replay-paused-keyframe").getAttribute("src")).toBe(
+      "https://cdn.futureagi.com/b1.png",
+    );
+
+    // Clicking keyframe "03" displays a3.png and stays on Step 3 even if Firefox fires timeupdate(currentTime=0)
+    fireEvent.click(buttons[2]);
+    expect(screen.getByText("Step 3 / 4")).toBeTruthy();
+    expect(screen.getByTestId("visual-replay-paused-keyframe").getAttribute("src")).toBe(
+      "https://cdn.futureagi.com/a3.png",
+    );
+    video.currentTime = 0;
+    fireEvent.timeUpdate(video);
+    expect(screen.getByText("Step 3 / 4")).toBeTruthy();
+    expect(screen.getByTestId("visual-replay-paused-keyframe").getAttribute("src")).toBe(
+      "https://cdn.futureagi.com/a3.png",
+    );
+  });
 });

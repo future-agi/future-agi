@@ -152,7 +152,10 @@ function inferFrameRole(shot, matchedStep) {
 export default function VisualReplayPane({ visualEvidence }) {
   const videoRef = useRef(null);
   const seekingFromStepRef = useRef(false);
+  const ignoreTimeUpdateUntilRef = useRef(0);
+  const showStepKeyframeRef = useRef(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedShotKey, setSelectedShotKey] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(1);
   const [showStepKeyframe, setShowStepKeyframe] = useState(false);
@@ -160,8 +163,10 @@ export default function VisualReplayPane({ visualEvidence }) {
 
   useEffect(() => {
     setSelectedIdx(0);
+    setSelectedShotKey(null);
     setPlaying(false);
     setShowStepKeyframe(false);
+    showStepKeyframeRef.current = false;
     setFrameDims(null);
   }, [visualEvidence]);
 
@@ -215,6 +220,7 @@ export default function VisualReplayPane({ visualEvidence }) {
           ? shot.at
           : stepTimeSec(matchedStep);
       return {
+        key: `${shot.frame_ref ?? shot.url ?? "shot"}-${origIdx}`,
         shot,
         origIdx,
         stepIdx,
@@ -279,11 +285,15 @@ export default function VisualReplayPane({ visualEvidence }) {
 
   const activeFrameRef =
     activeStep?.after_frame || activeStep?.before_frame || null;
-  // Match screenshots strictly by frame_ref (never a fragile sha prefix substring);
-  // fall back to exact step number only when the step carries no frame_ref.
-  const activeShot =
+  // When the user explicitly clicked a keyframe thumbnail (including a "before" frame),
+  // display that exact keyframe. Otherwise match by the active step's frame_ref, step number,
+  // or fall back to the nearest prior keyframe so scrubbing any step shows the current screen.
+  const activeShotEntry =
+    (selectedShotKey
+      ? orderedShots.find((entry) => entry.key === selectedShotKey)
+      : null) ||
     (activeFrameRef
-      ? orderedShots.find((entry) => entry.shot.frame_ref === activeFrameRef)?.shot
+      ? orderedShots.find((entry) => entry.shot.frame_ref === activeFrameRef)
       : (
           orderedShots.find(
             (entry) =>
@@ -295,8 +305,24 @@ export default function VisualReplayPane({ visualEvidence }) {
             (entry) =>
               entry.shot.step != null && entry.shot.step === activeStep?.step,
           )
-        )?.shot) ||
+        )) ||
+    (() => {
+      let prior = null;
+      for (let i = 0; i < orderedShots.length; i += 1) {
+        const entry = orderedShots[i];
+        if (entry.stepIdx >= 0 && entry.stepIdx <= selectedIdx) {
+          prior = entry;
+        }
+      }
+      return prior;
+    })() ||
     null;
+  const activeShot = activeShotEntry?.shot || null;
+
+  const tFirst = steps.length ? stepTimeSec(steps[0]) : null;
+  const tLast = steps.length ? stepTimeSec(steps[steps.length - 1]) : null;
+  const wallSpan =
+    tFirst !== null && tLast !== null && tLast > tFirst ? tLast - tFirst : null;
 
   const handleFrameLoad = (url) => (e) => {
     const nw = e?.currentTarget?.naturalWidth;
@@ -314,7 +340,9 @@ export default function VisualReplayPane({ visualEvidence }) {
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
+      setSelectedShotKey(null);
       setShowStepKeyframe(false);
+      showStepKeyframeRef.current = false;
       el.play?.().catch(() => {});
       setPlaying(true);
     } else {
@@ -334,18 +362,24 @@ export default function VisualReplayPane({ visualEvidence }) {
   const handleVideoTimeUpdate = () => {
     const el = videoRef.current;
     if (!el || !steps.length) return;
+    if (showStepKeyframeRef.current) return;
+    if (Date.now() < ignoreTimeUpdateUntilRef.current) return;
     if (seekingFromStepRef.current) {
       seekingFromStepRef.current = false;
       return;
     }
     const current = el.currentTime;
     if (!Number.isFinite(current)) return;
-    const t0 = stepTimeSec(steps[0]);
-    if (t0 !== null) {
+    if (tFirst !== null) {
+      const hasDuration = Number.isFinite(el.duration) && el.duration > 0;
+      const effectiveElapsed =
+        hasDuration && wallSpan !== null && Math.abs(wallSpan - el.duration) > 1.5
+          ? (Math.max(0, Math.min(el.duration, current)) / el.duration) * wallSpan
+          : current;
       let matched = 0;
       for (let i = 0; i < steps.length; i += 1) {
         const ti = stepTimeSec(steps[i]);
-        if (ti !== null && ti - t0 <= current + 0.05) {
+        if (ti !== null && ti - tFirst <= effectiveElapsed + 0.05) {
           matched = i;
         }
       }
@@ -359,21 +393,56 @@ export default function VisualReplayPane({ visualEvidence }) {
     }
   };
 
-  const handleSelectStep = (idx) => {
-    setSelectedIdx(idx);
-    if (!playing) {
-      setShowStepKeyframe(true);
-    }
+  const seekVideoToStep = (idx) => {
     const el = videoRef.current;
     if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
-    const t0 = stepTimeSec(steps[0]);
     const tCur = stepTimeSec(steps[idx]);
-    if (t0 !== null && tCur !== null && tCur >= t0) {
-      seekingFromStepRef.current = true;
-      el.currentTime = Math.min(el.duration, Math.max(0, tCur - t0));
+    let targetTime = null;
+    if (tFirst !== null && tCur !== null && tCur >= tFirst) {
+      targetTime =
+        wallSpan !== null && Math.abs(wallSpan - el.duration) > 1.5
+          ? ((tCur - tFirst) / wallSpan) * el.duration
+          : tCur - tFirst;
     } else if (steps.length > 1) {
+      targetTime = (idx / (steps.length - 1)) * el.duration;
+    }
+    if (targetTime !== null && Number.isFinite(targetTime)) {
       seekingFromStepRef.current = true;
-      el.currentTime = (idx / (steps.length - 1)) * el.duration;
+      ignoreTimeUpdateUntilRef.current = Date.now() + 500;
+      try {
+        el.currentTime = Math.min(el.duration, Math.max(0, targetTime));
+      } catch {
+        // Ignore seek errors on unloaded media elements.
+      }
+    }
+  };
+
+  const handleSelectStep = (idx) => {
+    setSelectedIdx(idx);
+    setSelectedShotKey(null);
+    if (!playing) {
+      setShowStepKeyframe(true);
+      showStepKeyframeRef.current = true;
+    }
+    seekVideoToStep(idx);
+  };
+
+  const handleSelectShot = (entry, fallbackIdx) => {
+    const targetIdx =
+      entry.stepIdx >= 0
+        ? entry.stepIdx
+        : Math.min(fallbackIdx, Math.max(0, steps.length - 1));
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause?.();
+      setPlaying(false);
+    }
+    setSelectedShotKey(entry.key);
+    setShowStepKeyframe(true);
+    showStepKeyframeRef.current = true;
+    if (steps.length > 0) {
+      setSelectedIdx(targetIdx);
+      seekVideoToStep(targetIdx);
     }
   };
 
@@ -570,11 +639,18 @@ export default function VisualReplayPane({ visualEvidence }) {
                 preload="metadata"
                 playsInline
                 onPlay={() => {
+                  setSelectedShotKey(null);
                   setShowStepKeyframe(false);
+                  showStepKeyframeRef.current = false;
                   setPlaying(true);
                 }}
                 onPause={() => setPlaying(false)}
-                onEnded={() => setPlaying(false)}
+                onEnded={() => {
+                  setPlaying(false);
+                  if (steps.length > 0) {
+                    setSelectedIdx(steps.length - 1);
+                  }
+                }}
                 onTimeUpdate={handleVideoTimeUpdate}
                 data-testid="visual-replay-video"
                 sx={{ width: "100%", height: "100%", objectFit: "contain" }}
@@ -746,13 +822,12 @@ export default function VisualReplayPane({ visualEvidence }) {
             sx={{ overflowX: "auto", pb: 0.5 }}
             data-testid="replay-screenshots-strip"
           >
-            {orderedShots.map(({ shot, stepIdx, frameRole, origIdx }, idx) => {
-              const targetIdx =
-                stepIdx >= 0
-                  ? stepIdx
-                  : Math.min(idx, Math.max(0, steps.length - 1));
+            {orderedShots.map((entry, idx) => {
+              const { key: entryKey, shot, stepIdx, frameRole } = entry;
               const blocked = stepIdx >= 0 && isBlockedStep(steps[stepIdx]);
-              const selected = stepIdx >= 0 && stepIdx === selectedIdx;
+              const selected = selectedShotKey
+                ? entryKey === selectedShotKey
+                : activeShotEntry?.key === entryKey;
               const rawStepLabel =
                 shot.step ?? (stepIdx >= 0 ? steps[stepIdx]?.step : null);
               let shotLabel = "—";
@@ -765,16 +840,14 @@ export default function VisualReplayPane({ visualEvidence }) {
               }
               return (
                 <Box
-                  key={`${shot.frame_ref ?? shot.url ?? "shot"}-${origIdx}`}
+                  key={entryKey}
                   role="button"
                   tabIndex={0}
-                  onClick={() => {
-                    if (steps.length > 0) handleSelectStep(targetIdx);
-                  }}
+                  onClick={() => handleSelectShot(entry, idx)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      if (steps.length > 0) handleSelectStep(targetIdx);
+                      handleSelectShot(entry, idx);
                     }
                   }}
                   sx={{
