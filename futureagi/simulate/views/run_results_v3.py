@@ -1122,8 +1122,8 @@ def _execution_payload(
         )
     # A check run is not counted among the user's runs, so it has no run number and names its fix instead.
     job = getattr(execution, "hosted_harness_job", None)
-    is_check_run = job is not None and bool(job.fix_run_id)
-    if is_check_run:
+    check_job = job if job is not None and job.fix_run_id else None
+    if check_job is not None:
         ordinal = None
     elif ordinal is None:
         ordinal = (
@@ -1132,10 +1132,11 @@ def _execution_payload(
             .count()
         )
     fix_run: dict[str, Any] | None = None
-    if is_check_run:
+    if check_job is not None:
         source_run = (
-            job.fix_run.source_run
-            if job.fix_run is not None and job.fix_run.source_run_id is not None
+            check_job.fix_run.source_run
+            if check_job.fix_run is not None
+            and check_job.fix_run.source_run_id is not None
             else None
         )
         source_execution_id = (
@@ -1144,8 +1145,8 @@ def _execution_payload(
             else None
         )
         fix_run = {
-            "id": str(job.fix_run_id),
-            "label": job.fix_label,
+            "id": str(check_job.fix_run_id),
+            "label": check_job.fix_label,
             "source_execution_id": source_execution_id,
         }
     return {
