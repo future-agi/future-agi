@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 export const OFF_POOL = 'blacksmith-4vcpu-ubuntu-2404';
 export const HOSTED = 'ubuntu-24.04';
 export const UPSTREAM = 'future-agi/future-agi';
-// The opt-in as the queue-pool job's if reads it.
-export const OPT_IN = `github.event_name == 'merge_group' && github.repository == '${UPSTREAM}' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith'`;
+// The opt-in as the queue-pool job's if reads it: !cancelled() first, so a
+// skipped ancestor of the calling job (backend-queue-ci's route) cannot skip it.
+export const OPT_IN = `\${{ !cancelled() && github.event_name == 'merge_group' && github.repository == '${UPSTREAM}' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith' }}`;
 // What every moved job's runs-on reads: queue-pool's answer (no output when it skipped).
 export const POOL = "(needs.queue-pool.outputs.pool == 'blacksmith')";
 // Step settings (credentials, caches) key on the same answer: true when hosted.

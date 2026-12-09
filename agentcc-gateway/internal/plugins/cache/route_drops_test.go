@@ -186,8 +186,7 @@ func TestCarriageNotesFollowTheCurrentRequest(t *testing.T) {
 	})
 }
 
-// ParallelToolCalls is not in the cache key. A hit must report the current
-// caller's restriction, not the settings of the call that filled the cache.
+// Restoring Gemini carriage reports the current caller's restriction.
 func TestGeminiCarriageNotesFollowCurrentRequest(t *testing.T) {
 	stored := respWithExtra("cached", map[string]json.RawMessage{carriageField: json.RawMessage(`"gemini"`)})
 	for _, parallel := range []bool{false, true} {

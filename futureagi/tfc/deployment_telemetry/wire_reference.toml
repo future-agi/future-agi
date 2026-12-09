@@ -40,7 +40,7 @@ meaning = "When the payload was built (UTC)."
 [[registration.field]]
 name = "telemetry_disabled"
 example = false
-meaning = "`false` here. `true` on the opt-out registration."
+meaning = "Always `false`: when analytics is off, nothing is sent."
 
 [[registration.field]]
 name = "users"
@@ -156,7 +156,6 @@ name = "datasets_count"
 example = 2
 counts = "Datasets created."
 
-# What the opt-out registration (FUTURE_AGI_TELEMETRY_DISABLED=true) still
-# sends: the keys of payloads.build_minimal_registration_payload().
+# What an install sends when analytics is off: nothing.
 [opt_out]
-fields = ["schema_version", "instance_id", "version", "deployment_type", "timestamp", "telemetry_disabled"]
+fields = []

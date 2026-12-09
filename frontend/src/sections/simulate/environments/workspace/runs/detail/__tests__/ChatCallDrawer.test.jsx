@@ -99,6 +99,25 @@ describe("ChatCallDrawer outcome reason", () => {
     );
     expect(screen.queryByText(reason)).not.toBeInTheDocument();
   });
+
+  it("renders check_broken grading copy from the backend with no simulator copy", () => {
+    const reason =
+      "This scenario can't be graded: missing column. Fix the scenario's sub-goals.";
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "call-broken",
+          status: "error",
+          failureDomain: "grading",
+          failureCode: "check_broken",
+          outcomeReason: reason,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/simulator/i)).not.toBeInTheDocument();
+  });
 });
 
 describe("ChatCallDrawer tabs", () => {
@@ -138,9 +157,10 @@ describe("ChatCallDrawer tabs", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText(STATUS_META.no_score.label)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "Attributes" }));
+    // The header's outcome and the status chip.
     expect(screen.getAllByText(STATUS_META.no_score.label)).toHaveLength(2);
+    await userEvent.click(screen.getByRole("tab", { name: "Attributes" }));
+    expect(screen.getAllByText(STATUS_META.no_score.label)).toHaveLength(3);
     expect(screen.queryByText("no_score")).not.toBeInTheDocument();
   });
 
@@ -416,7 +436,7 @@ describe("ChatCallDrawer World state", () => {
     expect(
       screen.queryByText("World state was not recorded for this trial."),
     ).toBeNull();
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading world state")).toBeInTheDocument();
     mocks.loading = false;
     mocks.callDetail = null;
   });
@@ -539,6 +559,35 @@ describe("ChatCallDrawer Participants", () => {
       />,
     );
     expect(document.querySelector('[data-focused="true"]')).toBeNull();
+    mocks.hasWorkers = false;
+    mocks.callDetail = null;
+  });
+});
+
+describe("ChatCallDrawer transcript search", () => {
+  it("marks what it found and keeps the query across a visit to another tab", async () => {
+    const user = userEvent.setup();
+    mocks.hasWorkers = true;
+    mocks.callDetail = {
+      turns: [
+        { role: "customer", text: "Where is my order?" },
+        { role: "agent", text: "Your order ships today." },
+      ],
+    };
+    render(
+      <ChatCallDrawer
+        task={{ id: "c1", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByPlaceholderText("Search transcript"), "ships");
+    expect(document.querySelector("mark")).toHaveTextContent("ships");
+    await user.click(screen.getByRole("tab", { name: "Participants" }));
+    await user.click(screen.getByRole("tab", { name: "Transcript" }));
+    expect(screen.getByPlaceholderText("Search transcript")).toHaveValue(
+      "ships",
+    );
+    expect(screen.queryByText("Where is my order?")).toBeNull();
     mocks.hasWorkers = false;
     mocks.callDetail = null;
   });
