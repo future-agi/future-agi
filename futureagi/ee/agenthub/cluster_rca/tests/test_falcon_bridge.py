@@ -1139,3 +1139,216 @@ class TestWorkspaceCheckThroughTheBridge:
         assert not self._refusal_frames(frames)
         assert "workspace_unavailable" not in harness.reply
         assert "Auth pool exhaustion" in harness.reply["content"]
+
+
+class TestHeldTerminalStepThroughTheConsumer:
+    """The production combination: the consumer starts the run and the bridge
+    gets the workspace check the consumer's agent loop passes it, so the
+    terminal step's start frame is held until the run ends.
+
+    The worker releases that step only once it has read the run's access
+    itself (``_deferred_step_allowed``). A refusal the socket has recorded
+    while its close is still awaited, so before the run is asked to end,
+    declines the step and sets the run's ``stop_event``: no held frame is sent,
+    nothing is stored or posted, and the run is billed once, from the worker.
+    The bridge's own workspace check still passes here, as it does for a
+    refused sign-in. With access allowed, the held frames go out in order and
+    the diagnosis is stored.
+    """
+
+    _worker = TestRunClusterRcaPersistsThroughTheWorker
+
+    def _drive(self, access):
+        """Run the bridge as the consumer starts it. In the worker thread the
+        stand-in agent asks to run the terminal step, then returns its result.
+        ``access`` is:
+
+        - "refused": before the step, the socket records a sign-in refusal
+          and its close is still awaited, so the run has not been asked to end.
+        - "allowed": nothing changes.
+
+        The stand-in returns its diagnosis whether or not the step went on, so
+        a row that stays as it was stays because of the run's access alone.
+
+        Returns ``(cluster, before, posted, billed, frames, steps, running)``.
+        ``before`` is the row's ``(rca_at, rca_trace)``. ``steps`` holds
+        ``(allowed, stop_event set, access reads so far)`` as seen right after
+        the step was asked for. ``billed`` holds, for each bill from the
+        worker, its cost, its ``stopped`` flag and whether the worker thread
+        sent it.
+        """
+        import asyncio
+        import threading
+        from types import SimpleNamespace as _NS
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+
+        cluster = self._worker._cluster()
+        before = (cluster.rca_at, cluster.rca_trace)
+        result = _authored_result()
+        posted: list[str] = []
+        billed: list[tuple] = []
+        frames: list[dict] = []
+        steps: list[tuple] = []
+        reads: list[bool] = []
+        running: dict = {}
+        consumer = _member_socket(cluster)
+        read_access = consumer._worker_access_refused
+
+        def counted_access_read():
+            # The consumer hands this to each run it starts; the worker calls
+            # it to read the run's access.
+            reads.append(True)
+            return read_access()
+
+        consumer._worker_access_refused = counted_access_read
+
+        async def record_sign_in_refusal(task):
+            closing = asyncio.Event()
+            release = asyncio.Event()
+
+            async def slow_close(code=None):
+                closing.set()
+                await release.wait()
+
+            consumer.close = slow_close
+            running["release"] = release
+            running["revocation"] = asyncio.ensure_future(
+                consumer._guard._revoke("token_inactive")
+            )
+            await closing.wait()
+            # Recorded on the socket, while the run has not been asked to end.
+            running["recorded"] = (
+                consumer._access_refused(),
+                task.done(),
+                task._rca_stop_event.is_set(),
+                task._rca_access_ended.is_set(),
+            )
+
+        def last_turn():
+            # Runs in the worker thread, as the agent's concluding step. It
+            # only records what it sees: a failure here would end the run as
+            # an error instead.
+            loop, task = running["loop"], running["task"]
+            running["worker"] = threading.current_thread()
+            if access == "refused":
+                coro = record_sign_in_refusal(task)
+                asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=10)
+            on_event = result.kwargs["on_event"]
+            allowed = on_event(
+                "tool_call",
+                {"tool": "submit_synthesis", "args": {"synthesis": NEW_DIAGNOSIS}},
+            )
+            steps.append((allowed, result.kwargs["stop_event"].is_set(), len(reads)))
+            if allowed:
+                # The step ran: its synthesis and its result follow it, held.
+                on_event("synthesis", {"synthesis": NEW_DIAGNOSIS, "confidence": "H"})
+                on_event(
+                    "tool_result",
+                    {"tool": "submit_synthesis", "result": {"accepted": True}},
+                )
+
+        def resolve(*args, **kwargs):
+            return str(cluster.id), str(cluster.project_id), 12
+
+        async def send_callback(frame):
+            frames.append(frame)
+
+        def bill(organization, cost_usd, *, source_id=None, stopped=False):
+            from_worker = threading.current_thread() is running.get("worker")
+            billed.append((cost_usd, stopped, from_worker))
+
+        async def main():
+            running["loop"] = asyncio.get_running_loop()
+            task = consumer._start_agent_run(
+                _fb.run_cluster_rca(
+                    tool_context=_NS(organization=object(), workspace=object()),
+                    context_info={
+                        "entity_type": "error_cluster",
+                        "entity_id": cluster.cluster_id,
+                    },
+                    user_message="/cluster-rca",
+                    send_callback=send_callback,
+                    # As the consumer's agent loop passes it.
+                    workspace_check=consumer._workspace_still_allowed,
+                )
+            )
+            running["task"] = task
+            # A bounded wait, as above: the run has to end by itself.
+            for _ in range(1000):
+                if task.done():
+                    break
+                await asyncio.sleep(0.01)
+            running["ended"] = task.done()
+            if task.done() and not task.cancelled():
+                running["returned"] = task.result()
+            if "release" in running:
+                # Let the socket's close, and the rest of the revocation, finish.
+                running["release"].set()
+                await running["revocation"]
+
+        with (
+            patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_bill_cost_from_thread", bill),
+            patch(
+                "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
+                self._worker._fake_agent_class(result, last_turn),
+            ),
+            patch(
+                "tracer.utils.feed.post_rca_comment_to_linked_issue",
+                lambda cluster_pk: posted.append(cluster_pk) or True,
+            ),
+        ):
+            # asyncio.run waits for the worker thread before it returns.
+            asyncio.run(main())
+
+        cluster.refresh_from_db()
+        return cluster, before, posted, billed, frames, steps, running
+
+    @pytest.mark.django_db(transaction=True)
+    def test_refusal_recorded_before_the_held_step_declines_it(self):
+        cluster, before, posted, billed, frames, steps, run = self._drive("refused")
+
+        # Recorded on the socket; the run had not been asked to end.
+        assert run["recorded"] == (True, False, False, False)
+        # _deferred_step_allowed read the run's access once, declined the step
+        # and set ``stop_event``.
+        assert steps == [(False, True, 1)]
+        assert frames == [], "a held frame was sent after the refusal"
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert cluster.rca_fix == "Earlier fix."
+        assert (cluster.rca_at, cluster.rca_trace) == before
+        assert posted == [], "the linked issue was posted to after the refusal"
+        # Billed once, from the worker. The run hands back no result, so the
+        # consumer bills nothing more.
+        assert billed == [(0.25, True, True)]
+        assert run["ended"], "the run did not end"
+        assert "returned" not in run
+
+    @pytest.mark.django_db(transaction=True)
+    def test_allowed_held_step_is_sent_and_stored(self):
+        cluster, _before, posted, billed, frames, steps, run = self._drive("allowed")
+
+        # The step went on only once the worker had read the run's access.
+        assert steps == [(True, False, 1)]
+        assert [f["type"] for f in frames] == [
+            "rca_step_start",
+            "rca_synthesis",
+            "rca_step_result",
+        ]
+        assert frames[0]["data"]["tool"] == "submit_synthesis"
+        assert frames[1]["data"]["synthesis"] == NEW_DIAGNOSIS
+        assert cluster.rca_synthesis == NEW_DIAGNOSIS
+        assert cluster.rca_failures_at_run == 12
+        assert [entry["type"] for entry in cluster.rca_trace] == [
+            "step_start",
+            "synthesis",
+            "step_result",
+        ]
+        assert posted == [str(cluster.id)]
+        # Billed once, from the worker. The run hands back no cost, so the
+        # consumer bills nothing more.
+        assert billed == [(0.25, False, True)]
+        assert run["ended"], "the run did not end"
+        assert run["returned"]["cost_usd"] == 0.0
+        assert NEW_DIAGNOSIS in run["returned"]["content"]
