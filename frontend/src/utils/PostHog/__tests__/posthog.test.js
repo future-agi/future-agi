@@ -96,6 +96,67 @@ describe("PostHog replay route policy", () => {
     navigate("/dashboard/develop");
     expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["/auth/jwt/invitation/accept/id/example", 0],
+    ["/auth/jwt/invitation/set-password/id/example", 0],
+    ["/auth/jwt/verify/id/example", 0],
+    ["/shared/example", 0],
+    ["/auth/jwt/login", 1],
+    ["/auth/jwt/forget-password", 1],
+  ])(
+    "after %s, starts recording %i time(s) on the same page load",
+    async (path, starts) => {
+      const navigate = await initAt("/dashboard/develop");
+      // The sync notes each path itself, so no other caller is needed.
+      for (const pathname of [path, "/dashboard/develop", "/dashboard/prompt"]) {
+        navigate(pathname);
+      }
+      expect(mocks.posthog.stopSessionRecording).toHaveBeenCalledOnce();
+      expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(starts);
+    },
+  );
+
+  it("notes a one-time link page even when recording is off by config", async () => {
+    mocks.environment = "local";
+    const navigate = await initAt("/dashboard/develop");
+    navigate("/auth/jwt/verify/id/example");
+    // Same specifier as posthog.js, so this is the module instance it wrote.
+    const { hasVisitedTokenReplayPath } = await import(
+      "src/utils/saml-telemetry-urls"
+    );
+    expect(hasVisitedTokenReplayPath()).toBe(true);
+    expect(mocks.posthog.stopSessionRecording).not.toHaveBeenCalled();
+  });
+});
+
+describe("PostHog replay masking", () => {
+  it("masks authentication pages in replay and keeps event capture settings", async () => {
+    const policy = await import("src/utils/sessionReplayPolicy");
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const config = mocks.posthog.init.mock.calls[0][1];
+
+    // No maskTextSelector or blockSelector: a project-level setting still applies.
+    expect(config.session_recording).toEqual({
+      maskAllInputs: false,
+      maskInputOptions: policy.REPLAY_MASK_INPUT_TYPES,
+      maskInputFn: policy.maskReplayInput,
+      maskTextClass: policy.AUTH_REPLAY_MASK_CLASS,
+      urlBlocklist: policy.SESSION_REPLAY_URL_BLOCKLIST,
+    });
+    expect(config.session_recording.maskInputOptions).not.toHaveProperty(
+      "select",
+    );
+    // The recorder's default text-mask class.
+    expect(config.session_recording.maskTextClass).toBe("ph-mask");
+    expect(config).toMatchObject({
+      autocapture: true,
+      capture_pageview: "history_change",
+      capture_pageleave: true,
+      capture_performance: true,
+    });
+  });
 });
 
 describe("PostHog organization group name", () => {

@@ -20,7 +20,13 @@ import UploadVersionDialog from "./UploadVersionDialog";
 import { newVersionAction } from "./newVersionAction";
 import AgentMoreMenu from "./AgentMoreMenu";
 import { LineSkeleton, Pill } from "./bits";
-import { MONO, ago, syncTooltip, syncedText } from "./format";
+import {
+  MONO,
+  ago,
+  effectiveSourceCheckedAt,
+  syncTooltip,
+  syncedText,
+} from "./format";
 
 const SOURCE_ICONS = {
   github: "simple-icons:github",
@@ -169,9 +175,7 @@ export default function AgentDetailHeader({
   const openManager = () =>
     navigate(paths.dashboard.simulate.environments.detail(managedBy.id));
   const where = isCode
-    ? source
-      ? sourceLabel(source)
-      : null
+    ? null
     : agent.assistantId ||
       agent.contactNumber ||
       agent.livekitAgentName ||
@@ -180,11 +184,7 @@ export default function AgentDetailHeader({
   const envs = environmentsText(agent.environmentCount);
   const pieces = [
     where && (
-      <Box
-        component="span"
-        key="where"
-        sx={isCode ? undefined : { fontFamily: MONO }}
-      >
+      <Box component="span" key="where" sx={{ fontFamily: MONO }}>
         {where}
       </Box>
     ),
@@ -192,7 +192,7 @@ export default function AgentDetailHeader({
     source === "github" && agent.sourceCheckIntervalSeconds > 0 && (
       <SyncedAt
         key="synced"
-        checkedAt={agent.sourceCheckedAt}
+        checkedAt={effectiveSourceCheckedAt(agent)}
         intervalSeconds={agent.sourceCheckIntervalSeconds}
       />
     ),

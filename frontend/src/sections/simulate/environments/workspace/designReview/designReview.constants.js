@@ -166,6 +166,7 @@ export const REVIEW_COPY = {
   sources: {
     label: "Sources",
     reading: "Reading",
+    applying: "Applying",
     read: "Read",
     failed: "Couldn't read",
     adding: "Adding",

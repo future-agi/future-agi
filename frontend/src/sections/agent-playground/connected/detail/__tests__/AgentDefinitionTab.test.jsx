@@ -47,6 +47,7 @@ vi.mock("src/utils/axios", () => ({
       versionDetail: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/`,
       edit: (id) => `/simulate/agent-definitions/${id}/edit/`,
+      versions: (id) => `/simulate/agent-definitions/${id}/versions/`,
       storedAgent: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
     },
@@ -73,7 +74,7 @@ const NOT_STORED = {
 
 // The agent, each version's detail, and the stored Agent of the versions in
 // `stored` (any other version answers 404, as the backend does).
-const serve = (detail, versions, stored = {}) =>
+const serve = (detail, versions, stored = {}, versionsList = []) =>
   axios.get.mockImplementation((url) => {
     const agentOf = url.match(/\/versions\/([^/]+)\/agent\/$/);
     if (agentOf) {
@@ -81,6 +82,11 @@ const serve = (detail, versions, stored = {}) =>
       return body
         ? Promise.resolve({ data: body })
         : Promise.reject(NOT_STORED);
+    }
+    if (url.endsWith("/versions/")) {
+      return Promise.resolve({
+        data: { count: versionsList.length, next: null, results: versionsList },
+      });
     }
     const v = Object.entries(versions).find(([id]) =>
       url.endsWith(`/versions/${id}/`),
@@ -762,6 +768,60 @@ describe("AgentDefinitionTab", () => {
       OBSERVABILITY_REFUSED.message,
     );
     expect(toggle).not.toBeChecked();
+  });
+
+  it("shows Reading v1 status without a dangling 'Definition of' while v1 is reading", async () => {
+    const unread = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(unread, {}, {}, [
+      {
+        ...CODE_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "pending",
+        check_step: "reading",
+      },
+    ]);
+    renderAt(unread);
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    expect(screen.getByText("Definition of")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Reading v1 — its definition will appear here once reading finishes.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows failed reading status for v1 when v1 failed before activation", async () => {
+    const failed = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(failed, {}, {}, [
+      {
+        ...CODE_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_timed_out",
+          message: "Timed out",
+          retryable: true,
+        },
+      },
+    ]);
+    renderAt(failed);
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Couldn't read v1: Reading the agent took too long and was stopped.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("drops 'of' and renders plain 'Definition' when no version is available", async () => {
+    const empty = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(empty, {}, {}, []);
+    renderAt(empty);
+    expect(await screen.findByText("Definition")).toBeInTheDocument();
+    expect(screen.queryByText("Definition of")).toBeNull();
+    expect(
+      screen.getByText("No definition stored for this version"),
+    ).toBeInTheDocument();
   });
 
   it("follows the server after a change it accepted", async () => {
