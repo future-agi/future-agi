@@ -128,8 +128,24 @@ def pytest_load_initial_conftests(early_config, parser, args):
 
 def _has_explicit_test_targets(config):
     """Whether the CLI named explicit files, directories, or @file targets."""
+    args_source = getattr(config, "args_source", None)
+    if args_source is not None and args_source != pytest.Config.ArgsSource.ARGS:
+        return False
     raw_args = getattr(config, "args", None) or []
-    return any(str(arg).strip() not in ("", ".") for arg in raw_args)
+    rootpath = getattr(config, "rootpath", None)
+    resolved_root = Path(rootpath).resolve() if rootpath is not None else None
+    for arg in raw_args:
+        text = str(arg).strip()
+        if text in ("", "."):
+            continue
+        if resolved_root is not None and "::" not in text and not text.startswith("@"):
+            try:
+                if (resolved_root / text).resolve() == resolved_root:
+                    continue
+            except OSError:
+                pass
+        return True
+    return False
 
 
 def _resolve_suite(config):

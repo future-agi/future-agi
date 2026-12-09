@@ -159,7 +159,7 @@ jobs:
     name: Scope policy fixtures
     needs: queue-pool
     if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 8
     permissions:
       contents: read
@@ -1250,7 +1250,6 @@ jobs:
 
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
-          version: "0.13.9"
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
           cache-dependency-glob: futureagi/uv.lock
 
@@ -1470,7 +1469,6 @@ jobs:
           persist-credentials: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
-          version: "0.13.9"
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
           cache-dependency-glob: futureagi/uv.lock
       - uses: ./.github/actions/backend-test-packages

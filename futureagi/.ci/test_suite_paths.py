@@ -622,6 +622,155 @@ class PytestPluginIntegrationTest(unittest.TestCase):
             )
             self.assertIn("1 passed", metrics_proc.stdout)
 
+    def test_auto_inferred_suite_without_ci_suite_and_at_file_opt_out(self):
+        """Pinned GCE shards omit --ci-suite; no-args auto-infers, @file opts out."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "pytest.ini").write_text(
+                "[pytest]\nmarkers =\n    metrics\n    agentic_eval\n",
+                encoding="utf-8",
+            )
+            (root / "tracer/tests").mkdir(parents=True)
+            (root / "tracer/tests/conftest.py").write_text(
+                "import pytest\n"
+                "def pytest_collection_modifyitems(items):\n"
+                "    for item in items:\n"
+                "        if item.path.name.startswith('test_metric_'):\n"
+                "            item.add_marker(pytest.mark.metrics)\n",
+                encoding="utf-8",
+            )
+            (root / "tracer/tests/test_metric_only.py").write_text(
+                "import os\n"
+                "if os.environ.get('FAIL_ON_METRIC_IMPORT') == '1':\n"
+                "    raise RuntimeError('metrics file imported during main suite')\n"
+                "def test_metric_item():\n"
+                "    assert True\n",
+                encoding="utf-8",
+            )
+            (root / "ee/tests/agentic_eval").mkdir(parents=True)
+            (root / "ee/tests/agentic_eval/test_ae_only.py").write_text(
+                "raise RuntimeError('agentic_eval file must not be imported')\n",
+                encoding="utf-8",
+            )
+            (root / "app/tests").mkdir(parents=True)
+            (root / "app/tests/test_main_only.py").write_text(
+                "import os\n"
+                "if os.environ.get('FAIL_ON_MAIN_IMPORT') == '1':\n"
+                "    raise RuntimeError('main file imported during metrics suite')\n"
+                "def test_main_item():\n"
+                "    assert True\n",
+                encoding="utf-8",
+            )
+
+            base_env = {**os.environ, "PYTHONPATH": str(CI_DIR)}
+
+            # 1. No --ci-suite and no positional args with main -m -> auto-infers main.
+            main_ids = root / "main-ids.txt"
+            main_proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-o",
+                    "addopts=",
+                    "-p",
+                    "collected_ids",
+                    "-q",
+                    "-m",
+                    "not metrics and not agentic_eval",
+                    f"--ci-collected-ids={main_ids}",
+                ],
+                cwd=root,
+                env={**base_env, "FAIL_ON_METRIC_IMPORT": "1"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(
+                main_proc.returncode, 0, main_proc.stdout + main_proc.stderr
+            )
+            self.assertIn("1 passed", main_proc.stdout)
+            self.assertEqual(
+                [
+                    line.split(" ", 1)[1]
+                    for line in main_ids.read_text(encoding="utf-8").splitlines()
+                ],
+                ["app/tests/test_main_only.py::test_main_item"],
+            )
+
+            # 2. No --ci-suite and no positional args with metrics -m -> auto-infers metrics.
+            metrics_ids = root / "metrics-ids.txt"
+            metrics_proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-o",
+                    "addopts=",
+                    "-p",
+                    "collected_ids",
+                    "-q",
+                    "-m",
+                    "metrics",
+                    f"--ci-collected-ids={metrics_ids}",
+                ],
+                cwd=root,
+                env={**base_env, "FAIL_ON_MAIN_IMPORT": "1"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(
+                metrics_proc.returncode, 0, metrics_proc.stdout + metrics_proc.stderr
+            )
+            self.assertIn("1 passed", metrics_proc.stdout)
+            self.assertEqual(
+                [
+                    line.split(" ", 1)[1]
+                    for line in metrics_ids.read_text(encoding="utf-8").splitlines()
+                ],
+                ["tracer/tests/test_metric_only.py::test_metric_item"],
+            )
+
+            # 3. @failed-ids.txt opts out of auto-inference so explicit targets outside
+            #    the inferred suite path are still collected and run.
+            (root / "app/tests/test_optout.py").write_text(
+                "import pytest\n"
+                "@pytest.mark.metrics\n"
+                "def test_explicit_target():\n"
+                "    assert True\n",
+                encoding="utf-8",
+            )
+            failed_file = root / "failed-ids.txt"
+            failed_file.write_text(
+                "app/tests/test_optout.py::test_explicit_target\n",
+                encoding="utf-8",
+            )
+            rerun_proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-o",
+                    "addopts=",
+                    "-p",
+                    "collected_ids",
+                    "-q",
+                    "-m",
+                    "metrics",
+                    f"@{failed_file}",
+                ],
+                cwd=root,
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(
+                rerun_proc.returncode, 0, rerun_proc.stdout + rerun_proc.stderr
+            )
+            self.assertIn("1 passed", rerun_proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
