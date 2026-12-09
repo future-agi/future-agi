@@ -155,7 +155,7 @@ export default function FalconAIFab() {
         aria-label="Open Falcon AI chat"
         sx={{
           position: "fixed",
-          bottom: 6,
+          bottom: 72,
           right: 12,
           zIndex: 100,
           bgcolor: "primary.main",

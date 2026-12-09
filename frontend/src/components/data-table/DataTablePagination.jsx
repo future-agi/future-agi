@@ -64,11 +64,9 @@ export default function DataTablePagination({
         justifyContent: "flex-end",
         alignItems: "center",
         gap: 2,
-        minHeight: 48,
+        minHeight: 44,
         py: 1,
-        pl: 2,
-        // Keep pagination arrows clear of the bottom-right Falcon AI FAB.
-        pr: 8,
+        px: 2,
         fontSize: 12,
         color: "text.secondary",
         flexShrink: 0,

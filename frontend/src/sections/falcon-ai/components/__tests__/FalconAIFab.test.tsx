@@ -29,11 +29,13 @@ describe("FalconAIFab", () => {
     toggleSidebar.mockClear();
   });
 
-  it("renders the FAB when no drawer or dialog is open", () => {
+  it("renders the FAB above bottom footer bars when no drawer or dialog is open", () => {
     render(<DrawerHarness open={false} />);
-    expect(
-      screen.getByRole("button", { name: "Open Falcon AI chat" }),
-    ).toBeInTheDocument();
+    const fab = screen.getByRole("button", { name: "Open Falcon AI chat" });
+    expect(fab).toBeInTheDocument();
+    const styles = window.getComputedStyle(fab);
+    expect(styles.bottom).toBe("72px");
+    expect(styles.zIndex).toBe("100");
   });
 
   it("hides the FAB whenever a right-hand SideDrawer is open while keeping Cmd+K active", () => {

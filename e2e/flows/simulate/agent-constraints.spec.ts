@@ -25,7 +25,7 @@ test('SIM-E2E-072: agent Constraints save automatically, narrow Epoch launch, an
       'GET /api/capabilities/ grants fix_my_agent and the Constraints tab renders on the agent detail screen',
       'safe defaults show Prompt and Tools enabled, Settings and Code disabled, and 2 must-pass scenarios linked to the environment',
       'toggling Tools off and protecting src/billing.py auto-saves via PUT /simulate/agent-definitions/<id>/edit/ and survives reload',
-      'Run Epoch launch dialog displays Instructions · Model locked without Tools, locks src/billing.py under More settings, and links Edit agent rules to the Constraints tab',
+      'Run Epoch launch dialog displays Instructions · Model lock: can\'t verify without tracing without Tools, locks src/billing.py under More settings, and links Edit agent rules to the Constraints tab',
       'turning Settings on lets Launch narrow between Instructions and Settings while keeping at least one surface on',
       'real API POST /simulate/api/agent-fix-runs/ returns HTTP 400 epoch_wider_than_agent when requesting a disallowed surface or omitting a protected file',
     ],
@@ -112,9 +112,10 @@ test('SIM-E2E-072: agent Constraints save automatically, narrow Epoch launch, an
     await runEpochButton.click();
 
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByTestId('launch-may-change-line')).toContainText('Instructions · Model locked', {
-      timeout: UI_READY,
-    });
+    await expect(dialog.getByTestId('launch-may-change-line')).toContainText(
+      "Instructions · Model lock: can't verify without tracing",
+      { timeout: UI_READY },
+    );
     await expect(dialog.getByTestId('launch-may-change-line')).not.toContainText(/tools/i);
     await expect(dialog.getByTestId('launch-narrow-toggle')).toHaveCount(0);
     await expect(dialog.getByTestId('launch-edit-agent-rules')).toHaveAttribute('href', constraintsPath);
