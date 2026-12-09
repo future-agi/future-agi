@@ -178,21 +178,20 @@ def test_a_batch_without_a_workspace_uses_the_default_workspace_project(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "project_type,redacted", [("observe", True), (None, False), ("unknown", False)]
-)
-def test_the_span_project_type_picks_the_project(
-    organization, workspace, engines, project_type, redacted
+@pytest.mark.parametrize("project_type", ["observe", "experiment", None, "unknown"])
+def test_the_span_project_type_does_not_decide(
+    organization, workspace, engines, project_type
 ):
-    """Only the observe project redacts. A span without a known project type is
-    stored in an experiment project of that name, which does not exist yet."""
+    """The setting is name-wide: the redacting observe project of the name
+    redacts a span of any project type, including one stored in an experiment
+    project of that name."""
     project = _project(organization, workspace, redaction=True)
     probe = _span(project)
     probe["project_type"] = project_type
 
     scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
 
-    assert (EMAIL in json.dumps(probe)) is not redacted
+    assert EMAIL not in json.dumps(probe)
 
 
 @pytest.mark.django_db

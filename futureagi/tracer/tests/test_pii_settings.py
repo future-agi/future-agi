@@ -5,9 +5,10 @@ from unittest import mock
 
 import pytest
 from django.core.cache import cache
+from django.db.models import Q
 from django.utils import timezone
 
-MANAGER = "tracer.models.project.Project.no_workspace_objects"
+MANAGER = "tracer.models.project.Project.with_simulation"
 PUBLISH = "tracer.services.project_deletion.publish_project_invalidation"
 
 
@@ -19,7 +20,12 @@ def _clear_cache():
     cache.clear()
 
 
-def _key(name, trace_type="observe", workspace="default", org="org1"):
+def _key(name, workspace="default", org="org1"):
+    return f"pii_redaction:v3:{org}:{workspace}:{name}"
+
+
+def _typed_key(name, trace_type="observe", workspace="default", org="org1"):
+    """The per-type entry older workers read and write."""
     return f"pii_redaction:v2:{org}:{workspace}:{trace_type}:{name}"
 
 
@@ -28,12 +34,8 @@ def _rows(projects, rows):
     projects.filter.return_value.filter.return_value.values.return_value = rows
 
 
-def _row(name, enabled, trace_type="observe"):
-    return {
-        "name": name,
-        "trace_type": trace_type,
-        "metadata": {"pii_redaction_enabled": enabled},
-    }
+def _row(name, enabled):
+    return {"name": name, "metadata": {"pii_redaction_enabled": enabled}}
 
 
 class TestGetPiiSettingsForProjects:
@@ -59,58 +61,110 @@ class TestGetPiiSettingsForProjects:
         assert result == {"proj-a": True, "proj-b": False}
 
     @pytest.mark.parametrize(
-        ("workspace_id", "scope"),
+        ("workspace_id", "scope", "cached_as"),
         [
-            ("ws1", {"workspace_id": "ws1"}),
-            (None, {"workspace__is_default": True, "workspace__is_active": True}),
+            ("ws1", {"workspace_id": "ws1"}, "ws1"),
+            (
+                None,
+                {"workspace__is_default": True, "workspace__is_active": True},
+                "default",
+            ),
+            (
+                "null_workspace",
+                (
+                    Q(workspace__isnull=True)
+                    | Q(workspace__is_default=True, workspace__is_active=True)
+                ),
+                "null",
+            ),
         ],
     )
-    def test_lookup_is_scoped_to_the_batch_workspace(self, workspace_id, scope):
-        from tracer.utils.pii_settings import get_pii_settings_for_projects
+    def test_lookup_is_scoped_to_the_batch_workspace(
+        self, workspace_id, scope, cached_as
+    ):
+        from tracer.utils.pii_settings import (
+            NULL_WORKSPACE,
+            get_pii_settings_for_projects,
+        )
 
+        if workspace_id == "null_workspace":
+            workspace_id = NULL_WORKSPACE
         batch = {("proj-a", "observe")}
         with mock.patch(MANAGER) as projects:
             _rows(projects, [])
             get_pii_settings_for_projects(batch, "org1", workspace_id)
 
+        # Every live project of the name is read, hidden ones included, and the
+        # lookup is not narrowed by trace type.
         projects.filter.assert_called_once_with(
-            name__in={"proj-a"}, trace_type__in={"observe"}, organization_id="org1"
+            deleted=False, name__in={"proj-a"}, organization_id="org1"
         )
-        projects.filter.return_value.filter.assert_called_once_with(**scope)
+        if isinstance(scope, Q):
+            projects.filter.return_value.filter.assert_called_once_with(scope)
+        else:
+            projects.filter.return_value.filter.assert_called_once_with(**scope)
+        assert cache.get(_key("proj-a", workspace=cached_as)) is False
 
-    @pytest.mark.parametrize("project_type", [None, "", "unknown"])
-    def test_unknown_project_type_is_read_as_experiment(self, project_type):
+    @pytest.mark.parametrize(
+        "project_type", [None, "", "unknown", "observe", "experiment"]
+    )
+    def test_the_project_type_does_not_decide(self, project_type):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
         with mock.patch(MANAGER) as projects:
-            _rows(projects, [_row("proj-a", True, trace_type="experiment")])
+            _rows(projects, [_row("proj-a", True)])
             result = get_pii_settings_for_projects({("proj-a", project_type)}, "org1")
 
         assert result == {"proj-a": True}
-        assert cache.get(_key("proj-a", "experiment")) is True
+        assert cache.get(_key("proj-a")) is True
 
-    def test_rows_of_another_trace_type_are_ignored(self):
+    def test_any_project_with_the_name_and_redaction_on_redacts_it(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
         batch = {("proj-a", "observe"), ("proj-b", "experiment")}
-        with mock.patch(MANAGER) as projects:
-            _rows(projects, [_row("proj-a", True, trace_type="experiment")])
-            result = get_pii_settings_for_projects(batch, "org1")
-
-        assert result == {"proj-a": False, "proj-b": False}
-
-    def test_name_sent_with_both_types_is_redacted_if_either_is_on(self):
-        from tracer.utils.pii_settings import get_pii_settings_for_projects
-
-        batch = {("proj-a", "observe"), ("proj-a", "experiment")}
-        rows = [_row("proj-a", False), _row("proj-a", True, trace_type="experiment")]
+        rows = [_row("proj-a", False), _row("proj-a", True), _row("proj-b", False)]
         with mock.patch(MANAGER) as projects:
             _rows(projects, rows)
             result = get_pii_settings_for_projects(batch, "org1")
 
+        assert result == {"proj-a": True, "proj-b": False}
+        assert cache.get(_key("proj-a")) is True
+        assert cache.get(_key("proj-b")) is False
+
+    def test_a_name_sent_with_both_types_is_read_once(self):
+        from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+        batch = {("proj-a", "observe"), ("proj-a", "experiment")}
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [_row("proj-a", False), _row("proj-a", True)])
+            result = get_pii_settings_for_projects(batch, "org1")
+
         assert result == {"proj-a": True}
-        assert cache.get(_key("proj-a")) is False
-        assert cache.get(_key("proj-a", "experiment")) is True
+        projects.filter.assert_called_once_with(
+            deleted=False, name__in={"proj-a"}, organization_id="org1"
+        )
+        assert cache.get(_key("proj-a")) is True
+
+    def test_entries_written_by_older_workers_are_not_read(self):
+        from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+        # Per-type and name-only entries hold an answer under the older rule.
+        older = [
+            _typed_key("proj-a"),
+            _typed_key("proj-a", "experiment"),
+            "pii_redaction:org1:proj-a",
+        ]
+        for key in older:
+            cache.set(key, False, 300)
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [_row("proj-a", True)])
+            result = get_pii_settings_for_projects({("proj-a", "observe")}, "org1")
+
+        assert result == {"proj-a": True}
+        projects.filter.assert_called_once()
+        assert cache.get(_key("proj-a")) is True
+        # The older entries are left as they were, never given the new meaning.
+        assert [cache.get(key) for key in older] == [False] * len(older)
 
     def test_cache_write_failure_preserves_db_settings(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
@@ -127,10 +181,11 @@ class TestGetPiiSettingsForProjects:
             )
 
         assert result == {"enabled": True, "disabled": False}
+        # A name that is not redacted is cached for a shorter time.
         cache_set.assert_has_calls(
             [
                 mock.call(_key("enabled"), True, 300),
-                mock.call(_key("disabled"), False, 300),
+                mock.call(_key("disabled"), False, 30),
             ],
             any_order=True,
         )
@@ -151,8 +206,8 @@ class TestGetPiiSettingsForProjects:
         with mock.patch(MANAGER) as projects:
             _rows(projects, [_row("proj-a", False)])
             get_pii_settings_for_projects(batch, "org1")
-            # Second call should hit cache, not DB
-            result = get_pii_settings_for_projects(batch, "org1")
+            # Second call should hit cache, not DB, whatever type it sends.
+            result = get_pii_settings_for_projects({("proj-a", "experiment")}, "org1")
 
         assert result == {"proj-a": False}
         projects.filter.assert_called_once()
@@ -183,7 +238,7 @@ class TestGetPiiSettingsForProjects:
     def test_null_metadata_defaults_false(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
-        row = {"name": "proj-a", "trace_type": "observe", "metadata": None}
+        row = {"name": "proj-a", "metadata": None}
         with mock.patch(MANAGER) as projects:
             _rows(projects, [row])
             result = get_pii_settings_for_projects({("proj-a", "observe")}, "org1")
@@ -226,11 +281,11 @@ def other_workspace(organization, user):
 
 @pytest.mark.django_db
 class TestSameNamedProjects:
-    """Projects are unique on name, trace type, organization and workspace."""
+    """The setting is name-wide within an organization and workspace."""
 
     @pytest.mark.parametrize("by_id", [False, True])
     @pytest.mark.parametrize("enabled_newer", [True, False])
-    def test_other_trace_type_never_decides(
+    def test_another_trace_type_with_redaction_on_decides(
         self, organization, workspace, enabled_newer, by_id
     ):
         _project(organization, workspace, "observe", True, newer=enabled_newer)
@@ -239,13 +294,25 @@ class TestSameNamedProjects:
         workspace_id = str(workspace.id) if by_id else None
         for _ in range(2):  # the second pass is served from the cache
             assert _redacts({("support", "observe")}, org_id, workspace_id) is True
-            assert _redacts({("support", "experiment")}, org_id, workspace_id) is False
+            assert _redacts({("support", "experiment")}, org_id, workspace_id) is True
 
+    @pytest.mark.parametrize("by_id", [False, True])
+    def test_a_single_type_batch_is_redacted_by_another_type_of_the_name(
+        self, organization, workspace, by_id
+    ):
+        # The batch carries only "experiment"; only an "observe" project exists.
+        _project(organization, workspace, "observe", True, newer=True)
+        org_id = str(organization.id)
+        workspace_id = str(workspace.id) if by_id else None
+        for _ in range(2):  # the second pass is served from the cache
+            assert _redacts({("support", "experiment")}, org_id, workspace_id) is True
+
+    @pytest.mark.parametrize("other_type", ["observe", "experiment"])
     @pytest.mark.parametrize("enabled_newer", [True, False])
     def test_other_workspace_never_decides(
-        self, organization, workspace, other_workspace, enabled_newer
+        self, organization, workspace, other_workspace, enabled_newer, other_type
     ):
-        _project(organization, other_workspace, "observe", True, newer=enabled_newer)
+        _project(organization, other_workspace, other_type, True, newer=enabled_newer)
         _project(organization, workspace, "observe", False, newer=not enabled_newer)
         org_id = str(organization.id)
         batch = {("support", "observe")}
@@ -253,6 +320,128 @@ class TestSameNamedProjects:
             assert _redacts(batch, org_id, str(other_workspace.id)) is True
             assert _redacts(batch, org_id, str(workspace.id)) is False
             assert _redacts(batch, org_id) is False
+
+    @pytest.mark.parametrize("by_id", [False, True])
+    def test_a_deleted_or_other_organization_project_never_decides(
+        self, organization, workspace, by_id
+    ):
+        from accounts.models import Organization
+        from tracer.models.project import Project
+
+        deleted = _project(organization, workspace, "experiment", True, newer=True)
+        Project.no_workspace_objects.filter(pk=deleted.pk).update(deleted=True)
+        moved = _project(organization, workspace, "experiment", True, newer=True)
+        other_org = Organization.objects.create(name="Other Organization")
+        Project.no_workspace_objects.filter(pk=moved.pk).update(organization=other_org)
+        _project(organization, workspace, "observe", False, newer=False)
+        org_id = str(organization.id)
+        workspace_id = str(workspace.id) if by_id else None
+        for _ in range(2):  # the second pass is served from the cache
+            assert _redacts({("support", "observe")}, org_id, workspace_id) is False
+            assert _redacts({("support", "experiment")}, org_id, workspace_id) is False
+
+    @pytest.mark.parametrize("other_type", ["observe", "experiment"])
+    def test_a_project_without_a_workspace_reads_the_default_workspace(
+        self, organization, workspace, other_workspace, other_type
+    ):
+        from tracer.models.project import Project
+        from tracer.utils.pii_settings import (
+            get_pii_settings_for_projects,
+            project_workspace,
+        )
+
+        # ``workspace`` is the default workspace. A legacy project without a
+        # workspace is redacted when the name is on there, as before.
+        assert workspace.is_default
+        legacy = _project(organization, other_workspace, "observe", False, newer=True)
+        Project.no_workspace_objects.filter(pk=legacy.pk).update(workspace=None)
+        legacy = Project.no_workspace_objects.get(pk=legacy.pk)
+        assert legacy.workspace_id is None
+        _project(organization, workspace, other_type, True, newer=False)
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+        for _ in range(2):  # the second pass is served from the cache
+            settings = get_pii_settings_for_projects(
+                batch, org_id, project_workspace(legacy)
+            )
+            assert settings["support"] is True
+
+    @pytest.mark.parametrize(
+        "where", ["other_workspace", "inactive_default", "other_organization"]
+    )
+    def test_a_project_without_a_workspace_reads_only_its_default_workspace(
+        self, organization, workspace, other_workspace, user, where
+    ):
+        from accounts.models import Organization
+        from accounts.models.workspace import Workspace
+        from tracer.models.project import Project
+        from tracer.utils.pii_settings import (
+            get_pii_settings_for_projects,
+            project_workspace,
+        )
+
+        legacy = _project(organization, other_workspace, "observe", False, newer=True)
+        Project.no_workspace_objects.filter(pk=legacy.pk).update(workspace=None)
+        legacy = Project.no_workspace_objects.get(pk=legacy.pk)
+        if where == "other_workspace":
+            # A non-default workspace of the same organization never decides.
+            _project(organization, other_workspace, "experiment", True, newer=False)
+        elif where == "inactive_default":
+            # A default workspace that is not active never decides.
+            _project(organization, workspace, "experiment", True, newer=False)
+            Workspace.objects.filter(pk=workspace.pk).update(is_active=False)
+        else:
+            # Another organization's projects never decide, wherever they are.
+            other_org = Organization.objects.create(name="Other Organization")
+            other_default = Workspace.objects.create(
+                name="Other Default",
+                organization=other_org,
+                created_by=user,
+                is_default=True,
+            )
+            # One without a workspace (moved out first, so the two live rows of
+            # the same name and type never share a workspace) and one in the
+            # other organization's default workspace.
+            moved = _project(other_org, other_default, "experiment", True, newer=False)
+            Project.no_workspace_objects.filter(pk=moved.pk).update(workspace=None)
+            _project(other_org, other_default, "experiment", True, newer=False)
+        settings = get_pii_settings_for_projects(
+            {("support", "observe")}, str(organization.id), project_workspace(legacy)
+        )
+        assert settings["support"] is False
+
+    def test_a_default_workspace_update_clears_the_no_workspace_entry(
+        self, organization, workspace, other_workspace
+    ):
+        from tracer.models.project import Project
+        from tracer.utils.pii_settings import (
+            get_pii_settings_for_projects,
+            project_workspace,
+        )
+        from tracer.views.project import ProjectView
+
+        legacy = _project(organization, other_workspace, "observe", False, newer=True)
+        Project.no_workspace_objects.filter(pk=legacy.pk).update(workspace=None)
+        legacy = Project.no_workspace_objects.get(pk=legacy.pk)
+        project = _project(organization, workspace, "experiment", False, newer=False)
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+
+        def redacts():
+            settings = get_pii_settings_for_projects(
+                batch, org_id, project_workspace(legacy)
+            )
+            return settings["support"]
+
+        assert redacts() is False  # now cached for the projects without one
+        project.metadata = {"pii_redaction_enabled": True}
+        project.save()
+        serializer = mock.Mock(validated_data={})
+        serializer.save.return_value = project
+        ProjectView().perform_update(serializer)
+
+        # The save in the default workspace clears the no-workspace entry too.
+        assert redacts() is True
 
     def test_disabled_only_name_stays_disabled(
         self, organization, workspace, other_workspace
@@ -265,16 +454,23 @@ class TestSameNamedProjects:
         assert _redacts(batch, org_id) is False
         assert _redacts(batch, org_id, str(other_workspace.id)) is False
 
+    @pytest.mark.parametrize("updated_type", ["observe", "experiment"])
     @pytest.mark.parametrize("by_id", [False, True])
-    def test_an_update_clears_the_cached_setting(self, organization, workspace, by_id):
+    def test_an_update_clears_the_cached_setting(
+        self, organization, workspace, by_id, updated_type
+    ):
         from tracer.views.project import ProjectView
 
-        project = _project(organization, workspace, "observe", False, newer=True)
+        projects = {
+            kind: _project(organization, workspace, kind, False, newer=True)
+            for kind in ("observe", "experiment")
+        }
         org_id = str(organization.id)
         workspace_id = str(workspace.id) if by_id else None
         batch = {("support", "observe")}
         assert _redacts(batch, org_id, workspace_id) is False  # now cached
 
+        project = projects[updated_type]
         project.metadata = {"pii_redaction_enabled": True}
         project.save()
         serializer = mock.Mock(validated_data={})
@@ -393,19 +589,42 @@ class TestInvalidatePiiCache:
         cleared = [
             "pii_redaction:org1:proj-a",
             _key("proj-a"),
-            _key("proj-a", "experiment"),
             _key("proj-a", workspace="ws1"),
-            _key("proj-a", "experiment", workspace="ws1"),
+            _typed_key("proj-a"),
+            _typed_key("proj-a", "experiment"),
+            _typed_key("proj-a", workspace="ws1"),
+            _typed_key("proj-a", "experiment", workspace="ws1"),
+            # The no-workspace entry also reads the default workspace.
+            _key("proj-a", workspace="null"),
         ]
         kept = [
             _key("proj-b"),
             _key("proj-a", workspace="ws2"),
             _key("proj-a", org="org2"),
+            _typed_key("proj-a", workspace="ws2"),
         ]
         for key in cleared + kept:
             cache.set(key, True, 300)
 
         invalidate_pii_cache("org1", "proj-a", "ws1")
+
+        assert [cache.get(key) for key in cleared] == [None] * len(cleared)
+        assert [cache.get(key) for key in kept] == [True] * len(kept)
+
+    def test_invalidate_without_a_workspace_clears_the_no_workspace_entry(self):
+        from tracer.utils.pii_settings import invalidate_pii_cache
+
+        cleared = [
+            "pii_redaction:org1:proj-a",
+            _key("proj-a"),
+            _key("proj-a", workspace="null"),
+            _typed_key("proj-a"),
+        ]
+        kept = [_key("proj-a", workspace="ws1"), _key("proj-b", workspace="null")]
+        for key in cleared + kept:
+            cache.set(key, True, 300)
+
+        invalidate_pii_cache("org1", "proj-a")
 
         assert [cache.get(key) for key in cleared] == [None] * len(cleared)
         assert [cache.get(key) for key in kept] == [True] * len(kept)
