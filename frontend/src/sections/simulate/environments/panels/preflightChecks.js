@@ -15,40 +15,86 @@ export const failedServerChecks = (result, credentialFailed) =>
       !(credentialFailed && CREDENTIAL_CHECKS.has(check.id)),
   );
 
-// Input ids a build form gives the fields preflight can send the user back to.
+// Ids build forms give the fields preflight can send the user back to.
 export const PREFLIGHT_FIELD = {
   key: "preflight-field-key",
+  secret: "preflight-field-secret",
+  livekitUrl: "preflight-field-livekit-url",
   agent: "preflight-field-agent",
   repo: "preflight-field-repo",
+  upload: "preflight-field-upload",
+  phone: "preflight-field-phone",
+  agentKeys: "preflight-field-agent-keys",
 };
 
-const FIELD_OF_CHECK = {
-  credentials_present: PREFLIGHT_FIELD.key,
-  credentials_valid: PREFLIGHT_FIELD.key,
-  connected_agent_keys: PREFLIGHT_FIELD.key,
-  provider_target: PREFLIGHT_FIELD.agent,
-  source: PREFLIGHT_FIELD.repo,
+// Names the forms send their own fields under (prepareSourceForBuild).
+const FIELD_OF_NAME = {
+  VAPI_API_KEY: PREFLIGHT_FIELD.key,
+  RETELL_API_KEY: PREFLIGHT_FIELD.key,
+  LIVEKIT_API_KEY: PREFLIGHT_FIELD.key,
+  LIVEKIT_API_SECRET: PREFLIGHT_FIELD.secret,
+  LIVEKIT_URL: PREFLIGHT_FIELD.livekitUrl,
+  LIVEKIT_AGENT_NAME: PREFLIGHT_FIELD.agent,
 };
 
-// The id of the field that fixes the check, or null. The form may not have it.
-export const fieldOfCheck = (check) =>
-  (check && FIELD_OF_CHECK[check.id]) || null;
+// Checks about the values they name: those values' own inputs come first.
+const VALUE_CHECKS = new Set([
+  "credentials_present",
+  "credentials_valid",
+  "credential_files",
+  "connected_agent_keys",
+]);
 
-// The failed check a live probe row reports: the server joins failed probe messages into its detail.
+const FIELDS_OF_CHECK = {
+  credentials_present: [PREFLIGHT_FIELD.key],
+  credentials_valid: [PREFLIGHT_FIELD.key],
+  connected_agent_keys: [PREFLIGHT_FIELD.agentKeys],
+  provider_target: [PREFLIGHT_FIELD.agent],
+  phone_routing: [PREFLIGHT_FIELD.phone],
+  source: [PREFLIGHT_FIELD.repo, PREFLIGHT_FIELD.upload],
+};
+
+// Where the check can be fixed, best first. The form on screen may have none of them.
+export const fieldsOfCheck = (check) => {
+  if (!check) return [];
+  const names = check.missing || [];
+  // The "values to update" and agent keys inputs a drawer form shows for each named value.
+  const byName = names.flatMap((name) => [
+    `value-to-update-${name}`,
+    `value-file-${name}`,
+    `env-value-${name}`,
+    `agent-key-${name}`,
+    FIELD_OF_NAME[name],
+  ]);
+  const own = FIELDS_OF_CHECK[check.id] || [];
+  // A named value the form has no field for must not fall back to the provider key field.
+  const fallback =
+    names.length && check.id !== "connected_agent_keys" ? [] : own;
+  const fields = VALUE_CHECKS.has(check.id)
+    ? [...byName, ...fallback]
+    : [...own, ...byName];
+  return fields.filter(Boolean);
+};
+
+// The check a live probe row feeds, sorted the way the server sorts probes into checks.
+const checkIdOfProbe = (provider = "") =>
+  provider.endsWith("_target")
+    ? "provider_target"
+    : provider === "livekit_routing"
+      ? "phone_routing"
+      : "credentials_valid";
+
 export const checkOfProbe = (result, probe) =>
   (result?.checks || []).find(
     (check) =>
-      check.status === "failed" &&
-      CREDENTIAL_CHECKS.has(check.id) &&
-      !!probe.message &&
-      String(check.detail || "").includes(probe.message),
+      check.status === "failed" && check.id === checkIdOfProbe(probe.provider),
   ) || null;
 
-// The first failed check a field can fix.
-export const firstFixable = (result) =>
-  (result?.checks || []).find(
-    (check) => check.status === "failed" && fieldOfCheck(check),
-  ) || null;
+// Every failed check's fields in order, for the headline to take the first one on the form.
+export const fixFields = (result) =>
+  (result?.checks || [])
+    .filter((check) => check.status === "failed")
+    .flatMap(fieldsOfCheck);
 
 export function goToField(id) {
   const field = document.getElementById(id);

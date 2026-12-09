@@ -360,6 +360,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     helper={chosen.idHelper}
                   />
                   <Field
+                    id={PREFLIGHT_FIELD.livekitUrl}
                     label="LiveKit URL"
                     placeholder="wss://your-project.livekit.cloud"
                     value={livekitUrl} onChange={set("livekitUrl")}
@@ -376,6 +377,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     mono
                   />
                   <Field
+                    id={PREFLIGHT_FIELD.secret}
                     label="LiveKit API secret"
                     placeholder="secret…"
                     value={apiSecret} onChange={set("apiSecret")}
@@ -401,7 +403,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
               />
               {isLiveKit && (
                 <Field
-                  label="LiveKit URL"
+                  id={PREFLIGHT_FIELD.livekitUrl}
+                    label="LiveKit URL"
                   required
                   placeholder="wss://your-project.livekit.cloud"
                   value={livekitUrl} onChange={set("livekitUrl")}
@@ -416,6 +419,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 >
                   {"This agent is connected already, so the environment runs with the keys stored on "}
                   <Link
+                    id={PREFLIGHT_FIELD.agentKeys}
                     component={RouterLink}
                     to={`${CONNECTED_AGENTS_PATH}/${connected.id}/overview`}
                   >
@@ -440,7 +444,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 <>
                   {!connected && (
                     <Field
-                      label="LiveKit API secret"
+                      id={PREFLIGHT_FIELD.secret}
+                    label="LiveKit API secret"
                       required
                       placeholder="secret…"
                       value={apiSecret} onChange={set("apiSecret")}

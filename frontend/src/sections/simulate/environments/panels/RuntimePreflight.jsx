@@ -16,8 +16,8 @@ import {
 import {
   checkOfProbe,
   failedServerChecks,
-  fieldOfCheck,
-  firstFixable,
+  fieldsOfCheck,
+  fixFields,
 } from "./preflightChecks";
 import PreflightFixLink from "./PreflightFixLink";
 
@@ -146,7 +146,7 @@ export default function RuntimePreflight({
       : !credentialFailed && failedChecks.length
         ? `Needs attention: ${failedChecks.map((check) => check.label).join(", ")}`
         : "Credentials need attention";
-  const headlineField = ready ? null : fieldOfCheck(firstFixable(result));
+  const headlineFields = ready ? [] : fixFields(result);
 
   return (
     <Box
@@ -193,7 +193,7 @@ export default function RuntimePreflight({
                   : "status.danger.fg",
             }}
           >
-            <PreflightFixLink field={headlineField}>
+            <PreflightFixLink fields={headlineFields}>
               {headline}
             </PreflightFixLink>
           </Typography>
@@ -264,8 +264,8 @@ export default function RuntimePreflight({
               }}
             >
               <PreflightFixLink
-                field={
-                  probe.ok ? null : fieldOfCheck(checkOfProbe(result, probe))
+                fields={
+                  probe.ok ? [] : fieldsOfCheck(checkOfProbe(result, probe))
                 }
               >
                 {probe.label}:{" "}
@@ -284,7 +284,7 @@ export default function RuntimePreflight({
         {failedChecks.map((check) => (
           <Box key={check.id}>
             <Typography sx={{ typography: "s1", color: "status.danger.fg" }}>
-              <PreflightFixLink field={fieldOfCheck(check)}>
+              <PreflightFixLink fields={fieldsOfCheck(check)}>
                 {check.label}: failed
               </PreflightFixLink>
             </Typography>

@@ -12,6 +12,7 @@ import {
   uploadSourceFolder,
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
+import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
 
 /**
  * Pick a folder and upload it as one archive. Reports the stored upload, or
@@ -91,6 +92,7 @@ export default function FolderUploadField({
       }}
     >
       <Box
+        id={PREFLIGHT_FIELD.upload}
         component="button"
         type="button"
         data-testid={testId}

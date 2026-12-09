@@ -36,8 +36,8 @@ import RefusedValuesForm from "./RefusedValuesForm";
 import {
   checkOfProbe,
   failedServerChecks,
-  fieldOfCheck,
-  firstFixable,
+  fieldsOfCheck,
+  fixFields,
 } from "../../panels/preflightChecks";
 import PreflightFixLink from "../../panels/PreflightFixLink";
 import {
@@ -558,7 +558,7 @@ function checksOf(result) {
     detail: check.detail,
     fix: check.fix,
     ok: false,
-    field: fieldOfCheck(check),
+    fields: fieldsOfCheck(check),
   }));
   return [...rows, ...failedChecks];
 }
@@ -611,7 +611,7 @@ function credentialRowsOf(result) {
     label: p.label,
     detail: p.message,
     ok: !!p.ok,
-    field: p.ok ? null : fieldOfCheck(checkOfProbe(result, p)),
+    fields: p.ok ? [] : fieldsOfCheck(checkOfProbe(result, p)),
   }));
   return [...requirements, ...choices, ...probeRows];
 }
@@ -713,9 +713,7 @@ export function PreflightRow({
         />
         <Box flex={1} minWidth={0}>
           <Typography sx={{ ...T12, fontWeight: 600 }}>
-            <PreflightFixLink
-              field={ready ? null : fieldOfCheck(firstFixable(build.result))}
-            >
+            <PreflightFixLink fields={ready ? [] : fixFields(build.result)}>
               {title}
             </PreflightFixLink>
           </Typography>
@@ -750,7 +748,7 @@ export function PreflightRow({
             <Typography
               sx={{ ...T12, fontWeight: 600, overflowWrap: "anywhere" }}
             >
-              <PreflightFixLink field={c.field}>{c.label}</PreflightFixLink>
+              <PreflightFixLink fields={c.fields}>{c.label}</PreflightFixLink>
             </Typography>
             {c.detail && (
               <Typography

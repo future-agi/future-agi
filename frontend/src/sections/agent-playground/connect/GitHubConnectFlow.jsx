@@ -38,6 +38,7 @@ import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/cons
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
+import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
 import useSoleAgentPick from "./useSoleAgentPick";
@@ -417,6 +418,7 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
   return (
     <Stack spacing={1.5}>
       <Field
+        id={PREFLIGHT_FIELD.repo}
         label="Repository link"
         required
         mono

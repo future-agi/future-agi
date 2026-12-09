@@ -126,6 +126,7 @@ export default function LiveKitForm({ onBusyChange }) {
       </Typography>
       <Field
         label="LiveKit server URL"
+        inputProps={{ id: PREFLIGHT_FIELD.livekitUrl }}
         required={!phone}
         mono
         value={livekitUrl}
@@ -148,6 +149,7 @@ export default function LiveKitForm({ onBusyChange }) {
         />
         <Field
           label="API secret"
+          inputProps={{ id: PREFLIGHT_FIELD.secret }}
           required={!phone}
           mono
           type="password"
@@ -160,6 +162,7 @@ export default function LiveKitForm({ onBusyChange }) {
       </Stack>
       <Field
         label="Agent name"
+        inputProps={{ id: PREFLIGHT_FIELD.agent }}
         required={!phone}
         mono
         value={agentName}

@@ -3,14 +3,17 @@ import PropTypes from "prop-types";
 import { Link } from "@mui/material";
 import { goToField } from "./preflightChecks";
 
-// Preflight text that takes the user to the field that fixes it; plain text when this form has no such field.
-export default function PreflightFixLink({ field, children }) {
-  const [onForm, setOnForm] = useState(false);
-  // Looked up after render: the field mounts in the same pass as this link.
+// Preflight text that takes the user to the first of `fields` on this form; plain text when the form has none.
+export default function PreflightFixLink({ fields, children }) {
+  const [field, setField] = useState(null);
+  const key = (fields || []).join(" ");
+  // Looked up after render: the fields mount in the same pass as this link.
   useEffect(() => {
-    setOnForm(!!field && !!document.getElementById(field));
-  }, [field]);
-  if (!onForm) return children;
+    setField(
+      key.split(" ").find((id) => id && document.getElementById(id)) || null,
+    );
+  }, [key]);
+  if (!field) return children;
   return (
     <Link
       component="button"
@@ -26,6 +29,6 @@ export default function PreflightFixLink({ field, children }) {
 }
 
 PreflightFixLink.propTypes = {
-  field: PropTypes.string,
+  fields: PropTypes.arrayOf(PropTypes.string),
   children: PropTypes.node,
 };
