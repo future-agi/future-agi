@@ -434,7 +434,9 @@ function ImportBenchmarkDialogContent({
     setStepIndex((current) => Math.max(0, current - 1));
   };
 
-  const dirty = touched || Boolean(importDetail);
+  // Only unsaved picks need a guard: once the import exists it is saved on
+  // the server, so closing loses nothing and closes straight away.
+  const dirty = touched && !importDetail;
   // Every close (a click outside, Escape, the X, Cancel) comes through here.
   const requestClose = () => {
     if (dirty) setConfirmDiscard(true);

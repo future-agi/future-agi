@@ -369,6 +369,34 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("closes straight away once the import is saved on the server", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: PARITY_FAILED });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+    renderDialog({ onClose });
+
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+    expect(await screen.findByText("Not matched")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Discard this import?")).toBeNull();
+  });
+
   it("walks through all 3 steps: Choose (including org-scoped private repo disabled), Version & subset, Parity fail -> fix -> match, and Lock", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
@@ -1368,8 +1396,6 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     const closeBtn = screen.getByRole("button", { name: "Close" });
     expect(closeBtn).toBeEnabled();
     await user.click(closeBtn);
-    expect(onClose).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
     // Clicking Retry re-polls GET /imports/<id>/ and recovers cleanly.
