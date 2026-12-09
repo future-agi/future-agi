@@ -55,6 +55,11 @@ from deploy.update.trust import Verification, VerificationError  # noqa: E402
 cli = importlib.import_module("deploy.update.__main__")
 
 COMPOSE = ["docker", "compose"]
+PRODUCTION_ENV_GUARD = "env -u AGENTCC_ADMIN_TOKEN_PREVIOUS"
+PRODUCTION_COMPOSE_HINT = (
+    f"{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/.env.production "
+    "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+)
 COMPOSE_FILES = (STANDALONE_FILE, DISTRIBUTED_FILE, PRODUCTION_OVERLAY)
 DIGEST = "sha256:" + "a" * 64
 
@@ -1494,8 +1499,7 @@ class CheckStackTests(TempRootTest):
 
     def test_no_containers(self):
         # Round 5 (T53): the stack may only be stopped; production starts with its Compose command, not setup.sh.
-        start = {"production": "docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f "
-                               "deploy/docker-compose.production.yml up -d --no-build --wait"}
+        start = {"production": f"{PRODUCTION_COMPOSE_HINT} up -d --no-build --wait"}
         install = {"production": "install it as deploy/README.md describes (deploy/setup.sh)"}
         for kwargs in ({}, {"env_text": "COMPOSE_FILE=docker-compose.distributed.yml\n"}):
             with self.subTest(**kwargs):
@@ -3727,16 +3731,17 @@ class InstallRound2ComposeHintTests(TempRootTest):
                 self.assertEqual(self.install(env_text).compose_hint(), "docker compose")
 
     def test_production_names_the_env_file_and_both_compose_files_relative_to_the_checkout(self):
-        self.assertEqual(self.production().compose_hint(),
-                         "docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                         "-f deploy/docker-compose.production.yml")
+        self.assertEqual(self.production().compose_hint(), PRODUCTION_COMPOSE_HINT)
 
     def test_production_custom_env_file_is_relative_and_quoted(self):
         self.production_files()
         custom = self.write("deploy/prod eu.env", "")
         hint = self.production(custom).compose_hint()
-        self.assertEqual(hint, "docker compose --env-file 'deploy/prod eu.env' -f docker-compose.distributed.yml "
-                               "-f deploy/docker-compose.production.yml")
+        self.assertEqual(
+            hint,
+            f"{PRODUCTION_ENV_GUARD} docker compose --env-file 'deploy/prod eu.env' "
+            "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml",
+        )
 
     def test_production_env_file_outside_the_checkout_is_absolute(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3744,7 +3749,13 @@ class InstallRound2ComposeHintTests(TempRootTest):
             outside.write_text("", encoding="utf-8")
             hint = self.production(outside).compose_hint()
         import shlex
-        self.assertEqual(shlex.split(hint), ["docker", "compose", "--env-file", str(outside), *PRODUCTION_HINT_FILES])
+        self.assertEqual(
+            shlex.split(hint),
+            [
+                *PRODUCTION_ENV_GUARD.split(), *COMPOSE, "--env-file", str(outside),
+                *PRODUCTION_HINT_FILES,
+            ],
+        )
 
     def test_hint_words_are_the_compose_args_this_run_uses(self):
         self.production_files()
@@ -3753,17 +3764,31 @@ class InstallRound2ComposeHintTests(TempRootTest):
         import shlex
         words = shlex.split(inst.compose_hint())
         resolved = [str(self.root / word) if (self.root / word).is_file() else word for word in words]
-        self.assertEqual(resolved, inst.compose_args())
+        self.assertEqual(
+            resolved, [*PRODUCTION_ENV_GUARD.split(), *inst.compose_args()]
+        )
 
     def test_pasted_into_a_shell_compose_gets_exactly_these_arguments(self):
         bindir = self.root / "fake bin"
-        executable(bindir / "docker", "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n")
+        executable(
+            bindir / "docker",
+            "#!/bin/sh\n"
+            'test -z "${AGENTCC_ADMIN_TOKEN_PREVIOUS+x}" || exit 1\n'
+            "printf '%s\\n' \"$@\"\n",
+        )
         self.production_files()
         custom = self.write("deploy/prod $EU's.env", "")
-        inst = self.production(custom, environ={"PATH": str(bindir) + os.pathsep + os.defpath})
-        result = subprocess.run(["/bin/sh", "-c", inst.compose_hint() + " ps -a"], cwd=str(self.root),
-                                env={"PATH": str(bindir) + os.pathsep + os.defpath}, capture_output=True, text=True,
-                                timeout=60, check=False)
+        path = str(bindir) + os.pathsep + os.defpath
+        inst = self.production(custom, environ={"PATH": path})
+        result = subprocess.run(
+            ["/bin/sh", "-c", inst.compose_hint() + " ps -a"],
+            cwd=str(self.root),
+            env={"PATH": path, "AGENTCC_ADMIN_TOKEN_PREVIOUS": "shell-fixture"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
             "compose", "--env-file", "deploy/prod $EU's.env", *PRODUCTION_HINT_FILES, "ps", "-a"])
@@ -3773,9 +3798,10 @@ class InstallRound2ComposeHintTests(TempRootTest):
         binary = executable(bindir / "docker-compose")
         environ = {"PATH": os.pathsep.join(["/nonexistent", str(bindir)])}
         self.assertEqual(self.install("", environ=environ, compose=[str(binary)]).compose_hint(), "docker-compose")
-        self.assertEqual(self.production(environ=environ, compose=[str(binary)]).compose_hint(),
-                         "docker-compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                         "-f deploy/docker-compose.production.yml")
+        hint = self.production(environ=environ, compose=[str(binary)]).compose_hint()
+        self.assertEqual(
+            hint, PRODUCTION_COMPOSE_HINT.replace("docker compose", "docker-compose")
+        )
 
     def test_standalone_binary_found_through_a_symlink_on_path_is_named(self):
         binary = executable(self.root / "opt" / "compose-2.29" / "docker-compose")
@@ -4816,10 +4842,13 @@ class FullStackProductionTests(unittest.TestCase):
         # A plain apply is refused before anything happens, naming the two steps.
         code, out, err = self.paste("./bin/update --production apply")
         self.assertEqual(code, 3, err)
-        self.assertIn("production installs update in two steps: ./bin/update --production apply --stage (backs up, "
-                      "then pulls and verifies the release; restarts nothing), run the release's initialization jobs "
-                      "with `docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...`", err)
+        self.assertIn(
+            "production installs update in two steps: ./bin/update --production apply "
+            "--stage (backs up, then pulls and verifies the release; restarts nothing), "
+            "run the release's initialization jobs with "
+            f"`{PRODUCTION_COMPOSE_HINT} run --rm ...`",
+            err,
+        )
         # The plan it printed first names the step to run instead: it does not claim to be applying the release.
         self.assertEqual(self.printed(err, r"update available: run (.+?) \(the first of two steps"), first)
         self.assertNotIn("applying", err)
@@ -6020,9 +6049,10 @@ class InstallRound4CallerCwdTests(TempRootTest):
 
     def test_another_directory_gets_the_cd_prefix(self):
         self.assertEqual(self.make(caller_cwd=self.elsewhere).compose_hint(), self.cd + "docker compose")
-        self.assertEqual(self.make(production=True, caller_cwd=self.elsewhere).compose_hint(),
-                         self.cd + "docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                                   "-f deploy/docker-compose.production.yml")
+        self.assertEqual(
+            self.make(production=True, caller_cwd=self.elsewhere).compose_hint(),
+            self.cd + PRODUCTION_COMPOSE_HINT,
+        )
         # A subdirectory of the checkout is another directory too: the paths are the checkout's.
         self.assertEqual(self.make(caller_cwd=self.checkout / "deploy").cd_prefix(), self.cd)
         self.assertEqual(self.make(caller_cwd=self.root / "gone").cd_prefix(), self.cd)
@@ -7056,8 +7086,7 @@ class InstallRound5ActiveServicesTests(TempRootTest):
 class InstallRound5CheckStackTests(TempRootTest):
     """T53, T55 and T17: what check_stack and the installation's refusals tell the operator to run."""
 
-    PRODUCTION_HINT = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                       "-f deploy/docker-compose.production.yml")
+    PRODUCTION_HINT = PRODUCTION_COMPOSE_HINT
     OVERLAY = [{"service": "backend", "command": []}, {"service": "frontend", "command": []},
                {"service": "postgres-schema-bootstrap", "command": ["manage.py", "migrate", "--check", "--noinput"]}]
 
@@ -7316,8 +7345,11 @@ class InstallRound6ShellRuleTests(TempRootTest):
 
     def test_the_rule_names_the_env_file_the_start_command_uses(self):
         problem, = self.production(env_file="deploy/prod env").check_stack([])
-        start = ("`docker compose --env-file 'deploy/prod env' -f docker-compose.distributed.yml -f "
-                 "deploy/docker-compose.production.yml up -d --no-build --wait`")
+        start = (
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file 'deploy/prod env' "
+            "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
+            "up -d --no-build --wait`"
+        )
         self.assertIn(f"start it with {start}. {self.rule('deploy/prod env')} Then check again", problem)
 
     def test_from_another_directory_the_rule_still_follows_the_command(self):

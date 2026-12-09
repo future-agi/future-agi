@@ -182,6 +182,14 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own: set agentccGateway.redis.enabled=true (or auto), set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv, or run one replica" -}}
 {{- end -}}
 {{- end -}}
+{{- range $source := concat (list $v.config $v.backend $v.worker $gw) ($v.worker.queues | default list) -}}
+{{- if hasKey ($source.extraEnv | default dict) "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- $errors = append $errors (printf "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret %s, not in extraEnv" (include "futureagi.appSecretName" $)) -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- end -}}
 {{- if and $v.config.recaptcha (not (hasKey $v.secrets.extra "RECAPTCHA_SECRET_KEY")) (not (hasKey $v.config.extraEnv "RECAPTCHA_SECRET_KEY")) (not $v.config.extraEnvFrom) -}}
 {{- $errors = append $errors "config.recaptcha needs secrets.extra.RECAPTCHA_SECRET_KEY (or a config.extraEnvFrom source with it): without it every login from outside localhost is refused" -}}
 {{- end -}}

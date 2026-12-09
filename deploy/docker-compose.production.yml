@@ -1,7 +1,8 @@
 # Production overlay for the distributed topology. Layered on top of
 # docker-compose.distributed.yml:
-#   docker compose --env-file deploy/.env.production \
-#     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d
+#   env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
+#     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+#     up -d --no-build --wait --wait-timeout 1200
 # Re-binds required env vars with ${VAR:?error} so compose refuses to boot
 # if any are still unset. Pair with deploy/.env.production.
 
@@ -84,6 +85,7 @@ services:
     environment:
       <<: *production-backend-env
       FRONTEND_URL: ${FRONTEND_URL:?must be set for production}
+      AGENTCC_ADMIN_TOKEN_PREVIOUS: ${AGENTCC_ADMIN_TOKEN_PREVIOUS:-}
     restart: always
 
   worker:
@@ -120,6 +122,7 @@ services:
       BASE_URL: *production-base-url
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
+      AGENTCC_ADMIN_TOKEN_PREVIOUS: ${AGENTCC_ADMIN_TOKEN_PREVIOUS:-}
     restart: always
 
   frontend:

@@ -13,8 +13,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+MANUAL_COMPOSE_PREFIX = ("env", "-u", "AGENTCC_ADMIN_TOKEN_PREVIOUS")
 APPLICATION_SECRETS = (
-    "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "AGENTCC_WEBHOOK_SECRET",
+    "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
+    "AGENTCC_ADMIN_TOKEN_PREVIOUS", "AGENTCC_WEBHOOK_SECRET",
     "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY",
     "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY", "AWS_ACCESS_KEY_ID",
@@ -171,18 +173,92 @@ else:
                 self.assertTrue(value == generated, name)
         self.assert_no_lifecycle()
 
-    def render_production_stack(self):
+    def test_manual_production_commands_select_the_file_token(self):
+        compose = "docker compose --env-file deploy/.env.production"
+        guarded = " ".join((*MANUAL_COMPOSE_PREFIX, compose))
+        for filename in (
+            "README.md", "docker-compose.production.yml", ".env.production.example"
+        ):
+            with self.subTest(filename=filename):
+                text = (ROOT / "deploy" / filename).read_text()
+                count = text.count(compose)
+                self.assertGreater(count, 0)
+                self.assertEqual(text.count(guarded), count)
+
+    def test_overlay_start_command_matches_manual_upgrade(self):
+        deploy = ROOT / "deploy"
+        readme = (deploy / "README.md").read_text()
+        upgrade = readme.split("### Upgrading a production install\n", 1)[1]
+        block = upgrade.split("```bash\n", 1)[1].split("```", 1)[0]
+        lines = block.replace("\\\n", "").splitlines()
+        [definition] = [line for line in lines if line.startswith('COMPOSE="')]
+        [start] = [line for line in lines if line.startswith("$COMPOSE up ")]
+        compose = definition.removeprefix('COMPOSE="').removesuffix('"')
+        upgrade_command = compose.split() + start.split()[1:]
+
+        overlay = (deploy / "docker-compose.production.yml").read_text()
+        examples = overlay.replace("\\\n# ", "").splitlines()
+        commands = [
+            line.removeprefix("# ").split()
+            for line in examples
+            if line.startswith("# ")
+        ]
+        self.assertIn(upgrade_command, commands)
+
+    def test_previous_admin_token_reaches_backend_and_gateway(self):
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0)
+        key = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+        lines = self.config.read_text().splitlines(keepends=True)
+        base = "".join(line for line in lines if not line.startswith(f"{key}="))
+        exports = {key: "shell-fixture"}
+        for state, value in (
+            ("set", "rotation-fixture"),
+            ("empty", ""),
+            ("absent", None),
+        ):
+            with self.subTest(state=state):
+                entry = "" if value is None else f"{key}={value}\n"
+                self.config.write_text(base + entry)
+                result = self.run_setup(
+                    "--non-interactive",
+                    "--skip-up",
+                    SETUP_TEST_ABSENT_ENV=json.dumps([key]),
+                    **exports,
+                )
+                self.assertEqual(result.returncode, 0)
+                services = self.render_production_stack(**exports)
+                for name in ("backend", "agentcc-gateway"):
+                    actual = services[name]["environment"].get(key)
+                    self.assertTrue(actual == (value or ""), name)
+
+    def render_production_stack(self, **exports):
         # Resolve outside the fake PATH. Only parse config: never a daemon call.
         try:
             from .compose_test_tools import compose_command
         except ImportError:
             from compose_test_tools import compose_command
+
+        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME")}
         rendered = subprocess.run(
-            [*compose_command(), "--env-file", str(self.config),
-             "-f", "docker-compose.distributed.yml", "-f", "deploy/docker-compose.production.yml",
-             "config", "--format", "json"],
-            cwd=ROOT, env={k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
-            text=True, capture_output=True, timeout=60,
+            [
+                *MANUAL_COMPOSE_PREFIX,
+                *compose_command(),
+                "--env-file",
+                str(self.config),
+                "-f",
+                "docker-compose.distributed.yml",
+                "-f",
+                "deploy/docker-compose.production.yml",
+                "config",
+                "--format",
+                "json",
+            ],
+            cwd=ROOT,
+            env={**env, **exports},
+            text=True,
+            capture_output=True,
+            timeout=60,
         )
         self.assertEqual(rendered.returncode, 0)  # Never print the rendered secrets.
         return json.loads(rendered.stdout)["services"]

@@ -43,16 +43,20 @@ installed credential. New supplied values are saved with Compose-safe quoting
 (including dollar signs, quotes and trailing backslashes). Update
 missing entries explicitly with the existing values; do not regenerate the file.
 
+The manual commands use `env -u AGENTCC_ADMIN_TOKEN_PREVIOUS` so Compose reads the
+optional rotation token from `deploy/.env.production` alone. To end the overlap,
+remove or empty that entry and rerun the production `up` command for both services.
+
 Manual flow (only after the same prerequisite; do not copy over an existing file):
 
 ```bash
 cp deploy/.env.production.example deploy/.env.production
 # fill in REQUIRED values; use the installed credentials for retained data
-docker compose --env-file deploy/.env.production \
+env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml config --quiet
-docker compose --env-file deploy/.env.production \
+env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml pull
-docker compose --env-file deploy/.env.production \
+env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
 ```
 
@@ -95,7 +99,7 @@ depends on that is not running yet); it never brings up the application.
 
 ```bash
 cd <repo root>
-COMPOSE="docker compose --env-file deploy/.env.production \
+COMPOSE="env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
 # 1. PostgreSQL schema, system evals and personas, and Temporal schedules.
@@ -226,7 +230,7 @@ writable mount that survives `--rm`.
 # 65532): a root-owned directory is not writable from inside the container.
 sudo install -d -o 65532 -g 65532 -m 0750 /var/lib/futureagi/backfill
 
-docker compose --env-file deploy/.env.production \
+env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   run --rm \
   -v /var/lib/futureagi/backfill:/backfill \
@@ -408,10 +412,10 @@ for a repair run. These are extraction budgets, not tenant/activation settings.
 ## 3. Boot
 
 ```bash
-docker compose --env-file deploy/.env.production \
+env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   pull
-docker compose --env-file deploy/.env.production \
+env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   up -d --no-build --wait --wait-timeout 1200
 ```
@@ -669,7 +673,7 @@ If your `deploy/.env.production` predates the required `BASE_URL`, add it first
 refuses to start the production overlay without it.
 
 ```bash
-COMPOSE="docker compose --env-file deploy/.env.production \
+COMPOSE="env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
 git fetch --tags && git checkout vX.Y.Z
@@ -749,7 +753,7 @@ data (a rollback to an older release does), their volumes, which nothing mounts 
 (the prefix is your Compose project name):
 
 ```bash
-docker compose --env-file deploy/.env.production \
+env -u AGENTCC_ADMIN_TOKEN_PREVIOUS docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --remove-orphans
 docker volume rm futureagi_rabbitmq-data
 # Only on installs that ran v1.41.1 or earlier:

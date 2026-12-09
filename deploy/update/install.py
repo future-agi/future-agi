@@ -34,7 +34,8 @@ PRODUCTION_ENV = "deploy/.env.production"
 # deploy/setup.sh's SECRET_NAMES: never let a shell export shadow them in
 # production (tests keep this list equal to setup.sh's).
 SETUP_SECRET_NAMES = (
-    "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "AGENTCC_WEBHOOK_SECRET",
+    "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
+    "AGENTCC_ADMIN_TOKEN_PREVIOUS", "AGENTCC_WEBHOOK_SECRET",
     "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "PROPERTY_CATALOG_API_PASSWORD",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
     "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY", "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY",
@@ -447,6 +448,7 @@ class Installation:
         if name != words[0] and self._on_path(name, words[0]):
             words[0] = name
         if self.production:
+            words = ["env", "-u", "AGENTCC_ADMIN_TOKEN_PREVIOUS", *words]
             words += ["--env-file", self.relative(self.env_file), "-f", DISTRIBUTED_FILE, "-f", PRODUCTION_OVERLAY]
             if getattr(self, 'status_overlay', None) is not None:
                 words += ['-f', self.relative(self.status_overlay)]

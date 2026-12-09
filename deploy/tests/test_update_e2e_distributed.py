@@ -55,10 +55,14 @@ STRAY_BLOCKS = (r"service worker-simulation-runner has containers on Future AGI 
 # Where a production install's initialization jobs are named (plan.jobs_text): `docker compose` (or the
 # standalone binary) with exactly this install's env file and compose files, then the rule about shell exports
 # (plan.shell_rule).
-JOBS = (r"`((?:docker compose|\S*docker-compose) --env-file {env} -f docker-compose\.distributed\.yml "
-        r"-f deploy/docker-compose\.production\.yml) run --rm \.\.\.` \(deploy/README\.md › Upgrading a production "
-        r"install\. Run it from a shell that does not export any key of {name} "
-        r"\(Compose prefers your shell over the env file\)\.\)")
+JOBS = (
+    r"`(env -u AGENTCC_ADMIN_TOKEN_PREVIOUS (?:docker compose|\S*docker-compose) "
+    r"--env-file {env} -f docker-compose\.distributed\.yml "
+    r"-f deploy/docker-compose\.production\.yml) run --rm \.\.\.` "
+    r"\(deploy/README\.md › Upgrading a production install\. "
+    r"Run it from a shell that does not export any key of {name} "
+    r"\(Compose prefers your shell over the env file\)\.\)"
+)
 
 H: Optional[dist.DistributedHarness] = None
 

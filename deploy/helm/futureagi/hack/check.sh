@@ -132,6 +132,12 @@ refused=(
   "a zero gateway reload interval|agentccGateway.tls.reloadInterval must be above zero and at most 1m|--set agentccGateway.tls.enabled=true --set agentccGateway.tls.existingSecret=gw --set agentccGateway.tls.reloadInterval=0s"
   "a gateway reload interval with an unknown unit|re:reloadInterval.*oes not match pattern|--set agentccGateway.tls.reloadInterval=30sec"
   "a gateway reload interval that is not a duration|re:reloadInterval.*oes not match pattern|--set-string agentccGateway.tls.reloadInterval=30"
+  "two sources for the previous admin token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret|--set secrets.existingSecret=app --set-string secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "shared plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string config.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "backend plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string backend.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "gateway plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string agentccGateway.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "worker plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string worker.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "queue plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set worker.queues[0].name=tasks_s --set-string worker.queues[0].extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "recaptcha without its key|config.recaptcha needs secrets.extra.RECAPTCHA_SECRET_KEY|--set config.recaptcha=true"
   "gateway replicas without Redis|agentccGateway runs more than one replica without Redis|--set agentccGateway.replicas=2 --set agentccGateway.redis.enabled=false"
   "gateway Redis over TLS|the gateway has no Redis TLS|--set redis.mode=external --set redis.external.host=r --set redis.external.tls=true --set agentccGateway.redis.enabled=true"
@@ -248,6 +254,36 @@ for set in "${value_sets[@]}"; do
       fail "kubeconform ($name, Kubernetes $version)"
   done
 done
+
+# Both receivers read the same optional app Secret key, whether the chart
+# manages the Secret (with or without the key set) or the operator supplies it.
+"$python" - "$out" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+key = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+for render, secret in (
+    ("bundled", "futureagi-secrets"),
+    ("overrides", "futureagi-secrets"),
+    ("gitops", "futureagi-app"),
+):
+    with (Path(sys.argv[1]) / f"{render}.yaml").open() as manifest:
+        pods = {
+            doc["metadata"]["name"]: doc["spec"]["template"]["spec"]
+            for doc in yaml.safe_load_all(manifest)
+            if doc and doc["kind"] == "Deployment"
+        }
+    ref = {"name": secret, "key": key, "optional": True}
+    for receiver in ("backend", "agentcc-gateway"):
+        containers = pods[f"futureagi-{receiver}"]["containers"]
+        container = next(c for c in containers if c["name"] == receiver)
+        entries = [e for e in container["env"] if e["name"] == key]
+        assert entries == [{"name": key, "valueFrom": {"secretKeyRef": ref}}], (
+            render, receiver, key
+        )
+PY
 
 # A saved listener override moves the Pod port, not the client-facing port.
 # The GKE policy is checked against the probe in rendered_checks.py.

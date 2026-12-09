@@ -10,9 +10,10 @@ POD_IP comes first (ALLOWED_HOSTS references $(POD_IP)), then the
 secret-backed variables (the Redis URLs reference $(REDIS_PASSWORD)), then
 every plain variable, sorted. Plain values merge in
 this order, later wins: the chart's shared values, config.extraEnv, the
-component's own values, the component's extraEnv. A secret-backed variable
-named in an extraEnv map is left out, so the user's value is the only one;
-a user's REDIS_PASSWORD keeps its place at the top, before the URLs.
+component's own values, the component's extraEnv. AGENTCC_ADMIN_TOKEN_PREVIOUS
+must come from the app Secret. For other secret-backed variables named in
+extraEnv, only the user's value is emitted; a user's REDIS_PASSWORD keeps
+its place at the top, before the URLs.
 NO_STARTUP_DB_MUTATIONS is "true" everywhere except the bootstrap job.
 "direct" true (the bootstrap job): Django connects to PostgreSQL directly,
 never through postgres.pooler or a read replica.
@@ -37,6 +38,7 @@ never through postgres.pooler or a read replica.
       (dict "name" "INTEGRATION_ENCRYPTION_KEY" "secret" $appSecret "key" "INTEGRATION_ENCRYPTION_KEY")
       (dict "name" "AGENTCC_INTERNAL_API_KEY" "secret" $appSecret "key" "AGENTCC_INTERNAL_API_KEY")
       (dict "name" "AGENTCC_ADMIN_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN")
+      (dict "name" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "optional" true)
       (dict "name" "PROPERTY_CATALOG_CH_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_API_PASSWORD") -}}
 {{- if .catalogWriter -}}
 {{- $secretEnv = append $secretEnv (dict "name" "PROPERTY_CATALOG_CONSUMER_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") -}}
@@ -44,7 +46,7 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
-{{- range $name := keys $v.secrets.extra | sortAlpha -}}
+{{- range $name := keys (omit $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") | sortAlpha -}}
 {{- $secretEnv = append $secretEnv (dict "name" $name "secret" $chartSecret "key" $name) -}}
 {{- end -}}
 {{- /* The pod's IP, before ALLOWED_HOSTS: Kubernetes expands $(POD_IP) only
@@ -404,7 +406,8 @@ redis.external.tls. */}}
 {{- $backend := include "futureagi.component" (dict "root" $root "component" "backend") -}}
 {{- $secretEnv := list
       (dict "name" "AGENTCC_INTERNAL_API_KEY" "secret" $appSecret "key" "AGENTCC_INTERNAL_API_KEY")
-      (dict "name" "AGENTCC_ADMIN_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
+      (dict "name" "AGENTCC_ADMIN_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN")
+      (dict "name" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "optional" true) -}}
 {{- if $g.controlPlaneSync -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
