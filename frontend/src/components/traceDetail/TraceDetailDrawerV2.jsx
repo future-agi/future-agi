@@ -53,9 +53,6 @@ import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
 import LeftPanelSplit from "./TraceLeftPanel";
-import TraceCallPanel from "./TraceCallPanel";
-import { isAttachmentCall } from "./attachmentCall";
-import { uuid } from "../attachments/contract";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import FalconAISidebar from "src/sections/falcon-ai/FalconAISidebar";
 import {
@@ -165,15 +162,6 @@ const ACTION_ITEMS = [
     icon: "solar:list-plus-linear",
   },
 ];
-
-// A call recorded as an attachment (LiveKit, Pipecat) also opens as the Voice
-// Observability left panel. Pinned next to Trace; never a saved view.
-const CALL_TAB = {
-  id: "conversation",
-  label: "Conversation",
-  icon: "solar:chat-round-line-linear",
-  isDefault: true,
-};
 
 function getSpan(entry) {
   return entry?.observation_span || {};
@@ -664,12 +652,6 @@ const TraceDetailDrawerV2 = ({
 
   const [activeDrawerTab, setActiveDrawerTab] = useState("trace");
   const [deleteTabId, setDeleteTabId] = useState(null);
-  // The Conversation view sits on top of the Trace tab: saved views, their
-  // auto-save and defaults keep seeing "trace" while it is shown.
-  const [callView, setCallView] = useState(false);
-  useEffect(() => {
-    if (activeDrawerTab !== "trace") setCallView(false);
-  }, [activeDrawerTab]);
 
   const drawerTabs = useMemo(() => {
     const tabs = [
@@ -965,37 +947,6 @@ const TraceDetailDrawerV2 = ({
   const summary = data?.summary;
   const graph = data?.graph;
 
-  const hasCall = useMemo(
-    () =>
-      open &&
-      !readOnly &&
-      !sharedToken &&
-      uuid.safeParse(projectId).success &&
-      isAttachmentCall(rawSpans),
-    [open, readOnly, sharedToken, projectId, rawSpans],
-  );
-  const inCall = callView && hasCall && activeDrawerTab === "trace";
-  const showTimeline = !inCall && viewMode === "timeline";
-  const toolbarTabs = useMemo(
-    () =>
-      hasCall ? [drawerTabs[0], CALL_TAB, ...drawerTabs.slice(1)] : drawerTabs,
-    [hasCall, drawerTabs],
-  );
-  const handleToolbarTabChange = useCallback(
-    (tabId) => {
-      if (tabId === CALL_TAB.id) {
-        if (activeDrawerTab !== "trace") handleTabChange("trace");
-        setCallView(true);
-        return;
-      }
-      setCallView(false);
-      // Back to Trace from the Conversation view: keep the trace view as it was.
-      if (inCall && tabId === "trace") return;
-      handleTabChange(tabId);
-    },
-    [activeDrawerTab, handleTabChange, inCall],
-  );
-
   // Apply span type filter + span filters to the tree
   // A caller that pins the span it opened (an evaluation's source span)
   // keeps that span in the tree whatever filters the user saved. The saved
@@ -1107,12 +1058,9 @@ const TraceDetailDrawerV2 = ({
     setSelectedSpanId(initialSpanId || rootSpanId || null);
   }, [traceId, rootSpanId, initialSpanId]);
 
-  // Find selected span in tree. The Conversation view hides the trace
-  // filters, so it selects from the whole tree: a saved type filter must not
-  // hide the span a conversation row opens.
-  const detailSpans = inCall ? rawSpans : spans;
+  // Find selected span in tree
   const selectedSpanData = useMemo(() => {
-    if (!selectedSpanId || !detailSpans) return null;
+    if (!selectedSpanId || !spans) return null;
     function find(entries) {
       for (const entry of entries) {
         const span = getSpan(entry);
@@ -1124,8 +1072,8 @@ const TraceDetailDrawerV2 = ({
       }
       return null;
     }
-    return find(detailSpans);
-  }, [selectedSpanId, detailSpans]);
+    return find(spans);
+  }, [selectedSpanId, spans]);
 
   const handleSelectSpan = useCallback((spanId) => {
     setSelectedSpanId((prev) => (prev === spanId ? null : spanId));
@@ -1401,8 +1349,6 @@ const TraceDetailDrawerV2 = ({
           onNext={onNext}
           hasPrev={hasPrev}
           hasNext={hasNext}
-          // J/K belong to the transcript while the Conversation view shows it.
-          navigationShortcuts={!inCall}
           onFullscreen={
             initialFullscreen
               ? undefined
@@ -1441,10 +1387,10 @@ const TraceDetailDrawerV2 = ({
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
         <DrawerToolbar
-          tabs={toolbarTabs}
-          activeTabId={inCall ? CALL_TAB.id : activeDrawerTab}
+          tabs={drawerTabs}
+          activeTabId={activeDrawerTab}
           readOnly={readOnly}
-          onTabChange={handleToolbarTabChange}
+          onTabChange={handleTabChange}
           onCloseTab={handleCloseTab}
           onCreateTab={handleCreateView}
           onCreateImagineTab={handleCreateImagineTab}
@@ -1469,8 +1415,7 @@ const TraceDetailDrawerV2 = ({
           onFilterOpen={(e) => setFilterAnchorEl(e?.currentTarget || e)}
           onDisplayOpen={(el) => setDisplayAnchorEl(el)}
           hasActiveFilter={spanFilters.length > 0}
-          hideFilter={readOnly || inCall}
-          hideDisplay={inCall}
+          hideFilter={readOnly}
         />
 
         {/* Display options popover — hidden on Imagine tab */}
@@ -1511,7 +1456,7 @@ const TraceDetailDrawerV2 = ({
         )}
 
         {/* Active filter chips row — hidden on Imagine tab */}
-        {!isImagineActive && !inCall && spanFilters.length > 0 && (
+        {!isImagineActive && spanFilters.length > 0 && (
           <Box
             sx={{
               display: "flex",
@@ -1665,8 +1610,9 @@ const TraceDetailDrawerV2 = ({
           sx={{
             flex: 1,
             display: "flex",
-            flexDirection:
-              isImagineActive || showTimeline || isPhone ? "column" : "row",
+            flexDirection: isImagineActive || viewMode === "timeline" || isPhone
+              ? "column"
+              : "row",
             overflow: "hidden",
           }}
         >
@@ -1735,7 +1681,7 @@ const TraceDetailDrawerV2 = ({
             >
               <ContentSkeleton variant="panel" />
             </Box>
-          ) : showTimeline ? (
+          ) : viewMode === "timeline" ? (
             /* ── Timeline layout: full-width timeline on top, detail panel on bottom ── */
             <>
               {/* Top: Timeline (full width) */}
@@ -1768,8 +1714,6 @@ const TraceDetailDrawerV2 = ({
                   }}
                 >
                   <SpanDetailPane
-                    conversationTree={data?.observation_spans}
-                    callRecording={hasCall}
                     entry={selectedSpanData}
                     allSpans={spans}
                     traceStartTime={
@@ -1793,47 +1737,21 @@ const TraceDetailDrawerV2 = ({
           ) : (
             /* ── Tree layout: left/right split ── */
             <>
-              {/* Left Panel: Tree + Agent Graph with resizable split, or the
-                  Voice Observability panel for a call in the Conversation view */}
-              {inCall ? (
-                <Box
-                  component="section"
-                  aria-label="Conversation"
-                  sx={{
-                    width: isPhone ? "100%" : `${leftPanelWidth}%`,
-                    ...(isPhone && { flexBasis: "40%", minHeight: 0 }),
-                    minWidth: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    overflow: "hidden",
-                    [isPhone ? "borderBottom" : "borderRight"]: "1px solid",
-                    borderColor: "divider",
-                    flexShrink: 0,
-                  }}
-                >
-                  <TraceCallPanel
-                    traceId={traceId}
-                    projectId={projectId}
-                    spans={rawSpans}
-                    onSelectSpan={handleViewSpan}
-                  />
-                </Box>
-              ) : (
-                <LeftPanelSplit
-                  stacked={isPhone}
-                  leftPanelWidth={leftPanelWidth}
-                  viewMode={viewMode}
-                  spans={spans}
-                  selectedSpanId={selectedSpanId}
-                  onSelectSpan={handleSelectSpan}
-                  visibleMetrics={visibleMetrics}
-                  setVisibleMetrics={setVisibleMetrics}
-                  showAgentGraph={showAgentGraph}
-                  onRefresh={handleRefresh}
-                  traceSummary={summary}
-                  summaryRootSpanId={rootSpanId}
-                />
-              )}
+              {/* Left Panel: Tree + Agent Graph with resizable split */}
+              <LeftPanelSplit
+                stacked={isPhone}
+                leftPanelWidth={leftPanelWidth}
+                viewMode={viewMode}
+                spans={spans}
+                selectedSpanId={selectedSpanId}
+                onSelectSpan={handleSelectSpan}
+                visibleMetrics={visibleMetrics}
+                setVisibleMetrics={setVisibleMetrics}
+                showAgentGraph={showAgentGraph}
+                onRefresh={handleRefresh}
+                traceSummary={summary}
+                summaryRootSpanId={rootSpanId}
+              />
 
               {/* Resizable divider with visual handle */}
               <Box
@@ -1888,14 +1806,10 @@ const TraceDetailDrawerV2 = ({
               >
                 {selectedSpanData ? (
                   <SpanDetailPane
-                    conversationTree={data?.observation_spans}
-                    callRecording={hasCall}
                     entry={selectedSpanData}
-                    allSpans={detailSpans}
+                    allSpans={spans}
                     traceStartTime={
-                      detailSpans?.length
-                        ? getSpan(detailSpans[0])?.start_time
-                        : null
+                      spans?.length ? getSpan(spans[0])?.start_time : null
                     }
                     isRootSpan={selectedSpanId === rootSpanId}
                     traceSummary={summary}

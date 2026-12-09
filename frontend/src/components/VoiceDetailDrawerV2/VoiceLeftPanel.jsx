@@ -8,7 +8,6 @@ import { getLoadingStateWithRespectiveStatus } from "src/sections/test-detail/co
 import PathAnalysisView from "./PathAnalysisView";
 import TranscriptView from "./TranscriptView";
 import VoiceAudioBridge from "./VoiceAudioBridge";
-import { ACTIVITY_SHAPE, ActivityGroup } from "./ActivityRow";
 import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 
 const TABS = {
@@ -48,10 +47,6 @@ const VoiceLeftPanel = ({
   onTabChange,
   errorTurns = null,
   onOpenLogLine = null,
-  recordingVariant,
-  // Background activity (tool calls) of a traced call; absent elsewhere.
-  activity,
-  onSelectActivity,
 }) => {
   const isSimulate = data?.module === "simulate";
   const [ownTab, setOwnTab] = useState(TABS.TRANSCRIPT);
@@ -169,7 +164,7 @@ const VoiceLeftPanel = ({
                 <Box
                   sx={{
                     flexShrink: 0,
-                    ...(filteredTranscript?.length || activity?.length
+                    ...(filteredTranscript?.length
                       ? {}
                       : {
                           flex: 1,
@@ -181,10 +176,7 @@ const VoiceLeftPanel = ({
                   }}
                 >
                   <ShowComponent
-                    condition={
-                      !!(filteredTranscript?.length || activity?.length) &&
-                      !embedded
-                    }
+                    condition={!!filteredTranscript?.length && !embedded}
                   >
                     <Typography
                       sx={{
@@ -199,10 +191,7 @@ const VoiceLeftPanel = ({
                       Recording
                     </Typography>
                   </ShowComponent>
-                  <VoiceAudioBridge
-                    data={data}
-                    recordingVariant={recordingVariant}
-                  />
+                  <VoiceAudioBridge data={data} />
                 </Box>
                 <ShowComponent condition={!!filteredTranscript?.length}>
                   <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
@@ -214,19 +203,6 @@ const VoiceLeftPanel = ({
                       embedded={embedded}
                       errorTurns={errorTurns}
                       onOpenLogLine={onOpenLogLine}
-                      activity={activity}
-                      onSelectActivity={onSelectActivity}
-                    />
-                  </Box>
-                </ShowComponent>
-                {/* A traced call without a transcript still shows what ran. */}
-                <ShowComponent
-                  condition={!filteredTranscript?.length && !!activity?.length}
-                >
-                  <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-                    <ActivityGroup
-                      items={activity}
-                      onSelect={onSelectActivity}
                     />
                   </Box>
                 </ShowComponent>
@@ -273,10 +249,6 @@ VoiceLeftPanel.propTypes = {
   onTabChange: PropTypes.func,
   errorTurns: PropTypes.object,
   onOpenLogLine: PropTypes.func,
-  // Player for an attachment recording; Voice Observability keeps its default.
-  recordingVariant: PropTypes.oneOf(["voice", "trace"]),
-  activity: PropTypes.arrayOf(ACTIVITY_SHAPE),
-  onSelectActivity: PropTypes.func,
 };
 
 export default VoiceLeftPanel;

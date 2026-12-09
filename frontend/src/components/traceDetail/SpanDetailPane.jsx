@@ -2,8 +2,6 @@ import React, {
   useState,
   useCallback,
   useDeferredValue,
-  useSyncExternalStore,
-  useId,
   useEffect,
   useMemo,
   useRef,
@@ -43,12 +41,6 @@ import { enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import {
-  mediaContextGeneration,
-  subscribeMediaContext,
-  captureMediaContext,
-} from "../attachments/mediaSession";
-import { uuid } from "../attachments/contract";
 import ContextTraceCaptureAction from 'src/sections/skills/contexts/ContextTraceCaptureAction';
 import {
   contextHintFrom,
@@ -75,12 +67,6 @@ import {
   skillVersionHref,
 } from "src/sections/projects/LLMTracing/skillFilters";
 import SmartPreview from "./SmartPreview";
-import SpanAttachments, {
-  SpanAttachmentsProvider,
-  ClipControl,
-} from "src/components/attachments/SpanAttachments";
-import { useSpanClips } from "../attachments/spanAttachmentsContext";
-import { reservedClipValue } from "../attachments/clipPlacement";
 import { isOpenAIMessages } from "./ChatMessageView";
 import useSearchHighlight from "./useSearchHighlight";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
@@ -1968,8 +1954,6 @@ SkillSpanSection.propTypes = {
 
 const SpanDetailPane = ({
   entry,
-  conversationTree,
-  callRecording = false,
   allSpans,
   traceStartTime,
   isRootSpan,
@@ -2081,20 +2065,6 @@ const SpanDetailPane = ({
     return all.filter(Boolean);
   }, [span, resolvedUsage]);
 
-  const tabId = useId();
-  const mediaGeneration = useSyncExternalStore(
-    subscribeMediaContext,
-    mediaContextGeneration,
-  );
-  const traceMedia = Boolean(
-    conversationTree &&
-      drawerOpen &&
-      !readOnly &&
-      uuid.safeParse(projectId).success &&
-      !window.location.pathname.startsWith("/shared/") &&
-      captureMediaContext(),
-  );
-  const selectionKey = `${mediaGeneration}/${projectId}/${span.trace}/${span.id}`;
   const hasLogView = allSpans?.length > 0;
   const TAB_CONFIG = useMemo(() => {
     const tabs = [
@@ -2280,8 +2250,7 @@ const SpanDetailPane = ({
         variant="scrollable"
         scrollButtons="auto"
         allowScrollButtonsMobile
-        sx={{
-          boxShadow: "none",
+        sx={{ boxShadow: "none",
           borderBottom: "1px solid",
           borderColor: "divider",
           "& .MuiTabs-flexContainer": { gap: 0 },
@@ -2301,8 +2270,6 @@ const SpanDetailPane = ({
         {TAB_CONFIG.map((t) => (
           <Tab
             key={t.key}
-            id={`${tabId}-${t.key}`}
-            aria-controls={`${tabId}-panel`}
             value={t.key}
             icon={<Iconify icon={t.icon} width={14} />}
             iconPosition="start"
@@ -2313,9 +2280,6 @@ const SpanDetailPane = ({
 
       {/* ── Tab Content ────────────────────────────── */}
       <Box
-        role="tabpanel"
-        id={`${tabId}-panel`}
-        aria-labelledby={`${tabId}-${activeTab}`}
         sx={{
           flex: 1,
           overflow: "auto",
@@ -2452,45 +2416,21 @@ const SpanDetailPane = ({
                   : null
               }
             />
-            {/* Authorized attachment projection only; absent when the feature
-                is off, so nothing renders for existing traces. Chat messages
-                show their own images; the rest are listed after the preview. */}
-            <SpanAttachmentsProvider
-              projectId={projectId}
-              span={span}
-              key={selectionKey}
-              traceMedia={traceMedia}
-              callRecording={callRecording}
-              enabled={
-                !readOnly && drawerOpen && (!conversationTree || traceMedia)
-              }
-            >
-              <Box ref={previewContentRef}>
-                <SmartPreview
-                  span={span}
-                  input={input}
-                  output={output}
-                  attributes={attributes}
-                  viewMode={viewMode}
-                  searchQuery={deferredSearchQuery}
-                  ContentCard={ContentCard}
-                  AttributesCard={AttributesCard}
-                  JsonPreviewBlock={JsonPreviewBlock}
-                  drawerOpen={drawerOpen}
-                  displayUsage={resolvedUsage}
-                />
-                {!readOnly && (
-                  <SpanAttachments
-                    projectId={projectId}
-                    span={span}
-                    allSpans={allSpans}
-                    isRootSpan={isRootSpan}
-                    traceStartTime={traceStartTime}
-                    onSelectSpan={onSelectSpan}
-                  />
-                )}
-              </Box>
-            </SpanAttachmentsProvider>
+            <Box ref={previewContentRef}>
+              <SmartPreview
+                span={span}
+                input={input}
+                output={output}
+                attributes={attributes}
+                viewMode={viewMode}
+                searchQuery={deferredSearchQuery}
+                ContentCard={ContentCard}
+                AttributesCard={AttributesCard}
+                JsonPreviewBlock={JsonPreviewBlock}
+                drawerOpen={drawerOpen}
+                displayUsage={resolvedUsage}
+              />
+            </Box>
           </Box>
         )}
 
@@ -2515,52 +2455,52 @@ const SpanDetailPane = ({
               />
             )}
             <EvalsTabView
-              evals={collectAllEvalsFromEntry(entry)}
-              onSelectSpan={onSelectSpan}
-              emptyMessage="No evaluations for this span or its children"
-              showErrorLocalization={!readOnly}
-              showFixWithFalcon={!readOnly}
-              onFixWithFalcon={({ level, ev, failingEvals, allEvals }) => {
-                const traceId = span?.trace;
-                if (level === "eval" && ev) {
-                  openFixWithFalcon({
-                    level: "eval",
-                    context: {
-                      trace_id: traceId,
-                      span_id: ev.spanId || ev.observation_span_id || span?.id,
-                      eval_log_id: ev.eval_log_id || ev.cell_id || ev.log_id,
-                      custom_eval_config_id:
-                        ev.custom_eval_config_id || ev.eval_config_id,
-                      eval_name: ev.eval_name,
-                      score: ev.score,
-                      explanation: ev.explanation || ev.eval_explanation,
-                      span_name: ev.spanName,
-                      project_id: projectId,
-                    },
-                  });
-                  return;
-                }
-                // Span-level or trace-level — include pass/fail summary so
-                // Falcon can gate (no fabricated failures when everything passes).
-                const total = (allEvals || []).length;
-                const passCount = (allEvals || []).filter(
-                  (e) => e.score != null && e.score >= 50,
-                ).length;
+            evals={collectAllEvalsFromEntry(entry)}
+            onSelectSpan={onSelectSpan}
+            emptyMessage="No evaluations for this span or its children"
+            showErrorLocalization={!readOnly}
+            showFixWithFalcon={!readOnly}
+            onFixWithFalcon={({ level, ev, failingEvals, allEvals }) => {
+              const traceId = span?.trace;
+              if (level === "eval" && ev) {
                 openFixWithFalcon({
-                  level: isRootSpan ? "trace" : "span",
+                  level: "eval",
                   context: {
                     trace_id: traceId,
-                    span_id: isRootSpan ? undefined : span?.id,
-                    span_name: isRootSpan ? undefined : span?.name,
-                    evals_summary: `${passCount}/${total} passed`,
-                    failing_evals: (failingEvals || []).map((e) => ({
-                      name: e.eval_name,
-                      score: e.score,
-                    })),
+                    span_id: ev.spanId || ev.observation_span_id || span?.id,
+                    eval_log_id: ev.eval_log_id || ev.cell_id || ev.log_id,
+                    custom_eval_config_id:
+                      ev.custom_eval_config_id || ev.eval_config_id,
+                    eval_name: ev.eval_name,
+                    score: ev.score,
+                    explanation: ev.explanation || ev.eval_explanation,
+                    span_name: ev.spanName,
                     project_id: projectId,
                   },
                 });
-              }}
+                return;
+              }
+              // Span-level or trace-level — include pass/fail summary so
+              // Falcon can gate (no fabricated failures when everything passes).
+              const total = (allEvals || []).length;
+              const passCount = (allEvals || []).filter(
+                (e) => e.score != null && e.score >= 50,
+              ).length;
+              openFixWithFalcon({
+                level: isRootSpan ? "trace" : "span",
+                context: {
+                  trace_id: traceId,
+                  span_id: isRootSpan ? undefined : span?.id,
+                  span_name: isRootSpan ? undefined : span?.name,
+                  evals_summary: `${passCount}/${total} passed`,
+                  failing_evals: (failingEvals || []).map((e) => ({
+                    name: e.eval_name,
+                    score: e.score,
+                  })),
+                  project_id: projectId,
+                },
+              });
+            }}
             />
           </>
         )}
@@ -2627,47 +2567,10 @@ const AttrValueCell = ({
   onToggle,
   searchQuery: _sq,
   path,
-  parts = [path],
   spanId,
   traceId,
   audioCache,
 }) => {
-  const clips = useSpanClips();
-  const matches = clips?.paths.get(JSON.stringify(parts));
-  const carrier = parts.length === 1 && parts[0] === "fi.attachment.refs";
-  if (carrier && clips?.refs && typeof value === "string")
-    return (
-      <>
-        <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>
-          {value}
-        </Typography>
-        <AttrValueCell
-          value={clips.refs}
-          expanded={expanded}
-          onToggle={onToggle}
-          path={path}
-          parts={parts}
-        />
-      </>
-    );
-  if (
-    matches ||
-    (reservedClipValue(parts, value) && !(carrier && Array.isArray(value)))
-  )
-    return (
-      <Box sx={{ overflowWrap: "anywhere" }}>
-        <Typography variant="caption">
-          {typeof value === "string" ? value : JSON.stringify(value)}
-        </Typography>
-        {matches?.map((item) => (
-          <ClipControl
-            key={item.reference.occurrence_id}
-            label={parts.join(".")}
-            item={item}
-          />
-        ))}
-      </Box>
-    );
   if (value === null || value === undefined) {
     return (
       <Typography variant="caption" color="text.disabled" sx={{ fontSize: 12 }}>
@@ -2713,20 +2616,11 @@ const AttrValueCell = ({
     return (
       <Box>
         <Box
-          component="button"
-          type="button"
-          aria-expanded={!!expanded}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggle();
-          }}
+          onClick={onToggle}
           sx={{
             display: "flex",
             alignItems: "center",
             gap: 0.5,
-            bgcolor: "transparent",
-            border: 0,
-            p: 0,
             cursor: "pointer",
             "&:hover": { opacity: 0.7 },
           }}
@@ -2765,7 +2659,6 @@ const AttrValueCell = ({
               <AttrNestedRow
                 key={k}
                 path={k}
-                parts={[...parts, k]}
                 value={v}
                 spanId={spanId}
                 traceId={traceId}
@@ -2798,7 +2691,6 @@ const AttrValueCell = ({
 };
 
 AttrValueCell.propTypes = {
-  parts: PropTypes.array,
   value: PropTypes.any,
   expanded: PropTypes.bool,
   onToggle: PropTypes.func,
@@ -2811,7 +2703,7 @@ AttrValueCell.propTypes = {
 
 /* ── AttrNestedRow — recursive nested row ── */
 
-const AttrNestedRow = ({ path, parts, value, spanId, traceId, audioCache }) => {
+const AttrNestedRow = ({ path, value, spanId, traceId, audioCache }) => {
   const [open, setOpen] = useState(false);
   const isComplex = value !== null && typeof value === "object";
 
@@ -2853,7 +2745,6 @@ const AttrNestedRow = ({ path, parts, value, spanId, traceId, audioCache }) => {
             expanded={open}
             onToggle={() => setOpen(!open)}
             path={path}
-            parts={parts}
             spanId={spanId}
             traceId={traceId}
             audioCache={audioCache}
@@ -2865,7 +2756,6 @@ const AttrNestedRow = ({ path, parts, value, spanId, traceId, audioCache }) => {
 };
 
 AttrNestedRow.propTypes = {
-  parts: PropTypes.array,
   path: PropTypes.string,
   value: PropTypes.any,
   spanId: PropTypes.string,
@@ -2925,7 +2815,6 @@ const AttributesCard = ({
     return attributes;
   }, [attributes]);
 
-  const clips = useSpanClips();
   const allEntries = Object.entries(parsed);
 
   // Filter by search. When inline search is hidden the parent owns the
@@ -2990,27 +2879,18 @@ const AttributesCard = ({
                 color="text.disabled"
               />
             </IconButton>
-            <IconButton
-              size="small"
-              aria-label="Toggle attributes"
-              aria-expanded={expanded}
-              onClick={(e) => {
-                e.stopPropagation();
-                setExpanded((x) => !x);
-              }}
-            >
-              <Iconify
-                icon={
-                  expanded
-                    ? "solar:alt-arrow-up-linear"
-                    : "solar:alt-arrow-down-linear"
-                }
-                width={16}
-              />
-            </IconButton>
+            <Iconify
+              icon={
+                expanded
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
+              width={16}
+              sx={{ color: "text.disabled", ml: 0.25 }}
+            />
           </Stack>
 
-          <Collapse in={expanded} unmountOnExit timeout={0}>
+          <Collapse in={expanded}>
             {/* Search within attributes — hidden when parent owns the query */}
             {!hideInlineSearch && (
               <Box sx={{ px: 1.5, pb: 0.75 }}>
@@ -3095,24 +2975,7 @@ const AttributesCard = ({
 
               {/* Rows */}
               <Box sx={{ maxHeight: 350, overflowY: "auto" }}>
-                {(!query || "turn audio".includes(query)) &&
-                  clips?.fallback.map((item, i) => (
-                    <Stack
-                      key={item.reference.occurrence_id}
-                      direction="row"
-                      sx={{ px: 1.5, py: 0.5 }}
-                    >
-                      <Typography variant="caption" sx={{ width: "40%" }}>
-                        Turn audio
-                      </Typography>
-                      <ClipControl item={item} label={`Turn audio ${i + 1}`} />
-                    </Stack>
-                  ))}
-                {filteredEntries.length === 0 &&
-                !(
-                  clips?.fallback.length &&
-                  (!query || "turn audio".includes(query))
-                ) ? (
+                {filteredEntries.length === 0 ? (
                   <Typography
                     variant="caption"
                     color="text.disabled"
@@ -3214,8 +3077,6 @@ AttributesCard.propTypes = {
 };
 
 SpanDetailPane.propTypes = {
-  conversationTree: PropTypes.array,
-  callRecording: PropTypes.bool,
   entry: PropTypes.shape({
     observation_span: PropTypes.object,
     observationSpan: PropTypes.object,

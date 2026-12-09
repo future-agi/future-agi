@@ -1,4 +1,4 @@
-type UserStoreName = "agent-playground" | "graph-builder" | "attachment-media";
+type UserStoreName = "agent-playground" | "graph-builder";
 
 const resets = new Map<UserStoreName, () => void>();
 

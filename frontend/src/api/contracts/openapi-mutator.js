@@ -16,13 +16,12 @@ const headersToObject = (headers) => {
 };
 
 export const apiMutator = async (url, options) => {
-  const { body, headers, method, signal, responseType } = options;
+  const { body, headers, method, signal } = options;
   const data = parseJsonBody(body);
   const headerObject = headersToObject(headers);
   const config =
-    signal || headerObject || responseType
+    signal || headerObject
       ? {
-          ...(responseType ? { responseType } : {}),
           ...(signal ? { signal } : {}),
           ...(headerObject ? { headers: headerObject } : {}),
         }
