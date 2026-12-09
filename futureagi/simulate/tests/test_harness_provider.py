@@ -1850,6 +1850,105 @@ def test_a_voice_provider_key_keeps_its_own_rule(settings):
     ]
 
 
+def test_one_model_key_satisfies_code_that_reads_several(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is True
+    assert by_id["credentials_present"]["status"] == "passed"
+    requirements = {
+        item["environment_name"]: item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    }
+    assert requirements["OPENAI_API_KEY"] == {
+        "environment_name": "OPENAI_API_KEY",
+        "purpose": "API key the agent's code reads",
+        "required": True,
+        "status": "configured",
+    }
+    assert requirements["ANTHROPIC_API_KEY"] == {
+        "environment_name": "ANTHROPIC_API_KEY",
+        "purpose": "API key the agent's code reads",
+        "required": False,
+        "status": "optional",
+    }
+    assert response.data["credentials"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+
+
+def test_code_reading_several_model_keys_fails_until_one_is_given(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {}, ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["missing"] == [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+    api_rows = [
+        item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    ]
+    assert all(
+        item["required"] is False and item["status"] == "optional" for item in api_rows
+    )
+    assert response.data["credentials"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": False,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+
+
+def test_a_voice_service_key_stays_required_beside_model_alternatives(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+        ["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["missing"] == ["DEEPGRAM_API_KEY"]
+
+
+def test_a_model_key_the_code_does_not_read_does_not_satisfy_the_choice(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {"GEMINI_API_KEY": agent_version_secret_ref("GEMINI_API_KEY")},
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+
+    assert response.data["ready_to_submit"] is False
+    assert by_id["credentials_present"]["missing"] == [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+    ]
+
+
 @pytest.mark.django_db
 def test_source_upload_rejects_a_lone_archive(user):
     client = APIClient()

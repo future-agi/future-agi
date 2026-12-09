@@ -1277,7 +1277,10 @@ def _connector_credential_readiness(
         str(name).upper()
         for name in (payload["source"].get("environment_values") or {})
     }
-    from simulate.services.harness_credential_probes import PROVIDER_PROBES
+    from simulate.services.harness_credential_probes import (
+        LLM_API_KEYS,
+        PROVIDER_PROBES,
+    )
 
     family_aliases = {
         alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
@@ -1291,7 +1294,16 @@ def _connector_credential_readiness(
     api_keys = (
         [] if remote else sorted((set(source_api_keys) & verifiable) - required_files)
     )
-    api_missing = [name for name in api_keys if name not in provided]
+    llm_options = [name for name in api_keys if name in LLM_API_KEYS]
+    if len(llm_options) <= 1:
+        llm_options = []
+    llm_met = any(name in provided for name in llm_options)
+    llm_alternatives = {name for name in llm_options if name not in provided}
+    api_missing = [
+        name
+        for name in api_keys
+        if name not in provided and not (llm_met and name in llm_options)
+    ]
     optional_api_keys = (
         []
         if remote
@@ -1344,8 +1356,12 @@ def _connector_credential_readiness(
         {
             "environment_name": name,
             "purpose": "API key the agent's code reads",
-            "required": True,
-            "status": "missing" if name in api_missing else "configured",
+            "required": name not in llm_alternatives,
+            "status": (
+                "optional"
+                if name in llm_alternatives
+                else ("missing" if name in api_missing else "configured")
+            ),
         }
         for name in api_keys
     )
@@ -1370,6 +1386,15 @@ def _connector_credential_readiness(
                     for name, aliases in CONNECTOR_ALIASES.items()
                     if name in required
                 ],
+            }
+        )
+    if llm_options:
+        choices.append(
+            {
+                "id": "model_provider",
+                "purpose": "Model provider API key",
+                "satisfied": llm_met,
+                "options": [[name] for name in llm_options],
             }
         )
     return {

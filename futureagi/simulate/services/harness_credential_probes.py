@@ -454,6 +454,13 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
     ),
 }
 
+# Model providers: code that reads several of their keys runs on whichever one it is given.
+LLM_API_KEYS: frozenset[str] = frozenset(
+    alias
+    for name in ("openai", "anthropic", "gemini", "agentcc")
+    for alias in PROVIDER_PROBES[name].aliases
+)
+
 
 def _request(
     method: str,

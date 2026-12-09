@@ -716,6 +716,31 @@ def test_agentcc_preflight_readiness_marks_detected_key_missing():
     assert "AGENTCC_API_KEY" in readiness["missing"]
 
 
+def test_readiness_requires_only_the_given_model_key():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": "agent-version-secret:OPENAI_API_KEY"
+                },
+            },
+        },
+        source_api_keys=["AGENTCC_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+    )
+    assert readiness["missing"] == []
+    required_names = {
+        item["environment_name"]
+        for item in readiness["report"]["requirements"]
+        if item["required"]
+    }
+    assert required_names == {"OPENAI_API_KEY"}
+
+
 def test_webrtc_cidrs_apply_only_to_voice_connectors(settings):
     settings.ALK_HOSTED_WEBRTC_EGRESS_CIDRS = [
         "143.223.88.0/21",
