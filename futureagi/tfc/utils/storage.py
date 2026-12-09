@@ -1755,6 +1755,30 @@ class OwnStorageAudioRefused(ValueError):
     another organization. The message names no key."""
 
 
+def names_own_storage(url: str) -> bool:
+    """Whether ``url`` points into the platform's own upload bucket, on any
+    port or as a proxy may serve it (``on_own_storage_host``)."""
+    return on_own_storage_host(url, UPLOAD_BUCKET_NAME)
+
+
+def read_own_storage_media(url: str, organization_id: object) -> bytes:
+    """Media at a URL into the platform's own upload bucket, read by key with
+    the storage client, never over HTTP. It is refused before any read
+    (``OwnStorageAudioRefused``) when no organization is given, when the key
+    does not parse, when it is in no media namespace, or when it names another
+    organization (``own_storage_audio_refused``)."""
+    object_key: str = extract_object_key(url, UPLOAD_BUCKET_NAME) or ""
+    if (
+        organization_id is None
+        or not object_key
+        or own_storage_audio_refused(object_key, organization_id)
+    ):
+        raise OwnStorageAudioRefused(
+            "Media file is not available to this organization"
+        )
+    return _read_own_storage_object(url, UPLOAD_BUCKET_NAME)
+
+
 def _audio_bytes_from_url(
     audio_url: str,
     *,

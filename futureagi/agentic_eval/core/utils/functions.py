@@ -2,6 +2,7 @@ import ast
 import base64
 import io
 import json
+import mimetypes
 import os
 import re
 import traceback
@@ -507,6 +508,29 @@ def fetch_media_url(url: str, headers: dict[str, str] | None = None):
         max_bytes=_MEDIA_DOWNLOAD_MAX_BYTES,
         refuse_address=storage_endpoint_address,
     )
+
+
+def read_media_url(
+    url: str, organization_id: object, headers: dict[str, str] | None = None
+) -> tuple[bytes, str]:
+    """The body and content type of a caller's media ``url``.
+
+    A URL into the platform's own bucket (a self-hosted MinIO recording, for
+    example) is never fetched over HTTP: its key is read with the storage
+    client, and only when it belongs to ``organization_id``
+    (``read_own_storage_media``). Any other URL goes through
+    ``fetch_media_url``, and an answer other than 2xx raises."""
+    from tfc.utils.storage import names_own_storage, read_own_storage_media
+
+    if names_own_storage(url):
+        content_type = mimetypes.guess_type(urlparse(url).path)[0]
+        body = read_own_storage_media(url, organization_id)
+        return body, content_type or "application/octet-stream"
+    response = fetch_media_url(url, headers=headers)
+    if not 200 <= response.status_code < 300:
+        raise ValueError(f"Media download returned {response.status_code}")
+    content_type = response.headers.get("Content-Type", "application/octet-stream")
+    return bytes(response.content), content_type
 
 
 def download_image_to_base64(url):

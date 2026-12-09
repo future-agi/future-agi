@@ -49,6 +49,8 @@ from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import (
     MAX_AUDIO_FILE_SIZE,
     download_audio_from_url,
+    names_own_storage,
+    read_own_storage_media,
     upload_audio_to_s3,
 )
 from tfc.utils.storage_client import storage_endpoint_address
@@ -1436,7 +1438,7 @@ def log_and_deduct_cost_for_api_request(
         source_id = str(source_id)
 
     try:
-        has_audio, audio_second = check_audio_in_mappings(config)
+        has_audio, audio_second = check_audio_in_mappings(config, organization)
         api_call_type_instance = APICallType.objects.get(name=api_call_type)
 
         if has_audio:
@@ -2635,11 +2637,15 @@ def _fetch_audio_url(url: str) -> bytes:
     return bytes(response.content)
 
 
-def process_audio(value):
+def process_audio(value, organization_id=None):
     if isinstance(value, str) and value.startswith(("http://", "https://")):
         # PyAV gets the bytes, never the URL: given a URL, FFmpeg would
-        # resolve and follow it itself, outside the guard.
-        audio_bytes = _fetch_audio_url(value)
+        # resolve and follow it itself, outside the guard. A URL into our
+        # own bucket is read by key for this organization, never over HTTP.
+        if names_own_storage(value):
+            audio_bytes = read_own_storage_media(value, organization_id)
+        else:
+            audio_bytes = _fetch_audio_url(value)
     elif isinstance(value, (bytes, bytearray)):
         audio_bytes = bytes(value)
     else:
@@ -2670,12 +2676,14 @@ def process_audio(value):
     return duration_seconds
 
 
-def check_audio_in_mappings(config):
+def check_audio_in_mappings(config, organization=None):
     """
     Check config mappings for audio content and calculate total audio length.
 
     Args:
         config (dict): Configuration dictionary containing mappings
+        organization: the request's organization; audio in our own bucket is
+            read only for it
 
     Returns:
         tuple: (bool, float) - (has_audio, total_audio_length_in_seconds)
@@ -2704,7 +2712,7 @@ def check_audio_in_mappings(config):
                     has_audio = True
                     # Download and process audio to get length
                     try:
-                        total_audio_length += process_audio(value)
+                        total_audio_length += process_audio(value, organization)
 
                     except Exception as e:
                         logger.exception(
@@ -2723,7 +2731,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(item)
+                                    total_audio_length += process_audio(
+                                        item, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in list: {str(e)}"
@@ -2738,7 +2748,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(sub_value)
+                                    total_audio_length += process_audio(
+                                        sub_value, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in dict: {str(e)}"

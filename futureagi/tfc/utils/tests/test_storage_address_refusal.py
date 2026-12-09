@@ -338,6 +338,31 @@ def test_the_usage_helper_turns_away_a_private_metadata_or_storage_url(network, 
     network.open_pool.assert_not_called()
 
 
+def test_the_usage_helper_reads_an_object_of_its_own_org_by_key(network):
+    """A URL into our own bucket (self-hosted MinIO) is read by key for the
+    request's organization, never over HTTP, and PyAV gets the bytes. Another
+    organization's key, or no organization, is refused before any read."""
+    usage = pytest.importorskip("ee.usage.utils.usage_entries")
+    key: str = f"tempcust/{ORG}/{UPLOAD}.wav"
+    own: str = f"https://files.example.test/{BUCKET}/{key}"
+    other: str = f"https://files.example.test/{BUCKET}/{OTHER_KEY}"
+    network.client.get_object.return_value.read.side_effect = [AUDIO, b""]
+    container: MagicMock = MagicMock()
+    container.__enter__.return_value.duration = 4_000_000
+    with patch.object(usage, "av") as av:
+        av.open.return_value = container
+        assert usage.process_audio(own, organization_id=ORG) == 4.0
+        (source,) = av.open.call_args.args
+        assert source.getvalue() == AUDIO
+        av.open.reset_mock()
+        for url, organization in ((other, ORG), (own, None)):
+            with pytest.raises(OwnStorageAudioRefused):
+                usage.process_audio(url, organization_id=organization)
+        av.open.assert_not_called()
+    network.client.get_object.assert_called_once_with(BUCKET, key)
+    network.open_pool.assert_not_called()
+
+
 def test_the_usage_helper_refuses_an_upper_case_url_on_the_storage_address(network):
     """A caller value in an upper-case scheme misses process_audio's URL check
     and comes back from the upload unchanged: it is downloaded without the
