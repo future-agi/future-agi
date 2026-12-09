@@ -227,16 +227,16 @@ export function WorkspaceProvider({ children }) {
   const switchWorkspace = useCallback(
     async (newWorkspaceId, oldWorkspaceId) => {
       try {
+        // The request names the destination as its workspace, so the
+        // workspace it reads and the one it switches to agree. The tab's
+        // defaults and storage change only after the switch succeeds; a
+        // refused switch leaves the tab on its current workspace.
         const response = await axios.post(
           endpoints.workspaces.switch,
           {
             old_workspace_id: oldWorkspaceId || workspace.id,
             new_workspace_id: newWorkspaceId,
           },
-          // Sent as the destination, not the tab's current workspace: that one
-          // may have been retired since the tab opened, and the backend refuses
-          // a request that names an unavailable workspace. This header is for
-          // this request only; the default changes below once the switch lands.
           { headers: { "X-Workspace-Id": newWorkspaceId } },
         );
 

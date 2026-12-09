@@ -99,6 +99,10 @@ const avoidRedirect = [
   "/shared/",
 ];
 
+// The backend's code for an organization or workspace, named by a request,
+// that this user cannot use (futureagi/accounts/services/scope_selection.py).
+const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
@@ -297,14 +301,20 @@ axiosInstance.interceptors.response.use(
 
     // Only logout for authentication-related errors
     // No need to check for 401 here as the above refresh block handles it
-    // a 403 (forbidden) error specifically from authentication endpoints.
-    // A refused tab selection is not a refused session: the start-up read
-    // (src/auth/bootstrap-current-user.js) drops the selection and asks again.
+    // a 403 (forbidden) error specifically from authentication endpoints
+
+    // On user-info this code refuses the tab's saved organization or
+    // workspace, not the session: the user stays signed in, and the start-up
+    // read (src/auth/bootstrap-current-user.js) forgets that selection and
+    // asks again without it.
+    const refusesOnlyTabSelection =
+      url?.includes("/accounts/user-info/") &&
+      error?.response?.data?.code === SELECTION_UNAVAILABLE_CODE;
 
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
-      error.response?.data?.code !== "tenant_selection_unavailable" &&
-      authEndpoints.some((endpoint) => url?.includes(endpoint));
+      authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
+      !refusesOnlyTabSelection;
 
     // Log the error for debugging (but don't log out for non-auth errors)
     if (

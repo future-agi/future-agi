@@ -188,14 +188,16 @@ export function getMonthAndYear(input) {
   return { month, year };
 }
 
-// The eval summary names its workspace in the query, and the request's
-// workspace header must name the same one: the backend refuses a request whose
-// workspace selectors disagree. The tab's own workspace is often another one
-// (a row of the workspaces table, or the workspace in a settings URL), so the
-// header is set for this request only.
+// Request config for one workspace's evaluation summary. The summary reads
+// the workspace its workspace_id names, which may not be the tab's current
+// workspace, so the request names that same workspace in its X-Workspace-Id
+// header and the two agree.
 export function workspaceEvalSummaryConfig(workspaceId, selectedMonth) {
   return {
-    params: { workspace_id: workspaceId, ...getMonthAndYear(selectedMonth) },
+    params: {
+      workspace_id: workspaceId,
+      ...getMonthAndYear(selectedMonth),
+    },
     headers: { "X-Workspace-Id": workspaceId },
   };
 }

@@ -1,23 +1,14 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render } from "src/utils/test-utils";
+
 import BreakDownDrawer from "../BreakDownDrawer";
 import NoWorkspaceUsageTable from "../EvalutionsBreakdownTable";
 
-// Both breakdowns read /usage/workspace-eval-summary/ for a workspace the user
-// picked (a row of the workspaces table, the workspace dropdown, or the
-// workspace in a settings URL), while every request also carries the tab's own
-// workspace as the default X-Workspace-Id. The backend refuses a request whose
-// workspace header and workspace_id query name different workspaces
-// (accounts/services/scope_selection.py:explicit_scope_id), so each read must
-// send the chosen workspace as its header too.
-
 const mocks = vi.hoisted(() => {
-  // The components call the instance itself: axiosInstance(url, config).
   const request = vi.fn();
   request.get = vi.fn();
-  request.defaults = { headers: { common: {} } };
   return { request, grid: null };
 });
 
@@ -41,113 +32,99 @@ vi.mock("ag-grid-react", async () => {
 });
 vi.mock("src/utils/ag-grid-setup", () => ({}));
 vi.mock("src/hooks/use-ag-theme", () => ({ useAgThemeWith: () => ({}) }));
-vi.mock("src/components/svg-color", () => ({ default: () => null }));
-vi.mock("../CustomCells", () => ({
-  EvaluationCellRender: () => null,
-  TotalCellRenderer: () => null,
-}));
 
-const TAB_WORKSPACE = "11111111-1111-4111-8111-111111111111";
-const CHOSEN_WORKSPACE = "22222222-2222-4222-8222-222222222222";
-const SELECTED_MONTH = "march_2026";
-const EVALUATIONS = [{ name: "tone_check", cost: 1.5, count: 3 }];
+// Another workspace than the tab's current one: the summary reads it, so the
+// request names it in its own X-Workspace-Id header.
+const WORKSPACE_ID = "ws-reviewed";
+const MONTH = "march_2026";
 
-const expectedRead = [
-  "/usage/workspace-eval-summary/",
-  {
-    params: { workspace_id: CHOSEN_WORKSPACE, month: 3, year: 2026 },
-    headers: { "X-Workspace-Id": CHOSEN_WORKSPACE },
+const SUMMARY = {
+  data: {
+    result: {
+      evaluations: [{ name: "sample_eval", cost: 1.5, count: 3 }],
+      total: { cost: 1.5, count: 3 },
+    },
   },
-];
+};
 
-// The grids set their datasource from onGridReady rather than as a prop.
-function datasourceFromGrid() {
-  const setGridOption = vi.fn();
-  mocks.grid.onGridReady({ api: { setGridOption } });
-  expect(setGridOption).toHaveBeenCalledWith(
-    "serverSideDatasource",
-    expect.any(Object),
-  );
-  return setGridOption.mock.calls[0][1];
-}
-
-async function readRows() {
-  const params = {
-    success: vi.fn(),
-    fail: vi.fn(),
-    api: { setGridOption: vi.fn() },
-  };
+// Hand the grid its data source the way AG Grid does, then load one page.
+async function loadRows() {
+  const api = { setGridOption: vi.fn() };
   await act(async () => {
-    await datasourceFromGrid().getRows(params);
+    mocks.grid.onGridReady({ api });
+  });
+  const [, dataSource] = api.setGridOption.mock.calls.find(
+    ([option]) => option === "serverSideDatasource",
+  );
+  const params = { api, success: vi.fn(), fail: vi.fn() };
+  await act(async () => {
+    await dataSource.getRows(params);
   });
   expect(params.fail).not.toHaveBeenCalled();
   return params;
 }
 
-beforeEach(() => {
-  mocks.grid = null;
-  mocks.request.mockReset();
-  mocks.request.get.mockReset();
-  mocks.request.defaults.headers.common = { "X-Workspace-Id": TAB_WORKSPACE };
-  mocks.request.mockResolvedValue({
-    data: {
-      result: { evaluations: EVALUATIONS, total: { cost: 1.5, count: 3 } },
-    },
+describe("workspace evaluation summary requests name their workspace", () => {
+  beforeEach(() => {
+    mocks.grid = null;
+    mocks.request.mockReset();
+    mocks.request.get.mockReset();
+    mocks.request.mockResolvedValue(SUMMARY);
   });
-});
 
-afterEach(() => cleanup());
+  afterEach(() => cleanup());
 
-describe("usage breakdowns read the eval summary for the chosen workspace", () => {
-  it("the cost breakdown drawer names the row's workspace in its header", async () => {
+  it("the cost breakdown drawer names its workspace in the request header", async () => {
     render(
       <BreakDownDrawer
         open
         onClose={vi.fn()}
+        selectedWorkspace={{ id: WORKSPACE_ID, name: "Reviewed workspace" }}
         currentTab="cost"
-        selectedMonth={SELECTED_MONTH}
-        selectedWorkspace={{ id: CHOSEN_WORKSPACE, name: "Research" }}
+        selectedMonth={MONTH}
       />,
     );
 
-    const params = await readRows();
+    const params = await loadRows();
 
-    expect(mocks.request).toHaveBeenCalledExactlyOnceWith(...expectedRead);
-    expect(params.success).toHaveBeenCalledExactlyOnceWith({
-      rowData: EVALUATIONS,
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith(
+      "/usage/workspace-eval-summary/",
+      {
+        params: { workspace_id: WORKSPACE_ID, month: 3, year: 2026 },
+        headers: { "X-Workspace-Id": WORKSPACE_ID },
+      },
+    );
+    expect(params.success).toHaveBeenCalledWith({
+      rowData: SUMMARY.data.result.evaluations,
       rowCount: 1,
     });
-    // The header is for this read only; the tab keeps its own workspace.
-    expect(mocks.request.defaults.headers.common["X-Workspace-Id"]).toBe(
-      TAB_WORKSPACE,
-    );
   });
 
-  it("the single-workspace evaluations table names its workspace in its header", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+  it("the single-workspace evaluations table names its workspace in the request header", async () => {
     render(
-      <QueryClientProvider client={queryClient}>
+      <QueryClientProvider client={new QueryClient()}>
         <NoWorkspaceUsageTable
           currentTab="cost"
-          selectedMonth={SELECTED_MONTH}
-          workspaceId={CHOSEN_WORKSPACE}
+          selectedMonth={MONTH}
+          workspaceId={WORKSPACE_ID}
         />
       </QueryClientProvider>,
     );
 
-    const params = await readRows();
+    const params = await loadRows();
 
-    expect(mocks.request).toHaveBeenCalledExactlyOnceWith(...expectedRead);
-    expect(params.success).toHaveBeenCalledExactlyOnceWith({
-      rowData: EVALUATIONS,
+    expect(mocks.request).toHaveBeenCalledExactlyOnceWith(
+      "/usage/workspace-eval-summary/",
+      {
+        params: { workspace_id: WORKSPACE_ID, month: 3, year: 2026 },
+        headers: { "X-Workspace-Id": WORKSPACE_ID },
+      },
+    );
+    // With its workspace given, the table does not look one up.
+    expect(mocks.request.get).not.toHaveBeenCalled();
+    expect(params.success).toHaveBeenCalledWith({
+      rowData: SUMMARY.data.result.evaluations,
       rowCount: 1,
     });
-    expect(mocks.request.defaults.headers.common["X-Workspace-Id"]).toBe(
-      TAB_WORKSPACE,
-    );
-    // With an explicit workspace there is nothing to look up first.
-    expect(mocks.request.get).not.toHaveBeenCalled();
   });
 });

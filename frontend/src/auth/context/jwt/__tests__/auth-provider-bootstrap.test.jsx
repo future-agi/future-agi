@@ -1,33 +1,59 @@
 import React, { useContext } from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { AuthProvider } from "../auth-provider";
 import { AuthContext } from "../auth-context";
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
-
-vi.mock("src/utils/axios", () => ({
-  default: { get, post: vi.fn(), defaults: { headers: { common: {} } } },
-  endpoints: { auth: { me: "/accounts/user-info/" } },
+const axios = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  defaults: { headers: { common: {} } },
 }));
 
-const ME = "/accounts/user-info/";
-const BEARER = "Bearer session-A";
+vi.mock("src/utils/axios", () => ({
+  default: axios,
+  endpoints: {
+    auth: {
+      me: "/accounts/user-info/",
+      logout: "/accounts/logout/",
+      register: "/accounts/register/",
+    },
+  },
+}));
 
-const currentUser = {
+const TOKEN = "synthetic-access";
+
+const CURRENT_ORG_USER = {
   id: "user-1",
-  email: "member@example.test",
-  organization: { id: "org-current", name: "Current", display_name: "Current" },
-  organization_role: "Member",
-  org_level: 3,
+  email: "user@example.com",
+  organization: {
+    id: "org-current",
+    name: "Current org",
+    display_name: "Current org",
+  },
+  organization_role: "Owner",
+  org_level: 15,
+  default_workspace_id: "ws-current",
+  default_workspace_name: "Current workspace",
 };
+
+// The shared axios instance rejects with the response body plus its status as
+// `statusCode` (src/utils/axios.js).
+const refusal = (code, detail) => ({
+  status: false,
+  type: "permission_error",
+  code,
+  detail,
+  message: detail,
+  result: detail,
+  statusCode: 403,
+  transportCode: "ERR_BAD_REQUEST",
+});
 
 function renderProvider() {
   const queryClient = new QueryClient();
-  // An answer cached for the organization the tab was pinned to.
-  queryClient.setQueryData(["projects"], [{ id: "project-left" }]);
   let auth;
   const Capture = () => {
     auth = useContext(AuthContext);
@@ -40,65 +66,119 @@ function renderProvider() {
       </AuthProvider>
     </QueryClientProvider>,
   );
-  return { queryClient, getAuth: () => auth };
+  return () => auth;
 }
 
-describe("AuthProvider start-up with a saved tab selection", () => {
+// What the organization and workspace providers set up for a tab that pinned
+// org-saved and one of its workspaces.
+function pinSavedSelection() {
+  sessionStorage.setItem("organizationId", "org-saved");
+  sessionStorage.setItem("organizationName", "Saved org");
+  sessionStorage.setItem("workspaceId", "ws-saved");
+  sessionStorage.setItem("workspaceOrgId", "org-saved");
+  axios.defaults.headers.common["X-Organization-Id"] = "org-saved";
+  axios.defaults.headers.common["X-Workspace-Id"] = "ws-saved";
+}
+
+describe("AuthProvider start-up read", () => {
   beforeEach(() => {
-    get.mockReset();
+    axios.get.mockReset();
+    axios.post.mockReset();
+    axios.defaults.headers.common = {};
     localStorage.clear();
     sessionStorage.clear();
-    localStorage.setItem("accessToken", "session-A");
-    // The tab is still pinned to an organization the user has since left.
-    sessionStorage.setItem("organizationId", "org-left");
-    sessionStorage.setItem("workspaceId", "ws-left");
+    localStorage.setItem("accessToken", TOKEN);
   });
 
   it("opens the user's current organization when the saved one is unavailable", async () => {
-    get
-      .mockRejectedValueOnce({
-        statusCode: 403,
-        code: "tenant_selection_unavailable",
-      })
-      .mockResolvedValueOnce({ data: currentUser });
-    const { queryClient, getAuth } = renderProvider();
+    pinSavedSelection();
+    axios.get
+      .mockRejectedValueOnce(
+        refusal(
+          "tenant_selection_unavailable",
+          "Access denied to this organization",
+        ),
+      )
+      .mockResolvedValueOnce({ data: CURRENT_ORG_USER });
 
+    const getAuth = renderProvider();
     await waitFor(() => expect(getAuth().loading).toBe(false));
 
     expect(getAuth().authenticated).toBe(true);
-    expect(getAuth().user).toMatchObject({
-      id: "user-1",
-      organization: { id: "org-current" },
+    expect(getAuth().user.organization.id).toBe("org-current");
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(axios.get.mock.calls[0][1].headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+      "X-Organization-Id": "org-saved",
     });
-    expect(get).toHaveBeenCalledTimes(2);
-    expect(get).toHaveBeenNthCalledWith(1, ME, {
-      headers: { Authorization: BEARER, "X-Organization-Id": "org-left" },
+    expect(axios.get.mock.calls[1][1].headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
     });
-    expect(get).toHaveBeenNthCalledWith(2, ME, {
-      headers: {
-        Authorization: BEARER,
-        "X-Organization-Id": null,
-        "X-Workspace-Id": null,
-      },
-    });
+    // The tab is now pinned to the current organization; the saved
+    // workspace, which belonged to the unavailable one, is gone.
     expect(sessionStorage.getItem("organizationId")).toBe("org-current");
+    expect(sessionStorage.getItem("organizationName")).toBe("Current org");
     expect(sessionStorage.getItem("workspaceId")).toBeNull();
-    expect(queryClient.getQueryData(["projects"])).toBeUndefined();
-    expect(localStorage.getItem("accessToken")).toBe("session-A");
+    expect(sessionStorage.getItem("workspaceOrgId")).toBeNull();
+    expect(axios.defaults.headers.common["X-Organization-Id"]).toBe(
+      "org-current",
+    );
+    expect(axios.defaults.headers.common).not.toHaveProperty("X-Workspace-Id");
+    // Still signed in with the same session.
+    expect(localStorage.getItem("accessToken")).toBe(TOKEN);
   });
 
   it("does not ask again when the saved organization is refused for another reason", async () => {
-    get.mockRejectedValueOnce({ statusCode: 403, code: "permission_denied" });
-    const { queryClient, getAuth } = renderProvider();
+    pinSavedSelection();
+    axios.get.mockRejectedValue(
+      refusal(
+        "permission_denied",
+        "You do not have permission to perform this action.",
+      ),
+    );
 
+    const getAuth = renderProvider();
     await waitFor(() => expect(getAuth().loading).toBe(false));
 
+    expect(axios.get).toHaveBeenCalledTimes(1);
     expect(getAuth().authenticated).toBe(false);
-    expect(get).toHaveBeenCalledOnce();
-    expect(sessionStorage.getItem("organizationId")).toBe("org-left");
-    expect(sessionStorage.getItem("workspaceId")).toBe("ws-left");
-    expect(queryClient.getQueryData(["projects"])).toEqual([
-      { id: "project-left" },
-    ]);
+    expect(sessionStorage.getItem("organizationId")).toBe("org-saved");
+    expect(sessionStorage.getItem("workspaceId")).toBe("ws-saved");
+  });
+
+  it("reads the session stored now when another sign-in replaced it during the read", async () => {
+    const nextUser = { ...CURRENT_ORG_USER, id: "user-2" };
+    axios.get
+      .mockImplementationOnce(async () => {
+        localStorage.setItem("accessToken", "next-access");
+        return { data: { ...CURRENT_ORG_USER, id: "user-1" } };
+      })
+      .mockResolvedValueOnce({ data: nextUser });
+
+    const getAuth = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(axios.get.mock.calls[1][1].headers.Authorization).toBe(
+      "Bearer next-access",
+    );
+    expect(getAuth().user.id).toBe("user-2");
+    expect(getAuth().user.accessToken).toBe("next-access");
+    // The earlier session's token is never written back over the new one.
+    expect(localStorage.getItem("accessToken")).toBe("next-access");
+  });
+
+  it("shows the tab signed out when the session ended during the read", async () => {
+    axios.get.mockImplementationOnce(async () => {
+      localStorage.removeItem("accessToken");
+      return { data: CURRENT_ORG_USER };
+    });
+
+    const getAuth = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(getAuth().authenticated).toBe(false);
+    expect(localStorage.getItem("accessToken")).toBeNull();
   });
 });

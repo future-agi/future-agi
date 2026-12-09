@@ -178,62 +178,80 @@ describe("the tab's pinned org is the last-resort owner", () => {
   });
 });
 
-describe("a workspace switch names the destination workspace", () => {
-  // The tab's current workspace may have been retired since the tab opened,
-  // and the backend refuses a request that names an unavailable workspace, so
-  // the switch must not be sent under the workspace the tab is leaving.
+describe("a workspace switch names its destination", () => {
   beforeEach(() => {
     axios.post.mockReset();
     assigned.length = 0;
-    axios.defaults.headers.common = {};
-    auth.current = signedIn(ORG_A, {
-      id: "ws-old",
-      name: "Old",
+    delete axios.defaults.headers.common["X-Workspace-Id"];
+    // Auth is still loading, so nothing seeds or clears the tab's workspace
+    // while the switch runs.
+    auth.current = { authenticated: false, loading: true, user: null };
+    sessionStorage.setItem("organizationId", ORG_A);
+    writeSessionWorkspace({
+      id: "ws-1",
+      name: "Analytics",
+      displayName: "Analytics",
       role: "Owner",
       wsLevel: 15,
+      orgId: ORG_A,
     });
   });
 
   it("sends the destination as the request's workspace header", async () => {
     axios.post.mockResolvedValue({
       data: {
-        workspace: { id: "ws-new", name: "New", display_name: "New" },
-        user_role: "Owner",
+        workspace: { id: "ws-2", name: "Research", display_name: "Research" },
+        user_role: "Member",
       },
     });
+
     const { result } = renderHook(() => useWorkspace(), {
       wrapper: WorkspaceProvider,
     });
-    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-old");
-
-    await act(() => result.current.switchWorkspace("ws-new"));
+    await act(() => result.current.switchWorkspace("ws-2", "ws-1"));
 
     expect(axios.post).toHaveBeenCalledWith(
       "/workspaces/switch/",
-      { old_workspace_id: "ws-old", new_workspace_id: "ws-new" },
-      { headers: { "X-Workspace-Id": "ws-new" } },
+      { old_workspace_id: "ws-1", new_workspace_id: "ws-2" },
+      { headers: { "X-Workspace-Id": "ws-2" } },
     );
-    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-new");
-    expect(readSessionWorkspaceForOrg(ORG_A)?.id).toBe("ws-new");
+    expect(readSessionWorkspaceForOrg(ORG_A)?.id).toBe("ws-2");
+    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-2");
     expect(assigned).toEqual(["/dashboard/develop"]);
   });
 
   it("leaves the tab on its workspace when the switch is refused", async () => {
-    const refusal = { statusCode: 403, code: "permission_denied" };
+    const refusal = {
+      status: false,
+      type: "permission_error",
+      code: "tenant_selection_unavailable",
+      detail: "Access denied to this workspace",
+      message: "Access denied to this workspace",
+      result: "Access denied to this workspace",
+      statusCode: 403,
+    };
     axios.post.mockRejectedValue(refusal);
+
     const { result } = renderHook(() => useWorkspace(), {
       wrapper: WorkspaceProvider,
     });
+    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-1");
 
     await act(async () => {
-      await expect(result.current.switchWorkspace("ws-new")).rejects.toBe(
-        refusal,
-      );
+      await expect(
+        result.current.switchWorkspace("ws-2", "ws-1"),
+      ).rejects.toBe(refusal);
     });
 
-    // The destination header was for that request only.
-    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-old");
-    expect(readSessionWorkspaceForOrg(ORG_A)?.id).toBe("ws-old");
+    expect(result.current.currentWorkspaceId).toBe("ws-1");
+    expect(readSessionWorkspaceForOrg(ORG_A)).toMatchObject({
+      id: "ws-1",
+      name: "Analytics",
+      role: "Owner",
+      wsLevel: 15,
+      orgId: ORG_A,
+    });
+    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-1");
     expect(assigned).toEqual([]);
   });
 });

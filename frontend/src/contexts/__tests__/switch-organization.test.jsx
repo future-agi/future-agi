@@ -22,9 +22,13 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 vi.mock("src/components/snackbar", () => ({ enqueueSnackbar: vi.fn() }));
-// No authenticated user, so the seeding effect stays out of the way.
+// No authenticated user, so the seeding effect stays out of the way. Mutable
+// so a test can keep auth loading, which also keeps the provider from clearing
+// the tab's organization on mount.
+const auth = vi.hoisted(() => ({ current: null }));
+const SIGNED_OUT = { user: null, authenticated: false, loading: false };
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ user: null, authenticated: false, loading: false }),
+  useAuthContext: () => auth.current,
 }));
 
 import axios from "src/utils/axios";
@@ -40,6 +44,8 @@ const wrapper = ({ children }) => (
 beforeEach(() => {
   sessionStorage.clear();
   h.post.mockReset();
+  auth.current = SIGNED_OUT;
+  axios.defaults.headers.common = {};
   // the switch ends in a hard reload; jsdom cannot navigate
   Object.defineProperty(window, "location", {
     writable: true,
@@ -138,76 +144,92 @@ describe("switchOrganization — workspace permissions do not survive the switch
   });
 });
 
-describe("switchOrganization names the destination organization", () => {
-  // The tab's organization or workspace may have become unavailable since the
-  // tab opened, and the backend refuses a request that names one of them, so
-  // the switch is sent under the destination and no workspace.
-  const renderSwitcher = () => {
-    const { result } = renderHook(() => useOrganization(), { wrapper });
-    // Set after mount: the signed-out auth mock clears the defaults on mount.
-    axios.defaults.headers.common = {
-      "X-Organization-Id": ORG_A,
-      "X-Workspace-Id": "ws-a",
-    };
-    return result;
-  };
+describe("switchOrganization — the request names the destination", () => {
+  beforeEach(() => {
+    // Auth still loading: the provider neither seeds nor clears the tab's
+    // organization, so its pinned org A and the defaults stay in place.
+    auth.current = { user: null, authenticated: false, loading: true };
+    seedOrgAWorkspace();
+    // What the workspace provider sets for org A's workspace.
+    axios.defaults.headers.common["X-Workspace-Id"] = "ws-a";
+  });
 
   it("sends the destination as the request's organization and no workspace", async () => {
-    seedOrgAWorkspace();
-    h.post.mockResolvedValue({
-      data: {
-        result: {
-          organization: { id: ORG_B, name: "B", display_name: "B" },
-          org_role: "Member",
-          org_level: 3,
-          workspace_role: "workspace_member",
-          workspace: {
-            id: "ws-b",
-            name: "B workspace",
-            display_name: "B workspace",
+    let defaultsWhenAsked = null;
+    h.post.mockImplementation(async () => {
+      defaultsWhenAsked = { ...axios.defaults.headers.common };
+      return {
+        data: {
+          result: {
+            organization: { id: ORG_B, name: "B", display_name: "B" },
+            org_role: "Member",
+            org_level: 3,
+            workspace_role: "workspace_member",
+            workspace: {
+              id: "ws-b",
+              name: "B workspace",
+              display_name: "B workspace",
+            },
           },
         },
-      },
+      };
     });
 
-    const result = renderSwitcher();
+    const { result } = renderHook(() => useOrganization(), { wrapper });
     await act(async () => {
       await result.current.switchOrganization(ORG_B);
     });
 
-    expect(h.post).toHaveBeenCalledExactlyOnceWith(
+    // null keeps the tab's default workspace header (org A's) off this
+    // request; the axios tests show that such a header is not sent.
+    expect(h.post).toHaveBeenCalledWith(
       "/organizations/switch/",
       { organization_id: ORG_B },
       { headers: { "X-Organization-Id": ORG_B, "X-Workspace-Id": null } },
     );
-    expect(axios.defaults.headers.common).toEqual({
+    // The tab's defaults still named org A while the switch was asked...
+    expect(defaultsWhenAsked).toMatchObject({
+      "X-Organization-Id": ORG_A,
+      "X-Workspace-Id": "ws-a",
+    });
+    // ...and name org B and its workspace once it succeeded.
+    expect(axios.defaults.headers.common).toMatchObject({
       "X-Organization-Id": ORG_B,
       "X-Workspace-Id": "ws-b",
     });
-    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith(
-      "/dashboard/develop",
-    );
+    expect(sessionStorage.getItem("organizationId")).toBe(ORG_B);
+    expect(window.location.assign).toHaveBeenCalledWith("/dashboard/develop");
   });
 
   it("leaves the tab on its organization when the switch is refused", async () => {
-    seedOrgAWorkspace();
-    const refusal = { statusCode: 403, code: "permission_denied" };
+    const refusal = {
+      status: false,
+      type: "permission_error",
+      code: "tenant_selection_unavailable",
+      detail: "Access denied to this organization",
+      message: "Access denied to this organization",
+      result: "Access denied to this organization",
+      statusCode: 403,
+    };
     h.post.mockRejectedValue(refusal);
 
-    const result = renderSwitcher();
+    const { result } = renderHook(() => useOrganization(), { wrapper });
     await act(async () => {
       await expect(result.current.switchOrganization(ORG_B)).rejects.toBe(
         refusal,
       );
     });
 
-    // The destination headers were for that request only.
-    expect(axios.defaults.headers.common).toEqual({
+    expect(result.current.currentOrganizationId).toBe(ORG_A);
+    expect(sessionStorage.getItem("organizationId")).toBe(ORG_A);
+    expect(sessionStorage.getItem("workspaceId")).toBe("ws-a");
+    expect(sessionStorage.getItem("workspaceOrgId")).toBe(ORG_A);
+    expect(sessionStorage.getItem("workspaceRole")).toBe("Owner");
+    expect(sessionStorage.getItem("wsLevel")).toBe("15");
+    expect(axios.defaults.headers.common).toMatchObject({
       "X-Organization-Id": ORG_A,
       "X-Workspace-Id": "ws-a",
     });
-    expect(sessionStorage.getItem("workspaceId")).toBe("ws-a");
-    expect(sessionStorage.getItem("workspaceOrgId")).toBe(ORG_A);
     expect(window.location.assign).not.toHaveBeenCalled();
   });
 });

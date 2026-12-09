@@ -197,14 +197,14 @@ export function OrganizationProvider({ children }) {
   // Switch organization — called from UI
   const switchOrganization = useCallback(async (newOrganizationId) => {
     try {
+      // Asked under the destination organization. The tab's workspace
+      // belongs to the organization being left, so this request names no
+      // workspace: null keeps the tab's default workspace header off it. The
+      // tab's defaults and storage change only after the switch succeeds; a
+      // refused switch leaves the tab on its organization.
       const response = await axios.post(
         endpoints.organizations.switch,
         { organization_id: newOrganizationId },
-        // Sent under the destination organization and no workspace, not the
-        // tab's current ones: those may have become unavailable since the tab
-        // opened, and the backend refuses a request that names them. The view
-        // checks access to the destination itself. These headers are for this
-        // request only; the defaults change below once the switch lands.
         {
           headers: {
             "X-Organization-Id": newOrganizationId,
