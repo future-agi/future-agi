@@ -52,8 +52,9 @@ on:
     inputs:
       backend_setup:
         type: choice
+        # Every other event uses tuned; baseline is the rollback and the control.
         description: Frozen shard dependency/service setup for a paired timing run
-        default: baseline
+        default: tuned
         options: [baseline, overlap, tuned]
 
 permissions:
@@ -447,11 +448,12 @@ jobs:
       contents: read
       actions: read # read the dev timing and database dump artifacts
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    # Room for the bounded Temporal (180 s) and lock wheel (4 min step cap)
-    # fetches on a cold cache when GitHub is failing (12 minutes before),
+    # Room for the bounded Temporal (180 s) and lock wheel (11 min step cap,
+    # with the hdbscan build) fetches on a cold cache when GitHub is failing
+    # (19 minutes before),
     # plus the two steps (30 minutes, capped) that migrate this run's own
     # dump when no saved one matched, and 3 for an ancestor's dump.
-    timeout-minutes: 50
+    timeout-minutes: 55
     outputs:
       db_artifact: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
       db_recipe: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
@@ -543,18 +545,21 @@ jobs:
       # of once per job: every `uv sync` that selects one skips it with
       # --no-install-package and installs this copy offline (lock-wheels action).
       # The sha256 uv.lock records at this commit is the only trust anchor.
+      # --build: also one wheel of each sdist-only package (hdbscan), built
+      # here from the sdist uv.lock pins instead of in every shard.
       - name: Key the lock wheels by their uv.lock hashes
         id: lock-wheels
-        run: python3 -I futureagi/.ci/lock_wheels.py key futureagi/uv.lock >> "$GITHUB_OUTPUT"
+        run: python3 -I futureagi/.ci/lock_wheels.py key --build futureagi/uv.lock >> "$GITHUB_OUTPUT"
       - name: Restore lock wheels (verified against uv.lock before use)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/lock-wheels-cache
           key: ${{ steps.lock-wheels.outputs.key }}
       - name: Prefetch and verify lock wheels once per run
-        # The script stops retrying after 180 s; this caps a stalled transfer.
-        timeout-minutes: 4
-        run: python3 -I futureagi/.ci/lock_wheels.py fetch futureagi/uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
+        # The script stops each fetch's retries after 180 s and the build
+        # after 240 s (10 minutes in all); this caps a stalled transfer.
+        timeout-minutes: 11
+        run: python3 -I futureagi/.ci/lock_wheels.py fetch --build futureagi/uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
       - name: Distribute verified lock wheels to backend jobs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -618,7 +623,7 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
           # Migrate needs no object store. MinIO is the one image from GHCR,
           # whose rate limit failed this step four times in one queue burst
           # (8 Dec), and every shard then migrated from zero.
@@ -835,7 +840,7 @@ jobs:
 
       - uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
           # The same setup steps on either pool. Off the hosted pool (the guard
           # above ran) the uv cache is off, neither restored nor saved, and the
           # apt packages cache under an mq-bs- key that no hosted, dev, main,
@@ -1091,9 +1096,11 @@ jobs:
           cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm
+        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan
 
       - uses: ./.github/actions/backend-test-packages/lock-wheels
+        with:
+          built: "true"
 
       - name: Start test services
         # Only the pull retries; a failed `up` is a real service failure.
@@ -1173,7 +1180,7 @@ jobs:
 
       - uses: ./.github/actions/backend-test-packages/database
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
           forward: ${{ needs.plan.outputs.db_forward }}
@@ -1279,7 +1286,7 @@ jobs:
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
       # The shared frozen --all-extras install includes audio. Do not resync
       # here: lock-wheels has already installed the verified model artifact.
       - name: Verify the audio extra in the shard environment
