@@ -37,6 +37,7 @@ class HarnessImageWorldInspection(BaseModel):
 
     class Status(models.TextChoices):
         INSPECTED = "inspected", "Inspected"
+        BUILDING = "building", "Building"
         PROVED = "proved", "Proved"
         PUBLISHED = "published", "Published"
 
@@ -79,6 +80,14 @@ class HarnessImageWorldInspection(BaseModel):
     check_details = models.JSONField(default=dict)
     inspected_at = models.DateTimeField(null=True, blank=True)
     schema_sql = models.TextField(blank=True, default="")
+    alk_inspection = models.JSONField(null=True, blank=True)
+    design_job = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="image_world_inspections",
+    )
     release = models.ForeignKey(
         HarnessEnvironmentRelease,
         on_delete=models.SET_NULL,

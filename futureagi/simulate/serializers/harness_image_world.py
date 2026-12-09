@@ -98,6 +98,17 @@ class HarnessImageWorldPublishRequestSerializer(serializers.Serializer):
     )
 
 
+class HarnessImageWorldBuildRequestSerializer(serializers.Serializer):
+    name = serializers.RegexField(
+        RELEASE_NAME_REGEX,
+        max_length=RELEASE_NAME_MAX_LENGTH,
+        required=False,
+        allow_blank=False,
+        allow_null=True,
+        help_text="Optional release slug matching ^[a-z][a-z0-9_]*$.",
+    )
+
+
 class HarnessImageWorldResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -105,7 +116,8 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
     runtime = serializers.CharField()
     probe_source = serializers.CharField(allow_blank=True)
     resolved_image_digest = serializers.CharField(allow_blank=True)
-    status = serializers.CharField()
+    status = serializers.SerializerMethodField()
+    design_job_id = serializers.UUIDField(allow_null=True, read_only=True)
     tables = serializers.ListField(child=serializers.DictField())
     tools = serializers.ListField(child=serializers.DictField())
     personal_data = serializers.ListField(child=serializers.DictField())
@@ -121,6 +133,11 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
     inspected_at = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()
+
+    def get_status(self, obj) -> str:
+        from simulate.services.harness_image_worlds import effective_inspection_status
+
+        return effective_inspection_status(obj)
 
 
 class HarnessImageWorldListResponseSerializer(serializers.Serializer):
