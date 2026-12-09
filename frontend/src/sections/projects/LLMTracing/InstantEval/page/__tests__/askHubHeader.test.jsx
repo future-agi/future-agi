@@ -372,7 +372,9 @@ describe("a hub Ask run's Live dot", () => {
   it("shows Live once Keep answering starts a task, without reopening the run", async () => {
     const TASK = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
     fakes.findTask
-      // The header's first lookup, then Keep answering's duplicate check.
+      // The header's first lookup, then Keep answering's check for a stopped
+      // task (the hub resumes one) and its duplicate check on Start.
+      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValue({ id: TASK, status: "pending" });
@@ -384,7 +386,7 @@ describe("a hub Ask run's Live dot", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Keep answering new traces" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect(
       await screen.findByText("Task saved. Check its status on the task page."),
     ).toBeInTheDocument();
