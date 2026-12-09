@@ -63,23 +63,25 @@ trace_pnpm="$pnpm_tools/$trace_pnpm_ver/node_modules/.bin/pnpm"
 
 (
   cd "$sdk/typescript/futureagi"
+  export PATH="$(dirname "$sdk_pnpm"):$PATH"
   XDG_CACHE_HOME="$pnpm_tools/cache-sdk" XDG_STATE_HOME="$pnpm_tools/state-sdk" \
-    "$sdk_pnpm" install --store-dir "$pnpm_tools/store-sdk" --ignore-workspace --frozen-lockfile --ignore-scripts
-  "$sdk_pnpm" run build
+    pnpm install --store-dir "$pnpm_tools/store-sdk" --ignore-workspace --frozen-lockfile --ignore-scripts
+  pnpm run build
   # Some npm releases still run the package's prepare script (`pnpm run build`)
-  # during pack; give it the lockfile's pnpm instead of a missing global CLI.
-  PATH="$(dirname "$sdk_pnpm"):$PATH" npm pack --ignore-scripts --pack-destination "$dist"
+  # during pack; PATH already places the lockfile's pinned pnpm first.
+  npm pack --ignore-scripts --pack-destination "$dist"
 ) &
 pid_sdk=$!
 
 (
   cd "$traceai/typescript"
+  export PATH="$(dirname "$trace_pnpm"):$PATH"
   XDG_CACHE_HOME="$pnpm_tools/cache-traceai" XDG_STATE_HOME="$pnpm_tools/state-traceai" \
-    "$trace_pnpm" --filter '@traceai/fi-core...' install --store-dir "$pnpm_tools/store-traceai" --frozen-lockfile --ignore-scripts
-  "$trace_pnpm" --workspace-concurrency=1 --filter '@traceai/fi-core...' run build
+    pnpm --filter '@traceai/fi-core...' install --store-dir "$pnpm_tools/store-traceai" --frozen-lockfile --ignore-scripts
+  pnpm --workspace-concurrency=1 --filter '@traceai/fi-core...' run build
   pack_pids=()
   for pkg in fi-semantic-conventions fi-core; do
-    "$trace_pnpm" --dir "packages/$pkg" pack --pack-destination "$dist" &
+    pnpm --dir "packages/$pkg" pack --pack-destination "$dist" &
     pack_pids+=($!)
   done
   pack_status=0

@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
@@ -61,6 +62,7 @@ export async function inOrder(pool, tasks, consume) {
 function createBatchExporter({ python, env, signal }) {
   let child = null;
   let batchSupported = true;
+  let decoder = null;
   let buffer = '';
   let bufferBytes = 0;
   let lines = [];
@@ -96,6 +98,7 @@ function createBatchExporter({ python, env, signal }) {
   };
 
   const startBatch = (request) => {
+    decoder = new StringDecoder('utf8');
     buffer = '';
     bufferBytes = 0;
     lines = [];
@@ -123,7 +126,7 @@ function createBatchExporter({ python, env, signal }) {
         wake();
         return;
       }
-      buffer += chunk.toString('utf8');
+      buffer += decoder.write(chunk);
       let newline = buffer.indexOf('\n');
       while (newline !== -1) {
         lines.push(buffer.slice(0, newline));
@@ -139,6 +142,8 @@ function createBatchExporter({ python, env, signal }) {
       wake();
     });
     proc.on('close', (code, sig) => {
+      const tail = decoder ? decoder.end() : '';
+      if (tail && !terminalError) buffer += tail;
       if (buffer.length > 0 && !terminalError) {
         lines.push(buffer);
         buffer = '';
@@ -223,9 +228,9 @@ function createBatchExporter({ python, env, signal }) {
     if (!proc || closed) return;
     await new Promise((resolve) => {
       const done = () => { clearTimeout(killTimer); resolve(); };
-      const killTimer = setTimeout(() => { proc.kill('SIGTERM'); }, 5_000);
+      const killTimer = setTimeout(() => { proc.kill('SIGKILL'); }, 5_000);
       proc.once('close', done);
-      if (signal?.aborted) proc.kill('SIGTERM');
+      if (signal?.aborted || terminalError) proc.kill('SIGTERM');
       else proc.stdin.end();
     });
   };

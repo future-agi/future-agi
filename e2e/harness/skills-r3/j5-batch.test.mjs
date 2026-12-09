@@ -628,3 +628,38 @@ test('context-campaign-export.py serves single-shot, --batch and first-arg --bat
   const badArgv = await runPy([req1.plan_path, req1.repository_id, req1.base_commit, '1', '1', '--unknown']);
   assert.notEqual(badArgv.code, 0);
 });
+
+test('batch exporter decodes split multi-byte UTF-8 chunks without corruption', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'j5-batch-utf8-'));
+  const python = join(dir, 'python');
+  // Emit a JSON response containing a 3-byte UTF-8 character (`—`) split across two writes.
+  await writeFile(python, `#!/usr/bin/env node
+const readline = require('node:readline');
+const args = process.argv.slice(2);
+if (args[1] === '-m') { console.log('{}'); process.exit(0); }
+const emitSplit = (repo) => {
+  const payload = Buffer.from(JSON.stringify({
+    plan: { desired_version_id: '${desired}', plan_digest: 'sha256:' + String(repo).padStart(64, '0'), local_review_required: false },
+    contents: {}, review_group: { key: 'sha256:utf8', delta: { note: 'review — ok' } }, review_exception: null,
+  }) + '\\n', 'utf8');
+  const splitAt = payload.indexOf(0xe2) + 1;
+  process.stdout.write(payload.subarray(0, splitAt));
+  setTimeout(() => process.stdout.write(payload.subarray(splitAt)), 10);
+};
+emitSplit(args[3]);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (trimmed) emitSplit(JSON.parse(trimmed).repository_id);
+});
+rl.on('close', () => process.exit(0));
+`);
+  await chmod(python, 0o755);
+  const targets = [target(1), target(2)];
+  const { hub, executor } = fakes(targets);
+  const selected = selectedFor([1, 2], dir);
+  const review = await new CampaignBatch({ hub, executor, python, concurrency: 2 })
+    .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir: dir });
+  assert.equal(review.groups.length, 1);
+  assert.equal(review.groups[0].delta.note, 'review — ok');
+});
