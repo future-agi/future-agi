@@ -545,8 +545,11 @@ def process_aws_launch_software(registration_token):
         return response_data, None
 
     except Exception as e:
-        logger.error(f"Error processing AWS launch software: {str(e)}")
-        return None, f"Launch processing failed: {str(e)}"
+        # The text can carry the registration token or a provider error body.
+        logger.error(
+            "aws_marketplace_launch_processing_failed", error_type=type(e).__name__
+        )
+        return None, "Could not process the marketplace launch."
 
 
 def process_aws_onboarding(onboarding_token, email, full_name):

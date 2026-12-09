@@ -357,6 +357,13 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- end -}}
 {{- if not $redisTls }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
+{{- /* With fiCollector.persistence the volume outlives the pod: each pod keeps its
+files in a directory named after itself (POD_NAME, set in the Deployment), which
+the collector creates. */ -}}
+{{- if ($v.fiCollector.persistence | default dict).enabled -}}
+{{- $_ := set $plain "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/$(POD_NAME)/dead_letter.jsonl" -}}
+{{- $_ := set $plain "FI_OBSERVED_CATALOG_SPOOL_DIR" "/var/lib/fi-collector/$(POD_NAME)/observed-catalog" -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "collector") | fromYaml) $overrides -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}

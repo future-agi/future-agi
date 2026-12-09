@@ -19,7 +19,9 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
+import InsightsReplayScope from "src/components/insights-replay-scope";
 import { paths } from "src/routes/paths";
+import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
 import {
@@ -133,6 +135,7 @@ function RunPane({
       unit={run.unit || unit}
       scope={launch ? { label: launch.label, filters: launch.filters } : null}
       creating={!taskId}
+      launched={Boolean(launch)}
       onRunAgain={
         RERUNNABLE_STATES.has(run.status) &&
         run.questions.every((q) => q.configId)
@@ -649,51 +652,59 @@ export default function AskPage() {
     content = null;
   }
 
+  // Session Replay records the page as an empty box, portals included.
   return (
-    <Box sx={{ display: "flex", height: "100%", minHeight: 0 }}>
-      <AskRail
-        projectId={observeId}
-        configsById={configsById}
-        selectedId={isNew ? null : runId}
-        openProgress={openProgress}
-        collapsed={collapsed}
-        onToggle={toggleRail}
-        onNew={() => startOver()}
-        onRecreate={(runItem) => recreateQuestions(runItem.items, runItem.unit)}
-        onOpen={(runItem) =>
-          go({
-            [ASK_RUN_PARAM]: runItem.taskId,
-            [ASK_UNIT_PARAM]: runItem.unit,
-          })
-        }
-      />
+    <InsightsReplayScope>
       <Box
-        sx={{
-          flex: 1,
-          minWidth: 0,
-          overflowY: "auto",
-          ...(composer &&
-            !pending && {
-              display: "flex",
-              flexDirection: "column",
-              // A question box focused as it is added scrolls clear of the
-              // composer's pinned action row.
-              scrollPaddingBottom: 160,
-            }),
-        }}
+        {...INSIGHTS_REPLAY_BLOCK_PROPS}
+        sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
-        {startError && !isNew && (
-          <Alert
-            severity="error"
-            onClose={() => setStartError(null)}
-            sx={{ mx: 3, mt: 2.5 }}
-          >
-            {startError}
-          </Alert>
-        )}
-        {composer}
-        {content}
+        <AskRail
+          projectId={observeId}
+          configsById={configsById}
+          selectedId={isNew ? null : runId}
+          openProgress={openProgress}
+          collapsed={collapsed}
+          onToggle={toggleRail}
+          onNew={() => startOver()}
+          onRecreate={(runItem) =>
+            recreateQuestions(runItem.items, runItem.unit)
+          }
+          onOpen={(runItem) =>
+            go({
+              [ASK_RUN_PARAM]: runItem.taskId,
+              [ASK_UNIT_PARAM]: runItem.unit,
+            })
+          }
+        />
+        <Box
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            overflowY: "auto",
+            ...(composer &&
+              !pending && {
+                display: "flex",
+                flexDirection: "column",
+                // A question box focused as it is added scrolls clear of the
+                // composer's pinned action row.
+                scrollPaddingBottom: 160,
+              }),
+          }}
+        >
+          {startError && !isNew && (
+            <Alert
+              severity="error"
+              onClose={() => setStartError(null)}
+              sx={{ mx: 3, mt: 2.5 }}
+            >
+              {startError}
+            </Alert>
+          )}
+          {composer}
+          {content}
+        </Box>
       </Box>
-    </Box>
+    </InsightsReplayScope>
   );
 }

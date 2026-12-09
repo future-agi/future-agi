@@ -6,6 +6,12 @@
 # own migrate as always: it applies nothing and sends post_migrate, so the
 # seed rows come from the code under test.
 #
+# DUMP_KEY, when set, is the key the record was saved under, and KEY the
+# leg's own: an ancestor's dump, or another stack's (e2e_db.py CONSUMERS).
+# The boot's migrate then applies what the dump lacks: the added migrations,
+# or the apps the stack adds. The run's control compares that with a fresh
+# migrate.
+#
 # Anything that goes wrong puts the leg back where a leg with no dump starts
 # (`compose down -v`: no container, no volume), and the boot migrates from
 # zero: a restore that fails does not fail the leg. RESULT then says why; a
@@ -26,6 +32,7 @@
 #   could not be undone: <reason>  a volume is left: the leg stops here
 set -uo pipefail
 : "${KEY?}" "${STACK?}" "${RESTORE:?}" "${ROLE:?}" "${RECORD:?}" "${RESULT:?}"
+dump_key=${DUMP_KEY:-$KEY}
 
 here=$(cd "$(dirname "$0")" && pwd)
 pg=(bin/e2e compose exec -T postgres)
@@ -70,6 +77,7 @@ fall_back() {
     exit 5
   fi
   echo "::warning title=E2E database reuse::The saved dump was not restored ($1). This leg migrates from zero.$detail"
+  echo "dump-fallback: $1; migrating from zero"
   say "fell back: $1"
   exit 0
 }
@@ -80,12 +88,12 @@ if [[ $ROLE == zero ]]; then say zero; exit 0; fi
 
 [[ -n $KEY ]] || fall_back "no key was handed to this leg"
 # The plan job verified it too; this leg checks the copy it downloaded.
-saved=$("${tool[@]}" verify "$RECORD" "$KEY") || fall_back "the downloaded dump does not verify"
+saved=$("${tool[@]}" verify "$RECORD" "$dump_key") || fall_back "the downloaded dump does not verify"
 # Postgres alone, empty: what the boot would start first.
 bin/e2e compose up -d --wait postgres > /dev/null 2>&1 || fall_back "Postgres did not start"
 version=$("${pg[@]}" psql -X -U "$user" -d postgres -At -c 'SHOW server_version_num') ||
   fall_back "could not read the Postgres version"
-recipe=$("${tool[@]}" recipe "$KEY" "$version") || fall_back "could not read the Postgres version"
+recipe=$("${tool[@]}" recipe "$dump_key" "$version") || fall_back "could not read the Postgres version"
 if [[ $saved != "$recipe" ]]; then
   # A new Postgres release: the dump is not for this server. Nothing written.
   say "miss: Postgres version"
@@ -103,7 +111,8 @@ rows=$("${dump_tool[@]}" seed-digest "$user" "$database" "${pg[@]}") ||
 # before anything that needs it starts. The list, and why the others need
 # nothing: OutsideTest in futureagi/.ci/test_e2e_db.py.
 case $STACK in
-  distributed)
+  # Error Feed runs the Distributed topology, with its own Temporal.
+  distributed | error-feed)
     # tracer 0093 registers the eval-task search attributes in Temporal.
     # Without them every eval-task workflow hangs. The stack refuses that
     # migration's own command outside migrate (model_hub/apps.py allows only

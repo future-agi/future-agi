@@ -78,7 +78,13 @@ const formFor = (picked) => ({
 const restoredForm = (saved) =>
   saved?.form ? { ...formFor(saved.picked), ...saved.form, values: {} } : null;
 
-export default function ConnectCodeForm({ kind, item, onBusyChange }) {
+export default function ConnectCodeForm({
+  kind,
+  item,
+  onBusyChange,
+  layerAt,
+  onBackStep,
+}) {
   const way = item?.id || kind;
   const formKey = buildDraftKey(way, "form");
   const [saved] = useState(() => readBuildDraft(formKey));
@@ -96,6 +102,15 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
     const { values: _values, ...kept } = form;
     saveBuildDraft(formKey, { picked, form: kept });
   }, [formKey, picked, form]);
+
+  useEffect(() => {
+    if (!picked || !onBackStep || layerAt == null) return undefined;
+    onBackStep(layerAt, () => {
+      setPicked(null);
+      setForm(null);
+    });
+    return () => onBackStep(layerAt, null);
+  }, [picked, onBackStep, layerAt]);
 
   if (!picked) {
     const Flow = kind === "upload" ? UploadConnectFlow : GitHubConnectFlow;
@@ -207,6 +222,8 @@ ConnectCodeForm.propTypes = {
   kind: PropTypes.oneOf(["github", "upload"]).isRequired,
   item: PropTypes.object,
   onBusyChange: PropTypes.func,
+  layerAt: PropTypes.number,
+  onBackStep: PropTypes.func,
 };
 
 export function GitHubCodeForm(props) {

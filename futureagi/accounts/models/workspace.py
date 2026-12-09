@@ -18,6 +18,7 @@ class Workspace(BaseModel):
     )
     is_active = models.BooleanField(default=True)
     is_default = models.BooleanField(default=False)
+    allow_production_scenarios = models.BooleanField(default=True, db_default=True)
     # Deleting the account that created a workspace keeps the workspace and
     # everyone's memberships in it; only this link is cleared.
     created_by = models.ForeignKey(

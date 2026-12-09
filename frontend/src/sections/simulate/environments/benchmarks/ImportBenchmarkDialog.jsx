@@ -431,7 +431,7 @@ function ImportBenchmarkDialogContent({
       setStepIndex(3);
     };
   } else {
-    primaryLabel = lockRunning ? "Sealing in E2B…" : "Lock release";
+    primaryLabel = lockRunning ? "Sealing…" : "Lock release";
     primaryValid =
       parityMatched &&
       !lockRunning &&
