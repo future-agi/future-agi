@@ -762,21 +762,26 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
         pending.push((async () => { captured.push({ status: r.status(), query, body: await r.json(), scope: await headers(r) }); })()
           .catch(error => { errors.push(String(error)); }));
       };
-      const chooseOption = async (name: string) => {
+      let deadline: number | undefined;
+      // A zero timeout disables the assertion timeout in Playwright.
+      const remaining = () => deadline === undefined ? UI_READY : Math.max(1, deadline - Date.now());
+      const chooseOption = async (name: string, finalOption: boolean) => {
         const listbox = page.getByRole('listbox');
         await listbox.getByRole('option', { name, exact: true }).click();
-        await expect(listbox).toBeHidden({ timeout: UI_READY });
+        if (finalOption) deadline = Date.now() + UI_READY;
+        await expect(listbox).toBeHidden({ timeout: remaining() });
       };
       page.on('response', listener);
       try {
         let openPickerTrigger: Locator | undefined;
         await panel.getByRole('combobox').first().click();
-        await chooseOption(operatorLabels[config.filter_op] ?? config.filter_op);
-        if (!['is_null', 'is_not_null'].includes(config.filter_op)) {
+        const nullOperator = ['is_null', 'is_not_null'].includes(config.filter_op);
+        await chooseOption(operatorLabels[config.filter_op] ?? config.filter_op, nullOperator);
+        if (!nullOperator) {
           if (config.filter_type === 'number') await page.getByPlaceholder('Value', { exact: true }).fill(String(config.filter_value));
           else if (config.filter_type === 'boolean') {
             await panel.getByRole('combobox').last().click();
-            await chooseOption(String(config.filter_value));
+            await chooseOption(String(config.filter_value), true);
           } else if (config.filter_type === 'map') await page.getByPlaceholder('{"key":"value"}', { exact: true }).fill(JSON.stringify(config.filter_value));
           else {
             const valueScope = { source: config.col_type === 'SPAN_ATTRIBUTE' ? 'traces' : 'sessions',
@@ -825,9 +830,7 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
           }
         }
         await test.step('Dismiss the filter panel', async () => {
-          const deadline = Date.now() + UI_READY;
-          // A zero timeout disables the assertion timeout in Playwright.
-          const remaining = () => Math.max(1, deadline - Date.now());
+          deadline ??= Date.now() + UI_READY;
           if (openPickerTrigger) {
             await page.keyboard.press('Escape');
             await expect(openPickerTrigger).toHaveAttribute('aria-expanded', 'false', { timeout: remaining() });
