@@ -69,12 +69,6 @@ const FormTextFieldV2 = React.forwardRef(
                 ?.message || helperText
             }
             sx={{
-              "& .MuiOutlinedInput-notchedOutline legend": {
-                width:
-                  (label?.length || 0) > 7
-                    ? `${(label?.length || 0) - 1}ch`
-                    : `${label?.length || 0}ch`,
-              },
               "& .MuiFormHelperText-root": {
                 marginLeft: 0,
               },
@@ -122,7 +116,7 @@ const FormTextFieldV2 = React.forwardRef(
                   },
               },
             }}
-            // The theme places the label above the field on whatever surface is behind it.
+            // Label layout comes from the theme; inline label styles here overrode it.
             InputLabelProps={{ shrink: true }}
             {...rest}
           />
