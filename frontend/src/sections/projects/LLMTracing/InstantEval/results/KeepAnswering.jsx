@@ -10,6 +10,7 @@ import {
   LiveTaskUnchecked,
   createContinuousTask,
   findContinuousTask,
+  resumeLiveTask,
 } from "../useInstantEval";
 import { unitMeta } from "../instantEvalUnits";
 
@@ -34,14 +35,18 @@ export default function KeepAnswering({
   billed = false,
   disabled = false,
   onSaved,
+  resumeStopped = false,
 }) {
   const noun = unitMeta(unit);
   const { user } = useSafeAuthContext();
   const [state, setState] = useState({ step: "idle" });
   const paused = (status) => unit === "sessions" && status === PAUSED;
-  const start = async () => {
-    setState({ step: "working" });
+  const subject = run.items.length > 1 ? `these ${run.items.length} questions` : "this question";
+  const start = async (review = false) => {
+    if (disabled) return;
+    setState({ ...state, step: review ? "checking" : "working" });
     let createAttempted = false;
+    let resumeAttempted = false;
     const creationUnconfirmed =
       "Creation unconfirmed. Check Tasks before creating another.";
     try {
@@ -51,14 +56,32 @@ export default function KeepAnswering({
         scopeFilters: run.scopeFilters || [],
         unit,
         userId: user?.id,
+        resumeStopped,
       });
+      if (resumeStopped && (!existing || existing.status === "paused")) {
+        const resumeId = existing?.id;
+        if (review || resumeId !== state.resumeId) {
+          setState({ step: "confirm", resumeId });
+          return;
+        }
+      }
       if (existing) {
-        setState(
-          paused(existing.status)
-            ? { step: "paused", taskId: existing.id }
-            : { step: "done", taskId: existing.id, outcome: "existed" },
-        );
-        onSaved?.(existing.id);
+        // A stopped matching task is started again rather than left stopped.
+        if (resumeStopped && existing.status === "paused") {
+          resumeAttempted = true;
+          await resumeLiveTask(existing.id);
+          setState({ step: "done", taskId: existing.id, outcome: "resumed" });
+          onSaved?.(existing.id);
+          return;
+        }
+        if (paused(existing.status)) {
+          setState({ step: "paused", taskId: existing.id });
+          return;
+        }
+        setState({ step: "done", taskId: existing.id, outcome: "existed" });
+        // Where stopped tasks are resumed (the hub), a task already answering
+        // is already listed, so it is no news.
+        if (!resumeStopped) onSaved?.(existing.id);
         return;
       }
       createAttempted = true;
@@ -74,7 +97,6 @@ export default function KeepAnswering({
         setState({ step: "error", error: creationUnconfirmed });
         return;
       }
-      onSaved?.(taskId);
       // The server handed back a matching task instead of saving one.
       if (paused(created.matchedStatus)) {
         setState({ step: "paused", taskId });
@@ -85,6 +107,7 @@ export default function KeepAnswering({
         taskId,
         outcome: created.matchedStatus === undefined ? "saved" : "existed",
       });
+      onSaved?.(taskId);
     } catch (error) {
       setState({
         step: "error",
@@ -95,9 +118,11 @@ export default function KeepAnswering({
             ? error.message
             : getSafeActionErrorMessage(
                 error,
-                createAttempted
-                  ? creationUnconfirmed
-                  : "Could not check for an existing task. No new task was created.",
+                resumeAttempted
+                  ? "The saved task couldn't be resumed. Try again."
+                  : createAttempted
+                    ? creationUnconfirmed
+                    : "Could not check for an existing task. No new task was created.",
               ),
       });
     }
@@ -109,6 +134,7 @@ export default function KeepAnswering({
     try {
       await axios.post(endpoints.project.resumeEvalTask(taskId), {});
       setState({ step: "done", taskId, outcome: "resumed" });
+      onSaved?.(taskId);
     } catch (error) {
       setState({
         step: "error",
@@ -172,21 +198,21 @@ export default function KeepAnswering({
               size="small"
               variant="contained"
               color="primary"
-              disabled={state.step === "working"}
-              onClick={start}
+              disabled={disabled || state.step === "working"}
+              onClick={() => start()}
             >
-              Start
+              {state.resumeId ? "Resume" : "Start"}
             </Button>
           </Stack>
         }
       >
-        Jev will answer{" "}
-        {run.items.length > 1
-          ? `these ${run.items.length} questions`
-          : "this question"}{" "}
-        {unit === "sessions"
-          ? "for each session that matches this view's filters the next time it has activity, including sessions that started earlier. Each session is answered once; later turns don't change its answer."
-          : `for every new ${noun.noun} that matches this view's filters.`}
+        {state.resumeId
+          ? `Jev will finish pending work and answer matching ${noun.plural} that arrived while paused, as well as new arrivals.`
+          : `Jev will answer ${subject} ${
+              unit === "sessions"
+                ? "for each session that matches this view's filters the next time it has activity, including sessions that started earlier. Each session is answered once; later turns don't change its answer."
+                : `for every new ${noun.noun} that matches this view's filters.`
+            }`}
         {billed ? " Every answer is billed as one eval run;" : ""} TypeSafe
         bills its tokens to your own key.
       </Alert>
@@ -206,10 +232,15 @@ export default function KeepAnswering({
         variant="outlined"
         size="small"
         startIcon={<Iconify icon="solar:refresh-circle-linear" width={16} />}
-        disabled={disabled}
-        onClick={() => setState({ step: "confirm" })}
+        disabled={disabled || state.step === "checking"}
+        onClick={() => {
+          if (resumeStopped) start(true);
+          else setState({ step: "confirm" });
+        }}
       >
-        Keep answering new {noun.plural}
+        {state.step === "checking"
+          ? "Checking saved tasks…"
+          : `Keep answering new ${noun.plural}`}
       </Button>
     </>
   );
@@ -223,6 +254,9 @@ KeepAnswering.propTypes = {
   billed: PropTypes.bool,
   // A Viewer reads the run; the server refuses them a live task.
   disabled: PropTypes.bool,
-  // Told once a task is saved, or one was already: the task's id.
+  // Told once a live task is saved or a stopped one resumed, or (outside
+  // the hub) one was already saved: (taskId).
   onSaved: PropTypes.func,
+  // Resume a stopped matching task instead of only pointing to it.
+  resumeStopped: PropTypes.bool,
 };

@@ -19,7 +19,9 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
+import ErrorState from "src/components/error-state";
 import InsightsReplayScope from "src/components/insights-replay-scope";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
@@ -40,7 +42,9 @@ import {
   AskRefused,
   AskSampleTooLarge,
   HISTORY_KEY,
+  LIVE_TASKS_KEY,
   SAVED_QUESTIONS_KEY,
+  canonicalUuid,
   startAskRun,
   useInstantEvalHistory,
   useInstantEvals,
@@ -49,8 +53,8 @@ import { answerLabels } from "../instantEvalPayloads";
 import { draftsFromQuestions } from "../instantEvalUnits";
 import AskComposer from "./AskComposer";
 import AskRail from "./AskRail";
-import AskRunView from "./AskRunView";
-import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
+import AskRunView, { AskRunReadError } from "./AskRunView";
+import { RERUNNABLE_STATES, askRunKeys, isNotFound, useAskRun } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
 import {
   ASK_RUN_PARAM,
@@ -92,7 +96,11 @@ function RunPane({
   configsLoading = false,
   onProgress,
   evaluatorGone = () => false,
+  onEditAsNew,
+  onDeleted,
+  onLiveSaved,
 }) {
+  const { inHub } = useInsightsHub();
   const run = useAskRun({
     projectId,
     taskId,
@@ -128,6 +136,12 @@ function RunPane({
       onFinished?.();
     }
   }, [run.status, onFinished]);
+  if (run.unavailable)
+    return inHub ? (
+      <ErrorState title="This run is unavailable" />
+    ) : (
+      <AskRunReadError run={run} />
+    );
   return (
     <AskRunView
       projectId={projectId}
@@ -146,6 +160,9 @@ function RunPane({
       needsEvaluator={run.questions.some(evaluatorGone)}
       runAgainConfirm={runAgainConfirm}
       onCancelRunAgain={onCancelRunAgain}
+      onEditAsNew={onEditAsNew}
+      onDeleted={onDeleted}
+      onLiveSaved={onLiveSaved}
     />
   );
 }
@@ -165,6 +182,11 @@ RunPane.propTypes = {
   onProgress: PropTypes.func,
   // Whether a question's saved evaluator is gone, so it is recreated.
   evaluatorGone: PropTypes.func,
+  // Insights hub only: the run menu's Edit as a new question and Delete, and
+  // Keep answering saving a live task.
+  onEditAsNew: PropTypes.func,
+  onDeleted: PropTypes.func,
+  onLiveSaved: PropTypes.func,
 };
 
 function Welcome({ onNew }) {
@@ -367,6 +389,61 @@ export default function AskPage() {
     );
     newQuestion(nextUnit);
   };
+  // The run menu's Edit as a new question: the composer, seeded with the
+  // run's questions, over the past week of the run's unit.
+  const editAsNew = (questions, nextUnit) => {
+    setDraftVersion((version) => version + 1);
+    setEdited(null);
+    setCarriedQuestions(
+      draftsFromQuestions(
+        questions.map((question) => ({
+          ...question,
+          question: question.fullQuestion || question.question,
+        })),
+      ),
+    );
+    newQuestion(nextUnit);
+  };
+  // A deleted run leaves History's cached pages at once: with no run chosen
+  // the page opens the newest one, which must not be the run just deleted.
+  const afterDelete = async (taskId) => {
+    const cacheId = (id) => canonicalUuid(id) ?? id;
+    const project = cacheId(observeId);
+    const deleted = cacheId(taskId);
+    const inProject = (id) => cacheId(id) === project;
+    const isDeleted = (id) => cacheId(id) === deleted;
+    const history = {
+      queryKey: [HISTORY_KEY],
+      predicate: ({ queryKey }) => inProject(queryKey[1]),
+    };
+    const detailKinds = Object.values(askRunKeys).map((key) => key(observeId, taskId)[0]);
+    const detail = {
+      predicate: ({ queryKey: [kind, projectId, id] }) =>
+        detailKinds.includes(kind) && inProject(projectId) && isDeleted(id),
+    };
+    await Promise.all([history, detail].map((filter) => queryClient.cancelQueries(filter)));
+    queryClient.removeQueries(detail);
+    setLaunches((current) =>
+      Object.fromEntries(Object.entries(current).filter(([id]) => !isDeleted(id))),
+    );
+    setOpenProgress(null);
+    const withoutRun = (data) =>
+      data?.pages
+        ? {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              runs: (page.runs || []).filter((run) => !isDeleted(run.task_id)),
+            })),
+          }
+        : data;
+    queryClient.setQueriesData(history, withoutRun);
+    queryClient.invalidateQueries(history);
+    setStartError(null);
+    go({}, { replace: true });
+  };
+  const refreshLive = () =>
+    queryClient.invalidateQueries({ queryKey: [LIVE_TASKS_KEY, observeId] });
   // Another unit keeps the date; filters it can't read are dropped, and the
   // page says so.
   const switchUnit = (nextUnit) => {
@@ -634,6 +711,9 @@ export default function AskPage() {
         configsLoading={saved.isLoading}
         onProgress={setOpenProgress}
         evaluatorGone={evaluatorGone}
+        onEditAsNew={editAsNew}
+        onDeleted={afterDelete}
+        onLiveSaved={refreshLive}
       />
     );
   } else if (latest.isError) {
