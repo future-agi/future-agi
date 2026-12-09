@@ -15,6 +15,8 @@ const DEFAULT_TAB = "overview";
 export const AGENT_VERSIONS_PARAM = "agentVersions";
 // Reopens Overview's Connect drawer at a way, e.g. after the GitHub install sends the browser back.
 export const CONNECT_PARAM = "connect";
+// Opens the Scenarios tab's drawer on the scenario with this key.
+export const SCENARIO_PARAM = "scenario";
 
 export default function useWorkspaceTab() {
   const [params, setParams] = useSearchParams();
