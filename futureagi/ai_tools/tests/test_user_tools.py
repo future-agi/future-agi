@@ -3055,9 +3055,12 @@ def test_blank_workspace_name_is_not_written(tool_context, name):
     ).count()
     created = run_tool("create_workspace", {"name": name}, tool_context)
     assert created.error_code == "VALIDATION_ERROR"
-    assert Workspace.no_workspace_objects.filter(
-        organization=tool_context.organization
-    ).count() == count
+    assert (
+        Workspace.no_workspace_objects.filter(
+            organization=tool_context.organization
+        ).count()
+        == count
+    )
 
     original = (workspace.name, workspace.display_name, workspace.description)
     updated = run_tool(
