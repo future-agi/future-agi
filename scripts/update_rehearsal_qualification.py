@@ -316,8 +316,14 @@ print(json.dumps({'postgres':schema}))
             p.equal(self.corpus['source_witnesses_rechecked'], self.corpus['source_witnesses'],
                     'source witnesses changed before snapshot')
             self.observe_source()
+            p.need(hasattr(self, 'reference_registry'), 'pre-start reference scope not measured')
             tables_before_backup = [self.measure_reference_table(entry) for entry in self.reference_registry]
-            p.equal(tables_before_backup, self.sink.reference, 'reference tables changed before backup')
+            # Identity and row count must match the seed-time measurement. Bytes can move
+            # without a write (merges, vacuum), so they are recorded, not compared.
+            counted = ('engine', 'table', 'rows')
+            p.equal([{k: t[k] for k in counted} for t in tables_before_backup],
+                    [{k: t[k] for k in counted} for t in self.sink.reference],
+                    'reference tables changed before backup')
         identity = TargetIdentity(self.target_version, p.manifest_hash(self.target))
         with self.locks():
             state = self.store.read_state()

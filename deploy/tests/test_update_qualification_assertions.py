@@ -141,6 +141,15 @@ class QualificationAssertionTests(unittest.TestCase):
                 with self.subTest(change=change):
                     self.check_primary_snapshot(change, directory)
 
+    def test_primary_snapshot_requires_the_measured_reference_scope(self):
+        driver, _ = driver_fixture()
+        driver._primary_sealed = False
+        driver.observe_source = lambda: None
+        driver.measure_reference_table = mock.Mock()
+        with self.assertRaisesRegex(p.RehearsalError, 'pre-start reference scope not measured'):
+            driver.take_snapshot()
+        driver.measure_reference_table.assert_not_called()
+
     def check_primary_snapshot(self, change, directory):
         driver, _ = driver_fixture()
         driver.reference_registry = [dict(database='postgres', table=name) for name in ('first', 'second')]
@@ -176,7 +185,7 @@ class QualificationAssertionTests(unittest.TestCase):
         expected = ['first', 'second', 'observe', 'first', 'second']
         with mock.patch.object(q.SnapshotMilestone, 'take_snapshot', side_effect=lambda *_: events.append('backup')), \
              mock.patch.object(p.VolumeRoleTransfers, 'finish', return_value={}):
-            if change != 'unchanged':
+            if change == 'append':
                 with self.assertRaisesRegex(p.RehearsalError, 'reference tables changed before backup'):
                     driver.take_snapshot()
                 self.assertEqual(events, expected)
