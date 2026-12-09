@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 
@@ -322,9 +323,11 @@ export default function BuilderConsole({
     lastScrollRef.current = { top: scrollTop, height: scrollHeight };
   };
 
-  // Frozen === the env is not Live yet, so the builder can't accept edits. It
-  // blocks the composer exactly like `running`, but persists across turns.
+  // Frozen === the env is building or awaiting approval, so the builder can't
+  // accept edits yet. Editors can still type a draft; pressing Enter or Send
+  // shows a snackbar explaining why instead of submitting.
   const locked = frozen || !canEdit;
+  const inputDisabled = running || !canEdit || answerWithOptions;
   // An open question that takes only its options holds the composer too, saying so.
   const blocked = running || locked || answerWithOptions;
   const reason = !canEdit
@@ -332,6 +335,7 @@ export default function BuilderConsole({
     : frozenReason || CONSOLE_COPY.frozen;
 
   const hasContent = draft.trim() || scaffolds.length > 0 || files.length > 0;
+  const sendEnabled = Boolean(hasContent) && !inputDisabled;
 
   // "Busy" drives the working indicator: the brief send round-trip (running) OR a
   // turn still in flight (canStop = a queued/responding message waiting on the
@@ -344,13 +348,20 @@ export default function BuilderConsole({
   // One button: Stop while there's something to stop, Send as soon as the user types.
   const showStop = onStop && (canStop || running) && !locked && !hasContent;
 
-  const send = () => {
+  const send = ({ notifyWhenEmpty = false } = {}) => {
     const text = draft.trim();
     const scaffoldText = scaffolds.join(". ");
     const combined = [scaffoldText, text]
       .filter(Boolean)
       .join(scaffoldText && text ? ". " : "");
-    if ((!combined && !files.length) || blocked) return;
+    if (inputDisabled) return;
+    if (frozen) {
+      if (combined || files.length || notifyWhenEmpty) {
+        enqueueSnackbar(reason, { variant: "info" });
+      }
+      return;
+    }
+    if (!combined && !files.length) return;
     dispatch({ type: "clear" });
     if (canChooseFilePurpose && files.length)
       onSend?.(combined, files, state.policyFiles);
@@ -698,12 +709,12 @@ export default function BuilderConsole({
                   : CONSOLE_COPY.placeholder
             }
             value={draft}
-            disabled={blocked}
+            disabled={inputDisabled}
             onChange={(e) => dispatch({ type: "draft", value: e.target.value })}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                send();
+                send({ notifyWhenEmpty: true });
               }
             }}
             InputProps={{
@@ -798,19 +809,14 @@ export default function BuilderConsole({
               <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.chat}>
                 <IconButton
                   aria-label="Send"
-                  disabled={!hasContent || blocked}
-                  onClick={send}
+                  disabled={!sendEnabled}
+                  onClick={() => send()}
                   size="small"
                   sx={{
-                    bgcolor:
-                      hasContent && !blocked ? "primary.main" : undefined,
-                    color:
-                      hasContent && !blocked
-                        ? "primary.contrastText"
-                        : undefined,
+                    bgcolor: sendEnabled ? "primary.main" : undefined,
+                    color: sendEnabled ? "primary.contrastText" : undefined,
                     "&:hover": {
-                      bgcolor:
-                        hasContent && !blocked ? "primary.dark" : undefined,
+                      bgcolor: sendEnabled ? "primary.dark" : undefined,
                     },
                     "&.Mui-disabled": {
                       bgcolor: "action.selected",
