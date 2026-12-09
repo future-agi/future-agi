@@ -620,7 +620,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_E2B_MAX_TTL_SECONDS"]
     default = "`0`"
     setups = ["S", "D", "H"]
-    text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error."
+    text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
@@ -924,9 +924,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_EXECUTIONS_PER_RUN"]
-    default = "`1000`"
+    default = "`4000`"
     setups = ["S", "D", "H"]
-    text = "Most scenarios × trials one simulation Run may submit; a larger Run is refused with `run_too_large`."
+    text = "Most scenarios × repeats one simulation run may have, for runs from the Run dialog, from results, and agent-fix and verify runs alike; a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
     keys = ["AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED"]
